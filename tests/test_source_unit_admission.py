@@ -21,7 +21,7 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
     if route=='executor':
         from tests.support.slice3_publication import _joint_trust_original
         from tests.test_native_business_contracts import run
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         _joint_trust_original(loop,'sales',frame)
         run(loop,content,[('describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))])
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])

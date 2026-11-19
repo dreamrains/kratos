@@ -22,7 +22,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     content="分析上传数据，将其命名为experiment；交付指定漏斗的步骤、整体比例和分组，保留未知与方法边界。"
@@ -138,7 +138,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     from tests.support.native_method_cases import _cohort_axis_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_cohort_axis_frame()
     if case=="excluded":frame=pd.concat([frame,pd.DataFrame({"user":[None,"u4","u5",None],"day":["2026-03-02",None,"bad-date","bad-date"]})],ignore_index=True)
@@ -243,7 +243,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]});requested=2;expected=2
     if case=="constant":frame=pd.DataFrame({"x":[1.]*4,"y":[2.]*4});requested=3;expected=1
@@ -363,7 +363,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=pd.DataFrame({"id":["A","B","C","D"],"amount":[.123456789012345,.223456789012345,.323456789012345,.423456789012345]})
     ascending=case=="ascending";columns="id" if case=="columns" else "";n=10 if case=="oversized" else 2

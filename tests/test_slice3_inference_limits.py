@@ -211,7 +211,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
 @pytest.mark.parametrize('last',['valid','invalid','empty'])
 def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_path,last):
     from tests.support.publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.workbench_view import build_workbench_view
@@ -249,7 +249,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
@@ -365,7 +365,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
         from data_agent.agent.publication.products import read_products
         from data_agent.session.history import load_session,list_artifacts
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         from tests.support.publication_runtime import published_refs
         class YearSeriesReview(_NativeProductModel):
             def observe_host_review(self,request):

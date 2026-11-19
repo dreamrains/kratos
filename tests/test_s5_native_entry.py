@@ -97,7 +97,7 @@ def test_bad_native_arguments_leave_no_executable_half_plan(engine, args):
 def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, streaming, fault):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.m05_transport import M05Transport
     import pandas as pd
     loop, _ = engine
@@ -236,7 +236,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     import pandas as pd
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),
         'x':range(1,31),'amount':range(1,31)}))
@@ -275,7 +275,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
 def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engine,streaming,count):
     import pandas as pd
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     loop.context.workspace.remove('orders')
     for i in range(count):loop.context.workspace.add('visible_'+str(i),pd.DataFrame({'amount':[i]}))
@@ -316,7 +316,7 @@ def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later
 def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')

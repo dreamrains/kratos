@@ -197,8 +197,6 @@ def test_same_session_upload_retires_old_execution_scope_before_loading(isolated
     assert task_manager.get(old_task["id"])["status"] == "superseded"
     assert state.analysis_plan is None and state.analysis_spec is None
     assert state.regression_history[-1]["analysis_plan"]==original_projection
-    from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
-    assert AnalysisFlowController(loop.session_id).ensure_workflow_tasks(state)["created"]==0
     assert task_manager.get_active_plan_id(loop.session_id)==""
     assert load_analysis_state(loop.session_id).regression_history[-1]["analysis_plan"]==original_projection
 
@@ -956,7 +954,7 @@ def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=engine;root=_upload_atomic_root_at(tmp_path,length);monkeypatch.setattr(cfg,'sessions_dir',root);sid='long_bind_case';raw=b'amount\n10\n20\n30\n';record={'value':'preserve'}
  if route=='direct':
   parent=root/sid/'uploads'/('a'*32);parent.mkdir(parents=True);dest=parent/'upload.json';dest.write_text(json.dumps(record),encoding='utf-8');error=None

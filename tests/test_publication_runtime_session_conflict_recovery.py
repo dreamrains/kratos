@@ -26,7 +26,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
     from data_agent.web.agent_manager import AgentManager
     from data_agent.llm.client import Response
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.confirmation.store import ConfirmationStore

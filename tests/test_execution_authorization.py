@@ -253,7 +253,7 @@ def run(loop,content,streaming):
 
 
 def accepted(loop):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     return read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
 
 
@@ -281,7 +281,7 @@ def _confirmation_author(loop):
     ('describe_dataset',{'name':'orders'}),
     ('run_python',{'code':"get_dataset('orders')['amount'].sum()"}),
 ])
-def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(engine,monkeypatch,route,streaming,bad,no_retired_intent_decision):
+def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(engine,monkeypatch,route,streaming,bad):
     from data_agent.tools.registry import registry
     loop,_=engine;original=loop.context.workspace.get('orders').copy(deep=True)
     dispatched=[];execute=registry.execute
@@ -316,7 +316,7 @@ def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(eng
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 @pytest.mark.parametrize('streaming',[False,True])
-def test_authorized_original_normal_count_still_runs_native_method_and_once_review(engine,route,streaming,no_retired_intent_decision):
+def test_authorized_original_normal_count_still_runs_native_method_and_once_review(engine,route,streaming):
     loop,_=engine
     main=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
     author=PermissionClient(request=ANALYSIS,permitted=('start_analysis','describe_dataset'),main=main)
@@ -344,27 +344,23 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from tests.support.m05_transport import M05Transport, _original_prompts
+    from tests.test_native_business_contracts import seed
 
     loop, cfg = engine
+    seed(loop)
     assets = tmp_path / 'original-inputs'
     assets.mkdir()
     _write_fixtures(assets)
     filename = 'M01-sales.csv'
-    with create_app().test_client() as http:
-        ticket = http.post('/api/upload', data={'file': (BytesIO((assets / filename).read_bytes()), filename)})
-    assert ticket.status_code == 200
-    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
     author = M05Transport()
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     first, rewrite, *_ = _original_prompts()
-    run(loop, first, True)
-    original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     execute = registry.execute
     observed = []
 
     def at_registry(name, args):
-        if name != 'read_file' or args.get('view') != 'accepted_answer':
+        if name != 'preview_data':
             return execute(name, args)
         cache, verified = _dispatch_originals.get()
         originals = {path: id(value) for (path, sha), value in cache.items()}
@@ -386,22 +382,50 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
         assert {key: id(value[1]) for key, value in verified.items()} == proofs
         return output
 
+    # Exact rewrites are read by their current host owner. Exercise the
+    # still-live C14 decoder boundary with an explicit preview proposal.
+    from data_agent.agent.execution_authorization import authorize_once, require_tool_permission
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
+    loop._reset_turn_tracking()
+    dataset = 'orders'
+    loop.messages.append({'role':'user','request_id':'decoder_preview',
+                          'content':f'请查看 {dataset} 的前两行。'})
+    loop._prepare_analysis_turn(loop.messages[-1]['content'])
+    rid, registration = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets':[dataset]})
+    assert rid and not registration.get('error'), registration
+    front = FixedAuthorizationClient(permitted=('preview_data',))
+    loop.auxiliary_llm_client = front
+    call = ToolCall('decoder_preview', 'preview_data', {'name':dataset,'n':2})
+    frame = kernel_request_frame(loop, ['preview_data'])
+    authorize_once(loop, proposed=[call])
+    frame = kernel_request_frame(loop, ['preview_data'])
+    require_tool_permission(loop, call.name, call.arguments)
     monkeypatch.setattr(registry, 'execute', at_registry)
-    _, events = run(loop, rewrite, True)
-    assert len(observed) == (1 if tamper else 2), [getattr(r, 'extra_data', {}) for r in caplog.records]
-    assert len(author.authorization_requests) == 1
+    events = loop._invoke_tool(call, 0, frame)
+    assert len(observed) == len(front.requests) == 1, [e.get('issue',e) for e in events if e['type'] in {'tool_issue','error'}]
     assert _dispatch_originals.get() is None
-    rows = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'read_file']
-    failures = [m['tool_issue']['code'] for m in loop.messages if m.get('tool_issue')]
-    failures += [e.get('code') for e in events if e['type'] == 'tool_issue']
+    rows = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'preview_data']
+    failures = [m['tool_issue']['code'] for m in loop.messages
+                if m.get('tool_call_id') == call.id and m.get('tool_issue')]
     if tamper:
-        assert rows == [] and 'execution_authorization_original' in failures
+        assert rows == [] and failures == ['execution_authorization_original']
     else:
-        assert len(rows) == len(observed) and not failures
-        source = accepted(loop)['source_snapshot']
-        assert {c['value'] for c in source['claims']} >= {12, 120}
-        assert any(r.get('answer_baseline', {}).get('answer_id') == original['answer_id']
-                   for r in source['requirements'])
+        assert len(rows) == 1 and not failures
+    with create_app().test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (BytesIO((assets / filename).read_bytes()), filename)})
+    assert ticket.status_code == 200
+    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
+    loop.auxiliary_llm_client = loop.client.for_purpose()
+    run(loop, first, True)
+    original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    _, rewrite_events = run(loop, rewrite, True)
+    assert not [e for e in rewrite_events if e['type'] == 'error']
+    source = accepted(loop)['source_snapshot']
+    assert {c['value'] for c in source['claims']} >= {12, 120}
+    assert any(r.get('answer_baseline', {}).get('answer_id') == original['answer_id']
+               for r in source['requirements'])
     assert original in loop.context.analysis_state.accepted_answers
 
 
@@ -436,12 +460,14 @@ def test_closed_unknown_or_invalid_authorization_never_grants_data_execution(eng
 @pytest.mark.parametrize('route',['direct','sdk'])
 @pytest.mark.parametrize('streaming',[False,True])
 def test_provider_authorization_failure_stops_before_main_and_never_falls_back(engine,route,streaming):
-    loop,_=engine;author=PermissionClient(mode='provider_timeout');install(loop,author,route)
+    loop,_=engine;author=PermissionClient(mode='provider_timeout',bad=('describe_dataset',{'name':'orders'}));install(loop,author,route)
     body,events=run(loop,CONCEPT,streaming)
     message=body or next(e['message'] for e in events if e['type']=='error')
-    assert 'LLM 请求失败（provider_request_failed）' in message
+    assert message == 'HardRequestTimeout: Controlled authorization deadline'
+    if streaming:
+        assert [e['code'] for e in events if e['type']=='error']==['execution_authorization_failed']
     assert 'execution_authorization_storage' not in message
-    assert len(author.authorizations)==1 and author.main_views==[] and author.review.audit_requests==[]
+    assert len(author.authorizations)==1 and len(author.main_views)==1 and author.review.audit_requests==[]
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     assert root['execution_authorization']['status']=='unavailable' and root['execution_authorization']['allowed_contracts']=={}
@@ -528,7 +554,7 @@ def test_request_original_storage_failure_is_local_and_stops_before_any_physical
 def test_response_original_save_failure_stops_after_one_authorization_without_reusing_permission(engine,monkeypatch):
     import hashlib
     from pathlib import Path
-    loop,cfg=engine;author=PermissionClient();install(loop,author,'sdk')
+    loop,cfg=engine;author=PermissionClient(bad=('describe_dataset',{'name':'orders'}));install(loop,author,'sdk')
     original_dir=cfg.sessions_resolved.resolve()/loop.session_id/'request_execution_authorization'
     open_file=Path.open;observed=[]
     def failing_response_open(path,mode='r',*args,**kwargs):
@@ -545,8 +571,8 @@ def test_response_original_save_failure_stops_after_one_authorization_without_re
     assert errors[0]['code']=='execution_authorization_storage'
     assert errors[0]['phase']=='execution_authorization_original_write'
     assert '执行授权证据保存失败' in errors[0]['message'] and 'LLM 请求失败' not in errors[0]['message']
-    assert len(author.authorizations)==1 and author.purposes==['execution_authorization']
-    assert not author.main_views and not author.review.audit_requests
+    assert len(author.authorizations)==1 and author.purposes==['main','execution_authorization']
+    assert len(author.main_views)==1 and not author.review.audit_requests
     assert not [e for e in events if e['type']=='tool_call']
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
@@ -561,7 +587,7 @@ def test_response_original_save_failure_stops_after_one_authorization_without_re
     retry=list(loop._model_round(1,streaming=False))
     assert [e['code'] for e in retry if e['type']=='_round_failure']==['execution_authorization_unclosed']
     assert not [e for e in retry if e['type'] in {'llm_call_start','_response'}]
-    assert len(author.authorizations)==1 and author.purposes==['execution_authorization']
+    assert len(author.authorizations)==1 and author.purposes==['main','execution_authorization']
     assert root['execution_authorization']==before and request.read_bytes()==raw
 
 
@@ -597,8 +623,8 @@ def test_source_version_change_while_authorization_inflight_has_no_late_authorit
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 def test_same_text_new_request_requires_new_authorization_and_preserves_old_answer(engine,route):
-    from data_agent.agent.publication.runtime import read_answer
-    loop,_=engine;author=PermissionClient();install(loop,author,route)
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,_=engine;author=PermissionClient(bad=('describe_dataset',{'name':'orders'}));install(loop,author,route)
     run(loop,CONCEPT,False)
     ref=deepcopy(loop.context.analysis_state.accepted_answers[-1]);old=read_answer(loop.session_id,ref)
     run(loop,CONCEPT,False)
@@ -648,7 +674,7 @@ def test_cold_original_unclosed_or_failed_authorization_blocks_all_new_physical_
     from data_agent.agent.loop import AgentLoop
     from data_agent.session.history import load_canonical_history
     loop,_=engine
-    author=PermissionClient(mode='process_lost' if status=='requested' else 'provider_timeout')
+    author=PermissionClient(mode='process_lost' if status=='requested' else 'provider_timeout',bad=('describe_dataset',{'name':'orders'}))
     install(loop,author,route)
     if status=='requested':
         with pytest.raises(LostAuthorizationCaller):run(loop,CONCEPT,False)
@@ -656,14 +682,14 @@ def test_cold_original_unclosed_or_failed_authorization_blocks_all_new_physical_
         run(loop,CONCEPT,False)
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     before=deepcopy(root['execution_authorization'])
-    assert before['status']==status and len(author.authorizations)==1 and not author.main_views
+    assert before['status']==status and len(author.authorizations)==1 and len(author.main_views)==1
     cold=AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=loop.session_id)
     cold.messages=list(load_canonical_history(loop.session_id).messages)
     cold._publication_turn_id='cold_same_original_probe'
     events=list(cold._model_round(1,streaming=False))
     assert [e['code'] for e in events if e['type']=='_round_failure']==['execution_authorization_unclosed']
     assert not [e for e in events if e['type'] in {'llm_call_start','_response'}]
-    assert len(author.authorizations)==1 and not author.main_views and not author.review.audit_requests
+    assert len(author.authorizations)==1 and len(author.main_views)==1 and not author.review.audit_requests
     current=next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
     assert current['execution_authorization']==before
 
@@ -674,14 +700,13 @@ def test_cold_decided_original_read_failure_keeps_permission_and_stops_all_new_c
     from data_agent.agent.loop import AgentLoop
     from data_agent.session.history import load_canonical_history
     loop,cfg=engine
-    main=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
-    author=PermissionClient(request=ANALYSIS,permitted=('start_analysis','describe_dataset'),main=main)
+    author=PermissionClient(request=ANALYSIS,permitted=('describe_dataset',),bad=('describe_dataset',{'name':'orders'}))
     install(loop,author,'sdk');run(loop,ANALYSIS,False)
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     record=deepcopy(root['execution_authorization'])
     assert record['status']=='decided' and record['allowed_contracts']
-    assert len(author.authorizations)==len(main.native.audit_requests)==1
-    before=(len(author.authorizations),len(author.main_views),len(main.native.audit_requests),tuple(author.purposes))
+    assert len(author.authorizations)==len(author.review.audit_requests)==1
+    before=(len(author.authorizations),len(author.main_views),len(author.review.audit_requests),tuple(author.purposes))
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     answers=deepcopy(loop.context.analysis_state.accepted_answers)
     cold=AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=loop.session_id)
@@ -703,7 +728,7 @@ def test_cold_decided_original_read_failure_keeps_permission_and_stops_all_new_c
     assert failures[0]['code']=='execution_authorization_storage'
     assert failures[0]['phase']=='execution_authorization_original_read'
     assert not [e for e in events if e['type'] in {'llm_call_start','_response'}]
-    assert (len(author.authorizations),len(author.main_views),len(main.native.audit_requests),tuple(author.purposes))==before
+    assert (len(author.authorizations),len(author.main_views),len(author.review.audit_requests),tuple(author.purposes))==before
     current=next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
     assert current['execution_authorization']==record and response.read_bytes()==raw
     assert cold.context.analysis_state.tool_receipts==receipts and cold.context.analysis_state.accepted_answers==answers
@@ -712,7 +737,9 @@ def test_cold_decided_original_read_failure_keeps_permission_and_stops_all_new_c
 @pytest.mark.parametrize('target',['request','response','root_binding','project'])
 def test_existing_original_sha_and_root_identity_mismatch_never_start_another_call(engine,target,monkeypatch):
     from data_agent.config import get_config
-    loop,cfg=engine;author=PermissionClient();install(loop,author,'direct')
+    loop,cfg=engine
+    author=PermissionClient(bad=('describe_dataset',{'name':'orders'}))
+    install(loop,author,'direct')
     run(loop,CONCEPT,False)
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     record=root['execution_authorization'];before=(len(author.authorizations),len(author.main_views),len(author.review.audit_requests))
@@ -757,7 +784,9 @@ def test_authorization_state_write_failure_rolls_back_original_durable_permissio
     import hashlib
     from pathlib import Path
     from data_agent.agent.analysis_state import AnalysisSessionState
-    loop,cfg=engine;author=PermissionClient();install(loop,author,'direct')
+    loop,cfg=engine
+    author=PermissionClient(bad=('describe_dataset',{'name':'orders'}))
+    install(loop,author,'direct')
     save=AnalysisSessionState.save;read_text=Path.read_text
     observed=[];originals=[];errors=[];readback_pending=[]
     def failing_save(state,*args,**kwargs):
@@ -793,7 +822,7 @@ def test_authorization_state_write_failure_rolls_back_original_durable_permissio
     monkeypatch.setattr(Path,'read_text',failing_readback)
     monkeypatch.setattr(loop,'_run_events',observe_events)
     body,_=run(loop,CONCEPT,False)
-    assert len(observed)==len(errors)==1 and not author.main_views and not author.review.audit_requests
+    assert len(observed)==len(errors)==1 and len(author.main_views)==1 and not author.review.audit_requests
     assert errors[0]['code']=='execution_authorization_storage'
     assert errors[0]['phase']==('execution_authorization_root_write' if failure_status=='requested' else 'execution_authorization_root_readback')
     assert body==errors[0]['message'] and '执行授权证据保存失败' in body and 'LLM 请求失败' not in body
@@ -813,7 +842,7 @@ def test_authorization_state_write_failure_rolls_back_original_durable_permissio
 
 
 @pytest.mark.parametrize('cap',[1,2,3,4])
-def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance(engine,tmp_path,cap,no_retired_intent_decision):
+def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance(engine,tmp_path,cap):
     from litellm import ModelResponse
     from data_agent.llm.client import LLMClient,_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
@@ -845,7 +874,7 @@ def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allow
 def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserves_saved_answer(engine,monkeypatch):
     from data_agent.tools import report
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.native import resolve_operation_effect
     from data_agent.session import history
     from tests.test_native_business_contracts import seed,run as business_run

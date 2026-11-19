@@ -165,7 +165,7 @@ class QuestionPolicy:
     def _has_host_field_risk(candidate: QuestionCandidate) -> bool:
         params = candidate.resolution_params
         return bool(
-            candidate.source == "question_need_detector"
+            candidate.source == "native_input_fields"
             and params.get("host_risk_fields")
             and params.get("host_affected_routes")
         )

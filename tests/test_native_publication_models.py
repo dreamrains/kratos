@@ -149,7 +149,7 @@ def test_shap_auto_requires_unique_current_model_and_explicit_kind_chooses_exact
 
 @pytest.mark.parametrize("tool,method",[("classification","rf"),("regression_analysis","linear"),("shap_analysis","rf")])
 def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,method):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session

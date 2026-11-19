@@ -163,7 +163,7 @@ def test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields(va
 
 
 def test_historical_answer_read_is_exact_and_does_not_call_the_new_renderer(engine, monkeypatch):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     old, raw = original16()
     _, cfg = engine
     root = cfg.sessions_resolved / old['session_id'] / 'analyses'

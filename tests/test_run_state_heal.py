@@ -71,7 +71,7 @@ def test_shared_admission_busy_rejects_without_rewriting_original_run(tmp_path,m
     from data_agent.web.run_state import SessionBusy
     runs=_runs(tmp_path,monkeypatch);runs.begin('s1','original');path=tmp_path/'s1'/'run_state.json';original=path.read_bytes()
     for status in ('running','cancelling'):
-        if status=='cancelling':runs.request_stop('s1', None, lambda: None);original=path.read_bytes()
+        if status=='cancelling':runs.request_stop('s1', 'original', lambda: None);original=path.read_bytes()
         with pytest.raises(SessionBusy):runs.begin('s1','overlap')
         assert path.read_bytes()==original and runs.snapshot('s1')['turn_id']=='original'
     runs.begin('s2','independent');runs.finish('s2','independent','completed')

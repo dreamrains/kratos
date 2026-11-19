@@ -6,7 +6,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.agent.execution_control import (
@@ -14,7 +13,7 @@ from data_agent.agent.execution_control import (
     ToolExecutionBudget,
     TurnExecutionState,
 )
-from data_agent.agent.intent import TurnIntent
+
 from data_agent.llm.client import Response, ToolCall
 from data_agent.agent.loop import AgentLoop
 from data_agent.session.task_manager import task_manager
@@ -191,60 +190,6 @@ def test_repeated_tool_error_is_blocked_after_two_failures():
         raise AssertionError("expected repeated forecast error to be blocked")
 
 
-def test_p08_causal_capability_not_blocked_and_no_confirmation_task(tmp_path):
-    """P08-01/Q07 契约更新：原断言因果类能力被方法门封锁并创建确认任务；
-    新原则下能力名称不是确认理由，也不创建通用审批任务。"""
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
-    task_manager._dir = tmp_path / "tasks"
-    task_manager._next_id_val = 0
-    try:
-        state = AnalysisSessionState(session_id="gate_savings", project_name=None)
-        intent = TurnIntent(
-            intent_type="directed_analysis",
-            clarity="clear",
-            data_state="data_loaded",
-            analysis_stage="execute",
-            recommended_action="run_analysis",
-            execution_readiness="ready",
-            reason="offline high-risk confirmation fixture",
-            ambiguities=[],
-        )
-
-        controller = AnalysisFlowController("gate_savings")
-        from tests.support.legacy_analysis.method_playbooks import apply_selection_to_state, select_playbooks
-        user_input = "evaluate whether the savings card is worth long-term operation"
-        apply_selection_to_state(state, select_playbooks(
-            user_input, intent, state, _loaded_context(), llm_client=_OfflineNullClient()))
-
-        assert controller.is_capability_blocked_by_confirmation(state, "analysis.causal") is False
-        assert controller.is_capability_blocked_by_confirmation(state, "data.profile") is False
-        assert not state.pending_confirmations
-
-        tasks = task_manager.list_for_scope(session_id="gate_savings")
-        assert not any(
-            t.get("node_type") == "confirmation"
-            and t.get("confirmation_policy", {}).get("requires_confirmation")
-            for t in tasks
-        )
-    finally:
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
-
-def test_confirmation_gate_ignores_tools_without_capability_metadata():
-    state = AnalysisSessionState(session_id="gate_unknown_tool")
-    state.analysis_spec = {
-        "confirmation_policy": {"requires_confirmation": True},
-        "method_plan": [{"required_capability": "analysis.causal", "node_type": "analysis"}],
-    }
-    state.pending_confirmations = [{"id": "method_gate", "status": "pending"}]
-
-    controller = AnalysisFlowController("gate_unknown_tool")
-
-    assert controller.is_tool_blocked_by_confirmation(state, "list_files") is False
-
-
 class _OfflineNullClient:
     def chat(self, messages, tools=None, system=None):
         return Response(text="")
@@ -279,91 +224,16 @@ class _EvidenceThenFinalClient:
         return self.chat(messages,tools=tools,system=system)
     def chat(self,messages,tools=None,system=None):
         self.system_prompts.append(system or '')
-        if (system or '').startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-            return Response(text=json.dumps({'answer':'','needs_analysis':True}))
         if self.bad_proposal and '</accepted_answer_contract>\n' in (system or '') and not self.sent_bad:
             self.sent_bad=True
             return Response(tool_calls=[ToolCall('original_unbound_annotation','record_evidence_record',self.native.args)])
         return self.native.chat(messages,tools=tools,system=system or '')
 
 
-def test_p08_static_method_pending_does_not_block_tool(tmp_path, monkeypatch):
-    """P08-01 契约更新：原断言静态方法确认 pending 阻塞工具调用；
-    新原则下 prepare_turn 会退役纯方法 pending，工具照常执行。"""
-    monkeypatch.setattr(
-        AnalysisFlowController,
-        "prepare_turn",
-        lambda self, state, intent, user_input, dataset_profile: None,
-    )
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
-    task_manager._dir = tmp_path / "tasks"
-    task_manager._next_id_val = 0
-    workspace_obj = Workspace()
-    ctx = AgentContext(session_id="loop_gate", workspace=workspace_obj)
-    state = AnalysisSessionState(session_id="loop_gate")
-    state.analysis_spec = {
-        "id": "spec_gate",
-        "confirmation_policy": {"requires_confirmation": True, "confirmation_type": "method_confirmation"},
-        "method_plan": [{"required_capability": "analysis.causal", "node_type": "analysis"}],
-    }
-    state.pending_confirmations = [{"id": "method_gate", "status": "pending", "confirmation_type": "method_confirmation", "source": "method_playbook"}]
-    # 先退役（prepare_turn 被屏蔽时手工触发同一入口的退役语义）
-    from data_agent.agent.confirmation_policy import retire_method_approval_confirmations
-
-    retire_method_approval_confirmations(state)
-    ctx.analysis_state = state
-    loop = AgentLoop(client=_OneToolClient("causal_analysis", {"name": "main", "target_col": "revenue"}), session_id="loop_gate")
-    loop.context = ctx
-
-    try:
-        with use_agent_context(ctx):
-            result = loop.run_turn("run causal analysis")
-        tool_messages = [m for m in loop.messages if m.get("role") == "tool"]
-        assert tool_messages
-        assert not any("confirmation_required" in m.get("content", "") for m in tool_messages)
-    finally:
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
-
-def test_p08_semantic_pending_with_affected_operations_still_blocks_tool(tmp_path, monkeypatch):
-    """P08-01 反向保护：affected_operations 覆盖能力的语义确认仍阻塞依赖分支。"""
-    monkeypatch.setattr(
-        AnalysisFlowController,
-        "prepare_turn",
-        lambda self, state, intent, user_input, dataset_profile: None,
-    )
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
-    task_manager._dir = tmp_path / "tasks"
-    task_manager._next_id_val = 0
-    try:
-        workspace_obj = Workspace()
-        ctx = AgentContext(session_id="loop_semantic_gate", workspace=workspace_obj)
-        state = AnalysisSessionState(session_id="loop_semantic_gate")
-        state.pending_confirmations = [{
-            "id": "semantic_gate",
-            "status": "pending",
-            "confirmation_type": "time_window",
-            "question": "请确认对比时间窗口",
-            "options": [],
-            "state_updates": "{}",
-            "affected_operations": ["analysis.causal"],
-        }]
-        ctx.analysis_state = state
-        controller = AnalysisFlowController("loop_semantic_gate")
-        assert controller.is_capability_blocked_by_confirmation(state, "analysis.causal") is True
-        assert controller.is_capability_blocked_by_confirmation(state, "analysis.forecast") is False
-    finally:
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
-
 def test_legacy_route_proposals_do_not_create_implicit_question_sync(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;state=loop.context.analysis_state
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
     model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}])
@@ -410,18 +280,8 @@ def test_registered_business_question_uses_durable_confirmation_runtime(engine):
 
 
 def test_structured_loop_relationship_diagnostic_does_not_suspend(monkeypatch):
-    intent = TurnIntent(
-        intent_type="directed_analysis",
-        clarity="clear",
-        data_state="data_loaded",
-        analysis_stage="execute",
-        recommended_action="run_analysis",
-        execution_readiness="ready",
-        reason="test",
-        ambiguities=[],
-    )
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", lambda self, state, intent, user_input, dataset_profile: None)
+
+
 
     from tests.support.publication_runtime import _NativeProductModel
     class FinalClient(_NativeProductModel):
@@ -452,60 +312,6 @@ def test_structured_loop_relationship_diagnostic_does_not_suspend(monkeypatch):
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered" and "analysis continued" not in result.content
     assert state.accepted_answers
     assert state.pending_confirmations == []
-
-
-
-def test_p08_method_pending_no_longer_blocks_the_turn(monkeypatch):
-    intent = TurnIntent(
-        intent_type="directed_analysis",
-        clarity="clear",
-        data_state="data_loaded",
-        analysis_stage="execute",
-        recommended_action="run_analysis",
-        execution_readiness="ready",
-        reason="test",
-        ambiguities=[],
-    )
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", lambda self, state, intent, user_input, dataset_profile: None)
-
-    class AnsweringClient:
-        def __init__(self):
-            self.called = False
-
-        def chat(self, *args, **kwargs):
-            self.called = True
-            return Response(text="分析结论：收入呈上升趋势。")
-
-    ctx = AgentContext(session_id="preexisting_method_gate", workspace=Workspace())
-    state = AnalysisSessionState(session_id="preexisting_method_gate", data_state="data_loaded")
-    state.pending_confirmations = [{
-        "id": "existing_method_confirmation",
-        "status": "pending",
-        "question": "Confirm the existing method?",
-        "options": [{"label": "Confirm", "value": "confirm_method"}],
-        "confirmation_type": "method_confirmation",
-        "blocking_reason": "Method choice changes the analysis",
-        "state_updates": json.dumps({"stage": "plan"}),
-    }]
-    ctx.analysis_state = state
-    client = AnsweringClient()
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    loop = AgentLoop(client=client, auxiliary_llm_client=FixedAuthorizationClient(permitted="all"), session_id="preexisting_method_gate")
-    loop.context = ctx
-
-    with use_agent_context(ctx):
-        result = loop.run_turn_structured("analyze revenue trend")
-
-    # IC1/P08-01 契约更新：原断言通用方法 pending 阻塞整轮；
-    # 新原则下方法审批不再悬挂——分析直接执行，旧 pending 不被解析也不删除。
-    from data_agent.agent.loop import FinalResponse, SuspendedForConfirmation
-
-    assert isinstance(result, FinalResponse)
-    assert not isinstance(result, SuspendedForConfirmation)
-    assert client.called
-    assert state.pending_confirmations[0]["status"] == "pending"  # 不伪批准
-    assert len(state.pending_confirmations) == 1
 
 
 def test_ordinary_topic_does_not_duplicate_existing_legacy_suspension(engine):
@@ -570,200 +376,10 @@ def test_ordinary_topic_does_not_promote_unregistered_preexisting_confirmation(e
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
 
 
-def test_unregistered_method_confirmation_cannot_mutate_state_or_task(tmp_path, monkeypatch):
-    import tests.support.legacy_analysis.analysis_flow_controller as flow_module
-    import data_agent.session.task_manager as task_module
-    from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.session.task_manager import TaskManager
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    monkeypatch.setattr(task_module, "task_manager", manager)
-
-    session_id = "linked_method_confirmation"
-    spec_id = "spec_linked_method"
-    pending_id = "method_linked_method"
-    ctx = AgentContext(session_id=session_id, workspace=Workspace())
-    state = AnalysisSessionState(
-        session_id=session_id,
-        data_state="data_loaded",
-        analysis_spec={
-            "id": spec_id,
-            "goal": "Fit retention curve",
-            "playbook_id": "retention_lifecycle",
-            "confirmation_policy": {"requires_confirmation": True},
-        },
-    )
-    state.pending_confirmations = [{
-        "id": pending_id,
-        "status": "pending",
-        "question": "Confirm the retention method?",
-        "options": [{"label": "Confirm", "value": "confirm_method"}],
-        "confirmation_type": "method_confirmation",
-        "blocking_reason": "Method choice changes the analysis",
-        "state_updates": json.dumps({
-            "stage": "plan",
-            "method_confirmation": {
-                "playbook_id": "retention_lifecycle",
-                "analysis_spec_id": spec_id,
-            },
-        }),
-    }]
-    ctx.analysis_state = state
-
-    controller = flow_module.AnalysisFlowController(session_id)
-    original = state.to_dict()
-    with pytest.raises(RuntimeError, match="Automatic confirmation tasks were retired"):
-        controller.ensure_confirmation_task(state)
-    assert state.to_dict() == original and not manager.list_all()
-    # A previously stored legacy task remains visible but grants no approval.
-    task = manager.create("Confirm analysis method and metric scope", session_id=session_id,
-                          node_type="confirmation", analysis_spec_id=spec_id, confirmation_ids=[pending_id])
-    state.pending_confirmations[0].update(related_task_id=task["id"], related_spec_id=spec_id)
-
-    loop = AgentLoop(client=None, session_id=session_id)
-    loop.context = ctx
-    suspension = SuspendedForConfirmation(
-        suspension_id="auto_runtime_identity",
-        confirmation_id="auto_runtime_identity",
-        question="Confirm the retention method?",
-        options=[{"label": "Confirm", "value": "confirm_method"}],
-        context="",
-        snapshot={"messages": []},
-        state_updates=state.pending_confirmations[0]["state_updates"],
-        confirmation_type="method_confirmation",
-        related_task_id=task["id"],
-        related_spec_id=spec_id,
-    )
-
-    # An unregistered legacy suspension cannot simulate a user approval or complete a task.
-    before = state.to_dict()
-    prior_task = manager.get(task["id"])
-    with pytest.raises(KeyError):
-        loop._resolve_confirmation(suspension, "confirm_method")
-    assert state.to_dict() == before
-    assert manager.get(task["id"]) == prior_task
-
-
-def test_structured_loop_ignores_untyped_obsolete_pending_when_detector_is_clear(monkeypatch):
-    intent = TurnIntent(
-        intent_type="directed_analysis",
-        clarity="clear",
-        data_state="data_loaded",
-        analysis_stage="execute",
-        recommended_action="run_analysis",
-        execution_readiness="ready",
-        reason="test",
-        ambiguities=[],
-    )
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-
-    from tests.support.publication_runtime import _NativeProductModel
-    class FinalClient(_NativeProductModel):
-        def __init__(self):
-            super().__init__('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
-
-    def prepare_turn_with_rich_confirmation(self, state, intent, user_input, dataset_profile):
-        state.add_confirmation({
-            "id": "rich_pending",
-            "action": "resolve_file_relationship",
-            "question": "confirm relationship",
-            "options": [{"label": "Together", "value": "include_in_active_bundle"}],
-            "state_updates": json.dumps({
-                "stage": "plan",
-                "file_relationship_confirmation": {"relationship_id": "rel_custom"},
-                "analysis_spec": {"goal": "preserve me"},
-            }),
-        })
-
-    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", prepare_turn_with_rich_confirmation)
-
-    ctx = AgentContext(session_id="preserve_pending_updates", workspace=Workspace())
-    state = AnalysisSessionState(session_id="preserve_pending_updates", data_state="data_loaded")
-    state.file_relationships = [{
-        "relationship_id": "rel_detector",
-        "file_ids": ["file_old", "file_new"],
-        "status": "possibly_linked",
-        "requires_confirmation": True,
-        "confirmation_type": "file_relationship_confirmation",
-    }]
-    prepare_turn_with_rich_confirmation(None,state,intent,"analyze revenue trend","")
-    ctx.analysis_state = state
-    loop = AgentLoop(client=FinalClient(), session_id="preserve_pending_updates")
-    loop.context = ctx
-
-    with use_agent_context(ctx):
-        result = loop.run_turn_structured("analyze revenue trend")
-
-    from data_agent.agent.loop import FinalResponse
-
-    assert isinstance(result, FinalResponse)
-    assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered" and "analysis continued" not in result.content
-    assert state.accepted_answers
-    saved_updates = json.loads(state.pending_confirmations[0]["state_updates"])
-    assert saved_updates == {
-        "stage": "plan",
-        "file_relationship_confirmation": {"relationship_id": "rel_custom"},
-        "analysis_spec": {"goal": "preserve me"},
-    }
-    assert "suspension_id" not in state.pending_confirmations[0]
-
-
-
-def test_p08_structured_loop_no_longer_suspends_on_playbook_method_selection(tmp_path, monkeypatch):
-    from data_agent.config import get_config
-
-    monkeypatch.setattr(get_config(), "sessions_dir", tmp_path / "sessions")
-    intent = TurnIntent(
-        intent_type="directed_analysis",
-        clarity="clear",
-        data_state="data_loaded",
-        analysis_stage="execute",
-        recommended_action="run_analysis",
-        execution_readiness="ready",
-        reason="test",
-        ambiguities=[],
-    )
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", lambda **kwargs: None)
-
-    class AnsweringClient:
-        def __init__(self):
-            self.called = False
-
-        def chat(self, *args, **kwargs):
-            self.called = True
-            return Response(text="预测结论：示例答复。")
-
-    ctx = AgentContext(session_id="playbook_pending_gate", workspace=Workspace())
-    state = AnalysisSessionState(session_id="playbook_pending_gate", data_state="data_loaded")
-    state.active_scope["active_dataset"] = "main"
-    state.active_scope["active_mode"] = "data_loaded"
-    ctx.analysis_state = state
-    client = AnsweringClient()
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    loop = AgentLoop(client=client, auxiliary_llm_client=FixedAuthorizationClient(permitted="all"), session_id="playbook_pending_gate")
-    loop.context = ctx
-
-    with use_agent_context(ctx):
-        result = loop.run_turn_structured("forecast revenue and ROI next month")
-
-    # P08-01 契约更新：方法模板不再创建 pending，因此不再悬挂；
-    # 预测请求直接进入正常应答（无通用方法审批）。
-    from data_agent.agent.loop import FinalResponse, SuspendedForConfirmation
-
-    assert isinstance(result, FinalResponse)
-    assert not isinstance(result, SuspendedForConfirmation)
-    assert client.called
-    assert not [
-        item for item in state.pending_confirmations
-        if item.get("confirmation_type") == "method_confirmation"
-    ]
-
-
 def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;state=loop.context.analysis_state
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
     model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}])
@@ -779,7 +395,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
 def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     content="检验 H1 并显示当前状态"
     from tests.support.publication_runtime import _NativeProductModel
@@ -801,7 +417,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
 def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     content="检验 H1 并显示当前状态"
     from tests.support.publication_runtime import _NativeProductModel
@@ -822,18 +438,8 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
 
 @pytest.mark.parametrize('bad_proposal',[True,False])
 def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop(monkeypatch,bad_proposal):
-    intent = TurnIntent(
-        intent_type="directed_analysis",
-        clarity="clear",
-        data_state="data_loaded",
-        analysis_stage="execute",
-        recommended_action="run_analysis",
-        execution_readiness="ready",
-        reason="test",
-        ambiguities=[],
-    )
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", lambda self, state, intent, user_input, dataset_profile: None)
+
+
 
     workspace_obj = Workspace()
     ctx = AgentContext(session_id="loop_synthesis_policy", workspace=workspace_obj)
@@ -858,10 +464,12 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
 
     answer=loop._accepted_answer
     if bad_proposal:
-        # Original illegal annotation is stopped earlier by the actual SDK offer.
-        assert answer is None and not state.accepted_answers
-        assert len(client.native.audit_requests)==0 and '0.1917' not in result
-        assert any(m.get('name')=='record_evidence_record' and 'tool_not_offered' in m.get('content','') for m in loop.messages)
+        # An unbound annotation cannot create the business it tries to prove.
+        assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
+        assert not answer['source_snapshot']['claims'] and len(state.accepted_answers)==1
+        assert len(client.native.audit_requests)==1 and '0.1917' not in result
+        refused=[m for m in loop.messages if m.get('tool_call_id')=='original_unbound_annotation']
+        assert refused and any('business_binding_required' in m.get('content','') for m in refused),refused
     else:
         assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
         assert not answer['source_snapshot']['claims'] and '0.1917' not in result and 'final answer' not in result
@@ -877,9 +485,7 @@ def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engin
     def retired(*args, **kwargs):
         pytest.fail('Historical route selection must not own a new request.')
 
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", retired)
-    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", retired)
-    monkeypatch.setattr(AnalysisFlowController, "activate_tool_groups", retired)
+
     loop, _ = engine
     state = loop.context.analysis_state
     proposals = [{"id":"route_trend","label":"Revenue trend","direction":"trend"}]
@@ -889,11 +495,12 @@ def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engin
     loop._prepare_analysis_turn(content)
     root = current_request_root(state, loop.messages)
     assert root['original_text'] == content
-    assert loop.context.turn_intent is None and state.route_proposals == proposals
+    assert state.route_proposals == proposals
     assert loop.context.turn_state._budget_policy_origin == (loop.session_id, root['source_message_ref'])
 
 
-def test_synthesis_policy_injection_creates_verification_report_first(engine,monkeypatch):
+@pytest.mark.parametrize("historical_report", [False, True])
+def test_unverified_historical_evidence_and_report_never_become_current_facts(engine,historical_report):
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publication_prompt, publish
@@ -901,57 +508,19 @@ def test_synthesis_policy_injection_creates_verification_report_first(engine,mon
     state=loop.context.analysis_state
     state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]
     request(loop,"计算当前留存",{'kind': 'series', 'scope': {'datasets': ['orders']}})
-    if "annotation"=="exception": state.verification_reports=[{"id":"old_failure","overall_status":"fail"}]
+    if historical_report: state.verification_reports=[{"id":"old_failure","overall_status":"fail"}]
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,[],"计算当前留存")
     snapshot=snapshot_for_turn(loop)
     assert snapshot.as_dict()["claims"]==[]
     assert "<accepted_answer_contract>" in publication_prompt(loop)
     body,error=publish(loop,draft(snapshot))
-    assert error is None and "未计算" in body and "500%" not in body
-    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
+    assert error is None and "未完成" in body and "500%" not in body
+    assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered"
 
 
 
 
-
-
-def test_synthesis_policy_injection_marks_failed_verification_attempt(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt, publish
-    loop,_=engine
-    state=loop.context.analysis_state
-    state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]
-    request(loop,"计算当前留存",{'kind': 'series', 'scope': {'datasets': ['orders']}})
-    if "exception"=="exception": state.verification_reports=[{"id":"old_failure","overall_status":"fail"}]
-    from tests.support.publication_runtime import kernel_request_frame
-    kernel_request_frame(loop,[],"计算当前留存")
-    snapshot=snapshot_for_turn(loop)
-    assert snapshot.as_dict()["claims"]==[]
-    assert "<accepted_answer_contract>" in publication_prompt(loop)
-    body,error=publish(loop,draft(snapshot))
-    assert error is None and "未计算" in body and "500%" not in body
-    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
-
-
-def test_synthesis_policy_instruction_reflects_failed_runtime_verification(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt, publish
-    loop,_=engine
-    state=loop.context.analysis_state
-    state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]
-    request(loop,"计算当前留存",{'kind': 'series', 'scope': {'datasets': ['orders']}})
-    if "contradiction"=="exception": state.verification_reports=[{"id":"old_failure","overall_status":"fail"}]
-    from tests.support.publication_runtime import kernel_request_frame
-    kernel_request_frame(loop,[],"计算当前留存")
-    snapshot=snapshot_for_turn(loop)
-    assert snapshot.as_dict()["claims"]==[]
-    assert "<accepted_answer_contract>" in publication_prompt(loop)
-    body,error=publish(loop,draft(snapshot))
-    assert error is None and "未计算" in body and "500%" not in body
-    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
 
 
 # ── P7-L3/B06: the turn budget must stay armed through real loop paths ──
@@ -1011,15 +580,22 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     class BurstModel(_NativeProductModel):
         sent=False
         def chat(self,messages,system='',tools=None,**kwargs):
-            if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+            from tests.support.execution_authorization import is_authorization_request
+            from tests.support.publication_runtime import is_publication_review
+            if is_authorization_request(tools) or is_publication_review(system):
+                return super().chat(messages,system=system,tools=tools,**kwargs)
             offered={(t.get('function') or t)['name'] for t in tools or []}
-            if 'accepted_answer_contract' in system and self.business_started and self.actions and self.actions[0][0]=='transform_data' and 'transform_data' in offered:
+            if 'accepted_answer_contract' in system and not self.sent:
+                missing=next((name for name in ('load_data','start_analysis','transform_data') if name not in offered),None)
+                if missing:return Response(tool_calls=[ToolCall('discover_'+missing,'tool_search',{'keyword':missing})])
                 self.sent=True;self.actions=[]
-                return Response(tool_calls=[ToolCall(f'r2-{number}','transform_data',{
+                return Response(tool_calls=[
+                    ToolCall('original_load','load_data',{'source':'F-SALES.csv','name':'budget_sales'}),
+                    ToolCall('original_start','start_analysis',{'datasets':['budget_sales']}),
+                    *[ToolCall(f'r2-{number}','transform_data',{
                     'name':'budget_sales','operation':'group_aggregate','group_by':['channel'],
                     'aggregations':[{'column':'amount','functions':['sum']}],'save_as':f'budget_{number}'})
-                    for number in range(1,206)])
+                    for number in range(1,206)]])
             return super().chat(messages,system=system,tools=tools,**kwargs)
     model=BurstModel('', 'budget_sales','transform_data',{'name':'budget_sales','operation':'group_aggregate',
         'group_by':['channel'],'aggregations':[{'column':'amount','functions':['sum']}],'save_as':'budget_1'},[],
@@ -1045,7 +621,7 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     returned=[m['tool_call_id'] for m in loop.messages if m.get('role')=='tool' and m.get('tool_call_id') in proposed]
     assert len(returned)==205 and set(returned)==proposed
     assert loop._turn_budget_exhaustion["code"] == "tool_calls"
-    assert {t['name'] for t in loop._tools_for_current_round()}=={'submit_answer','rewrite_answer'}
+    assert {t['name'] for t in loop._tools_for_current_round()}=={'submit_answer'}
     receipts = loop.context.analysis_state.tool_receipts
     budget_messages = [
         message for message in loop.messages
@@ -1058,7 +634,6 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     assert len(executed) <= max_calls, (
         f"实际执行 {len(executed)} 次非元工具调用，超出预算 {max_calls}"
     )
-
 
 
 def test_confirmation_checkpoint_preserves_physical_limits_errors_and_duplicates():

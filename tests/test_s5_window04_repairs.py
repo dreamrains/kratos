@@ -247,11 +247,10 @@ def test_closed_stream_never_resumes_failed_session_or_overrides_global_streak(e
         assert ledger.count == 2
 
 
-def test_actual_classifier_client_preserves_action_and_constraint_through_registration(engine, monkeypatch):
+def test_actual_client_preserves_original_action_and_constraint_declarations(engine, monkeypatch):
     import litellm
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.llm_intent import read_historical_intent
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.plan_inputs import declare_original_requirements
     from data_agent.session.history import save_session
@@ -260,8 +259,7 @@ def test_actual_classifier_client_preserves_action_and_constraint_through_regist
     monkeypatch.setattr(cfg,"model_max_input_tokens",100_000)
     monkeypatch.setattr(cfg,"model_max_output_tokens",4096)
     content = "说明缺口；给出一个补证动作；不要编造结果"
-    proposed = {"intent_type":"intent_negotiation","reason":"Missing input", "ambiguities":[],
-        "requested_outputs":[{"exact_span":"说明缺口","kind":"gap"},
+    proposed = {"requested_outputs":[{"exact_span":"说明缺口","kind":"gap"},
             {"exact_span":"给出一个补证动作","kind":"conditional_action"},
             {"exact_span":"不要编造结果","kind":"presentation","presentation_role":"constraint"}]}
     captured=[]
@@ -270,13 +268,14 @@ def test_actual_classifier_client_preserves_action_and_constraint_through_regist
         return litellm.ModelResponse(choices=[{"message":{"role":"assistant","content":json.dumps(proposed,ensure_ascii=False)},"finish_reason":"stop"}])
     client=LLMClient(model_id="offline/contract",max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
     response = client.chat([{"role":"user","content":content}], system="No current input")
-    result=read_historical_intent(content,response.text)
+    result=json.loads(response.text)
     loop._reset_turn_tracking()
     loop.messages.append({"role":"user","content":content,"request_id":"msg_classifier_contract"})
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)
+    from data_agent.agent.publication.contracts import SCHEMA
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
-    loop.context.turn_intent=SimpleNamespace(**result)
-    declare_original_requirements(loop,'msg_classifier_contract',[dict(op=item.get('op','add'),start=content.index(item['exact_span']),end=content.index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in loop.context.turn_intent.requested_outputs])
+
+    declare_original_requirements(loop,'msg_classifier_contract',[dict(op=item.get('op','add'),start=content.index(item['exact_span']),end=content.index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in result["requested_outputs"]])
     rows=snapshot_for_turn(loop).as_dict()["requirements"]
     assert len(captured)==1 and len(rows)==3
     assert rows[1]["open_purposes"]==["conditional_action"]

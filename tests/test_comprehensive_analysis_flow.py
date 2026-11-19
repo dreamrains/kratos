@@ -269,7 +269,7 @@ class TestMultiTurnConversation:
     def test_turn1_load_data_turn2_analyze(self, tmp_path, clean_workspace):
         """Keep the original load/overview request and50-row oracle on the real current frame."""
         from data_agent.agent.loop import AgentLoop
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.session.history import load_session
         from tests.support.publication_runtime import _NativeProductModel
         df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
@@ -355,7 +355,7 @@ class TestConversationFlow:
         from data_agent.agent.loop import AgentLoop
         from data_agent.agent.context import use_agent_context
         from data_agent.session.history import load_session
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
         model,profile=_original_profile_only_model(csv_path)
         loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='same_turn_load_analyze')
@@ -378,7 +378,7 @@ class TestConversationFlow:
         from data_agent.agent.loop import AgentLoop
         from data_agent.llm.client import StreamComplete,StreamTextDelta
         from data_agent.session.history import load_session
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
         model,profile=_original_profile_only_model(csv_path)
         class Streaming:
@@ -800,7 +800,8 @@ class TestSessionPersistence:
         from data_agent.web.agent_manager import AgentManager
         from data_agent.session.history import save_session,load_session,load_canonical_history
         from data_agent.agent.loop import AgentLoop
-        from data_agent.agent.publication.runtime import ReadOnlySessionError,read_answer
+        from data_agent.agent.publication.runtime import ReadOnlySessionError
+        from data_agent.agent.publication.accepted_answers import read_answer
         from tests.support.publication_runtime import _NativeProductModel
         from data_agent import config
         from data_agent.config import AgentConfig

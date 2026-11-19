@@ -43,7 +43,7 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
     import pandas as pd
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     if tool=='create_chart':
         # This contract test verifies real HTML/metadata with the original
@@ -96,7 +96,7 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
 
 def test_original_file_operation_uses_its_real_effect_in_native_entry(engine):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     model=_NativeProductModel('将逐字内容写入当前会话输出文件',None,'write_file',
         {'path':'native-result.txt','content':'原始交付\n第二行'},[],expected_root_kind='operation',product_filters=[])

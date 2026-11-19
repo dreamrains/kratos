@@ -284,7 +284,8 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
         direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
         if direct:
             from .contracts import retained_use_claims
-            from .runtime import _filter_historical_producer_receipts, _revalidate_filter_scopes
+            from .runtime import _filter_historical_producer_receipts
+            from .accepted_answers import _revalidate_filter_scopes
             selected = [p for p in host['claims'] if p['id'] in refs]
             try:
                 use_views = [use for use in host.get('current_use_views', ()) if use['ref'] in refs]

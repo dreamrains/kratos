@@ -17,6 +17,19 @@ from .contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, text
 MAX_RESULT_BYTES = 8_000_000
 
 
+def read_chart_metadata(session_id, ref, expected_sha256):
+    import json
+    root = (get_config().sessions_resolved / session_id).resolve()
+    full = (root / ref).resolve()
+    if not ref.startswith("charts/") or full.parent != root / "charts" or full.suffix != ".json":
+        raise ContractError("chart_metadata", "图表元数据引用越界。")
+    raw = full.read_bytes()
+    sha = "sha256:" + hashlib.sha256(raw).hexdigest()
+    if sha != expected_sha256:
+        raise ContractError("chart_metadata", "图表元数据字节已变化。")
+    return json.loads(raw.decode("utf-8")), full
+
+
 def load_execution_plan(context,receipt):
     """Read the original plan through its existing registered immutable artifact."""
     from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract

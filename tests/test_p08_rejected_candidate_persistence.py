@@ -27,7 +27,7 @@ from tests.test_trusted_publication_runtime import request
 
 
 def test_second_rejected_candidate_is_persisted_for_audit(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import ContractError

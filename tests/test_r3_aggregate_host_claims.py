@@ -228,7 +228,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
 def test_presentation_continuation_requires_published_same_plan_and_source(engine,fault):
     from tests.support.publication_runtime import commit
     from tests.support.plan_inputs import declare_original_requirements
-    from data_agent.agent.intent import TurnIntent
+
     from data_agent.session.history import load_canonical_history
     loop,cfg,rid,result=_grouped(engine)
     snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
@@ -236,8 +236,8 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     original=loop._accepted_answer;ref=loop.messages[-1]["answer_ref"]
     text="请改成分析师表达，保留同一限制。"
     loop.messages.append({"role":"user","content":text,"request_id":"msg_group_reword"})
-    intent=TurnIntent("result_followup","clear","data_loaded","follow_up","answer_directly",requested_outputs=[{"kind":"presentation","exact_span":text}])
-    declare_original_requirements(loop,'msg_group_reword',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=original['answer_id'])]);loop.context.turn_intent=intent
+    requested_outputs = [{"kind":"presentation","exact_span":text}]
+    declare_original_requirements(loop,'msg_group_reword',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=original['answer_id'])])
     assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
     if fault=="changed_source":
         frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)

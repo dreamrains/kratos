@@ -43,7 +43,7 @@ def test_s3_original_e07_normal_app_failed_summary_persistence_with_existing_bad
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  import data_agent.agent.loop as lm
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  records=600;text='分析上传数据，将其命名为experiment；按amount降序交付全部600条原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':records,'topn_columns':['amount','label'],'topn_output':'records'};model=_NativeProductModel(text,'experiment','top_n',{'name':'experiment','n':records,'sort_by':'amount','ascending':False,'columns':'amount,label'},[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['amount','label'],'parameters':params}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='compact_integrity';seen=[];real_store=compact._persist_tool_output
@@ -111,7 +111,7 @@ def test_normal_agentloop_opaque_call_id_and_summary_failure_cannot_escape(engin
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.llm.client import ToolCall
  import data_agent.agent.loop as lm
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000);sid='opaque_id';attempts=[];failures=[];real=Path.open

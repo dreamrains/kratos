@@ -223,7 +223,8 @@ def test_permission_author_routes_the_actual_current_review_once(route):
 def test_historical_answer_bytes_remain_readable_without_new_write_permission(tmp_path, monkeypatch, schema):
     from data_agent.config import get_config
     from tests.support.publication_runtime import parse_draft
-    from data_agent.agent.publication.runtime import is_read_only_session, read_answer
+    from data_agent.agent.publication.runtime import is_read_only_session
+    from data_agent.agent.publication.accepted_answers import read_answer
     cfg = get_config()
     monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
     sid, aid = 'historical_n2_reader', 'historical_answer'

@@ -146,7 +146,7 @@ def latest_prose(submission,view):
 
 
 def completed_original(loop, cfg):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     seed(loop)
     original = '请报告 orders 的 amount 合计，并保留原来源。'
     run(loop, original, [('start_analysis', {'datasets': ['orders']}),
@@ -167,7 +167,7 @@ def completed_original(loop, cfg):
 
 @pytest.mark.parametrize('followup', ['same_completed', 'new_missing_result', 'rejected_prose'])
 def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup, tmp_path):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
@@ -264,7 +264,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     from hashlib import sha256
     from data_agent.agent import loop as loop_module
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.session.workspace import persisted_receipt_identity_matches
@@ -327,7 +327,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
 
 
 def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     first = _NativeProductModel('', 'orders', 'describe_dataset',
@@ -398,7 +398,7 @@ class ExactContinuationRewrite(_NativeProductModel):
 
 def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor(engine):
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
     loop, cfg = engine
     _, owner, reference, old, old_bytes = completed_original(loop, cfg)
@@ -498,7 +498,7 @@ def completed_confirmed_original(engine, monkeypatch):
     """The required result is selected durably before the first producer runs."""
     from data_agent.agent import loop as loop_module
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import PublicModel
     loop, cfg = engine
     seed(loop)
@@ -545,7 +545,7 @@ class ContentOnlyContinuationWithProducer(ContentOnlyContinuation):
 
 
 def test_completed_original_survives_another_real_same_scope_producer(engine, monkeypatch):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import continuation_requirement_identity
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
     from data_agent.session.history import load_canonical_history
@@ -616,7 +616,7 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
 
 
 def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(engine, monkeypatch):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import continuation_requirement_identity
     from tests.test_necessary_scope import answer as select_scope
@@ -641,7 +641,7 @@ def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(en
 
 def test_original_median_followup_explicitly_delivers_existing_field_without_recalculation(engine,tmp_path):
     from statistics import median
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_shared_contract_normal_chains import _cold_refresh_export
     loop,cfg=engine

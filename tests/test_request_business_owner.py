@@ -2,6 +2,7 @@
 
 Fixed semantic decisions only test the contract. Natural validation stays separate.
 """
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 
 from tests.test_trusted_publication_semantics import engine
@@ -231,7 +232,8 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     from tests.support.n2_browser_author import missing_orders_action
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview
-    from data_agent.agent.publication.runtime import read_answer, source_lookups, answer_baselines
+    from data_agent.agent.publication.runtime import source_lookups, answer_baselines
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
     loop, _ = engine
     text = '请分析名为 missing_orders 的数据集；如果不存在，请明确说明缺口，并只给一个具体下一步动作，不要列出多个替代路径，不要编造结果或宣称完成。'
@@ -257,13 +259,13 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     import data_agent.agent.publication.runtime as publication
     from data_agent.agent.publication.contracts import ContractError
     baseline_ref = deepcopy(state.accepted_answers[-1])
-    original_sources_current = publication.answer_sources_current
+    original_sources_current = accepted_answer_owner.answer_sources_current
     source_observations = []
     def observe_sources_current(owner, snapshot):
         result = original_sources_current(owner, snapshot)
         source_observations.append((snapshot == answer['source_snapshot'], result))
         return result
-    monkeypatch.setattr(publication, 'answer_sources_current', observe_sources_current)
+    monkeypatch.setattr(accepted_answer_owner, 'answer_sources_current', observe_sources_current)
     assert not any(publication._baseline_product_views(loop, baseline_ref).values())
     assert source_observations == [(True, True)]
     # Absence is a live storage observation; a later object is not still absent.
@@ -285,7 +287,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
 
 def test_original_consultation_avoids_data_review_and_invented_data_work(engine):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     text = '没有文件，解释回归分析与因果识别的区别。'
     model = _NativeProductModel('回归描述变量间的条件关系，不能据此证明因果。', None, None, None, [])
@@ -303,7 +305,7 @@ def test_original_consultation_avoids_data_review_and_invented_data_work(engine)
 
 
 def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     run(loop, '先查看orders结构，尚未选择业务。', [('preview_data', {'name':'orders','n':2})], bind_business=False)
@@ -475,7 +477,7 @@ def test_shared_model_fixture_uses_the_explicit_transaction(engine):
 ])
 def test_reading_new_source_cannot_replace_or_create_the_existing_business(engine,method,args):
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
     run(loop,'原业务：计算orders记录数及amount总额。',[
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
@@ -512,7 +514,7 @@ def test_business_registration_failure_preserves_original_owner(engine,monkeypat
 
 
 def test_failed_source_change_retains_predispatch_necessary_effect(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
     run(loop,'计算orders原记录数。',[('describe_dataset',{'name':'orders','record_count':True})])
     state=loop.context.analysis_state;owner=state.active_business_requirement_id
@@ -772,7 +774,7 @@ def test_withdraw_exact_prior_request_keeps_business_and_accepted_originals(engi
     import json
     from uuid import uuid4
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.native import resolve_operation_effect
     from data_agent.agent.publication.requirements import business_receipt_current
     loop,_=engine;seed(loop)
@@ -1011,7 +1013,7 @@ def test_default_chart_source_keeps_replaced_business_owner_and_other_original(e
     import numpy as np
     import pandas as pd
     import plotly.graph_objects as go
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
     def no_png(*args,**kwargs):raise RuntimeError('controlled original PNG unavailable; HTML remains real')
     monkeypatch.setattr(go.Figure,'to_image',no_png)

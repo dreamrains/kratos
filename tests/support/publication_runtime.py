@@ -1,4 +1,5 @@
 """Public-input model and session fixtures shared by publication contract tests."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 from data_agent.agent.publication.contracts import digest, encode
@@ -62,17 +63,6 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
-    from data_agent.agent.execution_authorization import authorization_needed,authorize_once
-    if authorization_needed(loop) and proposed:
-        from tests.support.execution_authorization import FixedAuthorizationClient
-        oracle=FixedAuthorizationClient(permitted='all')
-        auxiliary=loop.auxiliary_llm_client
-        try:
-            loop.auxiliary_llm_client=oracle
-            authorize_once(loop, proposed=proposed)
-        finally:
-            loop.auxiliary_llm_client=auxiliary
-        assert len(oracle.requests)==1
     offered={t['name'] for t in loop._tools_for_current_round()}
     for name in sorted(set(tool_names)-offered):
         result=tool_search(name)
@@ -90,6 +80,22 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
         'request_source': public_request_source(loop._publication_request_source)}
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
+    if proposed:
+        from data_agent.agent.publication.turns import bind_start_obligations
+        for call in proposed:
+            if call.name=='start_analysis':
+                bind_start_obligations(loop,frame,call.arguments,
+                    chart_field_present='comparison_charts' in call.arguments)
+        from data_agent.agent.execution_authorization import authorize_proposed_actions
+        from tests.support.execution_authorization import FixedAuthorizationClient
+        oracle=FixedAuthorizationClient(permitted='all')
+        auxiliary=loop.auxiliary_llm_client
+        try:
+            loop.auxiliary_llm_client=oracle
+            list(authorize_proposed_actions(loop,frame,proposed,0))
+        finally:
+            loop.auxiliary_llm_client=auxiliary
+        assert len(oracle.requests)<=1
     return frame
 
 
@@ -206,7 +212,6 @@ def request(loop,content,delivery=None,kind="result",purposes=None,source_answer
     if delivery:
         from tests.support.plan_inputs import declare_goal_deliveries
         declare_goal_deliveries(loop,[(ids[0],d["kind"],d["scope"]) for d in specs])
-    loop.context.turn_intent=SimpleNamespace(intent_type="knowledge_qa" if kind=="knowledge" else "directed_analysis")
     loop._publication_turn_id="runtime_turn"
     loop.context.turn_requirement_ids=ids
     if type(loop.client) is object:
@@ -288,7 +293,7 @@ class AppClient:
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=False,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
@@ -447,9 +452,15 @@ class _NativeProductModel:
                      [args['data']] if isinstance(args.get('data'),str) else args.get('inputs',[]))
             if names:
                 self.business_started = True
-                self.calls.append('start_analysis')
-                return Response(tool_calls=[ToolCall('native_start_'+str(self.step),'start_analysis',{'datasets':names})])
+                if self.batch_actions:
+                    self.actions.insert(0,('start_analysis',{'datasets':names}))
+                    name,args=self.actions[0]
+                else:
+                    self.calls.append('start_analysis')
+                    return Response(tool_calls=[ToolCall('native_start_'+str(self.step),'start_analysis',{'datasets':names})])
         missing = name if name not in offered else None
+        if self.batch_actions and not loading:
+            missing=next((n for n,_ in self.actions if n not in offered),missing)
         if not loading and name in self.coalesce_tools:
             for candidate, _ in self.actions:
                 if candidate not in self.coalesce_tools:
@@ -493,8 +504,9 @@ class _NativeProductModel:
         if self.batch_actions and not loading:
             # An authored SDK response may carry several normal calls. The
             # actual loop still admits every call and commits writes serially.
-            while (self.actions and self.actions[0][0] in offered
-                    and (self.actions[0][0] in self.coalesce_tools) == (name in self.coalesce_tools)
+            while (name!='ask_user_question' and self.actions and self.actions[0][0] in offered
+                    and self.actions[0][0]!='ask_user_question'
+                    and (self.actions[0][0] in self.coalesce_tools)==(name in self.coalesce_tools)
                     and not (self.bind_new_business and not self.business_started
                         and self.actions[0][0] not in {'load_data','reload_data','load_sql','list_data','ask_user_question'})):
                 next_name,next_args=self.actions.pop(0)
@@ -606,7 +618,7 @@ def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original
     # HTTP owns its public run id; AcceptedAnswer retains AgentLoop's turn id.
     # Bind both actual owners through the same canonical reply and answer ref.
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     starts=[value for kind,value in events if kind=='turn_start']
     assert len(starts)==1 and starts[0]['turn_id']==ends[0]['turn_id']
@@ -928,7 +940,7 @@ def publish(loop, raw):
         try:
             parse_draft(raw, snapshot.digest)
         except ContractError as exc:
-            runtime._archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
+            accepted_answer_owner._archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
             raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path) from exc
         draft = PreparedDraft(raw, snapshot.digest, snapshot=snapshot)
     service = runtime._publication_service_for(loop, draft)
@@ -1411,29 +1423,6 @@ class PublicationService(_CurrentPublicationService):
         return _compose_sections(self, raw)
 
 
-def seed_prior_delivery(requirements, answer, fresh_ids):
-    """Historical read-only reconstruction of the former direct-product seed.
-
-    New commit recovery uses the original retained composition below instead
-    of turning a not-yet-committed object into an alleged prior delivery.
-    """
-    from data_agent.agent.publication.runtime import _published_product_refs
-
-    published = _published_product_refs(answer)
-    seeded = []
-    for req in requirements:
-        if (req.get('withdrawn') or req.get('inherited_answer') or req.get('gap')
-                or not req.get('request_root')):
-            seeded.append(req)
-            continue
-        carried = {kind: [ref for ref in published[kind] if ref in fresh_ids[kind]]
-                   for kind in ('claim', 'artifact', 'effect')}
-        direct = set(req.get('direct_product_refs', ()))
-        if not direct or not direct <= set(carried['claim']):
-            seeded.append(req)
-            continue
-        seeded.append(dict(req, prior_delivery={'answer_id': answer['answer_id'], 'products': carried}))
-    return seeded
 
 
 def candidate_products(requirements, available, *, admissions=None):
@@ -1445,25 +1434,6 @@ def candidate_products(requirements, available, *, admissions=None):
             if any('candidate' in roles for roles in owners.values())}
 
 
-def public_inherited_answer(inherited):
-    """Semantic view of host-verified inheritance, not reversible proof data.
-
-    The full original reference, support spans/hashes and product manifest stay
-    in HostSnapshot and the ReviewFrame-bound request. This view conveys which
-    original duty was completed without asking a model to re-prove receipts.
-    """
-    reference = inherited['answer_ref']
-    obligations = []
-    for support in inherited['support']:
-        for check in support.get('obligation_checks', []):
-            row = {key: deepcopy(check[key]) for key in ('source','kind','outcome','reason') if key in check}
-            if row not in obligations:
-                obligations.append(row)
-    return {'answer_id': reference['answer_id'], 'reply_id': inherited['reply_id'],
-        'content_sha256': reference['content_sha256'], 'source_snapshot_digest': inherited['source_snapshot_digest'],
-        'business_requirement_id': inherited['business_requirement_id'],
-        'requirement_id': inherited['requirement_id'], 'source_turn': inherited['source_turn'],
-        'outcome': deepcopy(inherited['outcome']), 'obligations': obligations}
 
 
 def coverage_slots(request):
@@ -1496,100 +1466,3 @@ def resolve_reference(catalog, ref, kind=None):
         from data_agent.agent.publication.answer_references import _fail
         _fail('kind', '来源引用类型与当前用途不一致。')
     return deepcopy(row)
-
-
-_REUSABLE_REQUIREMENT_REF = 'same_payload_requirement_v1'
-_REUSABLE_BASELINE_FIELDS = frozenset({'answer_id','session_id','turn_id','content_sha256',
-    'body','source_requirement_ids','requirement_outcomes','published_products','requirements','data_identities'})
-_REUSABLE_BASELINE_OPTIONAL = frozenset({'obligation_origins', 'published_text', 'claims'})
-_REUSABLE_REQUIREMENT_REQUIRED = frozenset({'id','text','source_turn','claim_ids',
-    'open_purposes','artifact_ids','gap','withdrawn'})
-_REUSABLE_REQUIREMENT_OPTIONAL = frozenset({'context_claim_ids','product_claim_ids',
-    'product_artifact_ids','product_effect_ids','effect_ids','source_request','pending_deliveries','uncovered_request_spans',
-    'gap_context','verified_limits','answer_constraint','answer_style','request_root',
-    'business_context','business_request','business_continuation','required_business_effects','necessary_scope','execution_boundary','inherited_answer',
-    'required_delivery_contracts','required_delivery_refs','direct_product_refs','prior_delivery'})
-
-
-def _complete_reusable_requirement_literal(value):
-    return (isinstance(value,dict) and _REUSABLE_REQUIREMENT_REQUIRED.issubset(value)
-        and isinstance(value.get('id'),str) and bool(value['id'].strip()))
-
-
-def _known_reusable_requirement(value):
-    return (_complete_reusable_requirement_literal(value)
-        and set(value).issubset(_REUSABLE_REQUIREMENT_REQUIRED|_REUSABLE_REQUIREMENT_OPTIONAL))
-
-
-def _reusable_requirement_reference_present(view):
-    if not isinstance(view,dict) or not isinstance(view.get('reusable_answers'),list):return False
-    return any(isinstance(item,dict) and _REUSABLE_REQUIREMENT_REF in item
-        and not _complete_reusable_requirement_literal(item)
-        for row in view['reusable_answers'] if isinstance(row,dict)
-        for item in (row.get('requirements') if isinstance(row.get('requirements'),list) else []))
-
-
-def _reusable_requirement_container(view, session_id=None):
-    if not isinstance(view,dict):return None
-    rows,slots=view.get('reusable_answers'),view.get('answer_slots')
-    if not isinstance(rows,list) or not rows or not isinstance(slots,dict):return None
-    if session_id is not None and (not isinstance(session_id,str) or not session_id.strip()):return None
-    seen=set();expected={};owner=session_id
-    for index,row in enumerate(rows):
-        if (not isinstance(row,dict) or not _REUSABLE_BASELINE_FIELDS.issubset(row)
-                or set(row)-_REUSABLE_BASELINE_FIELDS-_REUSABLE_BASELINE_OPTIONAL):return None
-        if 'obligation_origins' in row and not isinstance(row['obligation_origins'],list):return None
-        if any(not isinstance(row.get(k),str) or not row[k].strip()
-               for k in ('answer_id','session_id','turn_id','content_sha256')):return None
-        if row['answer_id'] in seen:return None
-        seen.add(row['answer_id']);expected['answer_'+str(index)]=row['answer_id']
-        if owner is None:owner=row['session_id']
-        if row['session_id']!=owner:return None
-        if (not isinstance(row['body'],str) or not isinstance(row['requirements'],list)
-                or not isinstance(row['source_requirement_ids'],list)
-                or not isinstance(row['requirement_outcomes'],list)
-                or not isinstance(row['published_products'],list)
-                or not isinstance(row['data_identities'],dict)):return None
-    if set(slots)!=set(expected) or any(type(slots[k]) is not str or slots[k]!=v for k,v in expected.items()):return None
-    return rows,slots,owner
-
-
-def expand_reusable_answer_requirements(view, *, session_id=None):
-    """Historical read-only codec for sealed same-payload-requirement wire.
-
-    The producer of this wire retired with the single-composition catalogue;
-    this copy decodes sealed originals for tests only and never runs in src.
-    """
-    from data_agent.agent.publication.contracts import ContractError, encode
-    if not _reusable_requirement_reference_present(view):return view
-    def reject(reason,path=()):
-        raise ContractError('stale_answer_baseline',reason,path=path)
-    container=_reusable_requirement_container(view,session_id)
-    if container is None:reject('原答案引用的同次目录身份、字段或槽不可核。',['reusable_answers'])
-    rows,slots,session=container
-    positions={'answer_'+str(i):i for i in range(len(rows))}
-    expanded=deepcopy(rows)
-    for index,row in enumerate(rows):
-        for position,item in enumerate(row['requirements']):
-            if (not isinstance(item,dict) or _REUSABLE_REQUIREMENT_REF not in item
-                    or _complete_reusable_requirement_literal(item)):continue
-            path=['reusable_answers',index,'requirements',position]
-            ref=item[_REUSABLE_REQUIREMENT_REF]
-            if (set(item)!={_REUSABLE_REQUIREMENT_REF} or not isinstance(ref,dict)
-                    or set(ref)!={'source_answer','requirement_index'}):
-                reject('原答案必要范围引用形状不合法。',path)
-            slot,offset=ref['source_answer'],ref['requirement_index']
-            if type(slot) is not str or slot not in positions or type(offset) is not int or offset<0:
-                reject('原答案必要范围引用必须使用本次槽和非负整数索引。',path)
-            owner=positions[slot]
-            if owner>=index:reject('原答案必要范围只能引用严格更早的原完整行。',path)
-            target=rows[owner]
-            try:same_source=encode(target['data_identities'])==encode(row['data_identities'])
-            except (ValueError,TypeError):reject('原答案必要范围的原来源身份不可核。',path)
-            if target['session_id']!=session or not same_source or offset>=len(target['requirements']):
-                reject('原答案必要范围引用超出本次同源完整对象。',path)
-            value=target['requirements'][offset]
-            if not _known_reusable_requirement(value) or _REUSABLE_REQUIREMENT_REF in value:
-                reject('原答案必要范围引用不能形成链、循环或未知对象。',path)
-            expanded[index]['requirements'][position]=deepcopy(value)
-    return {**view,'reusable_answers':expanded}

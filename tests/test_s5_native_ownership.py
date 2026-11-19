@@ -46,7 +46,7 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.m05_transport import M05Transport, FIRST_CONTENT, BUSINESS_CONTENT
     # diag14 used knowledge for the factual summary, which is a public native
@@ -113,7 +113,7 @@ def test_original_diag14_binding_is_rejected_before_review_without_reference_rep
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.m05_transport import M05Transport
 

@@ -75,7 +75,7 @@ def test_normal_series_user_chain_s3_chart_series(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -169,7 +169,7 @@ def test_normal_time_axis_user_chain_s3_line_time(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response

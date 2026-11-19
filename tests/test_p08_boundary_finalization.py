@@ -111,7 +111,7 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
 
 def test_m02_boundary_conclusion_finalizes_from_original_python_output(isolated_env,monkeypatch):
     loop,events=_run_boundary_turn(BOUNDARY_FINAL,monkeypatch)
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     saved=load_session(loop.session_id);answer=read_answer(loop.session_id,saved['messages'][-1]['answer_ref'])
     body=''.join(e['text'] for e in events if e.get('type')=='text_delta')
@@ -140,7 +140,7 @@ def test_m02_boundary_conclusion_finalizes_from_original_python_output(isolated_
 
 def test_m02_unbound_d30_prose_is_rejected_while_original_curve_survives(isolated_env,monkeypatch):
     loop,events=_run_boundary_turn(UNBOUND_FINAL,monkeypatch,substantive='curve_fitting')
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     saved=load_session(loop.session_id);answer=read_answer(loop.session_id,saved['messages'][-1]['answer_ref'])
     body=''.join(e['text'] for e in events if e.get('type')=='text_delta')

@@ -54,7 +54,7 @@ class RemainingReview(_NativeProductModel):
 
 @pytest.mark.parametrize('position', ['before_products','after_products'])
 def test_default_host_products_honor_the_authored_position(engine, position):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     note='这里解释已核统计的读取范围，不作因果推断。'
@@ -71,7 +71,7 @@ def test_default_host_products_honor_the_authored_position(engine, position):
 
 
 def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.trust_view import build_trust_view
     loop,_=engine
@@ -174,7 +174,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
 @pytest.mark.parametrize('constant', [True, False])
 def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(engine, constant):
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
     loop, _ = engine
     if constant:
@@ -210,7 +210,7 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
 
 @pytest.mark.parametrize('tool', ['read_file', 'list_files'])
 def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_reply(engine, tool):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     cfg.project_resolved.mkdir(parents=True, exist_ok=True)
     original = b'{"internal_diagnostic_marker":"not_an_analysis_delivery","status":"ok"}'
@@ -287,7 +287,7 @@ def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(
 
 
 def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     class LabelMain(DirectMain):
@@ -319,7 +319,7 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
 
 @pytest.mark.parametrize('kind', ['rows', 'sum', 'mixed'])
 def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(engine, kind):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
@@ -371,7 +371,7 @@ def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(e
 
 
 def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_completion(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
@@ -446,7 +446,7 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
 @pytest.mark.parametrize('scope',['named','all','negated_all'])
 def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statistics(engine,scope):
     """A broad verb preserves the named result; only explicit all selects extras."""
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
     text='请分析当前orders记录数。'
     if scope=='all':text+='请报告全部结果。'

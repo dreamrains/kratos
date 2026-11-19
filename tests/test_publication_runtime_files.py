@@ -100,7 +100,7 @@ def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_quality_frame(case)
     content="检测上传数据的基础质量，将其命名为experiment；交付问题清单、逐列有效观测与IQR范围、原范围和问题总数，只作诊断，不宣称数据已就绪或记录必然错误。"
@@ -199,7 +199,7 @@ def test_normal_app_file_failure_after_formal_success_preserves_download_save_re
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;initial={"path":"output/document.txt","content":"original complete payload"}
     content="写入指定文件并完成这次文件操作。"
@@ -364,7 +364,7 @@ def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine,case,
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=pd.DataFrame({"value":values})
     content="分析上传数据的类型建议，将其命名为experiment；交付建议和建议所用样本范围。"
@@ -534,7 +534,7 @@ def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine,case):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     values={"hourly":["2026-10-01 01:00:00","2026-10-01 02:00:00","2026-10-01 03:00:00"],"bad_date":["2026-10-01"]*20+["bad"],"empty":[]}[case]
@@ -625,7 +625,7 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;content="解释第一份上传数据，将其命名为experiment；第二份将其命名为peer；交付这两份来源之间的候选共享列与原范围，不直接批准合并。"
     specs=[{"kind":"table","scope":{"datasets":["experiment","peer"],"parameters":{"interpret_output":"cross_dataset_hints"}}}]
@@ -766,7 +766,7 @@ def test_normal_app_read_page_upload_plan_tool_continuation_sse_save_refresh_exp
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True);source=cfg.project_resolved/"read.txt";source.write_bytes(raw)
     content="分析上传数据，将其命名为experiment；用read_file逐页核对工作目录read.txt的文本范围，正式分析交付为上传表记录数。"
@@ -833,7 +833,7 @@ def _file_spec(tool="read_file", **args):
 
 @pytest.mark.parametrize("case",["text","empty","crlf","page","catalog","empty_catalog"])
 def test_file_delivery_formal_scope(engine,case):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -858,7 +858,7 @@ def test_file_delivery_normal_app_plan_save_refresh_export(engine,case):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);sid="s3_file_delivery_"+case
     path="sessions/"+sid+"/output/read.txt" if case=="artifact" else "read.txt"
@@ -1053,7 +1053,7 @@ def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(en
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.task_manager import task_manager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     foreign=task_manager.create("PRIVATE_OTHER_SESSION",session_id="private_session")
@@ -1121,7 +1121,7 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     loop,cfg=engine;sid="s3_rule_context_"+case
     rules=ProjectRules(path=cfg.workspace_resolved/"knowledge/project_rules.md");old="OLD_GLOBAL：只报告可核验结果。";new="NEW_GLOBAL：保留未知，不补造数值。"

@@ -22,7 +22,7 @@ def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_e
     import hashlib,pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=pd.DataFrame({"amount":[1.,2.,3.]})
     if case=="infinite":frame.loc[1,"amount"]=float("inf")
@@ -136,7 +136,7 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _, cfg = engine
     total = 0 if case == "empty" else 3 if case == "short" else 60

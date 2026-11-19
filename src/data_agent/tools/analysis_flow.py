@@ -636,7 +636,6 @@ def record_analysis_spec(spec_json: str) -> str:
     if "state_stage" in result:
         result["analysis_spec_id"] = saved_payload.get("id")
 
-    result["workflow"] = {"created":0,"task_ids":[],"reason":"legacy_analysis_spec_display_only","display_only":True}
     return json.dumps(result, ensure_ascii=False)
 
 

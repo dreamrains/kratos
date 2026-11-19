@@ -19,7 +19,6 @@ import pandas as pd
 from data_agent.agent.context import use_agent_context
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
-from tests.support.legacy_analysis.method_playbooks import select_playbooks
 from data_agent.llm.client import Response, ToolCall
 from data_agent.session.task_manager import task_manager
 from data_agent.session.workspace import workspace
@@ -59,8 +58,6 @@ class ScenarioResult:
     tasks: list[dict[str, Any]]
     traces: list[ToolTrace]
     answer: dict[str, Any] = field(default_factory=dict)
-
-
 
 
 class ToolTraceRecorder:
@@ -141,7 +138,7 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=None) -> 
         state = load_analysis_state(loop.session_id, case.name)
         tasks = task_manager.list_for_scope(session_id=loop.session_id, project_name=case.name)
         from data_agent.session.history import load_session
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         terminal = load_session(loop.session_id)["messages"][-1]
         answer = read_answer(loop.session_id, terminal["answer_ref"])
         assert answer["body"] == final_text and all(o["status"]=="answered" for o in answer["requirement_outcomes"])
@@ -150,8 +147,6 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=None) -> 
         config._config = old_cfg
         task_manager._dir = old_task_dir
         task_manager._next_id_val = old_next_id
-
-
 
 
 def assert_state(result: ScenarioResult, *, has_requirement=False, has_spec=False, min_evidence=0):
@@ -338,68 +333,7 @@ def funnel_case() -> ScenarioCase:
     )
 
 
-
-
-
-
-
-
-
-
-
-
-@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", lambda *a, **k: None)
-def test_feature_effect_method_templates_from_explicit_author_input(no_retired_intent_decision):
-    from tests.support.method_author_input import method_author_input
-    from tests.support.legacy_analysis.method_playbooks import select_playbooks
-
-    ctx = (
-        "- orders: 7206 rows x 8 cols, columns: user_id, payment, pay_time, user_type\n"
-        "- feature_orders: 71 rows x 5 cols, columns: user_id, product_name, price, pay_time"
-    )
-    user_input = "分析某个产品功能对用户付费行为的影响，包含收益、付费前后变化，并告诉我还能分析哪些维度"
-    intent = method_author_input(has_data=True)
-
-    selection = select_playbooks(user_input, intent, dataset_profile=ctx)
-    ids = [selection.primary_playbook_id] + selection.supporting_playbook_ids
-
-    assert "product_feature_analysis" in ids or "effect_evaluation" in ids
-    assert "revenue_profitability" in ids
-    assert "user_behavior_analysis" in ids
-
-
-@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", lambda *a, **k: None)
-def test_campaign_method_templates_from_explicit_author_input(no_retired_intent_decision):
-    from tests.support.method_author_input import method_author_input
-    from tests.support.legacy_analysis.method_playbooks import select_playbooks
-
-    ctx = "- campaign_orders: 5000 rows x 9 cols, columns: user_id, campaign_id, revenue, cost, order_time, channel, is_exposed"
-    user_input = "分析这次营销活动是否有效，包含收入、成本、用户行为变化，并给出还能继续分析的方向"
-    intent = method_author_input(has_data=True)
-
-    selection = select_playbooks(user_input, intent, dataset_profile=ctx)
-    ids = [selection.primary_playbook_id] + selection.supporting_playbook_ids
-
-    assert "effect_evaluation" in ids
-    assert "revenue_profitability" in ids
-    assert "user_behavior_analysis" in ids
-    assert "growth_opportunity" in ids
-
-
-@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm",lambda *a,**kw: None)
-def assert_method_templates(case: ScenarioCase):
-    # Display-only library selection receives an explicit author input. The
-    # real AgentLoop below retains the original question and its own authority.
-    from tests.support.method_author_input import method_author_input
-    context = "\n".join(
-        f"- {name}: {len(df)} rows x {len(df.columns)} cols, columns: {', '.join(map(str, df.columns))}"
-        for name, df in case.datasets.items())
-    intent = method_author_input(has_data=bool(case.datasets))
-    if case.expected_playbook:
-        assert select_playbooks(case.user_input, intent, None, context).primary_playbook_id == case.expected_playbook
-
-
-def test_golden_savings_card_effect_evaluation_current_author(tmp_path,no_retired_intent_decision):
+def test_golden_savings_card_effect_evaluation_current_author(tmp_path):
     case = savings_card_case()
     assert_method_templates(case)
     result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
@@ -418,7 +352,7 @@ def test_golden_savings_card_effect_evaluation_current_author(tmp_path,no_retire
     assert_final_boundary(result, ["limitation", "confidence"])
 
 
-def test_golden_revenue_decline_attribution_current_author(tmp_path,no_retired_intent_decision):
+def test_golden_revenue_decline_attribution_current_author(tmp_path):
     case = revenue_decline_case()
     case.user_input += "；请记录本次描述性证据作为研究备注，不授予因果结论。"
     case.research_note = True
@@ -443,7 +377,7 @@ def test_golden_revenue_decline_attribution_current_author(tmp_path,no_retired_i
     assert result.answer["audit_status"]=="reviewed"
 
 
-def test_golden_funnel_conversion_analysis_current_author(tmp_path,no_retired_intent_decision):
+def test_golden_funnel_conversion_analysis_current_author(tmp_path):
     case = funnel_case()
     case.user_input += "；请记录本次描述性证据作为研究备注，不授予因果结论。"
     case.research_note = True
@@ -491,7 +425,7 @@ class CurrentGoldenClient:
         return self.native.chat(messages,tools=tools,system=system or '',**kwargs)
 
 
-def test_golden_originals_keep_numeric_products_without_unsolicited_research(tmp_path,no_retired_intent_decision):
+def test_golden_originals_keep_numeric_products_without_unsolicited_research(tmp_path):
     for factory in (revenue_decline_case, funnel_case):
         case = factory()
         result = run_scenario(case, tmp_path)

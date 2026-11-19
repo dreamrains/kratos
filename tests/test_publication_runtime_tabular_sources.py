@@ -40,7 +40,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
     _, cfg = engine
@@ -167,7 +167,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
 
 def test_pending_multisource_replacement_only_requires_load_for_attempted_source(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_execution_plan
     loop, cfg = engine; ws = loop.context.workspace; state = loop.context.analysis_state
     from data_agent.tools.data_io import load_data, reload_data
@@ -265,7 +265,7 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tm
     import sqlalchemy
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
     from data_agent.agent.context import use_agent_context
@@ -352,7 +352,7 @@ def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(engine, tmp_p
     import sqlite3
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
     _, cfg = engine
@@ -414,7 +414,7 @@ def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(e
     import sqlite3
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
     _, cfg = engine

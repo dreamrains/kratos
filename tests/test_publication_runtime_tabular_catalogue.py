@@ -112,7 +112,7 @@ def test_normal_app_list_data_plan_sse_saved_refresh_and_md_export(engine, scope
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
@@ -214,7 +214,7 @@ def _catalog_metadata_specs():
 
 
 def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
@@ -283,7 +283,7 @@ def test_catalog_metadata_commit_rechecks_namespace_after_render(engine):
 def test_normal_app_catalog_metadata_empty_plan_sse_refresh_export(engine):
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response,ToolCall
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient

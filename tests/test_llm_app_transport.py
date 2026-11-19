@@ -69,7 +69,7 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import _NativeProductModel
 

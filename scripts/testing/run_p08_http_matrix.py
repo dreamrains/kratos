@@ -212,8 +212,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
             raise RuntimeError("accepted answer file identity mismatch")
         answer = json.loads(path.read_text(encoding="utf-8"))
         body_sha = "sha256:" + hashlib.sha256(answer["body"].encode("utf-8")).hexdigest()
-        from data_agent.agent.publication.contracts import READABLE_SCHEMAS
-        if (answer.get("schema") not in READABLE_SCHEMAS or answer.get("session_id") != session_id
+        from data_agent.agent.publication.contracts import SCHEMA
+        if (answer.get("schema") != SCHEMA or answer.get("session_id") != session_id
                 or answer["answer_id"] != ref["answer_id"] or body_sha != ref["content_sha256"]
                 or answer["content_sha256"] != body_sha or answer["snapshot_digest"] != ref["snapshot_digest"]):
             raise RuntimeError("accepted answer binding mismatch")

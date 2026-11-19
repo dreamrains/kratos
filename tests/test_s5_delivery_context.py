@@ -16,7 +16,7 @@ ORIGINAL = Path('tests/fixtures/s5-refactor-diag06')
 def _original_loop(cfg):
     from data_agent.agent.loop import AgentLoop
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.intent import TurnIntent
+
     manifest = json.loads((ORIGINAL/'manifest.json').read_text('utf-8'))
     for n, sha in manifest['files'].items():
         assert 'sha256:'+hashlib.sha256((ORIGINAL/n).read_bytes()).hexdigest() == sha
@@ -33,7 +33,7 @@ def _original_loop(cfg):
     loop._last_jsonl_idx = len(loop.messages)
     loop.context.turn_requirement_ids = [r['id'] for r in loop.context.analysis_state.answer_requirements]
     loop.context.turn_receipt_ids = [r['id'] for r in loop.context.analysis_state.tool_receipts]
-    loop.context.turn_intent = TurnIntent('directed_analysis', 'clear', 'unknown', 'scope', 'guide_analysis')
+
     loop._restore_workspace()
     return loop
 
@@ -163,7 +163,7 @@ def test_nonempty_main_content_cannot_bypass_original_once_audit(engine):
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.m05_transport import M05Transport
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
     loop.context.workspace.save_meta(loop.session_id)

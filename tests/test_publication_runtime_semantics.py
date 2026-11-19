@@ -215,7 +215,7 @@ def _assert_accounting_originals(loop,cfg,answer,*,dataset,net,costs,confirmatio
 def test_original_nine_card_outputs_keep_eight_measurements_one_missing_denominator_and_order(engine,tmp_path,marker):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS,P4_CARD_METRICS
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),card_replay="program",authorization_oracle={
@@ -271,7 +271,7 @@ def test_original_nine_card_outputs_keep_eight_measurements_one_missing_denomina
 def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(engine,choice,net):
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     costs=['coupon_cost'] if choice==0 else ['coupon_cost','channel_cost']
@@ -327,7 +327,7 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
 def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engine):
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     costs=['coupon_cost','channel_cost']
@@ -370,7 +370,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS
     from data_agent.agent.compact import compact_history,CompactState
     from data_agent.session.history import load_session,save_session,load_canonical_history
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.requirements import project_requirements
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
@@ -532,13 +532,14 @@ def test_actual_compaction_restores_public_reply_export_without_expanding_model_
         {"role": "user", "content": "好的，继续。", "request_id": "short-followup"},
         {"role": "assistant", "content": "No new computation.", "reply_id": "short-reply"},
     ]
-    save_session(messages, loop.session_id, extra_meta={"publication_schema": "answer_bindings.v2"}, merge_protect=False)
+    save_session(messages, loop.session_id, extra_meta={"publication_schema": CURRENT_ANSWER_SCHEMA}, merge_protect=False)
     before = load_canonical_history(loop.session_id)
     client = SimpleNamespace(chat=lambda **kw: SimpleNamespace(text="describe_dataset 已执行。"))
     compacted = compact_history(loop.session_id, client, before.messages, CompactState())
-    save_session(compacted, loop.session_id, extra_meta={"publication_schema": "answer_bindings.v2"}, merge_protect=False)
+    save_session(compacted, loop.session_id, extra_meta={"publication_schema": CURRENT_ANSWER_SCHEMA}, merge_protect=False)
     current = load_canonical_history(loop.session_id)
-    assert len(current.messages) == 4 and current.message_count < before.message_count
+    assert current.messages[-2:] == messages[-2:]
+    assert current.messages[0].get('canonical_transcript') and current.message_count < before.message_count
     assert load_session(loop.session_id)["summary"] == "计算当前记录数"
     public = public_messages(load_session(loop.session_id)["messages"], loop.session_id)
     assert public == public_messages(before.messages, loop.session_id)
@@ -566,7 +567,7 @@ def test_actual_compaction_restores_public_reply_export_without_expanding_model_
 
 
 @pytest.mark.parametrize("loaded",[False,True])
-def test_natural_consultation_question_is_nonblocking_and_old_results_not_transported(engine,loaded):
+def test_natural_consultation_keeps_history_without_reusing_old_results_as_facts(engine,loaded):
     from pathlib import Path
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import Response,ToolCall
@@ -600,9 +601,11 @@ def test_natural_consultation_question_is_nonblocking_and_old_results_not_transp
     result=loop.run_turn_structured(archived["input"])
     assert hasattr(result,"content") and "用户唯一标识" in result.content
     assert len(main.inputs)==2
-    assert len(main.authorization_requests)==1 and len(main.audit_requests)==1
-    assert all("amount_sum=120" not in json.dumps(messages,ensure_ascii=False) and "D30=999" not in system for messages,system in main.inputs)
-    assert all("orders" not in system for _,system in main.inputs)
+    assert main.authorization_requests==[] and len(main.audit_requests)==1
+    assert all(any("amount_sum=120" in m.get('content','') for m in messages)
+               for messages,_ in main.inputs)
+    assert not has_numeric_literal(result.content,'120') and not has_numeric_literal(result.content,'999')
+    assert not loop.context.analysis_state.tool_receipts
     assert not loop.context.analysis_state.pending_confirmations
     assert loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
     assert loop._accepted_answer["source_snapshot"]["claims"]==[]
@@ -610,22 +613,22 @@ def test_natural_consultation_question_is_nonblocking_and_old_results_not_transp
     assert loop.messages[0]["content"].startswith("旧数据结果")
 
 
-def test_consultation_projection_retains_only_host_marked_knowledge_rounds(engine):
+def test_context_kind_does_not_filter_original_provider_history(engine):
     loop,_=engine
     loop.messages=[{"role":"user","content":"知识问题","context_kind":"knowledge","request_id":"k0"},
                    {"role":"assistant","content":"允许的知识说明","context_kind":"knowledge"},
                    {"role":"assistant","content":"旧分析数值999"},
                    {"role":"user","content":"解释这个概念","request_id":"k1"}]
-    loop.context.turn_intent=SimpleNamespace(intent_type="knowledge_qa")
+
     projected=loop._provider_messages()
-    assert [m["content"] for m in projected]==["知识问题","允许的知识说明","解释这个概念"]
+    assert [m["content"] for m in projected]==["知识问题","允许的知识说明","旧分析数值999","解释这个概念"]
     assert len(loop.messages)==4
 
 
 @pytest.mark.parametrize("streaming",[False,True])
 def test_semantic_mapping_schedules_current_formula_before_any_model_computation(engine,monkeypatch,streaming):
     import pandas as pd
-    from data_agent.agent.intent import TurnIntent
+
     from data_agent.agent.loop import SuspendedForConfirmation
     from data_agent.agent.publication.contracts import encode
     loop,cfg=engine
@@ -649,7 +652,7 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
     assert not loop.context.analysis_state.tool_receipts
 
 
-def test_compacted_knowledge_continuity_uses_original_marked_history_not_mixed_summary(engine):
+def test_compacted_history_keeps_exact_originals_without_context_kind_filter(engine):
     from data_agent.agent.compact import compact_history,CompactState
     loop,_=engine
     loop.messages=[{"role":"user","content":"咨询：解释观察与因果区别","request_id":"k1","context_kind":"knowledge"},
@@ -660,14 +663,18 @@ def test_compacted_knowledge_continuity_uses_original_marked_history_not_mixed_s
         {"role":"assistant","content":"说明"+str(i),"context_kind":"knowledge"}])
     loop.messages=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="混合摘要含210和231")),loop.messages,CompactState())
     loop.messages.append({"role":"user","content":"继续讨论对照方案","request_id":"current"})
-    loop.context.turn_intent=SimpleNamespace(intent_type="analysis_consultation")
+
     projected=encode(loop._provider_messages())
-    assert "观察不能证明因果" in projected and "继续讨论对照方案" in projected
-    assert "210" not in projected and "231" not in projected and "混合摘要" not in projected
+    assert "继续讨论对照方案" in projected and "Earlier conversation summary (context only" in projected
+    from data_agent.session.history import read_canonical_prefix
+    archive = loop.messages[0]
+    original = read_canonical_prefix(loop.session_id, archive['canonical_transcript'], archive)
+    assert original[1]['content']=="观察不能证明因果，下一步讨论对照方案。"
+    assert original[3]['content']=="历史金额210和231，不是咨询事实"
 
 
 def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_original_facts(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine;first="报告当前订单数"
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"},authorization_permissions=_DESCRIBE_PERMIT);loop.auxiliary_llm_client=loop.client
@@ -698,8 +705,8 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     loop.run_turn_structured(current)
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert len(loop.context.analysis_state.tool_receipts)==before
-    assert any("execution_not_authorized" in str(m.get("content")) for m in loop.messages if m.get("role")=="tool")
-    assert len(loop.client.authorization_requests)==1
+    assert any(m.get("tool_issue",{}).get("code")=="tool_not_offered" for m in loop.messages)
+    assert loop.client.authorization_requests==[]
     assert loop.context.analysis_state.active_business_requirement_id==business
     assert next(r for r in loop.context.analysis_state.answer_requirements if r['id']==business)==original_business
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r['original_text']==current)
@@ -774,7 +781,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
     from pathlib import Path
     from scripts.testing.run_p08_http_matrix import _choice
     from scripts.testing.run_p08_real_matrix import _write_fixtures
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_shared_contract_normal_chains import _app, _events
 
@@ -860,7 +867,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
 def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path, composer_footer):
     import hashlib
     import io
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
@@ -1000,7 +1007,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
     from data_agent.web.app import create_app
     from data_agent.web.run_state import RunStates
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     from pathlib import Path
     matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))
@@ -1165,7 +1172,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
 
 def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monkeypatch):
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.requirements import business_input_current
     from data_agent.session.history import load_session
     loop,_=engine;first="计算均值并解释限制"
@@ -1230,10 +1237,10 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
 @pytest.mark.parametrize("restart",[False,True])
 def test_all_material_mappings_are_confirmed_serially_before_computation(engine,monkeypatch,restart):
     import pandas as pd
-    from data_agent.agent.intent import TurnIntent
+
     from data_agent.agent.loop import SuspendedForConfirmation
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"amount":[10,20],"count":[1,2]}))
@@ -1271,7 +1278,7 @@ def test_all_material_mappings_are_confirmed_serially_before_computation(engine,
 
 @pytest.mark.parametrize("streaming",[False,True])
 def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_draft(engine,monkeypatch,streaming):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine;user="报告当前记录数"
     calls=[]
@@ -1315,7 +1322,7 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
 
 @pytest.mark.parametrize("initial",["missing","partial","partial_changed"])
 def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine,monkeypatch,tmp_path,initial):
-    from data_agent.agent.intent import TurnIntent
+
     from data_agent.llm.client import Response,ToolCall
     loop,_=engine;user="加载输入后报告记录数" if initial=="missing" else "分别报告已有orders与加载loaded的记录数"
     datasets=["loaded"] if initial=="missing" else ["orders","loaded"]
@@ -1323,7 +1330,7 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine,monk
     source=tmp_path/"load-once.csv";source.write_text("amount\n1\n2\n",encoding="utf-8")
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     class LoadingClient(_NativeProductModel):
         changed=False
         def chat(self,messages,system='',**kw):
@@ -1361,7 +1368,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     import io
     import pandas as pd
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     from data_agent.web.run_state import RunStates
@@ -1417,7 +1424,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
 
 def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries(engine):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
@@ -1601,7 +1608,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     loop._last_jsonl_idx=len(loop.messages)
     changes=[dict(op="add",start=x["source_start"],end=x["source_end"],kind=x["semantic_kind"],business_scope={"datasets":["M02-retention"],"metrics":["retention"]},purposes=x["purposes"]) for x in trace["requirements"]]
     ids=update_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),"recorded_m02",changes,expected_revision=0)
-    loop.context.turn_intent=SimpleNamespace(intent_type="directed_analysis")
+
     loop.context.turn_requirement_ids=ids
     loop._publication_turn_id="recorded_m02_local"
     from tests.support.plan_inputs import declare_goal_deliveries

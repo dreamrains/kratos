@@ -81,28 +81,6 @@ def test_complete_current_identifier_with_numeric_suffix_is_not_a_scientific_cla
     assert any(r['literal'] == 'sku1e' and r['kind'] == 'identifier' for r in literal_roles(q, part))
 
 
-def test_shared_history_requirement_is_projected_once_without_destroying_host_proof():
-    from tests.support.publication_runtime import public_inherited_answer
-    q = request('继续阅读旧结果。')
-    identity = {'answer_id': 'original', 'content_sha256': digest('原正文'), 'snapshot_digest': digest('原快照')}
-    inherited = {'answer_ref': identity, 'reply_id': 'original_reply', 'business_requirement_id': 'business',
-        'requirement_id': 'old', 'source_turn': 'old_user', 'source_snapshot_digest': identity['snapshot_digest'],
-        'outcome': {'requirement_id': 'old', 'source_turn': 'old_user', 'status': 'answered', 'reason': ''},
-        'support': [{'obligation_checks': [{'source': {'start': 0, 'end': 3}, 'kind': 'result',
-            'outcome': 'satisfied', 'reason': '原实际审核。'}]}], 'products': [{'host_proof': 'retained'}]}
-    baseline = {'answer_id': 'original', 'body': '原正文', 'requirements': [
-        {'id': 'old', 'text': '原问题', 'inherited_answer': inherited}]}
-    q['requirements'][0]['business_answer_baselines'] = [deepcopy(baseline)]
-    q['answer_context'] = {'business_history': [deepcopy(baseline)]}
-    original = deepcopy(q)
-    # The public projection keeps identity/outcome/obligations, never the
-    # private support/products/receipt proofs, and is idempotent per object.
-    first = public_inherited_answer(deepcopy(inherited))
-    second = public_inherited_answer(deepcopy(inherited))
-    assert first == second and first['answer_id'] == 'original'
-    assert 'answer_ref' not in first and 'products' not in first and 'support' not in first
-    assert first['outcome'] == inherited['outcome']
-    assert q == original and q['requirements'][0]['business_answer_baselines'][0]['requirements'][0]['inherited_answer']['products']
 
 
 def test_malformed_curve_quantity_is_local_and_has_no_usable_numeric_prefix():

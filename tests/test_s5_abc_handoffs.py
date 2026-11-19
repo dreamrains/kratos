@@ -68,7 +68,7 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.execution_authorization import is_authorization_request
     from data_agent.llm.client import Response, ToolCall
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     class Model(_NativeProductModel):
         def __init__(self):

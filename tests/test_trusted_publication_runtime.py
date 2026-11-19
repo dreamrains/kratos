@@ -1,3 +1,4 @@
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
@@ -15,7 +16,7 @@ from tests.support.publication_runtime import AppClient, _NativeProductModel, dr
 
 
 def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -95,7 +96,7 @@ def test_requirement_original_source_survives_actual_compaction_and_tamper_is_lo
 @pytest.mark.parametrize("kind",["knowledge","result"])
 def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,monkeypatch,streaming,kind):
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.session.public_messages import assistant_replies
@@ -216,7 +217,7 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
     service.request(candidate);record=service.checkpoint(loop.session_id)
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
-    loop.context.turn_intent=SimpleNamespace(intent_type="data_operation")
+
     def resume(response=answer,key="business_answer"):
         if streaming:
             events=list(loop.resume_turn_streaming(record.confirmation_id,response,expected_version=record.version,idempotency_key=key))
@@ -309,7 +310,7 @@ def test_different_result_goals_cannot_share_one_identical_candidate_mapping(eng
 
 def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, monkeypatch):
     from copy import deepcopy
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     from tests.support.execution_authorization import authorization_response, is_authorization_request
     from tests.support.publication_runtime import NativeRewriteModel, published_refs
@@ -497,7 +498,7 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
 
 
 def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reopening_it(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine
     first="Compute current row count"
@@ -532,7 +533,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
 
 def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_old_values(engine,monkeypatch):
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import PublicModel
     loop,_=engine
     first='Compute current row count'
@@ -587,7 +588,7 @@ def test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_s
 def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by_slope(engine,status):
     import pandas as pd
     from pathlib import Path
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
     from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
     from tests.support.review_observation import observed_turn
@@ -711,7 +712,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     import hashlib
     import plotly.graph_objects as go
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     import data_agent.agent.publication.runtime as runtime
@@ -758,12 +759,12 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     def observed_artifacts(item, owner_sid, **kwargs):
         helper_calls.append((owner_sid, deepcopy(item.get('answer_ref')), item.get('content')))
         return accepted_chart_artifacts(item, owner_sid, **kwargs)
-    original_read = runtime.read_answer
+    original_read = accepted_answer_owner.read_answer
     def observed_read(session_id, reference):
         reads.append((session_id, deepcopy(reference)))
         return original_read(session_id, reference)
     with monkeypatch.context() as local:
-        local.setattr(runtime, 'read_answer', observed_read)
+        local.setattr(accepted_answer_owner, 'read_answer', observed_read)
         local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
         default_public = public_messages(saved['messages'], sid)
         grouped = assistant_replies(saved['messages'], sid)
@@ -873,7 +874,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
             foreign_refusals.append((owner_sid,deepcopy(reference),getattr(exc,'code',None)))
             raise
     with monkeypatch.context() as local:
-        local.setattr(runtime,'read_answer',observed_foreign_read)
+        local.setattr(accepted_answer_owner,'read_answer',observed_foreign_read)
         assert Context().run(accepted_chart_artifacts,message,foreign_sid)==[]
     assert foreign_refusals==[(foreign_sid,message['answer_ref'],'answer_identity')]
     assert foreign_aa.read_bytes()==aa_raw

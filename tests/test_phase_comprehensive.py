@@ -53,7 +53,6 @@ def _fresh_workspace():
 # ═══════════════════════════════════════════════════════════════
 
 
-
 class TestPhase1PromptArchitecture:
     """Phase 1.2: Four-level prompt system."""
 
@@ -145,29 +144,6 @@ class TestPhase1ErrorRecovery:
             assert "恢复建议" in formatted or "error" in result.to_cli().lower()
         finally:
             workspace._datasets.pop("game_cross_err", None)
-
-
-class TestPhase1ToolGroupActivation:
-    """Old labels have no direct authority over the current tool offer."""
-
-    @pytest.mark.parametrize("label,original", [
-        ("simple_response", "谢谢"),
-        ("intent_negotiation", "帮我看看数据"),
-    ])
-    def test_legacy_group_activation_cannot_change_registry(self, label, original):
-        from types import SimpleNamespace
-        from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        from data_agent.tools.registry import registry
-
-        state = AnalysisSessionState(session_id="test_session")
-        controller = AnalysisFlowController(state.session_id)
-        before = set(registry._get_active_groups())
-        with pytest.raises(RuntimeError, match="Tool routing was retired"):
-            controller.activate_tool_groups(registry, SimpleNamespace(intent_type=label), state, original)
-        with pytest.raises(RuntimeError, match="Tool routing was retired"):
-            registry.activate_groups_for_text(original)
-        assert registry._get_active_groups() == before
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -426,8 +402,6 @@ class TestPhase3ConfidenceCalibration:
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
 
-
-
     def test_medium_confidence_not_downgraded(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
         from data_agent.agent.publication.native import resolve_native_products
@@ -443,7 +417,6 @@ class TestPhase3ConfidenceCalibration:
         assert not annotation["statistical_inference"]
         facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
-
 
 
 class TestPhase3ConversationMode:
@@ -1124,7 +1097,7 @@ class TestAutoDerivedReadOnlyTools:
             registry._capabilities.pop("test_high_risk", None)
 
 
-def test_real_load_insight_prompt_without_retired_classifier(no_retired_intent_decision):
+def test_real_load_insight_prompt_without_retired_classifier():
     """Original real load → auto_insight → prompt; current routing is qualified separately."""
     from data_agent.session.workspace import Workspace
     from data_agent.tools.auto_insight import auto_insight_scan, format_auto_insight

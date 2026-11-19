@@ -375,13 +375,7 @@ def interrupt_chat():
     if not agent_loop:
         return jsonify({"error": f"Session {session_id} not found"}), 404
 
-    runs = getattr(manager, "runs", None)
-    if runs is not None:
-        return jsonify(runs.request_stop(session_id, target_turn, agent_loop.request_interrupt))
-    if target_turn:
-        return jsonify({'status': 'stale', 'run_state': {}})
-    agent_loop.request_interrupt()
-    return jsonify({"status": "cancelling", "run_state": {}})
+    return jsonify(manager.runs.request_stop(session_id, target_turn, agent_loop.request_interrupt))
 
 
 @chat_bp.get("/models")

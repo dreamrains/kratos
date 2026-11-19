@@ -85,7 +85,7 @@ def test_original_b01_c04_same_sales_advice_bias_boundary_and_cold_original(engi
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
     _,cfg=engine;(cfg.workspace_resolved/'inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     frame=pd.read_csv(cfg.workspace_resolved/'inbox/F-SALES.csv')
@@ -110,7 +110,7 @@ def test_original_b02_same_session_d7_then_bad_d30_never_public_delta(engine,tmp
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
     _,cfg=engine;(cfg.workspace_resolved/'inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)

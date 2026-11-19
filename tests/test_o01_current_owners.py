@@ -9,8 +9,8 @@ from tests.test_trusted_publication_semantics import engine
 
 @pytest.mark.parametrize('loaded', [False, True])
 def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decision(
-        engine, loaded, no_retired_intent_decision):
-    from data_agent.agent.publication.runtime import read_answer
+        engine, loaded):
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel, public_request_original
 
     loop, _ = engine
@@ -53,7 +53,7 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
     'Hello, please calculate the amount total in orders and retain the method boundary.',
 ])
 def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
-        engine, question, no_retired_intent_decision):
+        engine, question):
     from tests.support.publication_runtime import AppClient
     from tests.test_execution_authorization import PermissionClient, install, accepted
 
@@ -85,7 +85,7 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
 
 @pytest.mark.parametrize('streaming', [False, True])
 def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
-        engine, streaming, monkeypatch, no_retired_intent_decision):
+        engine, streaming, monkeypatch):
     from data_agent.agent.loop import SuspendedForConfirmation
     import data_agent.agent.loop as loop_module
     from data_agent.session.history import load_canonical_history
@@ -150,7 +150,7 @@ _ORIGINAL_SOURCES = json.loads((Path(__file__).parent / 'fixtures' /
 
 
 @pytest.mark.parametrize('original', _ORIGINAL_SOURCES, ids=[f'original-{i:03}' for i in range(len(_ORIGINAL_SOURCES))])
-def test_original_classifier_inputs_survive_current_lossless_source_contract(original, no_retired_intent_decision):
+def test_original_classifier_inputs_survive_current_lossless_source_contract(original):
     """Positional encoding only. Current normal effects have separate witnesses.
 
     Old data-summary text is retained as historical context, not promoted to
@@ -178,7 +178,7 @@ def test_original_classifier_inputs_survive_current_lossless_source_contract(ori
 
 
 @pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole'])
-def test_public_source_contract_rejects_positional_corruption(fault, no_retired_intent_decision):
+def test_public_source_contract_rejects_positional_corruption(fault):
     from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source
     from data_agent.agent.publication.contracts import ContractError
     question = '你好；保留原问题，计算结果。'

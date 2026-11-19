@@ -1,3 +1,4 @@
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -17,17 +18,17 @@ def test_expected_views_read_each_sealed_answer_once(engine):
     ref = loop.context.analysis_state.accepted_answers[-1]
 
     calls = {'n': 0}
-    original = runtime.read_answer
+    original = accepted_answer_owner.read_answer
 
     def counting(session_id, answer_ref):
         calls['n'] += 1
         return original(session_id, answer_ref)
 
-    runtime.read_answer = counting
+    accepted_answer_owner.read_answer = counting
     try:
         first = runtime._baseline_expected_views(loop, ref)
         second = runtime._baseline_expected_views(loop, ref)
     finally:
-        runtime.read_answer = original
+        accepted_answer_owner.read_answer = original
     assert first == second
     assert calls['n'] == 1, calls

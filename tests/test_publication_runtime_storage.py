@@ -160,7 +160,7 @@ def test_knowledge_storage_normal_app_context_upload_and_accepted_answer(engine,
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from tests.test_global_capabilities import _rule_write_fault
     loop,cfg=engine;sid="s3_knowledge_context_"+case
@@ -402,7 +402,7 @@ def test_memory_storage_normal_app_context_upload_and_accepted_answer(engine,mon
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from tests.test_memory_store import _memory_storage_rows
     _,cfg=engine;sid="s3_memory_context_"+case;store=MemoryStore(cfg.knowledge_dir)
@@ -477,7 +477,7 @@ def test_memory_promotion_normal_app_context_upload_and_accepted_answer(engine,m
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from tests.test_memory_store import _memory_storage_rows
     _,cfg=engine;sid="s3_memory_promotion_"+case;store=MemoryStore(cfg.knowledge_dir);library=KnowledgeLibrary(cfg.knowledge_dir)
@@ -543,7 +543,7 @@ def test_extraction_normal_agentloop_failure_or_success_does_not_create_partial_
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;source,store,before=_extraction_setup(cfg,monkeypatch,mode);sid='s3_extract_'+mode
     content='分析上传数据，将其命名为experiment；提取指定旧会话的待审候选作上下文准备，然后报告当前表真实记录数。'
@@ -776,7 +776,7 @@ def test_memory_effect_normal_app_actual_scope_transition_failure_and_export(eng
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action);sid='s3_memory_effect_'+action+'_'+case
     if action=='create_memory_candidate':

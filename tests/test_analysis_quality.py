@@ -959,7 +959,7 @@ class TestPromptConfidenceRules:
 
     def test_prompt_contains_mandatory_confidence_rule(self,engine):
         from tests.test_native_business_contracts import run,seed
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.agent.publication.facts import load_receipt_result
         loop,_=engine;seed(loop)
         model,result=run(loop,'分析收入趋势',[('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})])
@@ -973,7 +973,7 @@ class TestPromptConfidenceRules:
         assert not state.answer_requirements[0].get('necessary_deliveries')
     def test_prompt_includes_statistical_test_recommendation_rule(self,engine):
         from tests.test_native_business_contracts import run,seed
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.agent.publication.facts import load_receipt_result
         loop,_=engine;seed(loop)
         model,result=run(loop,'对比购卡前后付费金额变化',[('compare_periods',{'name':'orders','date_col':'day','metrics':'amount',

@@ -144,7 +144,7 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
     from tests.test_web_upload_binding import _upload
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine;name='bounded_retention'
     parent=GOOD_RATIO+'\n'+BAD_PP
     content=[{'purpose':'interpretation','text':parent,'text_units':[

@@ -33,7 +33,7 @@ def _restore_objects(sid, names):
 def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history(engine, tmp_path, monkeypatch):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import _NativeProductModel, published_refs
     from tests.support.slice3_publication import _joint_http_answer

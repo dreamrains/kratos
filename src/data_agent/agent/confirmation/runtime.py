@@ -18,7 +18,6 @@ from data_agent.agent.confirmation.models import (
     QuestionCandidate,
 )
 from data_agent.agent.confirmation.decision import (
-    METHOD_DECISION_KINDS,
     decision_context_from_payload,
     stable_decision_key,
 )
@@ -551,7 +550,7 @@ def _with_decision_context(params: dict[str, Any], request: Any, *, source: str)
         or _request_value(request, "missing_value", ""),
     }
     context = decision_context_from_payload(payload)
-    if source == "question_need_detector":
+    if source == "native_input_fields":
         # Only this deterministic producer derives field risk from cleaning
         # receipts and route dependencies. Model-supplied risk_fields in a
         # direct ask must never certify its own blocking impact.
@@ -560,14 +559,6 @@ def _with_decision_context(params: dict[str, Any], request: Any, *, source: str)
         if risk_fields and affected_routes:
             params["host_risk_fields"] = risk_fields
             params["host_affected_routes"] = affected_routes
-    if (
-        str(params.get("confirmation_type") or "").strip() in METHOD_DECISION_KINDS
-        and context["decision_kind"]
-    ):
-        # Persist the host-recovered business type, not the model's retired
-        # method tag.  This keeps the UI, ledger and reuse identity aligned
-        # with the operation that genuinely blocks.
-        params["confirmation_type"] = context["decision_kind"]
     if not context["affected_operations"]:
         blocked = _request_value(request, "blocked_surfaces", ())
         surfaces = [str(item).strip() for item in (blocked or ()) if str(item).strip()]
@@ -631,7 +622,7 @@ def _allows_free_text(record: ConfirmationRecord) -> bool:
 
     True for FREE_TEXT questions and for SINGLE_SELECT / MULTI_SELECT questions
     whose answer is only recorded (e.g. ask_user_question). False for
-    state-driving selects (set_analysis_stage / confirm_method / ...), whose
+    state-driving selects (set_analysis_stage), whose
     action needs specific option values. Kept consistent with
     service._validate_answer via record_only_accepts_free_text. Object-binding
     protocol records require the actual offered mapping option.
@@ -935,11 +926,6 @@ def build_action_registry() -> ResolutionActionRegistry:
         _apply_state_update_action,
         validator=_validate_stage_action,
     )
-    registry.register(
-        "confirm_method",
-        _apply_state_update_action,
-        validator=_validate_method_action,
-    )
     return registry
 
 
@@ -1007,10 +993,6 @@ def _validate_stage_action(context: ResolutionContext, answer: Any) -> bool:
     return True
 
 
-def _validate_method_action(context: ResolutionContext, answer: Any) -> bool:
-    updates = context.parameters.get("state_updates")
-    confirmation = updates.get("method_confirmation") if isinstance(updates, dict) else None
-    return isinstance(confirmation, dict) and bool(confirmation.get("analysis_spec_id"))
 
 
 def _question_identity(
@@ -1070,8 +1052,6 @@ def _resolution_action_for(request: Any) -> str:
     updates = _state_updates(_request_value(request, "state_updates", ""))
     if set(updates).issubset({"stage", "data_state"}) and updates:
         return "set_analysis_stage"
-    if isinstance(updates.get("method_confirmation"), dict):
-        return "confirm_method"
     return "record_confirmation_answer"
 
 
@@ -1120,9 +1100,6 @@ def _safe_state_updates(value: Any) -> dict[str, Any]:
     for key in ("stage", "data_state"):
         if isinstance(updates.get(key), str):
             allowed[key] = updates[key]
-    for key in ("method_confirmation",):
-        if isinstance(updates.get(key), dict):
-            allowed[key] = dict(updates[key])
     return allowed
 
 

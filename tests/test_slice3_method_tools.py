@@ -252,7 +252,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
@@ -475,7 +475,7 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(eng
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from tests.test_trusted_publication_runtime import _NativeProductModel
@@ -515,7 +515,7 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(eng
 def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(engine, tmp_path):
     import hashlib,math
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -714,7 +714,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response

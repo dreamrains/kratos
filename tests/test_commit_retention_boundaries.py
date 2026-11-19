@@ -1,4 +1,5 @@
 """Commit retention must deliver an original, independently valid product."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import pytest
 from tests.test_trusted_publication_semantics import engine
@@ -55,7 +56,7 @@ def test_commit_retains_only_the_original_independent_file_delivery(engine, lost
         assert terminal['status'] == 'failed' and not loop.context.analysis_state.accepted_answers
         return
     assert refusal is None and terminal['status'] == 'completed'
-    accepted = runtime.read_answer(session_id, loop.context.analysis_state.accepted_answers[-1])
+    accepted = accepted_answer_owner.read_answer(session_id, loop.context.analysis_state.accepted_answers[-1])
     survivor = 'right' if lost == 'left' else 'left'
     assert survivor + '-original' in accepted['body']
     assert lost + '-original' not in accepted['body'] and '-changed' not in accepted['body']

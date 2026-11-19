@@ -23,7 +23,7 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
                                  'include_charts': False, 'reply_target': 'current_answer'}),
     ], partial=True)
     assert '180' in str(getattr(result, 'content', '')), getattr(result, 'content', '')
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     reference = loop.context.analysis_state.accepted_answers[-1]
     answer = read_answer(loop.session_id, reference)
     assert '180' in answer['body'], answer['body']
@@ -42,7 +42,7 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
 @pytest.mark.parametrize('fmt', ['markdown', 'html'])
 @pytest.mark.parametrize('position', ['before', 'after'])
 def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fmt, position):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.native import resolve_operation_effect
     loop, cfg = engine
     seed(loop)

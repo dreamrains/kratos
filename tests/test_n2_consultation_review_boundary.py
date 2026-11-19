@@ -87,7 +87,7 @@ def test_numeric_consultation_requires_actual_current_review(engine,streaming,re
 ])
 def test_general_numeric_knowledge_survives_same_once_review_and_cold_export(engine,streaming,question,knowledge):
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     loop,cfg=engine;author=FixedAuthor(knowledge)
     body,_=turn(loop,question,author,streaming)
@@ -111,7 +111,7 @@ def test_prior_knowledge_review_never_authorizes_a_new_data_question(engine):
     body,_=turn(loop,'orders共有多少条记录？',second,False)
     assert second.answer not in body and len(second.reviews)==1
     assert all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     reference=loop.context.analysis_state.accepted_answers[0]
     assert read_answer(loop.session_id,reference)==old
 

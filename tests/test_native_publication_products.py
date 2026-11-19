@@ -105,7 +105,7 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     ("synthesize_time_series",{"datasets":"orders,other","date_col":"day","metrics":"orders:amount,other:amount"},["aligned_rows","coverage","source_identities"]),
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft

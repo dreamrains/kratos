@@ -103,7 +103,7 @@ def configure_resume(monkeypatch,loop):
 @pytest.mark.parametrize("method",["stream_turn","resume_turn_streaming"])
 def test_final_stream_delta_is_persisted_before_it_is_yielded(stream_loop,monkeypatch,method):
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop=stream_loop
     if method=="resume_turn_streaming": suspension=configure_resume(monkeypatch,loop)
     events=loop.stream_turn("什么是回归分析？") if method=="stream_turn" else loop.resume_turn_streaming(suspension.confirmation_id,"什么是回归分析？",expected_version=suspension.version,idempotency_key="lifecycle_answer_once")
@@ -131,7 +131,7 @@ def test_final_stream_delta_is_persisted_before_it_is_yielded(stream_loop,monkey
 
 def test_explicit_card_resumes_original_after_short_input_and_independent_topic(stream_loop, monkeypatch):
     from copy import deepcopy
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from tests.test_n2_consultation_review_boundary import FixedAuthor, turn

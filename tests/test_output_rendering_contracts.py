@@ -292,7 +292,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     import os
     from copy import deepcopy
     from data_agent.agent.publication.renderer import claim_text
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
@@ -428,7 +428,7 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     from copy import deepcopy
     from html.parser import HTMLParser
     import mistune
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.renderer import claim_text
     from data_agent.session.history import load_session

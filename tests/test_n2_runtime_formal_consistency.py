@@ -4,7 +4,7 @@ from tests.test_trusted_publication_semantics import engine
 
 def test_current_results_render_the_published_formal_claims(engine):
     from data_agent.agent.trust_view import build_trust_view
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview

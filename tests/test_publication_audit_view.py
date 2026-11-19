@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.contracts import encode,digest
-from data_agent.agent.publication.runtime import read_answer
+from data_agent.agent.publication.accepted_answers import read_answer
 from tests.support.publication_runtime import snapshot_for_turn
 from tests.support.publication_runtime import publish, commit
 from tests.support.publication_runtime import PublicationService
@@ -51,11 +51,12 @@ class AuditClient:
 @pytest.fixture
 def host_reviews(monkeypatch):
     """Observe the actual frozen host request, independently of the wire view."""
-    requests=[];evaluate=PublicationService._evaluate_review
+    from data_agent.agent.publication.service import PublicationService as CurrentPublicationService
+    requests=[];evaluate=CurrentPublicationService._evaluate_review
     def observe(service, request):
         requests.append(deepcopy(request))
         return evaluate(service, request)
-    monkeypatch.setattr(PublicationService, '_evaluate_review', observe)
+    monkeypatch.setattr(CurrentPublicationService, '_evaluate_review', observe)
     return requests
 
 

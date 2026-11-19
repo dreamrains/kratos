@@ -115,9 +115,10 @@ def test_original_scope_proposal_needs_real_choice_and_is_reused_once(engine,rou
     assert loop.context.analysis_state.answer_requirements==before
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
     weak=UserConfirmationRequired('需要近7日还是近30日？',[{'label':'近7日','value':'7'},{'label':'近30日','value':'30'}],confirmation_type='time_window')
-    with pytest.raises(ContractError) as missing:
-        loop._suspend_for_confirmation_request(weak,turn_id='before_answer',frame=frame)
-    assert missing.value.code=='necessary_scope_required' and missing.value.recoverability=='correct_proposal'
+    ordinary=loop._suspend_for_confirmation_request(weak,turn_id='before_answer',frame=frame)
+    ordinary_record=answer(loop,ordinary,'7')
+    assert ordinary_record.resolution_action=='record_confirmation_answer'
+    assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
     record=answer(loop,active,'confirm_scope')
     current=next(r for r in effective(loop) if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
     assert current['confirmed_necessary_scope']['confirmation_id']==record.confirmation_id
@@ -127,7 +128,7 @@ def test_original_scope_proposal_needs_real_choice_and_is_reused_once(engine,rou
     proposal['results'][0]['meaning']='同一原范围换一种显示措辞，仍计算当前来源全表记录数'
     signal.necessary_scope=json.dumps(proposal)
     assert isinstance(loop._suspend_for_confirmation_request(signal,turn_id='reworded_scope',frame=frame),str)
-    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==1
+    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==2
     assert loop.context.analysis_state.answer_requirements==before
 
 
@@ -218,9 +219,10 @@ def test_cached_scope_without_original_confirmation_cannot_authorize(engine):
     root['necessary_deliveries']=[{'id':'cached','kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}]
     assert not any(r.get('confirmed_necessary_scope') or r.get('necessary_deliveries') for r in effective(loop))
     weak=UserConfirmationRequired('选择哪个时间窗口？',[{'label':'7日','value':'7'},{'label':'30日','value':'30'}],confirmation_type='time_window')
-    with pytest.raises(ContractError) as rejected:
-        loop._suspend_for_confirmation_request(weak,turn_id='cached_scope')
-    assert rejected.value.code=='necessary_scope_required'
+    ordinary=loop._suspend_for_confirmation_request(weak,turn_id='cached_scope')
+    record=answer(loop,ordinary,'7')
+    assert record.resolution_action=='record_confirmation_answer'
+    assert not any(r.get('confirmed_necessary_scope') or r.get('necessary_deliveries') for r in effective(loop))
 
 
 @pytest.mark.parametrize('change',['source_version','read_permission'])
@@ -312,15 +314,15 @@ def test_original_multiselect_scope_uses_only_exact_confirmed_combination(engine
     assert record.response==selections
 
 
-def test_approved_scope_does_not_authorize_unproved_additional_required_question(engine):
+def test_ordinary_answer_does_not_expand_the_approved_necessary_scope(engine):
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame);answer(loop,active,'confirm_scope')
     extra=UserConfirmationRequired('净收益是否还必须计算券成本？',
         [{'label':'必须','value':'include'},{'label':'不需要','value':'exclude'}],confirmation_type='metric_scope')
-    with pytest.raises(ContractError) as rejected:
-        loop._suspend_for_confirmation_request(extra,turn_id='unproved_extra',frame=frame)
-    assert rejected.value.code=='necessary_scope_required'
-    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==1
+    ordinary=loop._suspend_for_confirmation_request(extra,turn_id='ordinary_extra',frame=frame)
+    record=answer(loop,ordinary,'include')
+    assert record.resolution_action=='record_confirmation_answer'
+    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==2
     assert all(d['scope']=={'datasets':['orders'],'quantity':'rows'} for r in effective(loop) for d in r.get('necessary_deliveries',[]))
 
 
@@ -520,7 +522,8 @@ def test_business_metadata_card_authority_is_record_only_and_revocable(engine, m
     current = current_request_root(state, load_canonical_history(loop.session_id).messages)
     authorization = deepcopy(current['execution_authorization'])
     try:
-        current['execution_authorization']['allowed_contracts'].pop('ask_user_question')
+        current['execution_authorization']['allowed_contracts'].pop(
+            next(iter(current['execution_authorization']['allowed_contracts'])))
         assert not confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
         observations.save('metadata-authority-authorization-refusal', authority=authority)
     finally:
@@ -658,10 +661,10 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
     from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
     from data_agent.agent.publication.deliveries import validate_business_scope
     from data_agent.agent.publication.requirements import necessary_scope_schema
-    from tests.test_necessary_scope_amendment import _setup
+    from tests.test_necessary_scope_amendment import _ORIGINAL, _CHANGE, _offer
 
     marker='private_scope_value_not_for_error_body'
-    loop,_,frame,proposal,_=scope_request(engine)
+    loop,_,frame,proposal,_=scope_request(engine,content=_ORIGINAL)
     # This is the documented minimal object with an actual current dataset.
     # It proves the existing grammar, not completion, authorization or a new card.
     minimal=deepcopy(proposal)
@@ -725,7 +728,11 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
     reject_group(frame,cases)
     # Reuse the original real named-delta offer, with its actual offered refs
     # and withdrawal. Two type negatives share that one preparation.
-    loop,_,frame,amendment,_=_setup(engine)
+    native_operation_request(loop,_CHANGE,['withdraw_current_analysis','ask_user_question'])
+    rid,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{
+        'scope':{'datasets':['orders'],'quantity':'rows'}})
+    assert rid and result['status']=='withdrawn',result
+    frame,amendment=_offer(loop)
     before=deepcopy(amendment);before['amendments'][0]['before']=marker
     after=deepcopy(amendment);after['amendments'][0]['after'][0]['scope']=marker
     reject_group(frame,[

@@ -17,7 +17,7 @@ def test_selected_method_does_not_create_user_obligations(engine, tool, args):
     run(loop, '描述orders的amount观测及其限制。', [(tool, args)])
     state = loop.context.analysis_state
     assert state.accepted_answers
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
     assert len(state.answer_requirements) == 1
@@ -62,7 +62,7 @@ def test_verified_direction_does_not_prove_a_free_statement():
 
 def test_display_selection_keeps_auxiliary_profile_available_without_rendering_it(engine):
     import json
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel,published_refs
     class SelectedCount(_NativeProductModel):
         def chat(self,messages,system='',**kwargs):
@@ -93,7 +93,7 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
 ])
 def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine,streaming,tool,args,parameter):
     import json
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
     from tests.support.publication_runtime import _NativeProductModel,NativeRewriteModel,published_refs
     class CountOnly(_NativeProductModel):
@@ -140,7 +140,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
 
 
 def test_independent_request_does_not_reopen_a_prior_incomplete_original(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     run(loop, '计算orders的记录数和amount合计。', [('describe_dataset', {
@@ -164,7 +164,7 @@ def test_independent_request_does_not_reopen_a_prior_incomplete_original(engine)
     ('create_chart', {'data':'orders','chart_type':'line','x_col':'day','y_col':'amount'}),
 ])
 def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(engine, monkeypatch, streaming, tool, args):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import NativeRewriteModel
     if tool == 'create_chart':
         from plotly.graph_objects import Figure
@@ -191,7 +191,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
 
 
 def test_derived_output_identity_is_not_an_extra_original_input_obligation(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.requirements import business_receipt_current
     from data_agent.agent.workbench_view import build_workbench_view
     loop, _ = engine
@@ -266,7 +266,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
 @pytest.mark.parametrize('streaming', [False, True])
 def test_same_alias_verified_reload_rebinds_the_original_business(engine, streaming):
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg = engine
     folder=cfg.workspace_resolved;folder.mkdir(parents=True,exist_ok=True)
     first_file=folder/'first.csv';new_file=folder/'new.csv'
@@ -298,7 +298,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
 @pytest.mark.parametrize('changed', [False, True])
 def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_business(engine, changed):
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
     run(loop,'计算orders原合计。',[('describe_dataset',{'name':'orders','sum_columns':['amount']})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id

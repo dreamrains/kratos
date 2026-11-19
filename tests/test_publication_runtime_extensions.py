@@ -66,7 +66,7 @@ def test_normal_standalone_skill_catalogue_delivers_actual_scope(engine,tmp_path
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,empty);monkeypatch.setitem(globals(),'_SKILLS_CATALOG_CASE_OUT',_SKILLS_CATALOG_OUT/'evidence'/engine[1].sessions_resolved.parents[1].name);sid='skills_catalog_'+str(empty)
  content='只列出当前全局安装的Skills名称、说明、启用状态及本会话加载状态；空目录也如实列出，不需要数据文件。'
  script=_NativeProductModel(content,'','list_skills',{},[{'kind':'table','scope':{'parameters':{'catalog_scope':'current_visible','catalog_output':'skills'}}}]);manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config['agent_manager']=manager
@@ -184,7 +184,7 @@ def test_normal_skills_catalog_load_then_list_and_other_session_isolation(engine
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from tests.support.native_publication_cases import _operation_spec
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
@@ -287,7 +287,7 @@ def test_normal_standalone_mcp_management_effect_requires_bound_plan(engine,tmp_
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
  args={'name':'new','transport':'stdio','command':'new-offline'} if action=='add_mcp_server' else {'name':'old'}
  content='只执行明确的全局MCP配置操作并交付真实效果，不连接服务器。完整参数：'+json.dumps({'tool':action,'arguments':args},ensure_ascii=False)
@@ -402,7 +402,7 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
@@ -501,7 +501,7 @@ def test_normal_standalone_mcp_catalogue_needs_no_dataset(engine,tmp_path,monkey
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
  if empty:path.write_text('servers: []\n',encoding='utf-8')
  runtime_manager=_mcp_catalog_runtime(monkeypatch,runtime_state)
@@ -672,7 +672,7 @@ def test_normal_mcp_error_context_then_native_data_delivery(engine,tmp_path,monk
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  cfg,manager,conn,calls,error,texts=_mcp_error_setup(engine,tmp_path,monkeypatch,case)
@@ -762,7 +762,7 @@ def test_conv_export_format_agreement(engine,tmp_path,monkeypatch,route,fmt):
 def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,fmt):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);sid='export_only_'+fmt
  case=fmt;fmt='pdf' if case.startswith('pdf') else 'html' if case=='html_chart' or case in {'direct_native','custom_title'} else 'markdown' if case=='storage_failed' else fmt
  if case in {'pdf_missing','pdf_failed','pdf_empty'}:_conv_pdf_fault(monkeypatch,case)

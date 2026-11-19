@@ -12,7 +12,6 @@ from pathlib import PurePosixPath
 from data_agent.session.artifact_paths import ARTIFACT_DIRS
 
 SCHEMA = "answer_bindings.v4"
-READABLE_SCHEMAS = frozenset({SCHEMA, "answer_bindings.v3", "answer_bindings.v2"})
 PURPOSES = frozenset({"knowledge", "interpretation", "limitation", "conditional_action"})
 GAP_STATUSES = frozenset({"not_computed", "evidence_insufficient", "needs_confirmation", "failed"})
 MAX_DRAFT_BYTES = 128_000
@@ -117,10 +116,8 @@ def strict_loads(raw: str, *, max_bytes: int = MAX_DRAFT_BYTES):
 
 
 def prior_delivery_records(requirement):
-    """Read live per-origin deliveries and the single origin in stored answers."""
-    if 'prior_deliveries' in requirement:
-        return requirement['prior_deliveries']
-    return [requirement['prior_delivery']] if 'prior_delivery' in requirement else []
+    """Read the current per-origin delivery records."""
+    return requirement.get('prior_deliveries', [])
 
 
 def prior_delivery_products(requirement):
@@ -347,7 +344,7 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","prior_deliveries","uncovered_request_spans"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans"})
             if 'uncovered_request_spans' in req:
                 spans = req['uncovered_request_spans']
                 if (not req.get('request_root') or not isinstance(spans, list)
@@ -356,8 +353,7 @@ class HostSnapshot:
                             for span in spans)):
                     raise ContractError('public_gap', '未覆盖片段须属于完整原请求。')
             priors = prior_delivery_records(req)
-            if ('prior_deliveries' in req and 'prior_delivery' in req
-                    or not isinstance(priors, list) or len(priors) > 128):
+            if not isinstance(priors, list) or len(priors) > 128:
                 raise ContractError('prior_delivery', '历史交付须按准确原答逐项绑定。')
             origins = set()
             for prior in priors:
@@ -372,13 +368,12 @@ class HostSnapshot:
                 if origin_id != req['id'] and (req.get('business_request', {}).get('action') != 'continue_analysis'
                                                or any(k in prior for k in ('outcome', 'text_parts', 'obligation_checks'))):
                     raise ContractError('prior_delivery', '当前续问仅可引用旧义务的实际产品。')
-                if 'prior_deliveries' in req:
-                    reference = prior.get('answer_ref')
-                    fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'},
-                           {'workbench_scope'})
-                    if reference['answer_id'] != answer_id:
-                        raise ContractError('prior_delivery', '原答引用与已交付成员不一致。')
-                    text(prior.get('reply_id'), limit=128)
+                reference = prior.get('answer_ref')
+                fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'},
+                       {'workbench_scope'})
+                if reference['answer_id'] != answer_id:
+                    raise ContractError('prior_delivery', '原答引用与已交付成员不一致。')
+                text(prior.get('reply_id'), limit=128)
                 if 'outcome' in prior:
                     outcome = prior['outcome']
                     fields(outcome, {'status', 'reason'})
@@ -391,7 +386,7 @@ class HostSnapshot:
                     if not items <= {item['id'] for item in rows}:
                         raise ContractError('prior_delivery', '已交付引用没有当前同一产品。')
                     carried.update(items)
-                if (not req.get('request_root') or req['withdrawn'] or req.get('inherited_answer')
+                if (not req.get('request_root') or req['withdrawn']
                         or not carried):
                     raise ContractError('prior_delivery', '已交付产品不属于同一有效原请求。')
                 checks = prior.get('obligation_checks', [])
@@ -438,54 +433,6 @@ class HostSnapshot:
             required_refs = refs(req.get('required_delivery_refs', []), limit=32)
             if set(required_refs).intersection(delivery['id'] for delivery in required):
                 raise ContractError('required_delivery_contracts', '原必要交付定义与跨义务引用不能重复。')
-            if 'inherited_answer' in req:
-                inherited = req['inherited_answer']
-                fields(inherited, {'answer_ref','reply_id','business_requirement_id','requirement_id',
-                    'source_turn','source_snapshot_digest','requirement_identity_sha256','outcome','support','products'})
-                reference = inherited['answer_ref']
-                fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'}, {'workbench_scope'})
-                if reference.get('workbench_scope', 'none') != 'none':
-                    raise ContractError('answer_baseline', '原答工作台范围无效。')
-                for key in reference:
-                    text(reference[key], limit=512)
-                for key in ('reply_id','business_requirement_id','requirement_id','source_turn','source_snapshot_digest','requirement_identity_sha256'):
-                    text(inherited[key], limit=128)
-                outcome = inherited['outcome']
-                fields(outcome, {'requirement_id','source_turn','status','reason'})
-                if (req['withdrawn'] or req['gap'] or req.get('pending_deliveries')
-                        or inherited['requirement_id'] != req['id'] or inherited['source_turn'] != req['source_turn']
-                        or reference['snapshot_digest'] != inherited['source_snapshot_digest']
-                        or inherited['requirement_identity_sha256'] != digest(encode(continuation_requirement_identity(req)))
-                        or outcome != {'requirement_id':req['id'],'source_turn':req['source_turn'],'status':'answered','reason':''}
-                        or req.get('business_context', {}).get('owner_id', inherited['business_requirement_id']) != inherited['business_requirement_id']):
-                    raise ContractError('inherited_answer', '继承完成不属于该原义务或其原已完成对象。')
-                support = inherited['support']
-                if not isinstance(support, list) or not support or len(support) > 4096:
-                    raise ContractError('inherited_answer', '继承须保留原接受对象的有界实际支持。')
-                for row in support:
-                    fields(row, {'part_id','kind','ref','start','end','rendered_sha256'}, {'obligation_checks'})
-                    text(row['part_id'], limit=512)
-                    if row['kind'] not in {'request','text','claim','artifact','effect','hypothesis','constraint','style'}:
-                        raise ContractError('inherited_answer', '继承支持类型无效。')
-                    if row['start'] is None:
-                        if row['end'] is not None or row['rendered_sha256'] is not None:
-                            raise ContractError('inherited_answer', '原未渲染支持不能伪造正文区间。')
-                    elif (type(row['start']) is not int or type(row['end']) is not int
-                            or not 0 <= row['start'] < row['end'] or not isinstance(row['rendered_sha256'], str)):
-                        raise ContractError('inherited_answer', '原保留支持区间无效。')
-                if req.get('request_root') and not any(row['kind']=='request' and row.get('obligation_checks') for row in support):
-                    raise ContractError('inherited_answer', '原整问完成须有原一次审核的义务支持。')
-                if not isinstance(inherited['products'], list) or len(inherited['products']) > 2304:
-                    raise ContractError('inherited_answer', '继承产品证明须为有界原清单。')
-                for product in inherited['products']:
-                    fields(product, {'kind','ref','role','view_sha256'}, {'subject'})
-                    if product['kind'] not in {'claim','artifact','effect'} or product['role'] not in {'rendered','support'}:
-                        raise ContractError('inherited_answer', '继承产品角色无效。')
-                    refs([product['ref']]); text(product['view_sha256'], limit=128)
-                    if 'subject' in product:
-                        if product['kind'] != 'claim':
-                            raise ContractError('inherited_answer', '该继承产品类型没有筛选对象。')
-                        validate_product_subject(product['subject'])
             if 'execution_boundary' in req:
                 boundary = req['execution_boundary']
                 fields(boundary, {'source_message_ref','status','error_code'})

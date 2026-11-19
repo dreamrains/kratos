@@ -18,7 +18,7 @@ def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refre
     from tests.support.native_method_cases import _time_series_frame,_time_series_args
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_time_series_frame(case);args=_time_series_args("experiment")
     params={"time_series_date_col":"day","time_series_value_col":"amount"}
@@ -69,7 +69,7 @@ def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refres
     from tests.support.native_method_cases import _forecast_frame,_forecast_args
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_forecast_frame(case);args=_forecast_args("experiment",case=case)
     params={"forecast_periods":args["periods"],"forecast_date_col":"day","forecast_method":"auto"}
@@ -118,7 +118,7 @@ def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_e
     from tests.support.native_method_cases import _periods_frame,_periods_args
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_periods_frame("regular" if case.startswith("ratio") else case);args=_periods_args("experiment")
     if case=="new_group":args["dimensions"]="group"

@@ -71,7 +71,7 @@ def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(e
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.agent.context import use_agent_context
  from data_agent.tools.report import export_assistant_reply
  from data_agent.llm.client import Response,ToolCall
@@ -124,7 +124,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     _,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)

@@ -58,7 +58,8 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer,collect_products
+ from data_agent.agent.publication.runtime import collect_products
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.agent.publication.facts import load_receipt_result
  from data_agent.agent.context import use_agent_context
  from data_agent.tools.report import export_assistant_reply
@@ -131,7 +132,7 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response
@@ -200,7 +201,7 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     from data_agent.agent.context import use_agent_context,get_current_context
     from data_agent.llm.client import Response,ToolCall
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager

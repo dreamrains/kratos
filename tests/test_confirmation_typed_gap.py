@@ -60,7 +60,7 @@ def test_host_cleaning_risk_with_affected_route_still_pauses():
         session_id="phase3",
         turn_id="cleaning",
         message_version=1,
-        source="question_need_detector",
+        source="native_input_fields",
         operation="data_quality_confirmation",
         request={
             "question": "请确认订单日期的清洗方式。",
@@ -85,7 +85,7 @@ def test_internal_data_quality_without_both_risk_and_route_is_advisory(
         session_id="phase3",
         turn_id="generic",
         message_version=1,
-        source="question_need_detector",
+        source="native_input_fields",
         operation="data_quality_confirmation",
         request={
             "question": "确认数据性质",
@@ -97,36 +97,6 @@ def test_internal_data_quality_without_both_risk_and_route_is_advisory(
     assert QuestionPolicy().evaluate(candidate).disposition == RequestDisposition.ADVISORY
 
 
-def test_detector_route_risk_survives_loop_adapter(tmp_path, monkeypatch):
-    """The real auto-suspend path must not discard deterministic detector evidence."""
-    import data_agent.agent.loop as loop_module
-    from data_agent.agent.loop import AgentLoop
-
-    cfg = loop_module.get_config()
-    monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
-    monkeypatch.setattr(cfg, "skill_auto_discover", False)
-    monkeypatch.setattr(loop_module, "get_config", lambda: cfg)
-    loop = AgentLoop(client=None, session_id="phase3_route_risk")
-    loop._turn_question_need = {
-        "status": "hard_question",
-        "question_type": "data_quality_confirmation",
-        "question": "请确认 order_date 的清洗方式。",
-        "risk_fields": ["order_date"],
-        "affected_routes": ["period_compare"],
-    }
-    loop._pending_confirmation_for_auto_suspend = lambda _state: None
-    captured = {}
-
-    def _capture(payload, *, source, operation):
-        captured.update(payload)
-        captured["source"] = source
-        return None
-
-    loop._suspend_for_required_question_payload = _capture
-    assert loop._maybe_auto_suspend_for_required_question() is None
-    assert captured["source"] == "question_need_detector"
-    assert captured["risk_fields"] == ["order_date"]
-    assert captured["affected_routes"] == ["period_compare"]
 
 
 @pytest.mark.parametrize(

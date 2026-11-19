@@ -77,7 +77,7 @@ def test_long_reason_is_preserved_in_actual_saved_answer(engine):
     import json
     from tests.test_native_business_contracts import seed
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
     loop,_=engine;seed(loop)
     reason='本次原问与所选实际产品、来源和边界均已核对。'*300
@@ -106,7 +106,7 @@ def test_progress_recovery_is_bound_to_current_running_turn(engine):
     assert 'progress_message' not in runs.snapshot(sid)
     runs.progress(sid,'current','已处理：时段比较；正在整理结果。')
     assert runs.snapshot(sid)['progress_message']=='已处理：时段比较；正在整理结果。'
-    runs.request_stop(sid, None, lambda: None)
+    runs.request_stop(sid, 'current', lambda: None)
     runs.progress(sid,'current','迟到进度')
     assert runs.snapshot(sid)['status']=='cancelling' and runs.snapshot(sid)['progress_message']!='迟到进度'
     runs.finish(sid,'current','cancelled')

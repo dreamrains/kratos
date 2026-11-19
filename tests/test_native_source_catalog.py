@@ -96,7 +96,7 @@ def test_original_m04_app_two_uploads_after_unchanged_diag18_response(engine, tm
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
 
     response = original_diag18()

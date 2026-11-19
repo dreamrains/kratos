@@ -103,7 +103,7 @@ def test_structured_result_preview_does_not_duplicate_raw_json_into_publication(
 def test_loop_persists_packet_without_exposing_receipts_after_finalization(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;content="计算当前记录数"
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
     body=loop.run_turn_structured(content).content
@@ -290,7 +290,7 @@ def test_b03_render_includes_omitted_refs_and_requirement_delivery_state(engine)
 
 
 def test_b03_publication_packet_registers_receipt_artifact(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft

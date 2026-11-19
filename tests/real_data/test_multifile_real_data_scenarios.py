@@ -10,7 +10,6 @@ import pandas as pd
 from tests.support.real_data_manifest import REFERENCE_DATA_DIR
 
 from data_agent.agent.analysis_quality_rubric import score_analysis_quality
-from data_agent.agent.relationship_validation import validate_relationship
 
 
 MANIFEST_PATH = Path(__file__).with_name("scenario_manifest.json")
@@ -47,81 +46,8 @@ def test_manifest_declares_safe_multifile_modes_and_existing_files() -> None:
     assert all((_data_dir() / name).is_file() for name in required_names)
 
 
-def test_real_savings_card_relationship_is_diagnostic_not_join_authority() -> None:
-    data_dir = _data_dir()
-    orders = pd.read_excel(data_dir / "省钱卡订单.xlsx")
-    flow = pd.read_excel(data_dir / "省钱卡0201到0510购卡用户付费数据.xlsx")
-
-    relationship = validate_relationship(
-        orders,
-        flow,
-        left_key="user_id",
-        right_key="user_id",
-        left_dataset="savings_card_orders",
-        right_dataset="recent_user_flow",
-    ).to_record()
-
-    assert relationship["cardinality"] == "many_to_many"
-    assert relationship["status"] == "rejected"
-    assert relationship["left_row_coverage"] > 0.9
-    assert relationship["right_row_coverage"] > 0.9
-    assert relationship["row_multiplier"] > 1
-    assert "many_to_many_join_explosion" in relationship["risks"]
-
-    order_times = pd.to_datetime(orders["支付时间"], errors="coerce")
-    flow_times = pd.to_datetime(flow["支付时间"], errors="coerce")
-    assert order_times.notna().all() and flow_times.notna().all()
-    assert flow_times.min() < order_times.min()
-    assert flow_times.max() > order_times.max()
-    assert orders.groupby("user_id").size().max() > 1
-    assert flow.groupby("user_id").size().max() > 1
-
-    diagnostic = score_analysis_quality(
-        relationship_uses=[
-            {
-                "relationship_id": relationship["id"],
-                "validation_status": relationship["status"],
-                "used_for_claim": False,
-            }
-        ]
-    )
-    assert diagnostic["global_publish_gate"] is True
 
 
-def test_fault_injection_rejects_missing_key_and_many_to_many_claim_use() -> None:
-    left = pd.DataFrame({"user_id": [1, 1, None], "period": ["A", "A", "B"]})
-    right = pd.DataFrame({"user_id": [1, 1, 2], "period": ["B", "B", "B"]})
-
-    missing_key = validate_relationship(
-        left,
-        right,
-        left_key="missing_key",
-        right_key="user_id",
-    ).to_record()
-    many_to_many = validate_relationship(
-        left,
-        right,
-        left_key="user_id",
-        right_key="user_id",
-    ).to_record()
-
-    assert missing_key["status"] == "rejected"
-    assert "missing_left_key" in missing_key["risks"]
-    assert many_to_many["status"] == "rejected"
-    assert many_to_many["cardinality"] == "many_to_many"
-
-    result = score_analysis_quality(
-        relationship_uses=[
-            {
-                "relationship_id": many_to_many["id"],
-                "validation_status": many_to_many["status"],
-                "used_for_claim": True,
-                "time_scope_compatible": False,
-            }
-        ]
-    )
-    assert result["claim_delivery_ready"] is False
-    assert result["global_publish_gate"] is False
 
 
 def test_scenario_runner_writes_report_without_modifying_source_files(tmp_path: Path) -> None:
@@ -182,3 +108,44 @@ def test_scenario_runner_rejects_malformed_manifest(tmp_path: Path) -> None:
 
     assert completed.returncode != 0
     assert "malformed manifest" in completed.stderr.lower()
+
+
+def test_original_card_time_coverage_and_actual_duplicate_key_pairs():
+    from collections import Counter
+    orders=pd.read_excel(_data_dir()/'省钱卡订单.xlsx')
+    flow=pd.read_excel(_data_dir()/'省钱卡0201到0510购卡用户付费数据.xlsx')
+    left,right=Counter(orders['user_id']),Counter(flow['user_id'])
+    common=left.keys() & right.keys()
+    assert sum(left[k] for k in common)==70 and sum(right[k] for k in common)==13757
+    assert sum(left[k]>1 and right[k]>1 for k in common)==7
+    assert sum(left[k]*right[k] for k in common)==15315
+    order_times=pd.to_datetime(orders['支付时间'],errors='coerce')
+    flow_times=pd.to_datetime(flow['支付时间'],errors='coerce')
+    assert order_times.notna().all() and flow_times.notna().all()
+    assert flow_times.min()<order_times.min() and flow_times.max()>order_times.max()
+
+
+def test_actual_merge_keeps_duplicate_null_and_composite_key_semantics_and_rejects_missing_key():
+    from data_agent.agent.context import AgentContext,use_agent_context
+    from data_agent.session.workspace import Workspace
+    from data_agent.tools.data_transform import transform_data
+    ctx=AgentContext(session_id='merge_component',workspace=Workspace())
+    left=pd.DataFrame({'user_id':[1,1,None],'period':['A','A','B'],'left_row':[0,1,2]})
+    right=pd.DataFrame({'user_id':[1,1,2,None],'period':['A','B','B','B'],'right_row':[0,1,2,3]})
+    with use_agent_context(ctx):
+        ctx.workspace.add('left',left);ctx.workspace.add('right',right)
+        before=ctx.workspace._publication_source_identities()
+        bad=json.loads(transform_data('left','merge',other_name='right',merge_on='missing_key',save_as='bad'))
+        assert bad.get('error') and not ctx.workspace.exists('bad')
+        assert ctx.workspace._publication_source_identities()==before
+        for name,keys in [('single',['user_id']),('composite',['user_id','period'])]:
+            result=json.loads(transform_data('left','merge',params=json.dumps({'other_name':'right','on':keys,'how':'inner'}),save_as=name))
+            assert not result.get('error'),result
+            actual=ctx.workspace.get(name)
+            def key(row):return tuple(None if pd.isna(row[k]) else row[k] for k in keys)
+            pairs={(int(a['left_row']),int(b['right_row'])) for _,a in left.iterrows() for _,b in right.iterrows() if key(a)==key(b)}
+            assert set(zip(actual['left_row'],actual['right_row']))==pairs
+            assert len(actual)==(5 if name=='single' else 3)
+            assert len(ctx.workspace._publication_data_identity(name)['parent_version_ids'])==2
+        assert ctx.workspace._publication_data_identity('left')==before['left']
+        assert ctx.workspace._publication_data_identity('right')==before['right']

@@ -1,5 +1,5 @@
 """Workbench projection of exact accepted answers and explicit gaps."""
-from data_agent.agent.publication.runtime import read_answer, _claim_current_identities
+from data_agent.agent.publication.accepted_answers import read_answer, _claim_current_identities
 from data_agent.agent.publication.contracts import METADATA_RECEIPT_BINDINGS, accepted_render_rows
 from data_agent.agent.publication.renderer import claim_text, STATUS_LABELS
 

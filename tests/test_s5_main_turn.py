@@ -22,7 +22,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.m05_transport import M05Transport
 
     _, cfg = engine
@@ -192,9 +192,10 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']
             for r in host_reviews] == [[prompts[0]], [prompts[1]]]
     # The old root and its exact proof stay outside the new semantic vote.
-    inherited = result['inherited_answer']
-    assert inherited['answer_ref'] == original_ref
-    assert inherited['outcome']['status'] == 'answered'
+    assert baseline['answer_ref']==original_ref
+    assert baseline['answer_id']==answer1['answer_id']
+    assert all(o['status']=='answered' for o in answer1['requirement_outcomes'])
+    assert 'inherited_answer' not in result
     assert [[p['text'] for p in r['parts'].values() if p['kind'] == 'request']
             for r in replay.audit_requests] == [[prompts[0]], [prompts[1]]]
     assert any(r.get('source_request') == prompts[0] for r in host_reviews[-1]['requirements'])
@@ -207,7 +208,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
 def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path, monkeypatch, capacity_refusal):
     from pathlib import Path
     from data_agent.agent.loop import AgentLoop
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT, RequestCapacityError
     from data_agent.session.history import load_session
@@ -402,7 +403,7 @@ def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, st
     from data_agent.llm.request_policy import ONE_SHOT
     from tests.support.m05_transport import M05Transport
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     frame = pd.DataFrame({'date': pd.date_range('2026-09-01', periods=12), 'amount': [10] * 12})
     loop.context.workspace.add('orders', frame)

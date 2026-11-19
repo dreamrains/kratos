@@ -11,7 +11,7 @@ from tests.test_trusted_publication_semantics import engine  # noqa: F401
 @pytest.mark.parametrize('choice,net', [('both', 86), ('coupon', 96), ('skipped', None),
                                         ('missing', None), ('wrong_version', None), ('changed_source', None)])
 def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(engine, tmp_path, choice, net):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app

@@ -1,54 +1,8 @@
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.multi_file_scope import build_analysis_scope_plan
 from data_agent.agent.route_capabilities import build_route_capabilities
 from data_agent.agent.trust_view import build_trust_view
 
 
-def test_scope_plan_keeps_relationship_evidence_out_of_file_assignment():
-    state = AnalysisSessionState(session_id="a4237f2cee72_regression", data_state="data_loaded")
-    state.data_pool = [
-        {
-            "file_id": "orders",
-            "filename": "省钱卡订单.xlsx",
-            "dataset": "省钱卡订单",
-            "columns": ["order_id", "user_id", "paid_at", "revenue"],
-            "key_fields": ["order_id", "user_id"],
-            "time_fields": ["paid_at"],
-        },
-        {
-            "file_id": "coupon",
-            "filename": "优惠券核销.xlsx",
-            "dataset": "优惠券核销",
-            "columns": ["主用户ID", "产品用户ID", "优惠券ID", "核销时间"],
-            "key_fields": [],
-            "time_fields": ["核销时间"],
-        },
-    ]
-    state.set_active_bundle({
-        "bundle_id": "bundle_orders",
-        "file_ids": ["orders"],
-        "dataset_names": ["省钱卡订单"],
-    })
-    state.file_relationships = [{
-        "relationship_id": "rel_orders_coupon",
-        "file_ids": ["orders", "coupon"],
-        "status": "possibly_linked",
-        "requires_confirmation": True,
-        "evidence": ["User alias fields may connect coupon usage to orders."],
-    }]
-    state.dataset_contracts = [
-        {"id": "duc_orders", "dataset": "省钱卡订单", "quality_status": "ready"},
-        {"id": "duc_coupon", "dataset": "优惠券核销", "quality_status": "ready"},
-    ]
-
-    plan = build_analysis_scope_plan(state, user_goal="评估省钱卡是否值得继续运营")
-
-    assert [item["file_id"] for item in plan["eligible_files"]] == ["orders", "coupon"]
-    assert [item["file_id"] for item in plan["available_files"]] == ["orders", "coupon"]
-    assert plan["used_files"] == []
-    assert plan["decision_files"] == []
-    assert plan["scope_status"] == "ready_with_notes"
-    assert all("relationship" not in item for item in plan["file_decisions"])
 
 
 def test_method_confirmation_remains_in_internal_state_not_workbench_projection():

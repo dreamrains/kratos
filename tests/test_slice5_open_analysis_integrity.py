@@ -1,7 +1,6 @@
 import json
 
 from data_agent.agent.compact import CompactState, compact_history
-from data_agent.agent.synthesis_policy import derive_synthesis_policy
 from data_agent.knowledge.retrieval import KnowledgeRetrievalService
 from data_agent.tools.registry import registry, tool_search
 from data_agent.tools.sandbox import run_python
@@ -29,17 +28,6 @@ def test_run_python_blocks_pandas_and_numpy_io_and_emits_replay_receipt():
     assert len(receipt["replay"]["code_sha256"]) == 64
 
 
-def test_synthesis_keeps_conditional_recommendations_and_explanation_discipline():
-    policy = derive_synthesis_policy(
-        user_input="recommend a retention intervention",
-        state={"answer_requirements":[{"id":"rq_action","lifecycle_status":"active","semantic_kind":"conditional_action"}]},
-        evidence_records=[{"claim": "D7 retention fell", "confidence": "high"}],
-    )
-
-    assert policy.answer_mode == "advisory"
-    assert "decision_recommendation" not in policy.suppressed_moves
-    assert policy.risk_boundary=="host_claims"
-    assert policy.required_moves==["core_answer","method_note","limitation","next_step"]
 
 
 def test_conflict_detection_requires_explicit_shared_identifier_not_token_overlap():

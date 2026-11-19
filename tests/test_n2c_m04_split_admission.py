@@ -16,7 +16,7 @@ import pytest
 from data_agent.llm.client import LLMClient, Response, ToolCall
 from data_agent.llm.request_policy import ONE_SHOT
 from data_agent.agent.publication.live_review import INSTRUCTIONS
-from data_agent.agent.publication.runtime import read_answer
+from data_agent.agent.publication.accepted_answers import read_answer
 from data_agent.session.history import load_session
 from data_agent.web.agent_manager import AgentManager
 from data_agent.web.app import create_app

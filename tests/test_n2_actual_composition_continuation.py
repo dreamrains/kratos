@@ -77,7 +77,7 @@ def test_real_partial_delivery_is_known_by_actual_identity_without_a_projection_
 @pytest.mark.parametrize('required_missing', [False, True])
 def test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_controls_outcome(engine, required_missing):
     from data_agent.llm.client import Response, ToolCall
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview, seed
     from tests.support.publication_runtime import published_refs

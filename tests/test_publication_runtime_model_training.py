@@ -32,7 +32,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     from tests.support.native_method_cases import _ml_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     is_shap=case.startswith("shap_");classification=case.startswith("classification_") or case in {"shap_binary","shap_multiclass","shap_single_output"}
@@ -305,7 +305,7 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
     from data_agent.agent.context import get_current_context,use_agent_context
     from data_agent.agent.publication.facts import load_execution_plan,load_receipt_result
     from data_agent.session.history import load_session,list_artifacts
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager
     from data_agent.tools.report import export_assistant_reply
     from tests.support.native_method_cases import _ml_frame

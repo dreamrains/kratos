@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import data_agent.config as config_module
-import data_agent.agent.intent as intent_module
+
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.prompts import build_system_prompt
 from data_agent.config import AgentConfig
@@ -38,15 +38,10 @@ def test_tools_create_search_memory_and_prompt_context(tmp_path: Path, monkeypat
     assert "<memory_hints" in prompt
 
 
-class _FakeIntent:
-    intent_type = "directed_analysis"
-
-    def to_dict(self):
-        return {"intent_type": self.intent_type, "ambiguities": []}
 
 
 def test_prompt_wraps_dynamic_context_without_project_knowledge_label(monkeypatch):
-    monkeypatch.setattr(intent_module, "plan_turn_intent", lambda *_args, **_kwargs: _FakeIntent())
+
 
     prompt = build_system_prompt(
         tool_list="search_knowledge",

@@ -229,7 +229,7 @@ def test_captured_real_q1_rules_examples_and_denials_keep_bytes_with_explicit_or
 def test_formal_cards_consume_actual_selection_and_do_not_promote_unselected_receipts(engine,tmp_path,selected):
     from tests.test_native_business_contracts import seed
     from tests.test_n2_request_delivery import DirectMain,RemainingReview
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.trust_view import build_trust_view
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.llm.client import Response

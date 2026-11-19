@@ -61,7 +61,7 @@ def _ordinary_knowledge_transport(kwargs, reply):
 def test_ordinary_consultation_and_retired_override_through_original_entry(engine, case):
     from data_agent.llm.client import LLMClient, _request_purpose
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
 
@@ -136,7 +136,7 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
 
 
 def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import LLMClient, _request_purpose
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
@@ -214,7 +214,6 @@ class _FixedFirstAnswer:
         self.request, self.content, self.kind, self.outcome, self.unavailable = CASES[case]
         self.main_views = []
         self.audit_requests = []
-        self.classification_requests = []
         self.authorization_requests = []
 
     def for_purpose(self, **_kwargs):
@@ -264,13 +263,6 @@ class _FixedFirstAnswer:
             from tests.support.audit_return import document
             payload = document(request, rows)
             return Response(text=json.dumps(payload, ensure_ascii=False))
-        prompt = messages[-1].get("content", "")
-        if "你是一个数据分析助手的意图分类器" in prompt:
-            self.classification_requests.append(prompt)
-            # Explicitly low-information classification author. This label is
-            # never accepted as proof of pure consultation by the product.
-            return Response(text=json.dumps({"intent_type": "knowledge_qa", "ambiguities": [],
-                                             "requested_outputs": []}, ensure_ascii=False))
         assert "</accepted_answer_contract>\n" in system, "Unexpected auxiliary/model layer"
         view = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
         assert public_request_original(view)[1] == self.request
@@ -361,7 +353,7 @@ def _run(loop, request, streaming):
 @pytest.mark.parametrize('fault', ['none', 'unsupported_number', 'mixed_original_proof'])
 def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
 
     loop, _ = engine
@@ -404,7 +396,7 @@ def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("case", list(CASES))
 def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_empty_proposal(engine, client_route, streaming, case):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     source = loop.context.workspace.get("orders").copy(deep=True)
     assert len(source) == 12 and source["amount"].sum() == 180
@@ -451,7 +443,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
 @pytest.mark.parametrize("client_route", ["direct", "sdk"])
 @pytest.mark.parametrize("streaming", [False, True])
 def test_same_concept_in_new_request_cannot_borrow_prior_request_review(engine, client_route, streaming):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     author = _FixedFirstAnswer("concept")
     _install(loop, author, client_route)
@@ -459,7 +451,7 @@ def test_same_concept_in_new_request_cannot_borrow_prior_request_review(engine, 
     first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     first_answer = read_answer(loop.session_id, first_ref)
     assert first_answer["body"] == first_body and len(author.audit_requests) == 1
-    assert len(author.authorization_requests)==1
+    assert author.authorization_requests==[]
     second_body = _run(loop, author.request, streaming)
     assert len(author.main_views) == len(author.audit_requests) == 2
     assert public_request_original(author.main_views[0])[0] != public_request_original(author.main_views[1])[0]

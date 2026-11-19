@@ -97,7 +97,7 @@ def test_completed_response_with_unselected_result_closes_progress_without_answe
     assert tasks and all(t['status'] not in {'pending','blocked','in_progress'} for t in tasks)
     assert any(t['status']=='closed_by_publication' and t['closure_reason']=='superseded_by_publication' for t in tasks)
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     with use_agent_context(loop.context):
         answers=[read_answer(sid,m['answer_ref']) for m in saved['messages'] if m.get('answer_ref')]
     outcomes=[o for a in answers for o in a['requirement_outcomes']]

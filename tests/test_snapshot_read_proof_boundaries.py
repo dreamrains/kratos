@@ -4,6 +4,7 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import json
 import os
@@ -297,7 +298,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
         assert len(changed) == 1, result
         for reference in state.accepted_answers:
             assert reference['answer_id'] != changed[0]
-            saved = runtime.read_answer(loop.session_id, reference)
+            saved = accepted_answer_owner.read_answer(loop.session_id, reference)
             assert not _amounts(saved['source_snapshot']['claims'])
             assert all(outcome['status'] != 'answered' for outcome in saved['requirement_outcomes'])
         return
@@ -647,7 +648,8 @@ def test_native_plan_locator_is_captured_before_first_seal_persists_cold_and_sta
     from contextvars import Context
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.runtime import read_answer, collect_products
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager
 
     loop, cfg, receipt, _, _, _, model, requests, seals = _locator_native_result(

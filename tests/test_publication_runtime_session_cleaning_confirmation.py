@@ -27,7 +27,7 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
     from data_agent.web.agent_manager import AgentManager
     from data_agent.llm.client import Response,ToolCall
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
@@ -106,7 +106,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
     from data_agent.web.agent_manager import AgentManager
     from data_agent.llm.client import Response, ToolCall
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     import data_agent.tools.data_io as producer
@@ -215,7 +215,7 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
     from data_agent.tools.report import export_assistant_reply

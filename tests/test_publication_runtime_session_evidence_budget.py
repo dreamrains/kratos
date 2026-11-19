@@ -59,7 +59,7 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=engine
  monkeypatch.setattr(cfg,'mcp_enabled',False);monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000 if mode=='soft' else 120000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  name='experiment';n=3000;text='分析上传数据，将其命名为experiment；按amount降序交付全部3000条amount和label记录，保持完整尾部和原值。'+('并解释排行含义。' if mode=='hard' else '不添加解释。')
@@ -155,7 +155,7 @@ def test_s3_original_e05_normal_original_detail_read(engine,monkeypatch,fault):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  text='分析上传数据，将其命名为experiment；只报告按amount降序排行的返回记录条数，n=3000，不展示排行明细，不解释。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':3000,'topn_columns':['amount','label'],'topn_output':'n'};model=_S3OriginalReferenceModel(text,'experiment','top_n',{'name':'experiment','n':3000,'sort_by':'amount','ascending':False,'columns':'amount,label'},[{'kind':'measurement','scope':{'datasets':['experiment'],'metrics':['amount','label'],'quantity':'count','parameters':params}}],fault=fault);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_reference_'+str(fault);raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(3000))).encode()
  with app.test_client() as h:
@@ -205,7 +205,7 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.agent.publication import runtime
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
  text='分析上传数据，将其命名为experiment；按amount降序交付全部四组原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=_S3OriginalBudgetModel(text,'experiment','top_n',{'name':'experiment','n':4,'sort_by':'amount','ascending':False,'columns':'group,amount'},[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':params}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e09_'+change;seen=[];original=runtime.publish
@@ -238,7 +238,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);original=AgentLoop._prepare_analysis_turn;sid='e10_'+hashlib.sha256(behavior.encode('utf-8')).hexdigest()[:8]
  def prepare(loop,*a,**kw):
   result=original(loop,*a,**kw)

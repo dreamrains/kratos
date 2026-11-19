@@ -200,7 +200,7 @@ def _v2_confirmed_without_result(engine,content):
 
 def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=False):
     from tests.test_trusted_publication_runtime import AppClient
-    from data_agent.agent.intent import TurnIntent
+
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.llm.client import Response
     import pandas as pd

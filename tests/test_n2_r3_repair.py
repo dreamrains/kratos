@@ -60,7 +60,7 @@ def two_days(loop):
 @pytest.mark.parametrize('review_available',[True,False])
 def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consumers(engine,monkeypatch,purpose,review_available):
     from plotly.graph_objects import Figure
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.llm.client import Response
     loop,cfg=engine;two_days(loop)
@@ -108,7 +108,7 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
     import pandas as pd
     from data_agent.agent.publication.contracts import METHOD_SCOPE_GUIDANCE
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
     from zipfile import ZipFile
     sealed=Path('artifacts/n2-natural-20261110-r3')
@@ -167,7 +167,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
     review=Change();loop.client,loop.auxiliary_llm_client=main,review
     events=list(loop.stream_turn('比较两日原金额并展示正式图。'))
     assert len(review.wire)==1 and review.original
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert answer['audit_status']=='unavailable' and not answer['artifact_refs']
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
@@ -181,7 +181,7 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
     from plotly.graph_objects import Figure
     from tests.test_shared_contract_normal_chains import _app, _events, _answer
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
     _,cfg=engine;sid='992d3925939e'
     base=Path('artifacts/n2-natural-20261110-r3')
@@ -229,32 +229,21 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
     assert all((root/'analyses'/name).read_bytes()==raw for name,raw in original.items())
 
 
-def test_sealed_r3_same_roots_readonly_projection_keeps_legal_members_without_old_completion(engine,monkeypatch):
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer, answer_baselines
-    from tests.support.publication_runtime import snapshot_for_turn
-    from data_agent.agent.publication.continuation_view import completed_requirement_ids
-    from tests.test_shared_contract_normal_chains import _app
-    _,cfg=engine
-    frozen=json.loads(Path('artifacts/n2-natural-20261110-r3/freeze.json').read_bytes())
-    sessions=Path(frozen['sessions_dir']);workspace=Path(frozen['workspace_dir']);sid='992d3925939e'
-    root=sessions/sid
-    assert root.is_dir(), 'Exact original runtime roots required for this read-only historical proof witness.'
-    before={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
-    monkeypatch.setattr(cfg,'sessions_dir',sessions);monkeypatch.setattr(cfg,'workspace_dir',workspace)
-    app,manager=_app(object(),object());loop=manager.get_or_create(session_id=sid)
-    with use_agent_context(loop.context):
-        original=[read_answer(sid,ref) for ref in loop.context.analysis_state.accepted_answers]
-        loop._publication_turn_id=original[-1]['turn_id']
-        current=next(m['request_id'] for m in reversed(loop.messages) if m.get('role')=='user')
-        snapshot=snapshot_for_turn(loop,_save=False).as_dict()
-        baselines=answer_baselines(loop)
-        completed=completed_requirement_ids(snapshot,current,baselines)
-        owner=original[0]['source_snapshot']['requirements'][0]['id']
-        requirement=next(r for r in snapshot['requirements'] if r['id']==owner)
-        assert owner not in completed and not requirement.get('inherited_answer')
-        assert requirement['prior_delivery']['products']['claim']
-        assert not requirement['prior_delivery']['products']['artifact']
-        assert {c['scope']['dataset'] for c in snapshot['claims']} >= {f'M03-source-{i}' for i in range(1,7)}
-        assert all(not p.get('chart_binding') for p in [a.get('target',{}) for a in snapshot['artifacts']])
-    assert before=={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
+def test_sealed_r3_retired_schema_is_not_decoded_by_current_answer_reader(engine, monkeypatch):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import SCHEMA, ContractError
+    _, cfg = engine
+    frozen = json.loads(Path('artifacts/n2-natural-20261110-r3/freeze.json').read_bytes())
+    sessions, sid = Path(frozen['sessions_dir']), '992d3925939e'
+    monkeypatch.setattr(cfg, 'sessions_dir', sessions)
+    root = sessions / sid
+    before = {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in root.rglob('*') if p.is_file()}
+    state = json.loads((root / 'analysis_state.json').read_bytes())
+    reference = state['accepted_answers'][0]
+    original = json.loads((root / reference['path']).read_bytes())
+    assert original['schema'] != SCHEMA
+    with pytest.raises(ContractError):
+        read_answer(sid, reference)
+    assert before == {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in root.rglob('*') if p.is_file()}

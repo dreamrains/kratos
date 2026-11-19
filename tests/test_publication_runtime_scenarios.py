@@ -18,7 +18,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     import io,hashlib,pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
@@ -190,7 +190,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     from tests.support.native_method_cases import _ml_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context

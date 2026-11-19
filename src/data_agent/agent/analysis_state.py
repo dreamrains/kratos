@@ -73,8 +73,6 @@ def _text(value: Any) -> str:
     return ""
 
 
-def _material_request_identity(value: Any) -> str:
-    return " ".join(_text(value).casefold().split())
 
 
 def _text_list(value: Any) -> list[str]:
@@ -164,7 +162,7 @@ class AnalysisSessionState:
             dataset_bundles=list(data.get("dataset_bundles") or []),
             file_relationships=list(data.get("file_relationships") or []),
             active_bundle_id=data.get("active_bundle_id") or "",
-            analysis_plan=data.get("analysis_plan") or data.get("analysis_spec"),
+            analysis_plan=data.get("analysis_plan"),
             analysis_spec=data.get("analysis_spec"),
             evidence_records=list(data.get("evidence_records") or []),
             tool_receipts=list(data.get("tool_receipts") or []),
@@ -576,57 +574,7 @@ class AnalysisSessionState:
                 setattr(self, key, value)
         if "analysis_spec" in updates and isinstance(updates["analysis_spec"], dict):
             self.analysis_spec = updates["analysis_spec"]
-        if isinstance(updates.get("method_confirmation"), dict):
-            self._apply_method_confirmation(updates["method_confirmation"], _text(answer))
 
-    def _apply_method_confirmation(self, confirmation: dict[str, Any], action: str) -> None:
-        spec = self.analysis_spec if isinstance(self.analysis_spec, dict) else {}
-        spec_id = _text(confirmation.get("analysis_spec_id"))
-        playbook_id = _text(confirmation.get("playbook_id"))
-        if not spec_id or spec_id != _text(spec.get("id")):
-            return
-
-        resolution = {
-            "analysis_spec_id": spec_id,
-            "playbook_id": playbook_id,
-            "request_identity": _material_request_identity(spec.get("goal")),
-        }
-        if action == "confirm_method":
-            resolution["status"] = "approved"
-            self.stage = "plan"
-        elif action == "clarify_method_scope":
-            resolution["status"] = "clarification_required"
-            self.stage = "scope"
-            clarification_id = f"method_scope_{playbook_id}_{spec_id}"
-            if not any(
-                item.get("id") == clarification_id and item.get("status", "pending") == "pending"
-                for item in self.pending_confirmations
-            ):
-                self.add_confirmation({
-                    "id": clarification_id,
-                    "confirmation_type": "method_scope_clarification",
-                    "question": "Please clarify the target metric, time window, or comparison scope, then confirm the method plan.",
-                    "options": [
-                        {
-                            "label": "Use the clarified scope",
-                            "value": "confirm_method",
-                            "description": "Approve the current method plan with the clarified scope.",
-                        },
-                        {
-                            "label": "Keep clarifying scope",
-                            "value": "clarify_method_scope",
-                            "description": "Keep analysis execution blocked while the scope is refined.",
-                        },
-                    ],
-                    "blocking_reason": "method scope requires clarification before high-risk analysis",
-                    "related_spec_id": spec_id,
-                    "state_updates": {"method_confirmation": dict(confirmation)},
-                    "source": "method_scope_clarification",
-                })
-        else:
-            return
-        spec["method_confirmation"] = resolution
-        self.analysis_spec = spec
 
 def load_analysis_state(session_id: str, project_name: Optional[str] = None) -> AnalysisSessionState:
     path = _state_path(session_id)
@@ -781,69 +729,3 @@ def analysis_state_summary(state: AnalysisSessionState | None) -> str:
         last = state.regression_history[-1]
         lines.append(f"- last_regression: {last.get('from_stage')} → {last.get('to_stage')} ({last.get('reason')})")
     return "\n".join(lines)
-
-
-def analysis_completeness_summary(state: AnalysisSessionState | None, require_charts: bool = False) -> dict[str, Any]:
-    """Compatibility summary for older callers.
-
-    ``require_charts`` is intentionally ignored. Chart presence is no longer a
-    hard quality gate; use ``analysis_quality_summary`` for the expert flow.
-    """
-    if state is None:
-        return {"status": "incomplete", "missing": ["analysis_state"], "counts": {}}
-
-    records = list(state.evidence_records or [])
-    missing: list[str] = []
-
-    if not records:
-        missing.append("evidence_records")
-    if any(record.get("statistical_detail_status") == "missing" for record in records):
-        missing.append("statistical_details")
-
-    return {
-        "status": "complete" if not missing else "incomplete",
-        "missing": sorted(set(missing)),
-        "counts": {
-            "evidence_records": len(records),
-        },
-    }
-
-
-def analysis_quality_summary(state: AnalysisSessionState | None) -> dict[str, Any]:
-    """Evaluate whether the analysis is ready for expert-facing output."""
-    if state is None:
-        return {"status": "incomplete_can_continue", "missing": ["analysis_state"], "counts": {}}
-
-    missing: list[str] = []
-    plan = state.analysis_plan or state.analysis_spec or {}
-    evidence = list(state.evidence_records or [])
-
-    if not evidence:
-        missing.append("evidence_records")
-
-    if any(record.get("statistical_detail_status") == "missing" for record in evidence):
-        missing.append("statistical_details")
-
-    for record in evidence:
-        if record.get("sample_size") in (None, "", [], {}):
-            missing.append("sample_size")
-        if record.get("time_scope") in (None, "", [], {}):
-            missing.append("time_scope")
-        if record.get("calculation_method") in (None, "", [], {}):
-            missing.append("calculation_method")
-        if record.get("method_detail") in (None, "", [], {}):
-            missing.append("method_detail")
-
-    status = "complete"
-    unique_missing = sorted(set(missing))
-    if unique_missing:
-        status = "incomplete_can_continue"
-
-    return {
-        "status": status,
-        "missing": unique_missing,
-        "counts": {
-            "analysis_plan": 1 if plan else 0,
-            "evidence_records": len(evidence),
-        },
-    }

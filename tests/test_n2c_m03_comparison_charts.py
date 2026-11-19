@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from data_agent.agent.publication.runtime import read_answer
+from data_agent.agent.publication.accepted_answers import read_answer
 from data_agent.session.history import load_session
 from tests.support.publication_runtime import published_refs
 from tests.test_n2_publication_simplification import ReceiptAuthor, comparison

@@ -46,7 +46,7 @@ def test_correlation_all_public_methods_preserve_full_matrix_and_undefined_cells
 
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
 def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_and_method(engine,method):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -162,7 +162,7 @@ def test_did_rejects_inputs_that_do_not_represent_declared_binary_cells(engine,f
 
 @pytest.mark.parametrize("case",["complete","singletons","missing_cell"])
 def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -311,7 +311,7 @@ def test_ab_each_public_method_has_independent_numeric_oracle_and_actual_method(
 
 @pytest.mark.parametrize("case",["independent","paired","one_pair","degenerate"])
 def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engine,case):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -555,7 +555,7 @@ def test_factor_closed_adapter_rejects_forged_inference_scope_or_method(engine,m
 
 @pytest.mark.parametrize("fault",[None,"features","unit","time","metric","kind"])
 def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -675,7 +675,7 @@ def test_quick_profile_quality_counts_all_missing_columns_not_only_threshold_fai
 @pytest.mark.parametrize("tool,compact",[("quick_profile",False),("quick_profile",True),("assess_readiness",False)])
 @pytest.mark.parametrize("fault",[None,"parameter","output"])
 def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tmp_path,tool,compact,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session

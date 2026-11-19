@@ -5,6 +5,9 @@ and its already-answered reuse), Q12 (model-claimed safe defaults and scopes
 are never trusted), and the reuse semantics R01–R05.
 """
 
+import pytest
+from data_agent.agent.confirmation.models import ConfirmationContractError
+
 from data_agent.agent.confirmation.decision import (
     decision_context_from_candidate,
     is_method_approval_shaped,
@@ -65,27 +68,20 @@ class TestDecisionContract:
         assert result.disposition is RequestDisposition.CONFIRMATION
         assert result.request is not None
 
-    def test_q09_method_approval_ask_downgrades_to_advisory(self):
-        result = QuestionPolicy().evaluate(_candidate(METHOD_ASK))
+    def test_retired_method_approval_is_rejected_before_card_construction(self):
+        with pytest.raises(ConfirmationContractError):_candidate(METHOD_ASK)
 
-        assert result.disposition is RequestDisposition.ADVISORY
-        assert "方法" in result.reason or "内部决策" in result.reason
-
-    def test_q04_cost_scope_mislabeled_as_method_is_recovered_as_business_gap(self):
-        candidate = _candidate(MISLABELED_COST_SCOPE_ASK)
-        result = QuestionPolicy().evaluate(candidate)
-
-        assert decision_context_from_candidate(candidate)["decision_kind"] == "metric_definition"
-        assert candidate.resolution_params["confirmation_type"] == "metric_definition"
+    def test_cost_scope_uses_current_business_type_without_retired_tag_recovery(self):
+        with pytest.raises(ConfirmationContractError):_candidate(MISLABELED_COST_SCOPE_ASK)
+        request=dict(MISLABELED_COST_SCOPE_ASK,confirmation_type='metric_definition')
+        candidate=_candidate(request)
+        assert decision_context_from_candidate(candidate)['decision_kind']=='metric_definition'
         assert not is_method_approval_shaped(candidate)
-        assert result.disposition is RequestDisposition.CONFIRMATION
+        assert QuestionPolicy().evaluate(candidate).disposition is RequestDisposition.CONFIRMATION
 
-    def test_q09_explicit_method_permission_is_not_promoted_by_cost_words(self):
-        request = dict(METHOD_ASK)
-        request["question"] = "是否使用 ROI 模型继续分析渠道成本？"
-        result = QuestionPolicy().evaluate(_candidate(request))
-
-        assert result.disposition is RequestDisposition.ADVISORY
+    def test_retired_method_permission_is_not_promoted_by_cost_words(self):
+        request=dict(METHOD_ASK,question='是否使用 ROI 模型继续分析渠道成本？')
+        with pytest.raises(ConfirmationContractError):_candidate(request)
 
     def test_candidate_without_semantic_kind_is_not_a_business_gap(self):
         # 无语义类型（decision_kind 为空）的候选不是业务缺口——问题文本再具体
@@ -255,24 +251,15 @@ class TestDetectorGateContext:
 class TestLoopDirectAskIntegration:
     """Q09/Q10 at the loop layer: advisory asks answer in-turn; real gaps suspend."""
 
-    def test_q09_method_ask_returns_advisory_text_not_suspension(self, tmp_path, monkeypatch):
+    def test_retired_method_ask_cannot_create_a_loop_suspension(self,tmp_path,monkeypatch):
         import data_agent.agent.loop as loop_module
-        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired
-
-        cfg = loop_module.get_config()
-        monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
-        loop = AgentLoop(client=None, session_id="ic2_method_ask")
-
-        ucc = UserConfirmationRequired(
-            question="是否使用留存方法继续分析？",
-            options=[{"label": "按此方法继续", "value": "confirm_method"}],
-            confirmation_type="method_confirmation",
-        )
-
-        result = loop._suspend_for_confirmation_request(ucc, turn_id="ask_1")
-
-        assert isinstance(result, str)
-        assert "无需用户确认" in result
+        from data_agent.agent.loop import AgentLoop,UserConfirmationRequired
+        monkeypatch.setattr(loop_module.get_config(),'sessions_dir',tmp_path)
+        loop=AgentLoop(client=None,session_id='retired_method_ask')
+        request=UserConfirmationRequired(question='是否使用留存方法继续分析？',
+            options=[{'label':'按此方法继续','value':'confirm_method'}],confirmation_type='method_confirmation')
+        with pytest.raises(ConfirmationContractError):loop._suspend_for_confirmation_request(request,turn_id='original_ask')
+        assert loop._confirmation_runtime().checkpoint(loop.session_id) is None
 
     def test_q10_real_semantic_ask_still_suspends(self, tmp_path, monkeypatch):
         import data_agent.agent.loop as loop_module

@@ -7,8 +7,6 @@ from data_agent.agent.analysis_state import (
     STAGES,
     DATA_STATES,
     analysis_state_summary,
-    analysis_completeness_summary,
-    analysis_quality_summary,
 )
 
 
@@ -162,10 +160,11 @@ class TestAnalysisSessionState:
         assert state.data_requirements == []
         assert state.evidence_records == []
 
-    def test_from_dict_legacy_analysis_spec_alias(self):
+    def test_from_dict_preserves_spec_without_minting_a_method_plan(self):
         d = {"session_id": "s1", "analysis_spec": {"goal": "legacy"}}
         state = AnalysisSessionState.from_dict(d, "s1")
-        assert state.analysis_plan == {"goal": "legacy"}
+        assert state.analysis_plan is None
+        assert state.analysis_spec == {"goal": "legacy"}
 
     def test_touch_updates_timestamp(self):
         state = AnalysisSessionState(session_id="s1")
@@ -588,62 +587,3 @@ class TestAnalysisStateSummary:
         state.last_recommended_paths = [{"title": "Trend Analysis"}]
         summary = analysis_state_summary(state)
         assert "Trend Analysis" in summary
-
-
-class TestAnalysisCompletenessSummary:
-    def test_none_state(self):
-        result = analysis_completeness_summary(None)
-        assert result["status"] == "incomplete"
-        assert "analysis_state" in result["missing"]
-
-    def test_empty_evidence_records(self):
-        state = AnalysisSessionState(session_id="s1")
-        result = analysis_completeness_summary(state)
-        assert result["status"] == "incomplete"
-        assert "evidence_records" in result["missing"]
-
-    def test_complete_with_evidence(self):
-        state = AnalysisSessionState(session_id="s1")
-        state.add_evidence_record({
-            "claim": "test",
-            "dataset": "main",
-            "method": "trend",
-            "tool_calls": [],
-            "result_summary": "up",
-            "limitations": "",
-            "confidence": "high",
-        })
-        result = analysis_completeness_summary(state)
-        assert result["status"] == "complete"
-        assert result["counts"]["evidence_records"] == 1
-
-
-class TestAnalysisQualitySummary:
-    def test_none_state(self):
-        result = analysis_quality_summary(None)
-        assert result["status"] == "incomplete_can_continue"
-
-    def test_missing_statistical_details(self):
-        state = AnalysisSessionState(session_id="s1")
-        state.add_evidence_record({
-            "claim": "test", "dataset": "main", "method": "trend",
-            "tool_calls": [], "result_summary": "up", "limitations": "", "confidence": "high",
-        })
-        result = analysis_quality_summary(state)
-        assert result["status"] == "incomplete_can_continue"
-        # Should have missing statistical detail fields
-        assert len(result["missing"]) > 0
-
-    def test_complete_with_full_details(self):
-        state = AnalysisSessionState(session_id="s1")
-        state.add_evidence_record({
-            "claim": "test", "dataset": "main", "method": "trend",
-            "tool_calls": [], "result_summary": "up", "limitations": "", "confidence": "high",
-            "sample_size": "1000",
-            "time_scope": "2024-01 to 2024-12",
-            "calculation_method": "linear regression",
-            "method_detail": "OLS",
-        })
-        result = analysis_quality_summary(state)
-        assert result["status"] == "complete"
-        assert result["counts"]["evidence_records"] == 1

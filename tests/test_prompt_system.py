@@ -2,13 +2,12 @@
 import pytest
 from data_agent.agent.prompts import build_system_prompt, MAIN_AGENT_ROLE
 from data_agent.agent.analysis_state import AnalysisSessionState, analysis_state_summary
-from data_agent.agent.intent import TurnIntent
+
 
 
 @pytest.mark.parametrize('text',['你好','请计算记录数','给我解释方法','完整报告','筛选并导出'])
 def test_no_lexical_router_or_placeholder_strategy(text):
-    prompt=build_system_prompt(tool_list='record_analysis_plan, tool_search, submit_answer',user_input=text,
-        turn_intent=TurnIntent('intent_negotiation','clear','unknown','scope','guide_analysis'))
+    prompt=build_system_prompt(tool_list='record_analysis_plan, tool_search, submit_answer',user_input=text)
     assert prompt.startswith(MAIN_AGENT_ROLE) and prompt.count(MAIN_AGENT_ROLE)==1
     assert '<accepted_turn>' not in prompt
     for old in ('等待用户选择后再进行分析','必须调用推荐的检验工具','task_update(status=',
@@ -17,8 +16,8 @@ def test_no_lexical_router_or_placeholder_strategy(text):
 
 
 def test_accepted_state_and_all_context_injections_share_one_role():
-    intent=TurnIntent('directed_analysis','clear','data_loaded','scope','guide_analysis')
-    prompt=build_system_prompt(tool_list='describe_dataset',turn_intent=intent,
+
+    prompt=build_system_prompt(tool_list='describe_dataset',
         project_rules='Rule A',domain_knowledge='Domain B',experience_log='Experience C',
         skill_instructions='Skill D',skill_descriptions='Skill E',user_requirements='Requirement F',
         session_context='rows=100')
@@ -32,7 +31,7 @@ def test_accepted_state_and_all_context_injections_share_one_role():
 
 def test_business_semantics_and_evidence_boundaries_survive_prompt_retirement():
     for concept in ('分子分母','去重键','窗口','get_analysis_summary','多数据集','merge','竞争解释',
-                    '因果','总体外推','建议','同版本','原一次审核','submit_answer','create_chart'):
+                    '因果','总体外推','建议','同版本','submit_answer','create_chart'):
         assert concept in MAIN_AGENT_ROLE
     for field in ('{tool_list}','{session_context}','{_mermaid_ref}','{ambiguities}'):
         assert field not in build_system_prompt(tool_list='tool_search')

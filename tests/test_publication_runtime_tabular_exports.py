@@ -74,7 +74,7 @@ def test_normal_app_export_alias_format_exact_download_sse_refresh_and_saved_ide
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
@@ -361,7 +361,7 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall

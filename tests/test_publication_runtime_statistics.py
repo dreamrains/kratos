@@ -72,7 +72,7 @@ def test_original_description_statistics_do_not_round_or_float_cast_observed_end
 def test_mixed_consultation_keeps_explicit_result_obligation(engine,monkeypatch,streaming):
     """The nine route labels cannot erase an explicit same-turn calculation."""
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     content="Explain the mean; calculate amount mean on orders"
     # Establish the unmodified engine table's real source/quality contract
@@ -112,7 +112,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monke
     import pandas as pd
     from data_agent.agent.loop import SuspendedForConfirmation
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a"]*6+["b"]*6,"amount":[10]*12,"coupon":[2]*12,"channel":[1]*10+[0]*2}))
     # The same original metric mapping now travels through the real public
@@ -201,7 +201,7 @@ def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,route,ki
         request(loop,"Explain a method" if kind=="knowledge" else "Compute a current amount",kind=kind)
         from data_agent.agent.publication.turns import ensure_request_root
         ensure_request_root(loop)
-        loop.context.turn_intent=SimpleNamespace(intent_type=route)
+
         monkeypatch.setattr(loop,"_build_retrieval_query",lambda *a:"")
         prompt=loop._build_system_prompt()
     assert ("<no_data_recovery>" in prompt) is needs_data
@@ -238,7 +238,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     import pandas as pd
     from data_agent.tools import interaction  # Register the original question tool in this isolated harness.
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
@@ -283,7 +283,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
 ])
 def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,marker,tool,kind):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import publication_prompt, publish, commit
     from tests.support.publication_runtime import parse_draft
     from data_agent.session.history import load_session
@@ -332,7 +332,8 @@ def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,ma
 @pytest.mark.parametrize("compressed",[False,True])
 def test_current_branch_inherits_chat_and_continues_with_independent_authority(engine,compressed):
     from data_agent.session.history import branch_session,load_session,load_canonical_history,list_branches,save_session
-    from data_agent.agent.publication.runtime import require_writable, read_answer
+    from data_agent.agent.publication.runtime import require_writable
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.context import use_agent_context
@@ -418,7 +419,7 @@ def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
 def test_pure_consultation_blocks_unrequested_execution_before_registry(engine,monkeypatch,streaming,tool,args):
     from data_agent.tools.registry import registry
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     content="只解释相关与因果，不计算我的数据"
     executed=[]
@@ -448,7 +449,7 @@ def test_pure_consultation_blocks_unrequested_execution_before_registry(engine,m
 def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engine,case,loaded):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
@@ -520,7 +521,7 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
 def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,content,dataset,tool):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
@@ -547,7 +548,7 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
 
 @pytest.mark.parametrize("path,expected",[( ["result_data","inclusive_days"],12),(["result_data","missing_days"],None),(["stdout"],None),(["dataset_reads",0],None)])
 def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metadata(engine,path,expected):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -589,12 +590,12 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     assert commit(loop,{"role":"assistant"},body) is None
     original={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert original and any(c['id'] in original and c['value']==180 for c in snap.as_dict()['claims'])
-    from data_agent.agent.intent import TurnIntent
+
     from tests.support.plan_inputs import declare_original_requirements
     text="只保留金额原值重述"
     loop.messages.append({"role":"user","content":text,"request_id":"msg_field_reword"})
-    intent=TurnIntent("result_followup","clear","data_loaded","follow_up","answer_directly",requested_outputs=[{"kind":"presentation","exact_span":text}])
-    declare_original_requirements(loop,'msg_field_reword',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=loop._accepted_answer['answer_id'])]);loop.context.turn_intent=intent
+    requested_outputs = [{"kind":"presentation","exact_span":text}]
+    declare_original_requirements(loop,'msg_field_reword',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=loop._accepted_answer['answer_id'])])
     host=snapshot_for_turn(loop).as_dict()
     assert original.issubset({c["id"] for c in host["claims"]})
     assert set(host["requirements"][-1]["claim_ids"])==original
@@ -603,7 +604,7 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
 def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(engine,monkeypatch):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
@@ -636,7 +637,7 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
 def test_actual_data_export_binds_immutable_current_download_and_not_analysis(engine,fmt):
     from pathlib import Path
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -694,7 +695,7 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
 def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     import csv
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)

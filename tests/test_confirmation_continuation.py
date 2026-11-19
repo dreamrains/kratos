@@ -98,7 +98,7 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
@@ -179,7 +179,13 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     responses = [m["tool_call_id"] for m in stored["messages"] if m["role"] == "tool"]
     assert Counter(call_ids) == Counter(responses) and all(n == 1 for n in Counter(responses).values())
     assert [name for name in model.calls if name!="tool_search"] == ["load_data","start_analysis"] + ["ask_user_question"] * 4 + ["compare_periods"]
-    assert any(m.get("role")=="tool" and "option values must be unique" in m.get("content", "") for m in stored["messages"])
+    malformed_ids = {c["id"] for m in stored["messages"] for c in m.get("tool_calls", [])
+                     if json.loads(c["function"]["arguments"]) == malformed}
+    malformed_results = [m for m in stored["messages"] if m.get("tool_call_id") in malformed_ids]
+    # Record-only clarification now reaches its existing card contract;
+    # malformed options still cannot create an actionable record.
+    assert len(malformed_ids) == len(malformed_results) == 1
+    assert "option values must be unique" in str(malformed_results[0])
     records = loop._confirmation_runtime()._store(loop.session_id).load_records()
     assert len(records) == 1 and next(iter(records.values())).response == "split6"
     last = next(m for m in reversed(stored["messages"]) if m.get("answer_ref"))

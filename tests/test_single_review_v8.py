@@ -272,7 +272,7 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine
     from tests.support.publication_runtime import PublicationService
     requests=[];evaluate=PublicationService._evaluate_review

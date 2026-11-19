@@ -3,6 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from contextvars import Context
 from copy import deepcopy
@@ -519,15 +520,15 @@ class _ProductViewEvidence:
                              (runtime, '_baseline_expected_views'),
                              (artifact_refs, '_hydrate_current_trust_ref'),
                              (runtime, '_baseline_product_views'),
-                             (runtime, '_snapshot_current_identities'),
-                             (runtime, '_claim_current_identities'),
+                             (accepted_answer_owner, '_snapshot_current_identities'),
+                             (accepted_answer_owner, '_claim_current_identities'),
                              (runtime, '_filter_historical_producer_receipts'),
                              (native, 'revalidate_filter_source_scope'),
                              (native, 'load_receipt_result'),
                              (runtime, 'load_receipt_result'),
                              (facts, 'load_receipt_result'),
                              (facts, '_load_receipt_result_originals'),
-                             (runtime, 'read_answer')]:
+                             (accepted_answer_owner, 'read_answer')]:
             original = getattr(module, name)
 
             def observed(*args, _original=original, _name=name, **kwargs):
@@ -713,7 +714,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
     observations.save('actual-commit', notice=notice, registered_refs=loop.context.analysis_state.accepted_answers)
     assert notice is None, notice
     reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
-    saved = runtime.read_answer(loop.session_id, reference)
+    saved = accepted_answer_owner.read_answer(loop.session_id, reference)
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     observations.save('durable-exact-answer', reference=reference, answer=saved,
                       raw_sha256=__import__('hashlib').sha256(raw).hexdigest())
@@ -842,50 +843,16 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
     assert parent_mean['target']['business_product']['parameters'] == WINDOW
     assert child_mean['scope'] == case['native_mean']['scope'], 'Child time_scope must come from fresh native base.'
     assert case['root_b']['id'] not in {r['id'] for r in child[1]['source_snapshot']['requirements']}
-    # Component-only compatibility challenge within the original offer stage.
-    # These copies are never saved/registered as AAs or used to create credit.
-    assert child[1]['source_snapshot']['current_use_views'] == [], 'A genuine known empty inventory is explicit.'
-    missing_child_inventory = deepcopy(child[1]['source_snapshot'])
-    missing_child_inventory.pop('current_use_views')
-    observations.save('legacy-child-missing-component-input', snapshot_copy=missing_child_inventory,
-                      boundary='Current real snapshot copy omits one field; not a persisted legacy-AA replay.')
-    with pytest.raises(ContractError) as unknown_use:
-        runtime._snapshot_current_identities(missing_child_inventory)
-    observations.save('legacy-child-missing-component-refusal', code=unknown_use.value.code,
-                      boundary='Effects and a saved child body do not prove an unknown necessary-use inventory.')
-    assert unknown_use.value.code == 'legacy_current_use_unproved'
-    missing_parent_inventory = deepcopy(parent[1]['source_snapshot'])
-    missing_parent_inventory.pop('current_use_views')
-    original_full_parent_claims = [c for c in missing_parent_inventory['claims']
-        if c.get('target', {}).get('source_scope')
-        and c['target'].get('dataset') == c['target']['source_scope']['source_dataset']
-        and c['scope']['dataset'] == c['target']['source_scope']['source_dataset']
-        and all(c['target']['business_product']['parameters'].get(k) == v
-                for k, v in c['target']['source_scope']['parameters'].items())]
-    original_child_supports = [c for c in missing_parent_inventory['claims']
-        if c.get('target', {}).get('source_scope')
-        and c['target'].get('dataset') == c['target']['source_scope']['child_dataset']]
-    assert original_full_parent_claims
-    assert all(any(c['target']['source_scope'] == p['target']['source_scope'] for p in original_full_parent_claims)
-               for c in original_child_supports), 'Different complete filter proofs cannot cover one another.'
-    marker = len(observations.events)
-    actual_legacy_identities = runtime._snapshot_current_identities(missing_parent_inventory)
-    actual_legacy_current = runtime.answer_sources_current(loop, missing_parent_inventory)
-    component_events = observations.events[marker:]
-    observations.save('legacy-parent-fullproof-component', snapshot_copy=missing_parent_inventory,
-        actual_current=actual_legacy_current, identities=actual_legacy_identities,
-        child_support_refs=[c['id'] for c in original_child_supports],
-        existing_full_parent_refs=[c['id'] for c in original_full_parent_claims], delegated_events=component_events,
-        boundary='Only existing same-complete-proof parent fresh gates close this missing-field component; no need/use or AA is invented.')
-    assert actual_legacy_identities['original'] == parent_mean['target']['source_scope']['source_data_identity']
-    assert actual_legacy_current is True
-    assert any(e['stage'] == 'revalidate_filter_source_scope-return'
-               and e['result'] == parent_mean['target']['source_scope']
-               and any(isinstance(arg, dict) and arg.get('id') == parent_mean['id']
-                       and arg.get('target', {}).get('dataset') == 'original' for arg in e['inputs'])
-               for e in component_events), 'The actual original parent fullproof must run, not just metadata classification.'
+    # The current producer must write its explicit use inventory. No older
+    # snapshot inference is retained for either parent or child products.
+    assert child[1]['source_snapshot']['current_use_views'] == []
+    for actual in (child, parent):
+        missing = deepcopy(actual[1]['source_snapshot'])
+        missing.pop('current_use_views')
+        with pytest.raises(KeyError, match='current_use_views'):
+            accepted_answer_owner._snapshot_current_identities(missing)
     for original in (child, parent):
-        assert runtime.read_answer(loop.session_id, original[0]) == original[1]
+        assert accepted_answer_owner.read_answer(loop.session_id, original[0]) == original[1]
         assert (cfg.sessions_resolved / loop.session_id / original[0]['path']).read_bytes() == original[2]
     before = deepcopy(loop.context.analysis_state.tool_receipts)
     for subject, dataset, parameters in [('child_self', 'native_child', {}), ('parent_window', 'original', WINDOW)]:
@@ -920,7 +887,7 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             retained_b, = [r for r in answer['source_snapshot']['requirements'] if r['id'] == rid]
             assert retained_b['source_request'] == original_b['source_request'] == case['root_b']['original_text']
             assert retained_b['required_delivery_contracts'] == original_b['required_delivery_contracts']
-            assert retained_b['inherited_answer']['answer_ref'] == parent[0]
+            assert any(p['answer_id']==parent[0]['answer_id'] for p in retained_b['prior_deliveries'])
             use, = [u for u in answer['source_snapshot']['current_use_views'] if u['requirement_id'] == rid]
             assert use['delivery_id'] == original_b['required_delivery_contracts'][0]['id']
             assert use['ref'] == child_mean['id'] and use['scope'] == parent_mean['scope']
@@ -933,7 +900,7 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             assert selected == parent_mean
         assert loop.context.analysis_state.tool_receipts == before
         for original in (child, parent):
-            assert runtime.read_answer(loop.session_id, original[0]) == original[1]
+            assert accepted_answer_owner.read_answer(loop.session_id, original[0]) == original[1]
             assert (cfg.sessions_resolved / loop.session_id / original[0]['path']).read_bytes() == original[2]
         observations.save('selected-' + subject, reference=reference, answer=answer,
                           public_main=view, public_review=reviewer.audit_requests)
@@ -951,7 +918,7 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             cold=Context().run(cold_display)
             owner,=[m for m in cold['messages'] if m.get('answer_ref')==reference]
             assert owner['content']==answer['body'] and cold_app.config['agent_manager'].get(loop.session_id) is None
-            assert Context().run(runtime.read_answer,loop.session_id,reference)==answer
+            assert Context().run(accepted_answer_owner.read_answer,loop.session_id,reference)==answer
             terminal=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref')==reference)
             exported=Context().run(export_assistant_reply,loop.session_id,format='markdown',reply_id=terminal['reply_id'])
             assert exported['status']=='exported'
@@ -959,7 +926,7 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             md_text=actual_md.decode('utf-8').replace('\r\n','\n')
             assert answer['body'] in md_text
             assert 'same_payload_requirement_v1' not in md_text
-            assert runtime.read_answer(loop.session_id,reference)==answer
+            assert accepted_answer_owner.read_answer(loop.session_id,reference)==answer
             observations.save('exact-baselines-persisted-cold-md',reference=reference,logical_baselines=exact,
                 cold=cold,exported=exported,actual_md_sha256=__import__('hashlib').sha256(actual_md).hexdigest())
 

@@ -13,14 +13,11 @@ from data_agent.agent.execution_authorization import require_tool_permission as 
 from data_agent.session.history import CanonicalHistorySnapshot, load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from .contracts import (ContractError, HostSnapshot, PreparedDraft, accepted_render_rows,
-                        continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS,
+                        continuation_requirement_identity, encode, digest, SCHEMA,
                         strict_loads, prior_delivery_records, prior_delivery_products)
 from .facts import load_receipt_result, resolve_artifact
 from .history_origins import CanonicalAnswerOrigins
-from .accepted_answers import (answer_sources_current, _verify_answer_sources, _archive_candidate,
-                              _archive_product_failure, read_answer, _parse_accepted_answer,
-                              _revalidate_filter_scopes, _claim_current_identities,
-                              _snapshot_current_claims, _snapshot_current_identities)
+from . import accepted_answers
 from .native import resolve_hypothesis_claims
 from .requirements import (bind_requirements, current_publication_requirement, project_requirements,
                            presentation_applies, target_datasets)
@@ -72,19 +69,8 @@ def current_request_uses_data(loop):
                for r in loop.context.analysis_state.answer_requirements)
 
 
-def read_chart_metadata(session_id, ref, expected_sha256):
-    root = (get_config().sessions_resolved / session_id).resolve()
-    full = (root / ref).resolve()
-    if not ref.startswith("charts/") or full.parent != root / "charts" or full.suffix != ".json":
-        raise ContractError("chart_metadata", "图表元数据引用越界。")
-    raw = full.read_bytes()
-    sha = "sha256:" + hashlib.sha256(raw).hexdigest()
-    if sha != expected_sha256:
-        raise ContractError("chart_metadata", "图表元数据字节已变化。")
-    return json.loads(raw.decode("utf-8")), full
-
-
 def _chart_completion_binding(session_id, receipt, result, binding, *, producer_products=None):
+    from .facts import read_chart_metadata
     ref = result.get('chart_metadata_ref')
     if receipt.get('tool_name') != 'create_chart' or not ref:
         return {}
@@ -369,7 +355,7 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
     if key in cache:
         return deepcopy(cache[key])
     if answer is None:
-        answer = read_answer(loop.session_id, registered_answer_ref)
+        answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
     source = answer['source_snapshot']
     expected = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
     supported = {('claim', ref) for req in source['requirements'] if not req['withdrawn']
@@ -388,7 +374,7 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         if len(refs) != 1 or previous.get('answer_ref', refs[0]) != refs[0]:
             raise ContractError('prior_delivery', '已交付产品没有准确的较早原答。')
         if aid not in opened:
-            opened[aid] = read_answer(loop.session_id, refs[0])
+            opened[aid] = accepted_answers.read_answer(loop.session_id, refs[0])
         origin = opened[aid]
         origin_source = origin['source_snapshot']
         origin_id = previous.get('origin_requirement_id', req['id'])
@@ -401,12 +387,6 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
                                and row.get('business_context', {}).get('owner_id') == owner}
         if origin_id != req['id'] and origin_id not in origin_requirements:
             raise ContractError('prior_delivery', '续问沿用产品的原义务不属于选中的业务。')
-        if (not declared <= actual and 'origin_requirement_id' not in previous
-                and req.get('business_request', {}).get('action') == 'continue_analysis'
-                and 'outcome' not in previous and 'text_parts' not in previous):
-            # Earlier saved readbacks carried only the answer identity.
-            actual = {(row['kind'], row['ref']) for row in visible
-                      if origin_requirements.intersection(row['requirement_ids'])}
         original_products = _product_maps(origin_source['claims'], origin_source['artifacts'],
                                           origin_source.get('effects', []))
         if not declared <= actual or any(expected[kind][ref] != original_products[kind].get(ref)
@@ -431,9 +411,9 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
 def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=None, answer=None, members=None):
     """Fresh qualify one exact sealed expectation after explicit selection."""
     if answer is None:
-        answer = read_answer(loop.session_id, registered_answer_ref)
+        answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
     expected = _baseline_expected_views(loop, registered_answer_ref, answer=answer)
-    if not answer_sources_current(loop, answer['source_snapshot']):
+    if not accepted_answers.answer_sources_current(loop, answer['source_snapshot']):
         raise ContractError('stale_answer_baseline', '原接受答案当前来源或完整必要用途不可核。')
     snapshot = answer['source_snapshot']
     if members is not None:
@@ -458,7 +438,7 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
                 exc = ContractError('stale_answer_baseline', '准确原产品的完整原件、范围或资格不能重新核定。', path=[kind, ref])
                 try:
                     scope = loop.context.workspace_scope
-                    _archive_product_failure(loop, getattr(loop, '_active_request_frame', None), None, '', exc,
+                    accepted_answers._archive_product_failure(loop, getattr(loop, '_active_request_frame', None), None, '', exc,
                         kind, ref, prior, rebuilt, selection={'answer_ref': registered_answer_ref,
                         'subject': subject, 'collect_gaps': gaps, 'workspace_scope': vars(scope)}, stage='baseline_rebuild')
                 except Exception:
@@ -484,7 +464,7 @@ def rewrite_original_targets(loop, history, ids):
 
 
 def _answer_origins(loop, read=None, *, confirmations=None):
-    return CanonicalAnswerOrigins(loop.context.analysis_state, read or (lambda ref: read_answer(loop.session_id, ref)),
+    return CanonicalAnswerOrigins(loop.context.analysis_state, read or (lambda ref: accepted_answers.read_answer(loop.session_id, ref)),
                                   sessions_root=get_config().sessions_resolved, confirmations=confirmations)
 
 
@@ -916,7 +896,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     def read_original(ref):
         if pinned is not None and ref == pinned[0]:
             return pinned[1]
-        return read_answer(loop.session_id, ref)
+        return accepted_answers.read_answer(loop.session_id, ref)
 
     query = _answer_origins(loop, read_original, confirmations=confirmation_records)
     headers = {header[2]['answer_ref']['answer_id']: header
@@ -948,8 +928,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             allowed_origins = rewrite_origins_by_requirement.setdefault(row['id'], {original['answer_id']})
             # Older sealed answers can point to the exact original work. Open
             # the marked original as an identity locator, then qualify members.
-            legacy_anchor = row.get('inherited_answer')
-            for anchor in [*prior_delivery_records(row), *([legacy_anchor] if legacy_anchor else [])]:
+            for anchor in prior_delivery_records(row):
                 ref = anchor.get('answer_ref', {})
                 header = headers.get(ref.get('answer_id'))
                 if header and header[2]['answer_ref'] == ref and header[2]['reply_id'] == anchor['reply_id']:
@@ -1765,7 +1744,7 @@ def _publication_service_for(loop, raw):
     snapshot = raw.snapshot
     if raw.snapshot_digest != snapshot.digest:
         exc = ContractError('stale_terminal_products', '终稿快照已经变化。')
-        _archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
+        accepted_answers._archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
         raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path)
     cache=getattr(loop,"_publication_service",None)
     if cache is None or cache.snapshot.digest!=snapshot.digest:
@@ -1783,7 +1762,7 @@ def _record_candidate(loop, raw, answer):
     loop._accepted_answer=answer.as_dict()
     rejected=[t for t in loop._accepted_answer["render_trace"] if t["disposition"] in {"reject","rejected","unassessed"}]
     if rejected or loop._accepted_answer["issues"]:
-        _archive_candidate(loop,raw.snapshot,raw.encoded,loop._accepted_answer["issues"]+rejected)
+        accepted_answers._archive_candidate(loop,raw.snapshot,raw.encoded,loop._accepted_answer["issues"]+rejected)
     return loop._accepted_answer["body"],None
 
 
@@ -2140,9 +2119,9 @@ def _verify_publication_products(loop, host, read):
     from .products import verify_product_receipts
 
     state = loop.context.analysis_state
-    claims = _snapshot_current_claims(host)
+    claims = accepted_answers._snapshot_current_claims(host)
     historical = _filter_historical_producer_receipts(claims)
-    _verify_answer_sources(loop, host, claims=claims)
+    accepted_answers._verify_answer_sources(loop, host, claims=claims)
     current_receipts = _snapshot_receipt_ids(dict(host, claims=()))
     historical = {rid: claim for rid, claim in historical.items() if rid not in current_receipts}
     originals = {}
@@ -2191,7 +2170,7 @@ def _commit(loop,assistant_msg,final_text):
         host = snapshot.as_dict()
         previous=[m for m in loop.messages if m.get("answer_id")==answer["answer_id"]]
         if previous:
-            if len(previous)!=1 or read_answer(loop.session_id,previous[0]["answer_ref"])["body"]!=final_text:
+            if len(previous)!=1 or accepted_answers.read_answer(loop.session_id,previous[0]["answer_ref"])["body"]!=final_text:
                 raise ContractError("answer_replay", "答案重复提交身份冲突。")
             return None
         current=load_canonical_history(loop.session_id)
@@ -2208,7 +2187,7 @@ def _commit(loop,assistant_msg,final_text):
             invalid_artifacts = exc.invalid if isinstance(exc, _PublicationArtifactsChanged) else {}
             if invalid_artifacts:
                 try:
-                    _archive_candidate(loop, snapshot, encode(answer),
+                    accepted_answers._archive_candidate(loop, snapshot, encode(answer),
                         [dict(reason, artifact_id=ref) for ref, reason in invalid_artifacts.items()],
                         diagnostic={'stage': 'commit'})
                 except (ValueError, OSError, KeyError, TypeError):
@@ -2247,7 +2226,7 @@ def _commit(loop,assistant_msg,final_text):
         # into public prose or replacing it with the generic exception class.
         code = getattr(exc, 'code', type(exc).__name__)
         try:
-            _archive_candidate(loop, locals().get('snapshot'), encode(answer),
+            accepted_answers._archive_candidate(loop, locals().get('snapshot'), encode(answer),
                 [{'code': code, 'reason': str(exc)}], diagnostic={'stage': 'commit'})
         except (ValueError, OSError, TypeError, KeyError):
             pass
@@ -2265,8 +2244,8 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
     owners=[m for m in loop.messages if m.get("answer_id")==answer["answer_id"]]
     if len(owners)!=1 or not owners[0].get("reply_id"):raise ContractError("operation_reply","Saved answer has no unique reply owner.")
     owner=owners[0];source={"reply_id":owner["reply_id"],"answer_ref":deepcopy(owner["answer_ref"])}
-    if read_answer(loop.session_id,source["answer_ref"])!=answer:raise ContractError("operation_reply","Saved answer changed before export.")
-    _revalidate_filter_scopes(_snapshot_current_claims(answer['source_snapshot']),
+    if accepted_answers.read_answer(loop.session_id,source["answer_ref"])!=answer:raise ContractError("operation_reply","Saved answer changed before export.")
+    accepted_answers._revalidate_filter_scopes(accepted_answers._snapshot_current_claims(answer['source_snapshot']),
                               loop=loop, snapshot=answer['source_snapshot'])
     state = loop.context.analysis_state
     current={r["id"] for r in answer["source_snapshot"]["requirements"] if not r["withdrawn"]}
@@ -2335,7 +2314,7 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
                 if result.get("error"):raise ValueError(result["error"])
                 result.update(parameters=args,source_reply=deepcopy(source))
                 result["outputs"]=_conversation_outputs(loop.session_id,result)
-                if read_answer(loop.session_id,source["answer_ref"])!=answer:raise ValueError("Original accepted answer changed during export")
+                if accepted_answers.read_answer(loop.session_id,source["answer_ref"])!=answer:raise ValueError("Original accepted answer changed during export")
                 rid=loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_"+delivery["id"],result,execution_binding=binding)
                 if not rid:raise ValueError("Original export receipt could not be saved")
                 effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
@@ -2422,7 +2401,7 @@ def resumed_answer(loop,confirmation_id):
         if saved != [current]:
             raise ContractError('confirmation_replay', '恢复确认或原接受答案的回复身份不可唯一核定。')
         try:
-            _verify_answer_sources(loop, answer['source_snapshot'], filter_diagnostics=True)
+            accepted_answers._verify_answer_sources(loop, answer['source_snapshot'], filter_diagnostics=True)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('confirmation_replay', '恢复后原答案的实际来源证明无法重新核定。') from exc
         return {'body': answer['body'], 'reply_id': owner['reply_id']}

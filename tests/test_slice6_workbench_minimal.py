@@ -82,7 +82,7 @@ def _hypothesis_state(engine):
     """Three original requests through the native business and once-review chain."""
     from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
     from tests.support.review_observation import observed_turn
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
     source=cfg.sessions_resolved/loop.session_id/'data'/'orders.pkl'
     source_bytes=source.read_bytes()
@@ -259,7 +259,7 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
     import hashlib
     import io
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
     from data_agent.session.history import load_session, save_session
     from data_agent.session.workspace import Workspace, persisted_receipt_identity_matches

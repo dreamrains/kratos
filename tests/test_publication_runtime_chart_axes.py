@@ -61,7 +61,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(en
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -162,7 +162,7 @@ def test_normal_user_chain_s3_chart_funnel_line(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -279,7 +279,7 @@ def test_normal_user_chain_s3_chart_box_axis(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -361,7 +361,7 @@ def test_normal_user_chain_s3_chart_category_scale(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -446,7 +446,7 @@ def test_normal_user_chain_s3_chart_unbound_group(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -527,7 +527,7 @@ def test_normal_user_chain_s3_chart_numeric_axis(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -656,7 +656,7 @@ def test_normal_user_chain_s3_chart_pie_aggregation(engine,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
@@ -726,7 +726,7 @@ def test_s3_business_tables_normal_agentloop(engine,case,monkeypatch):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  _,cfg=engine;E=_s3_business_evidence(cfg);monkeypatch.setattr(cfg,'mcp_enabled',False);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case)
@@ -755,7 +755,7 @@ def test_s3_business_tables_normal_agentloop(engine,case,monkeypatch):
 def test_s3_business_tables_existing_real_app_boundaries(engine,tool,case,monkeypatch):
     import data_agent.tools.report as report
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine;original=report.export_assistant_reply;captured=[];E=_s3_business_evidence(cfg)
     def export(sid,body,fmt,*args,**kwargs):
         result=original(sid,body,fmt,*args,**kwargs);root=cfg.sessions_resolved/sid;saved=load_session(sid);answer=read_answer(sid,saved["messages"][-1]["answer_ref"]);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));md=root/'reports'/result['artifact_path'].split('/')[-1]
@@ -811,7 +811,7 @@ def test_s3_html_literal_normal_agentloop(engine,case,monkeypatch):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  _,cfg=engine;E=_s3_html_evidence(cfg);monkeypatch.setattr(cfg,'mcp_enabled',False);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case)

@@ -1533,8 +1533,6 @@ class ScriptedClient:
         and exact current business/source identities. No authored memory flag
         can stand in for that public evidence; the host still owns freshness.
         """
-        from tests.support.publication_runtime import expand_reusable_answer_requirements
-        view=expand_reusable_answer_requirements(view)
         original='【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。'
         current=view.get('business_tasks',{})
         tasks=[t for t in current.get('tasks',[]) if t.get('original_text')==original

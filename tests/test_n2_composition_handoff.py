@@ -70,7 +70,7 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
 def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(engine, tmp_path, monkeypatch):
     from plotly.graph_objects import Figure
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('HTML required')))
     names = ['M03-source-'+str(i) for i in range(1,7)]
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']

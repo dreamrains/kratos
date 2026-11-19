@@ -8,6 +8,7 @@ import hashlib
 import re
 
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
+from data_agent.file_formats import SUPPORTED_DATA_EXTENSIONS
 from .contracts import ContractError, rendered_product_refs, fields, text, encode, digest
 
 KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap", "request"}
@@ -90,6 +91,16 @@ def presentation_applies(requirement, current_request_id):
     return not (requirement.get("presentation_role") == "style"
         and requirement.get("presentation_scope") == "turn"
         and requirement.get("source_message_ref") != current_request_id)
+
+
+def current_presentation_style(requirements, current_request_id):
+    """Project the current registered preference; per-turn style takes priority."""
+    styles = [r for r in requirements if r.get('lifecycle_status') == 'active'
+              and r.get('presentation_role') == 'style' and r.get('presentation_style')
+              and r.get('presentation_scope') in {'turn', 'session'}
+              and presentation_applies(r, current_request_id)]
+    current = [r for r in styles if r['presentation_scope'] == 'turn']
+    return (current or styles)[-1]['presentation_style'] if styles else None
 
 
 def target_datasets(requirement):
@@ -1048,7 +1059,7 @@ def business_task_binding(context, *, unfinished=False, data=None, history=None,
         from data_agent.config import get_config
         from data_agent.session.public_messages import _expanded_public_history
         from .history_origins import CanonicalAnswerOrigins
-        from .runtime import read_answer
+        from .accepted_answers import read_answer
 
         query = CanonicalAnswerOrigins(state, lambda ref: read_answer(context.session_id, ref),
                                        sessions_root=get_config().sessions_resolved)
@@ -1782,7 +1793,7 @@ _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
                            r'(?:仅|只)\s*(?=\d)|only\s+(?:include|count|sum)\b)[\s\S]+)', re.IGNORECASE)
 _MEASUREMENT_EXPLANATION = re.compile(
     r'(?:[，,]\s*(?:并\s*)?|\s*并\s*)(?:解释|说明)'
-    r'(?:(?:当前|仍未核验|解释|限制|口径|单位未知|未知单位|及其|和|与|及|的|、)\s*)+[。！？!?]?\s*$')
+    r'(?:(?:当前|仍未核验|解释|限制|口径|范围|单位未知|未知单位|及其|和|与|及|的|、)\s*)+[。！？!?]?\s*$')
 
 
 def _literal_measurement(text):
@@ -1823,7 +1834,9 @@ def _record_day(measure, day):
 _IMPLICIT_ACTION = re.compile(
     _REQUEST + r'[^，,。；;\s不无仅只]{0,8}?(?:计算|统计|分析|评估|读取|查看|' + _REPORT +
     r'|对比|比较|汇总|解释|判断|给出|提出|拟合)')
-_IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
+_IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件|'
+    r'(?<![A-Za-z0-9_.-])[\w.-]+(?:' + '|'.join(map(re.escape, sorted(SUPPORTED_DATA_EXTENSIONS)))
+    + r')(?![A-Za-z0-9_.-])', re.IGNORECASE)
 
 
 def missing_source_clauses(root, name):
@@ -2160,13 +2173,19 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
         if anchor is None and name in intake:
             anchor = _attributed_clause(implicit, clause_spans, offset)
         if anchor is None and (name, quote) in explicit:
-            # The model interpreted the semantics and located the original
-            # span; the host still verified the verbatim text, the ticket,
-            # the version and the bound columns. A clause already attributed
-            # to another dataset cannot be re-used here.
-            if not any(other != name and _attributed_clause(rows, clause_spans, offset)
-                       for other, rows in clauses_by_name.items()):
+            # An open method may use an affirmative, explicitly named source.
+            # A verbatim prohibition or an unnamed other source is not a
+            # source binding merely because the proposal quotes it exactly.
+            named_source = re.search(r'(?<![A-Za-z0-9_./\\-])' + _source_operand(name), quote, re.IGNORECASE) or (
+                upload and re.search(r'(?<![A-Za-z0-9_./\\-])' + _source_operand(filename), quote, re.IGNORECASE))
+            if (named_source and _IMPLICIT_ACTION.match(quote.lstrip())
+                    and _affirmative_clause_span(request_text, quote.rstrip('。！？!?；;')) is not None
+                    and not any(other != name and _attributed_clause(rows, clause_spans, offset)
+                                for other, rows in clauses_by_name.items())):
                 anchor = (quote, quote_span)
+            else:
+                raise ContractError('business_obligation_origin', '义务未绑定该业务的肯定原问来源。',
+                                    fault_scope='call', recoverability='correct_proposal')
         if not identity or anchor is None:
             continue
         if not workspace._receipt_identity_matches(name, identity):
@@ -2429,7 +2448,7 @@ _CN_COUNT = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5,
              '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
 
 
-def _positional_alias_binding(original, uploads):
+def _positional_alias_binding(original, uploads, *, input_only=False):
     """Map a named alias list onto this request's tickets by upload order."""
     if len(uploads) < 2:
         return None
@@ -2438,14 +2457,33 @@ def _positional_alias_binding(original, uploads):
                       + r'(?P<names>[^。；;！？!\n:：]+?)\s*'
                       + r'(?P<count>[一二两三四五六七八九十]|\d+)\s*(?:个|份)附件', original)
     if match is None:
-        return None
+        if input_only:
+            return None
+        # The original ordinal form names every ticket in that same order.
+        # Its aliases still bind to the actual upload positions, never names
+        # inferred from equal basenames or from the proposed load arguments.
+        ordinal = r'第([一二两三四五六七八九十]|[1-9]\d*)(?:份|个)(?:附件|文件)\s*(?:把|将)?其命名为\s*([A-Za-z0-9_-]+)'
+        assigned = re.match(_REQUEST + ordinal + rf'(?:\s*[，,、]\s*{ordinal})*(?=\s*[。；;！？!\n]|\s*$)', original)
+        if assigned is None:
+            return None
+        pairs = re.findall(ordinal, assigned[0])
+        positions = [int(pos) if pos.isdigit() else _CN_COUNT.get(pos, 0) for pos, _ in pairs]
+        names = [alias for _, alias in pairs]
+        if positions != list(range(1, len(uploads) + 1)) or len(set(names)) != len(names):
+            return None
+        return dict(zip(names, uploads))
     names = [name.strip() for name in re.split(r'[、,，和及与]', match['names']) if name.strip()]
     raw = match['count']
     count = int(raw) if raw.isdigit() else _CN_COUNT.get(raw, 0)
     if (count != len(names) or count != len(uploads) or len(set(names)) != len(names)
             or not all(re.fullmatch(r'[A-Za-z0-9_-]+', name) for name in names)):
         return None
-    return dict(zip(names, uploads))
+    binding = dict(zip(names, uploads))
+    if input_only and re.match(_REQUEST + r'第', original):
+        declaration = re.split(r'[；;。！？!\n]', original, maxsplit=1)[0]
+        if _positional_alias_binding(declaration, uploads) != binding:
+            return None
+    return binding
 
 
 def _positive_source_clause(clause, name, attachment):
@@ -2529,6 +2567,25 @@ def upload_input_requested(root, name, action, target=None):
         # request. It cannot skip, reorder or reuse a ticket.
         binding = _positional_alias_binding(original, uploads)
         if target and binding is not None and binding.get(target) == name:
+            from ..request_language import affirmative_directive
+
+            input_action = r'(?:读取|加载|载入|导入)'
+            input_operand = (rf'(?:(?:任何|所有|全部)?\s*(?:附件|文件)|'
+                             + _source_operand(target) + '|' + _source_operand(filename) + ')')
+            denied = re.compile(input_action + r'(?:\s*(?:或|和|及|与)\s*' + input_action + r')*\s*' + input_operand)
+            if any(not affirmative_directive(clause[0][:action.start()])
+                   for clause in _DIRECTIVE_CLAUSES.finditer(original)
+                   for action in denied.finditer(clause[0])):
+                return False
+            if _positional_alias_binding(original, uploads, input_only=True) is None:
+                # Ordinal assignment is metadata. This bounded input form
+                # also needs the complete affirmative use of that object set.
+                count = len(uploads)
+                counts = '|'.join(map(re.escape, [str(count), *[key for key, value in _CN_COUNT.items() if value == count]]))
+                parts = re.split(r'[；;。！？!\n]', original, maxsplit=1)
+                use = parts[1].strip() if len(parts) == 2 else ''
+                return bool(re.fullmatch(_REQUEST + rf'(?:报告(?:{counts})份已加载对象各自记录数|'
+                    rf'仅加载这(?:{counts})份附件[，,]不做统计)[。！？!?]?\s*', use))
             return True
         named_operand = rf'(?:{operand}|附件)' if len(uploads) == 1 else operand
         requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)

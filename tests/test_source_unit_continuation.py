@@ -67,7 +67,7 @@ def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine
 
 def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,tmp_path):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.llm.client import Response,ToolCall,StreamTextDelta,StreamComplete
     from data_agent.agent.publication.contracts import encode
@@ -200,7 +200,7 @@ def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,
 @pytest.mark.parametrize('case',['append','multisource'])
 def test_ac25_normal_append_and_multisource_original_unit_continuity(engine,tmp_path,case):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
@@ -298,7 +298,7 @@ def test_ac25_normal_compare_multisource_window_proofs_survive_original_replan(e
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     names,frames,args,specs=_ac25_window_inputs('second_mixed')

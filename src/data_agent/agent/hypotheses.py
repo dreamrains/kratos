@@ -1,4 +1,4 @@
-"""Deterministic hypothesis records for supported analysis routes."""
+"""Explicit hypothesis candidates and their original evidence annotations."""
 
 from __future__ import annotations
 
@@ -104,40 +104,6 @@ def rebind_candidate_source(context, owner, data, replacement):
     return mapping
 
 
-def build_hypothesis_set(user_input: str, entry_decision: Any, state: Any) -> dict[str, Any]:
-    """Build a deterministic hypothesis set from entry routing and trust state."""
-    decision = entry_decision if isinstance(entry_decision, dict) else {}
-    contracts = hydrate_refs(_list_attr(state, "dataset_contracts"))
-    dataset = _text(decision.get("dataset")) or _first_dataset(contracts)
-    route = _text(decision.get("route"))
-    if not route and _text(decision.get("decision")) == "request_data":
-        route = "user_level_retention"
-    plan_id = _current_plan_id(state)
-    contract = _contract_for_dataset(contracts, dataset)
-    field_roles = _field_roles(contract)
-    limitations = _text_list(decision.get("limitations"))
-    set_id = f"hypotheses_{_slug(dataset or 'dataset')}_{_slug(route or 'analysis')}"
-    if plan_id:
-        # Hypothesis identity is plan-scoped: a new analysis plan on the same
-        # dataset/route must start from fresh statuses instead of inheriting
-        # the previous plan's conclusions.
-        set_id = f"{set_id}_{_slug(plan_id)}"
-
-    if _text(decision.get("decision")) == "request_data" or route == "user_level_retention":
-        hypotheses = [_unsupported_hypothesis(set_id, dataset, route, limitations, field_roles)]
-    else:
-        hypotheses = _route_templates(set_id, dataset, route, field_roles, limitations)
-
-    payload = {
-        "id": set_id,
-        "user_input": _text(user_input),
-        "dataset": dataset,
-        "route": route,
-        "plan_id": plan_id,
-        "hypotheses": hypotheses,
-    }
-    payload["status_summary"] = _status_summary(hypotheses)
-    return payload
 
 
 def persist_hypothesis_set(session_id: str, hypothesis_set: dict[str, Any]) -> dict[str, Any]:
@@ -641,208 +607,12 @@ def hypotheses_prompt_brief(state: Any, hydrated: list[dict[str, Any]] | None = 
     return "<competing_hypotheses>\n" + "\n".join(lines) + "\n</competing_hypotheses>"
 
 
-def _route_templates(
-    set_id: str,
-    dataset: str,
-    route: str,
-    field_roles: dict[str, list[str]],
-    limitations: list[str],
-) -> list[dict[str, Any]]:
-    metric = _first_role(field_roles, "metrics") or _first_role(field_roles, "rate_metrics") or "metric"
-    date = _first_role(field_roles, "date") or "date"
-    dimension = _first_role(field_roles, "dimensions")
-    secondary_metric = _secondary_role(field_roles, "metrics", metric)
-    rate_metric = _first_role(field_roles, "rate_metrics")
-
-    if route == "period_compare":
-        specs = [
-            (
-                f"{metric} changed between the compared periods in {dataset}.",
-                [{"kind": "metric", "field": metric, "required": True}, {"kind": "date", "field": date, "required": True}],
-                ["primary"],
-            ),
-            (
-                f"{metric} changed because {secondary_metric or rate_metric or 'volume'} moved between periods.",
-                _requirements([
-                    ("metric", metric, True),
-                    ("metric", secondary_metric or rate_metric or "", bool(secondary_metric or rate_metric)),
-                    ("date", date, True),
-                ]),
-                ["alternative", "metric_comparison"],
-            ),
-            (
-                f"{metric} changed because {dimension or 'a segment'} mix shifted between periods.",
-                _requirements([
-                    ("metric", metric, True),
-                    ("dimension", dimension or "", bool(dimension)),
-                    ("date", date, True),
-                ]),
-                ["alternative", "segment_comparison"],
-            ),
-            (
-                f"{metric} movement is consistent with normal baseline variation between periods.",
-                [{"kind": "metric", "field": metric, "required": True}, {"kind": "date", "field": date, "required": True}],
-                ["baseline"],
-            ),
-        ]
-    elif route == "trend":
-        specs = [
-            (
-                f"{metric} has a directional trend over time in {dataset}.",
-                [{"kind": "metric", "field": metric, "required": True}, {"kind": "date", "field": date, "required": True}],
-                ["primary"],
-            ),
-            (
-                f"{metric} trend is explained by {secondary_metric or rate_metric or 'another metric'} movement over time.",
-                _requirements([
-                    ("metric", metric, True),
-                    ("metric", secondary_metric or rate_metric or "", bool(secondary_metric or rate_metric)),
-                    ("date", date, True),
-                ]),
-                ["alternative", "metric_comparison"],
-            ),
-            (
-                f"{metric} trend is concentrated in {dimension or 'one segment'} rather than broad-based.",
-                _requirements([
-                    ("metric", metric, True),
-                    ("dimension", dimension or "", bool(dimension)),
-                    ("date", date, True),
-                ]),
-                ["alternative", "segment_comparison"],
-            ),
-            (
-                f"{metric} changes are consistent with baseline noise over time.",
-                [{"kind": "metric", "field": metric, "required": True}, {"kind": "date", "field": date, "required": True}],
-                ["baseline"],
-            ),
-        ]
-    else:
-        specs = [
-            (
-                f"{metric} can be evaluated for the requested {route or 'analysis'} route.",
-                [{"kind": "metric", "field": metric, "required": True}],
-                ["primary"],
-            ),
-            (
-                f"{metric} may vary by {dimension or 'available segment'}.",
-                _requirements([("metric", metric, True), ("dimension", dimension or "", bool(dimension))]),
-                ["alternative"],
-            ),
-            (
-                f"{metric} movement may reflect baseline variation.",
-                [{"kind": "metric", "field": metric, "required": True}],
-                ["baseline"],
-            ),
-        ]
-
-    hypotheses = []
-    for index, (claim, requirements, tags) in enumerate(specs[:4], 1):
-        hypotheses.append(_hypothesis(
-            set_id,
-            index,
-            dataset,
-            route,
-            claim,
-            requirements,
-            field_roles,
-            "proposed",
-            limitations,
-            tags,
-        ))
-    return hypotheses
 
 
-def _unsupported_hypothesis(
-    set_id: str,
-    dataset: str,
-    route: str,
-    limitations: list[str],
-    field_roles: dict[str, list[str]],
-) -> dict[str, Any]:
-    requirements = [
-        {"kind": "id", "field": "user_id", "required": True},
-    ]
-    return _hypothesis(
-        set_id,
-        1,
-        dataset,
-        route or "user_level_retention",
-        "User-level retention is not verifiable from the current aggregate dataset.",
-        requirements,
-        field_roles,
-        "unsupported_by_data",
-        limitations,
-        ["primary", "unsupported"],
-    )
 
 
-def _decision_rule(
-    route: str,
-    claim_type: str,
-    tags: list[str],
-    requirements: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Frozen, host-computable decision inputs for this hypothesis.
-
-    ``metrics`` are the target metrics this hypothesis is about: a relation
-    on any other metric can never change its state. ``predicate`` states the
-    directional claim where applicable ("changed"): the relation label must
-    match what the measured direction implies, so a model-proposed label
-    alone cannot decide the hypothesis.
-    """
-    metrics = [
-        _text(requirement.get("field"))
-        for requirement in requirements
-        if isinstance(requirement, dict)
-        and requirement.get("kind") in {"metric", "rate_metric"}
-        and requirement.get("required") is True
-        and _text(requirement.get("field"))
-    ]
-    predicate = ""
-    if claim_type == "descriptive" and tags and tags[0] == "primary" and route in {"period_compare","trend"}:
-        predicate = "changed"
-    return {"metrics": metrics, "predicate": predicate}
 
 
-def _hypothesis(
-    set_id: str,
-    index: int,
-    dataset: str,
-    route: str,
-    claim: str,
-    requirements: list[dict[str, Any]],
-    field_roles: dict[str, list[str]],
-    status: str,
-    limitations: list[str],
-    tags: list[str],
-) -> dict[str, Any]:
-    claim_type = _TAG_CLAIM_TYPES.get(tags[0], "descriptive") if tags else "descriptive"
-    return {
-        "id": f"{set_id}_h{index}",
-        "dataset": dataset,
-        "route": route,
-        "claim": claim,
-        "status": status,
-        "claim_type": claim_type,
-        "decision_rule": _decision_rule(route, claim_type, tags, requirements),
-        "verification_level": _verification_level(requirements, field_roles),
-        "evidence_requirements": requirements,
-        "distinguishing_test": {
-            "kind": ("metric_comparison" if "metric_comparison" in tags else
-                     "segment_comparison" if "segment_comparison" in tags else
-                     "baseline_comparison" if claim_type == "statistical" and "baseline" in tags else ""),
-            "metric": _first_role(field_roles, "metrics") or _first_role(field_roles, "rate_metrics"),
-            "date": _first_role(field_roles, "date"),
-            "comparison_metric": _secondary_role(field_roles, "metrics", _first_role(field_roles, "metrics")) or _first_role(field_roles, "rate_metrics"),
-            "dimension": _first_role(field_roles, "dimensions"),
-        },
-        "related_evidence_ids": [],
-        "evidence_relations": [],
-        "supporting_evidence_ids": [],
-        "conflicting_evidence_ids": [],
-        "limitations": limitations,
-        "tags": tags,
-    }
 
 
 def hypothesis_distinguishing_step(hypothesis: dict[str, Any]) -> str:
@@ -873,28 +643,8 @@ def hypothesis_distinguishing_step(hypothesis: dict[str, Any]) -> str:
     return ""
 
 
-def _field_roles(contract: dict[str, Any]) -> dict[str, list[str]]:
-    roles = contract.get("field_roles") if isinstance(contract, dict) else {}
-    if not isinstance(roles, dict):
-        return {}
-    return {str(key): _text_list(value) for key, value in roles.items()}
 
 
-def _verification_level(requirements: list[dict[str, Any]], field_roles: dict[str, list[str]]) -> str:
-    required_fields = [
-        _text(requirement.get("field"))
-        for requirement in requirements
-        if isinstance(requirement, dict) and requirement.get("required") is True and _text(requirement.get("field"))
-    ]
-    if not required_fields:
-        return "not_verifiable"
-    available = {field for fields in field_roles.values() for field in fields}
-    present = sum(1 for field in required_fields if field in available)
-    if present == len(required_fields):
-        return "verifiable"
-    if present:
-        return "partially_verifiable"
-    return "not_verifiable"
 
 
 def _status_summary(hypotheses: list[dict[str, Any]]) -> dict[str, int]:
@@ -909,14 +659,6 @@ def _artifact_path(session_id: str, hypothesis_set_id: str) -> Path:
     return get_config().sessions_resolved / session_id / "tool_outputs" / f"{hypothesis_set_id}.json"
 
 
-def _current_plan_id(state: Any) -> str:
-    for attr_name in ("analysis_plan", "analysis_spec"):
-        plan = getattr(state, attr_name, None)
-        if isinstance(plan, dict):
-            plan_id = _text(plan.get("id"))
-            if plan_id:
-                return plan_id
-    return ""
 
 
 def _evidence_in_scope(record: dict[str, Any], set_plan: str, set_dataset: str) -> bool:
@@ -953,35 +695,14 @@ def _evidence_relates_to_claim(claim: Any, evidence: dict[str, Any]) -> bool:
     return overlap >= 0.75
 
 
-def _requirements(items: list[tuple[str, str, bool]]) -> list[dict[str, Any]]:
-    return [
-        {"kind": kind, "field": field, "required": required}
-        for kind, field, required in items
-        if field
-    ]
 
 
-def _contract_for_dataset(contracts: list[dict[str, Any]], dataset: str) -> dict[str, Any]:
-    for contract in contracts:
-        if _text(contract.get("dataset")) == dataset:
-            return contract
-    return contracts[0] if contracts else {}
 
 
-def _first_dataset(contracts: list[dict[str, Any]]) -> str:
-    return _text(contracts[0].get("dataset")) if contracts else ""
 
 
-def _first_role(field_roles: dict[str, list[str]], role: str) -> str:
-    values = field_roles.get(role) or []
-    return values[0] if values else ""
 
 
-def _secondary_role(field_roles: dict[str, list[str]], role: str, primary: str) -> str:
-    for value in field_roles.get(role) or []:
-        if value != primary:
-            return value
-    return ""
 
 
 def _list_attr(state: Any, name: str) -> list[dict[str, Any]]:
@@ -1015,8 +736,3 @@ def _text(value: Any) -> str:
 
 def _tokens(value: str) -> set[str]:
     return {token for token in re.findall(r"[a-z0-9_]+", value.lower()) if len(token) > 2}
-
-
-def _slug(value: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_]+", "_", value.strip().lower()).strip("_")
-    return slug or "item"

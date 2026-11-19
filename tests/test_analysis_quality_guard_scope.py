@@ -1,15 +1,12 @@
 from __future__ import annotations
 from tests.support.publication_runtime import is_publication_review
 
-from types import SimpleNamespace
-
 from data_agent.agent.loop import AgentLoop
 from tests.test_trusted_publication_semantics import engine
 
 
-def _loop_with(tools_used, intent_type="directed_analysis", readiness="ready"):
+def _loop_with(tools_used):
     loop = AgentLoop(client=None, session_id="quality_guard_scope")
-    loop._last_turn_intent = SimpleNamespace(intent_type=intent_type, execution_readiness=readiness)
     loop._turn_tools_used = list(tools_used)
     return loop
 
@@ -161,7 +158,7 @@ def test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_ans
     assert loop._turn_finalization_recovery_used
     assert not [e for e in events if e['type'] in {'error','tool_result'}]
     assert len(loop.context.analysis_state.accepted_answers)==1 and len(model.audit_requests)==1
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     accepted=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert accepted['body']==body and accepted['audit_status']=='reviewed'
     assert [r['text'] for r in model.audit_requests[0]['shared_user_requests']]==['说明分析方法']
@@ -239,7 +236,7 @@ def test_streaming_turn_wraps_up_long_tool_loops(engine,monkeypatch):
     body=''.join(e['text'] for e in events if e['type']=='text_delta')
     assert 'wrap-up visible before round 3: True' in body
     assert model.rounds==3 and len(model.audit_requests)==1
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     accepted=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert accepted['body']==body and accepted['audit_status']=='reviewed'
     assert [r['text'] for r in model.audit_requests[0]['shared_user_requests']]==['说明分析步骤']

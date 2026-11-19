@@ -71,15 +71,3 @@ def test_identifier_values_are_not_chart_measures(chart_type):
 def test_named_measures_are_not_identifiers_just_because_they_mention_users(name):
     from data_agent.tools.chart_contract import infer_semantic_role
     assert infer_semantic_role(name, pd.Series([10, 20])) == 'measure'
-
-
-@pytest.mark.parametrize('text, expected', [
-    ('比较2026-04-07至2026-04-21和2026-04-22至2026-05-06收入', True),
-    ('compare 2026/4/7 to 2026/4/21 and 2026/4/22 to 2026/5/6', True),
-    ('compare 2026-02-30~2026-03-20 and 2026-04-01~2026-04-15', False),
-    ('compare 2026-03-20~2026-03-01 and 2026-04-01~2026-04-15', False),
-    ('比较收入', False),
-])
-def test_explicit_comparison_ranges_are_recognized_without_keyword_guesses(text, expected):
-    from tests.support.legacy_analysis.question_need_detector import _has_time_window
-    assert _has_time_window(text) is expected

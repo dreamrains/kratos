@@ -6,7 +6,7 @@ import pandas as pd
 
 from data_agent.agent.analysis_state import load_analysis_state
 from data_agent.agent.context import AgentContext, use_agent_context
-from data_agent.agent.intent import plan_turn_intent
+
 from data_agent.session.workspace import Workspace, workspace
 from data_agent.tools.registry import registry
 
@@ -50,7 +50,7 @@ def test_turn_intent_planner_core_cases(engine,monkeypatch):
     from tests.support.publication_runtime import prepare_original_request
     loop,_=engine;calls=[]
     def forbidden(*a,**kw):calls.append(True);raise AssertionError('Retired classifier must not decide a normal request.')
-    monkeypatch.setattr('data_agent.agent.intent.plan_turn_intent',forbidden)
+
     for original in ['I want to evaluate whether a savings card should keep operating. What data do I need?',
             'filter revenue','报告','review dataset structure and suggest useful analysis paths']:
         root=prepare_original_request(loop,original)
@@ -360,12 +360,8 @@ def test_analysis_state_records_requirement_and_spec(tmp_path):
             spec_result = json.loads(record_analysis_spec(json.dumps(spec)))
             assert spec_result["type"] == "analysis_spec"
             assert spec_result["analysis_spec_id"]
-            assert spec_result["workflow"] == {
-                "created": 0,
-                "task_ids": [],
-                "display_only": True,
-                "reason": "legacy_analysis_spec_display_only",
-            }
+            assert 'workflow' not in spec_result
+            assert not task_manager.list_all()
 
         state = load_analysis_state("analysis_state_test", "savings_card")
         assert len(state.data_requirements) == 1

@@ -19,7 +19,7 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engi
     from tests.support.native_method_cases import _did_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine
     content="分析上传数据，将其命名为experiment，按treat和period的0/1四组报告outcome的DID点估计及95%区间；平行趋势未验证。"
     scope={"datasets":["experiment"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
@@ -58,7 +58,7 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
     from tests.support.native_method_cases import _ab_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     method=case if case in {"auto","ttest","mannwhitneyu","chi2"} else "ttest"
@@ -119,7 +119,7 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;args={"name":"experiment","columns":"amount"}
     content="处理上传数据，将其命名为experiment；交付amount均值和完整分布统计，保留未知推断与排除范围。"

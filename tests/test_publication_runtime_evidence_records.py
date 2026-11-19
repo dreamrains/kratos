@@ -1,4 +1,5 @@
 """Evidence annotations, original measurements, and canonical arithmetic boundaries."""
+from tests.support.hypothesis_cases import register_amount_candidates, amount_candidates
 
 import io
 import json
@@ -84,7 +85,7 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
@@ -158,15 +159,21 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     from tests.support.slice3_original_inputs import _h_scope_formal_plan
     from tests.support.slice3_publication import _p1_original_call
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.hypotheses import build_hypothesis_set,persist_hypothesis_set,receipt_verified_hypothesis_measurements
+    from data_agent.agent.hypotheses import persist_hypothesis_set,receipt_verified_hypothesis_measurements
     from data_agent.agent.artifact_refs import hydrate_refs
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;path=tmp_path/'canonical.csv';pd.DataFrame(dict(day=pd.date_range('2026-09-01',periods=4),amount=[1.,2.,3.,4.])).to_csv(path,index=False);load_data(str(path),'sales')
-    request(loop,'核当前sales原趋势及竞争假设；模型数值或算术自洽不能替代原测量。');_h_scope_formal_plan(loop,route,['sales'],'canonical_original');state=loop.context.analysis_state
-    hs=build_hypothesis_set('检验amount变化',dict(decision='direct_analysis',dataset='sales',route='trend'),state);state.add_hypothesis_set_ref(persist_hypothesis_set(loop.session_id,hs));hid=hs['hypotheses'][0]['id'];rid,raw,_=_p1_original_call(loop,route,'analyze_time_series',dict(name='sales',date_col='day',value_col='amount'));assert raw['trend']['slope']==1.
+    content='核当前sales原趋势及竞争假设；模型数值或算术自洽不能替代原测量。'
+    request(loop,content)
+    from tests.test_slice3_hypotheses import _h_bind_original_business
+    _h_bind_original_business(loop,route,['sales'],content,proposals=[
+        ('propose_hypotheses',{'data':'sales','candidates':amount_candidates()}),
+        ('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
+    _h_scope_formal_plan(loop,route,['sales'],'canonical_original');state=loop.context.analysis_state
+    hs=register_amount_candidates(loop,route,'sales');hid=hs['hypotheses'][0]['id'];rid,raw,_=_p1_original_call(loop,route,'analyze_time_series',dict(name='sales',date_col='day',value_col='amount'));assert raw['trend']['slope']==1.
     value=999. if case=='forged_measurement' else 1.;payload=_canonical_evidence();payload.update(plan_id=state.analysis_plan['id'],step_id=state.analysis_plan['method_plan'][0]['step_id'],dataset='sales',dataset_contract_id=next(c['id'] for c in state.dataset_contracts if c.get('dataset')=='sales'),method='analyze_time_series',tool_calls=['analyze_time_series'],tool_receipt_ids=[rid],measurements=[dict(_measurement('amount',value,'amount/day'),delta=value)],competing_hypotheses=[dict(hypothesis_id=hid,relation='supports',metric='amount',observed='increased')])
     payload['derived_measurements']=[dict(id='derived_amount',operation='sum',operand_refs=['amount'],result=999. if case=='wrong_arithmetic' else value,unit='amount/day',scale=1,rounding='none',scope_ref='sales_current')]
     if case=='cross_scope':payload['measurements'].append(dict(_measurement('other',1.,'amount/day'),population_scope='another population'));payload['derived_measurements'][0].update(operand_refs=['amount','other'],result=2.)
@@ -311,13 +318,13 @@ def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(
 @pytest.mark.parametrize('invalid',['{bad','[]','{}'])
 def test_record_argument_correction_preserves_original_computation_and_one_saved_effect(engine,action,invalid):
     from tests.test_native_business_contracts import run,seed
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
     field={'record_data_requirement':'requirement_json','record_analysis_spec':'spec_json','record_evidence_record':'record_json'}[action]
     payload=(_evidence_record_payload('upsert') if action=='record_evidence_record' else _planning_payload(action,'corrected_original'))
     _,result=run(loop,'报告orders真实记录数；保存研究注记，注记不授予事实或新的必要项。',[
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
-        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})])
+        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True)
     state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
     issues=[m['tool_issue'] for m in loop.messages if m.get('tool_issue',{}).get('tool_name')==action]
     assert len(issues)==1 and issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call' and issues[0]['recoverability']=='correct_proposal'

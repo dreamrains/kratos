@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from data_agent.agent.publication.runtime import read_answer
+from data_agent.agent.publication.accepted_answers import read_answer
 from data_agent.tools.data_io import _record_trust_workflow
 from data_agent.agent.publication.deliveries import catalogue
 from tests.support.publication_runtime import published_refs

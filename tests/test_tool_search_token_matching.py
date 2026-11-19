@@ -124,7 +124,7 @@ def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  _,cfg=engine;monkeypatch.setitem(globals(),'_DISCOVERY_CASE_OUT',_DISCOVERY_OUT/'evidence'/cfg.sessions_resolved.parents[1].name);sid='tool_discovery_'+keyword
  content='分析上传数据，将其命名为experiment；先检索关键词'+keyword+'的可用工具供后续选择；本次正式结果只报告实际记录数，工具目录不当作数据事实。'

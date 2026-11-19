@@ -1,4 +1,5 @@
 """Original diag11 wire envelopes, whole-answer ownership and dependency exits."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import hashlib
@@ -71,7 +72,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.contracts import ContractError, encode
     from tests.support.m05_transport import M05Transport
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_s5_method_parameters import _actual_frame
     from data_agent.tools.data_io import _record_trust_workflow
     loop, cfg = engine
@@ -204,7 +205,7 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.m05_transport import M05Transport, BUSINESS_CONTENT
     from data_agent.tools.data_io import _record_trust_workflow
     loop, _ = engine
@@ -405,123 +406,37 @@ def test_driver_preserves_failed_score_without_inventing_a_dependency_stop(statu
 from tests.support.audit_return import document
 
 
-def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_typed_values(monkeypatch):
-    """Codec/public-adapter layer only; no current Frame, HTTP or model claim."""
+def test_public_cost_author_uses_complete_current_source_and_confirmation(monkeypatch):
     import hashlib
-    from data_agent.agent.publication import runtime
-    from data_agent.agent.publication.contracts import ContractError, encode
-    from tests.support.publication_runtime import expand_reusable_answer_requirements
+    from data_agent.agent.publication.contracts import encode
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    directory = Path(__file__).parent / 'fixtures' / 'requirements-third-repair-20261101'
-    import gzip
-    legacy = (directory/'legacy-compressed-views.json.gz').read_bytes()
-    assert hashlib.sha256(legacy).hexdigest() == '107e80cb3ee4afb5e018365107acc3de06acc45d99c18b54db5a6727445f0572'
-    legacy = json.loads(gzip.decompress(legacy))
-    raw = (directory/'actual-reusable-55.json').read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == 'bf31e5f2ba99a02630795339a6477b589ecd2e465a3c8b3cac709fce28b3464a'
-    fixture = json.loads(raw)
-    original = fixture['view']
-    sid = original['reusable_answers'][0]['session_id']
-    tag = 'same_payload_requirement_v1'
-    original_encoded = encode(original)
-    def pointers(view):
-        return [(i,j,r) for i,b in enumerate(view['reusable_answers']) for j,r in enumerate(b['requirements'])
-                if isinstance(r,dict) and set(r)=={tag}]
-    def no_private_fallback(*args, **kwargs):
-        raise AssertionError('A same-public-view codec/author cannot consult canonical answers or raw readers')
-    with monkeypatch.context() as patch:
-        patch.setattr(runtime,'answer_baselines',no_private_fallback)
-        patch.setattr(runtime,'read_answer',no_private_fallback)
-        compact = legacy['actual-reusable-55']
-        restored = expand_reusable_answer_requirements(compact,session_id=sid)
-        assert encode(original)==original_encoded
-        assert len(original['reusable_answers'])==10 and sum(len(b['requirements']) for b in original['reusable_answers'])==55
-        assert hashlib.sha256(encode(original['reusable_answers']).encode()).hexdigest()==fixture['expected']['canonical_reusable_answers_sha256']
-        assert len(pointers(compact))==27
-        assert sum(len(b['requirements']) for b in compact['reusable_answers'])-len(pointers(compact))==28
-        assert encode(restored['reusable_answers'])==encode(original['reusable_answers'])
-        for before, after in zip(original['reusable_answers'],restored['reusable_answers']):
-            assert len(before['requirements'])==len(after['requirements'])
-            assert [encode(r) for r in before['requirements']]==[encode(r) for r in after['requirements']]
-            assert {k:v for k,v in before.items() if k!='requirements'}=={k:v for k,v in after.items() if k!='requirements'}
-        assert {k:v for k,v in compact.items() if k not in {'reusable_answers','model_view_instruction'}}=={k:v for k,v in original.items() if k not in {'reusable_answers','model_view_instruction'}}
-        assert encode(expand_reusable_answer_requirements(restored,session_id=sid))==encode(restored)
-        for i,j,reference in pointers(compact):
-            owner=int(reference[tag]['source_answer'].removeprefix('answer_'))
-            position=reference[tag]['requirement_index']
-            assert owner<i and type(position) is int
-            assert set(compact['reusable_answers'][owner]['requirements'][position])!={tag}
-            assert encode(original['reusable_answers'][i]['requirements'][j])==encode(original['reusable_answers'][owner]['requirements'][position])
-
-        singleton=deepcopy(original)
-        singleton['reusable_answers']=singleton['reusable_answers'][:1]
-        singleton['answer_slots']={'answer_0':singleton['reusable_answers'][0]['answer_id']}
-        assert encode(expand_reusable_answer_requirements(singleton,session_id=sid))==encode(singleton)
-        # No schema is learned from this fixture: unknown complete literals stay
-        # literal even when the unknown extra key has the reserved tag spelling.
-        unknown=deepcopy(original)
-        literal=deepcopy(unknown['reusable_answers'][0]['requirements'][0])
-        literal[tag]={'source_answer':'answer_0','requirement_index':0}
-        unknown['reusable_answers'][0]['requirements'][0]=deepcopy(literal)
-        unknown['reusable_answers'][1]['requirements'][0]=deepcopy(literal)
-        assert encode(expand_reusable_answer_requirements(unknown,session_id=sid))==encode(unknown)
-
-        i,j,_=pointers(compact)[0]
-        for fault in ('bool_index','float_index','negative_index','large_index','self','future','unknown_slot',
-                      'leading_zero_slot','bool_slot','outer_extra','inner_extra','fake_id','chain',
-                      'cross_session','cross_source','duplicate_answer','old_slot_catalogue'):
-            changed=deepcopy(compact);reference=changed['reusable_answers'][i]['requirements'][j];pointer=reference[tag]
-            owner=int(pointer['source_answer'].removeprefix('answer_'));position=pointer['requirement_index']
-            if fault=='bool_index':pointer['requirement_index']=True
-            elif fault=='float_index':pointer['requirement_index']=float(position)
-            elif fault=='negative_index':pointer['requirement_index']=-1
-            elif fault=='large_index':pointer['requirement_index']=len(changed['reusable_answers'][owner]['requirements'])
-            elif fault=='self':pointer['source_answer']='answer_'+str(i)
-            elif fault=='future':pointer['source_answer']='answer_'+str(len(changed['reusable_answers'])-1)
-            elif fault=='unknown_slot':pointer['source_answer']='answer_99999'
-            elif fault=='leading_zero_slot':pointer['source_answer']='answer_00'
-            elif fault=='bool_slot':pointer['source_answer']=True
-            elif fault=='outer_extra':reference['extra']=1
-            elif fault=='inner_extra':pointer['extra']=1
-            elif fault=='fake_id':reference['id']='fake-literal-missing-required8'
-            elif fault=='chain':changed['reusable_answers'][owner]['requirements'][position]=deepcopy(reference)
-            elif fault=='cross_session':changed['reusable_answers'][owner]['session_id']='foreign_session'
-            elif fault=='cross_source':changed['reusable_answers'][owner]['data_identities']={'foreign_source':{'version_id':'foreign'}}
-            elif fault=='duplicate_answer':changed['reusable_answers'][i]['answer_id']=changed['reusable_answers'][owner]['answer_id']
-            else:changed['answer_slots'][pointer['source_answer']]='foreign_prior_request_answer'
-            with pytest.raises(ContractError) as refused:
-                expand_reusable_answer_requirements(changed,session_id=sid)
-            assert refused.value.code=='stale_answer_baseline'
-            assert refused.value.fault_scope=='turn' and refused.value.recoverability=='stop'
-
-        cost_raw=(directory/'constructed-public-cost-view.json').read_bytes()
-        assert hashlib.sha256(cost_raw).hexdigest()=='60ee3974e402c0257be917fd844e0f132767965f5293d5d4c0f7bd913d7fb9cb'
-        cost=json.loads(cost_raw)
-        assert cost['status'].startswith('CONSTRUCTED_PUBLIC_ADAPTER_INPUT_')
-        cost_view=cost['view'];cost_before=encode(cost_view)
-        cost_compact=legacy['constructed-public-cost-view']
-        assert pointers(cost_compact), 'The actual two distinct public historical answers share one complete original scope requirement.'
-        task,scope=ScriptedClient._original_cost_scope(cost_compact)
-        assert task==cost['expected_task'] and encode(scope)==encode(cost['expected_scope'])
-        assert encode(cost_view)==cost_before
-        for fault in ('wrong_current_source','wrong_owner','unresolved_confirmation','duplicate_confirmation','wrong_cost_value','withdrawn','wrong_meaning'):
-            changed=deepcopy(cost_view)
-            cost_id=scope['confirmation_id']
-            if fault=='wrong_current_source':changed['business_tasks']['sources']['ic_sales']['version_id']='foreign'
-            elif fault=='wrong_owner':changed['business_tasks']['tasks'][0]['id']='foreign-owner'
-            elif fault=='unresolved_confirmation':
-                next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)['status']='pending'
-            elif fault=='duplicate_confirmation':
-                changed['confirmation_refs'].append(deepcopy(next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)))
-            elif fault=='wrong_cost_value':
-                next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)['response']='7 天'
-            else:
-                for answer in changed['reusable_answers']:
-                    for requirement in answer['requirements']:
-                        if requirement['id']==task['id']:
-                            if fault=='withdrawn':requirement['withdrawn']=True
-                            else:requirement['necessary_scope']['results'][0]['meaning']='Different unconfirmed meaning'
-            with pytest.raises(RuntimeError) as refused:
-                ScriptedClient._original_cost_scope(changed)
-            assert str(refused.value).startswith(('Original cost scope has no unique current public business/source.',
-                'Original cost choice is absent, stale or outside the public current business/source.'))
+    directory=Path(__file__).parent/'fixtures'/'requirements-third-repair-20261101'
+    cost_raw=(directory/'constructed-public-cost-view.json').read_bytes()
+    assert hashlib.sha256(cost_raw).hexdigest()=='60ee3974e402c0257be917fd844e0f132767965f5293d5d4c0f7bd913d7fb9cb'
+    cost=json.loads(cost_raw)
+    assert cost['status'].startswith('CONSTRUCTED_PUBLIC_ADAPTER_INPUT_')
+    cost_view=cost['view'];cost_before=encode(cost_view)
+    task,scope=ScriptedClient._original_cost_scope(cost_view)
+    assert task==cost['expected_task'] and encode(scope)==encode(cost['expected_scope'])
+    assert encode(cost_view)==cost_before
+    for fault in ('wrong_current_source','wrong_owner','unresolved_confirmation','duplicate_confirmation','wrong_cost_value','withdrawn','wrong_meaning'):
+        changed=deepcopy(cost_view)
+        cost_id=scope['confirmation_id']
+        if fault=='wrong_current_source':changed['business_tasks']['sources']['ic_sales']['version_id']='foreign'
+        elif fault=='wrong_owner':changed['business_tasks']['tasks'][0]['id']='foreign-owner'
+        elif fault=='unresolved_confirmation':
+            next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)['status']='pending'
+        elif fault=='duplicate_confirmation':
+            changed['confirmation_refs'].append(deepcopy(next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)))
+        elif fault=='wrong_cost_value':
+            next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)['response']='7 天'
+        else:
+            for answer in changed['reusable_answers']:
+                for requirement in answer['requirements']:
+                    if requirement['id']==task['id']:
+                        if fault=='withdrawn':requirement['withdrawn']=True
+                        else:requirement['necessary_scope']['results'][0]['meaning']='Different unconfirmed meaning'
+        with pytest.raises(RuntimeError) as refused:
+            ScriptedClient._original_cost_scope(changed)
+        assert str(refused.value).startswith(('Original cost scope has no unique current public business/source.',
+            'Original cost choice is absent, stale or outside the public current business/source.'))

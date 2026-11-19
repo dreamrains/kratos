@@ -1,31 +1,15 @@
 from pathlib import Path
 
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.synthesis_policy import derive_synthesis_policy
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class _Intent:
-    intent_type = "directed_analysis"
-    recommended_action = "analyze"
 
 
-def _state():
-    state = AnalysisSessionState("presentation")
-    state.evidence_records = [{"claim": "computed", "confidence": "high"}]
-    return state
 
 
-def test_ac30_briefness_does_not_remove_explicit_question_coverage_contract():
-    policy = derive_synthesis_policy(
-        intent=_Intent(), state=_state(), user_input="简短回答收入和复购率",
-    )
-    assert policy.answer_mode == "analytical"
-    assert policy.risk_boundary=="host_claims"
-    assert "core_answer" in policy.required_moves
-    assert "brevity" not in policy.suppressed_moves
 
 
 def test_ac31_explicit_presentation_preferences_remain_in_prompt_source():

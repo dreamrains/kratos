@@ -7,6 +7,7 @@ continuation-coverage reader retired with the old wire (continuation
 identity is owned by the requirements/turns business suites). The two
 normal-HTTP witnesses stay unchanged.
 """
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import hashlib
 import io
@@ -97,14 +98,14 @@ def _upload(http):
 
 def _saved(cfg, sid):
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     saved = next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_id'))
     answer = read_answer(sid, saved['answer_ref'])
     assert saved['content'] == answer['body'] and saved['answer_id'] == answer['answer_id']
     return saved, answer
 
 
-def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews,no_retired_intent_decision):
+def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_export
     from data_agent.agent.publication import runtime
@@ -180,9 +181,10 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         second = _events(http.post('/api/chat', json={'session_id': sid, 'message': '好的，继续。'}))
         assert [v['status'] for k, v in second if k == 'turn_end'] == ['completed']
         saved, answer = _saved(cfg, sid)
-        assert answer['audit_status'] == 'not_applicable'
-        assert len(reviewer.audit_requests) == review_count
-        assert len(host_reviews) == host_review_count
+        assert answer['audit_status'] == 'reviewed'
+        assert len(reviewer.audit_requests) == review_count+1
+        assert len(host_reviews) == host_review_count+1
+        assert [p['text'] for p in host_reviews[-1]['parts'] if p['kind']=='request']==['好的，继续。']
         assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
         values = [c['value'] for c in answer['source_snapshot']['claims']]
         assert 12 in values and 120 in values
@@ -193,36 +195,23 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert current_requirement['business_request'] == {
             'action': 'continue_analysis', 'arguments': {'task_id': owner},
             'owner_id': owner, 'source_message_ref': current_requirement['source_turn']}
-        inherited = next(r for r in answer['source_snapshot']['requirements'] if r['id'] == owner)['inherited_answer']
-        assert answer['answer_id'] != first_answer['answer_id']
-        assert inherited['answer_ref'] == first_ref and inherited['reply_id'] == first_saved['reply_id']
-        assert inherited['business_requirement_id'] == inherited['requirement_id'] == owner
-        assert inherited['source_turn'] == first_requirement['source_turn']
-        assert inherited['source_snapshot_digest'] == first_answer['snapshot_digest']
-        assert inherited['outcome'] == first_outcome
-        # Compare actual inherited support to the original accepted AA; never
-        # manufacture a new grant or ask the reviewer to re-prove old receipts.
-        original_support = [t for t in first_answer['render_trace']
-                            if owner in t.get('requirement_ids', []) and t['disposition'] == 'accepted']
-        assert original_support and len(inherited['support']) == len(original_support)
-        assert {(p['kind'], p['ref']) for p in inherited['products']} == {
-            (t['kind'], t['ref']) for t in original_support if t['kind'] in {'claim', 'artifact', 'effect'}}
-        for support, original in zip(inherited['support'], original_support):
-            assert all(support[key] == original.get(key) for key in ('part_id', 'kind', 'ref', 'start', 'end'))
-            assert support['rendered_sha256'] == (digest(original['rendered_text'])
-                if original.get('rendered_text') is not None else None)
-            assert support.get('obligation_checks', []) == original.get('obligation_checks', [])
-        inherited_trace = next(t for t in answer['render_trace'] if t['kind'] == 'inherited_requirement' and t['ref'] == owner)
-        assert inherited_trace['disposition'] == 'accepted' and inherited_trace['inherited_answer'] == inherited
-        assert inherited_trace['start'] is None and inherited_trace['end'] is None and inherited_trace['rendered_text'] is None
-        public_owner = next(r for r in answer['source_snapshot']['requirements'] if r['id'] == owner)
-        assert public_owner['inherited_answer']['answer_ref']['answer_id'] == first_answer['answer_id']
-        assert public_owner['inherited_answer']['outcome'] == first_outcome
+        public_owner=next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
+        prior,=[p for p in public_owner['prior_deliveries'] if p['answer_id']==first_ref['answer_id']]
+        assert answer['answer_id']!=first_answer['answer_id']
+        assert prior['answer_ref']==first_ref and prior['reply_id']==first_saved['reply_id']
+        assert public_owner['source_turn']==first_requirement['source_turn']
+        original_support=[t for t in first_answer['render_trace']
+            if owner in t.get('requirement_ids',[]) and t['disposition']=='accepted']
+        for kind in ('claim','artifact','effect'):
+            assert set(prior['products'][kind])=={t['ref'] for t in original_support if t['kind']==kind}
+        original_checks=[check for t in original_support for check in t.get('obligation_checks',[])]
+        assert original_checks and prior['obligation_checks']==original_checks
+        assert all('inherited_answer' not in r for r in answer['source_snapshot']['requirements'])
         assert first_path.read_bytes() == first_bytes
-        assert runtime.read_answer(sid, first_ref) == first_answer
+        assert accepted_answer_owner.read_answer(sid, first_ref) == first_answer
         assert follow.calls == ['continue_analysis']
-        assert len(reviewer.authorization_requests) == 2
-        assert len(reviewer.audit_requests) == 1
+        assert len(reviewer.authorization_requests) == 1
+        assert len(reviewer.audit_requests) == 2
     result = _cold_refresh_export(cfg, sid, saved, answer)
     assert result['export']['status'] == 'exported'
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]
@@ -235,9 +224,9 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
 from data_agent.agent.publication.contracts import digest
 
 
-def test_completed_continuation_cannot_answer_new_unobserved_work(engine,no_retired_intent_decision):
+def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     from tests.test_native_business_contracts import seed
     seed(loop)

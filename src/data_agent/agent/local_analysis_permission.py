@@ -322,8 +322,15 @@ def authorized_request_inputs(loop, root):
         return {}
     replacement = replacement_analysis_sources(loop, root)
     origins = _upload_origins(uploads)
-    return {dataset: ticket['identity'] for dataset, ticket in uploads.items()
-            if dataset in replacement or _requested_load(root, dataset, _source_tickets(ticket['identity'], origins))}
+    inputs = {dataset: ticket['identity'] for dataset, ticket in uploads.items()
+              if dataset in replacement or _requested_load(root, dataset, _source_tickets(ticket['identity'], origins))}
+    # Registration preserves the actual alias of an explicitly requested load.
+    # A ticket's filename-derived dataset is not necessarily that alias.
+    for dataset, identity in root.get('source_data_identities', {}).items():
+        if (any(identity == ticket['identity'] for ticket in uploads.values())
+                and _requested_load(root, dataset, _source_tickets(identity, origins))):
+            inputs[dataset] = identity
+    return inputs
 
 
 def current_analysis_sources(loop, bound):
@@ -602,14 +609,37 @@ def request_loaded_sources(loop, root):
     allowed = set(binding) if binding else set(uploads)
     return {dataset for dataset, identity in
             (loop.context.workspace._publication_source_identities() or {}).items()
-            if dataset in allowed and _source_tickets(identity, origins)}
+            if dataset in allowed and (tickets := _source_tickets(identity, origins))
+            and all(upload_input_requested(root, ticket, 'load_data', dataset) for ticket in tickets)}
+
+
+def _record_only_question_arguments(arguments):
+    """The approved ordinary clarification cannot carry a state/data action."""
+    if (not isinstance(arguments, dict) or any(arguments.get(key) for key in
+            ('necessary_scope', 'measurement_mapping', 'upload_object_binding'))):
+        return False
+    updates = arguments.get('state_updates')
+    if isinstance(updates, str):
+        try:
+            updates = json.loads(updates) if updates.strip() else {}
+        except ValueError:
+            return False
+    # The existing grouped producer copies only presentation fields from a
+    # child; state/actions come exclusively from these actual parent arguments.
+    return updates is None or isinstance(updates, dict) and not updates
 
 
 def local_registration_allowed(loop, root, name, arguments, sources):
     """Register source metadata or invoke the existing host-owned object card."""
-    if (name == 'ask_user_question' and (not root.get('request_upload_sources') or analysis_obligation_sources(root))
-            and isinstance(arguments, dict) and arguments.get('necessary_scope')):
+    if name == 'ask_user_question' and _record_only_question_arguments(arguments):
         return True
+    if name == 'ask_user_question' and isinstance(arguments, dict) and arguments.get('necessary_scope'):
+        if not root.get('request_upload_sources') or analysis_obligation_sources(root):
+            return True
+        registered = root.get('source_data_identities', {})
+        return (root.get('business_requirement_id') == root['id'] and bool(registered)
+                and set(registered) == request_loaded_sources(loop, root)
+                and current_analysis_sources(loop, registered) == registered)
     if (name == 'ask_user_question' and root.get('request_upload_sources')
             and isinstance(arguments, dict) and arguments.keys() == {'upload_object_binding'}):
         # The card builder verifies the actual frame, all options and ticket

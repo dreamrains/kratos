@@ -143,7 +143,7 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     from data_agent.session.task_manager import task_manager as manager
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import encode

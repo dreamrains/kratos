@@ -135,7 +135,7 @@ def test_funnel_rates_ratio_uses_original_means_before_display_rounding(engine):
 
 @pytest.mark.parametrize("fault",[None,"mode","steps","column","dimension","window"])
 def test_funnel_typed_delivery_requires_exact_original_business_parameters(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -261,7 +261,7 @@ def test_cohort_closed_adapter_rejects_matrix_scope_or_receipt_tampering(engine,
 
 @pytest.mark.parametrize("fault",[None,"user","time","event"])
 def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -416,7 +416,7 @@ def test_segmentation_closed_adapter_rejects_original_profiles_scope_and_receipt
 
 @pytest.mark.parametrize("fault",[None,"features","count","metric","type"])
 def test_segmentation_formal_delivery_requires_exact_features_requested_clusters_and_kind(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -555,7 +555,7 @@ def test_topn_closed_adapter_rejects_ranking_receipt_tampering(engine,monkeypatc
 
 @pytest.mark.parametrize("fault",[None,"sort","direction","n","columns","metric","kind"])
 def test_topn_exact_delivery_parameters_do_not_match_other_rankings(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -609,7 +609,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import ContractError
@@ -760,7 +760,7 @@ def test_contribution_closed_adapter_rejects_original_measurement_range_or_metho
 
 @pytest.mark.parametrize("fault",[None,"dimension","aggregation","date","window","metric","kind"])
 def test_contribution_exact_business_window_dimension_and_aggregation_binding(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session

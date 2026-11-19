@@ -21,7 +21,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;dataset="" if case in {"write","edit","load_skill","unload_skill","enable_skill","disable_skill","delete_skill"} else "experiment"
     if case.endswith("skill"):
@@ -265,7 +265,7 @@ def test_normal_app_skill_session_loading_global_admin_and_visible_effects(engin
     import data_agent.config_resolver as resolver
     from data_agent.skills.loader import SkillLoader
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.support.native_publication_cases import _operation_spec
     file=tmp_path/"session_skills/fixture/SKILL.md";file.parent.mkdir(parents=True)
@@ -308,7 +308,7 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;args={"name":"experiment","missing_strategy":strategy,"fill_value":"0"}
     content="处理上传数据，将其命名为experiment；按指定缺失策略清洗全部列，保留新表和未解决缺失。"
@@ -356,7 +356,7 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;args={"name":"experiment","column":"value","target_type":kind}
     content="处理上传数据，将其命名为experiment；按指定类型转换，保留新表并报告未转换坏值。"
@@ -403,7 +403,7 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(e
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response
     _,cfg=engine
@@ -446,7 +446,7 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;args={"name":"experiment","operation":"resample","date_col":"day","freq":"D","resample_agg":{"amount":"sum"}}
     content="处理上传数据，将其命名为experiment；按日重采样，保留真实零、未知值、新表与未覆盖的原范围。"

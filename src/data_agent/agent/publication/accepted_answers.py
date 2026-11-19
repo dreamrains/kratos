@@ -9,7 +9,7 @@ import hashlib
 import json
 
 from data_agent.config import get_config
-from .contracts import (ContractError, HostSnapshot, PreparedDraft, READABLE_SCHEMAS,
+from .contracts import (ContractError, HostSnapshot, PreparedDraft, SCHEMA,
                         digest, encode)
 
 
@@ -120,7 +120,7 @@ def _parse_accepted_answer(session_id, reference, raw):
     if "sha256:"+hashlib.sha256(raw).hexdigest()!=reference["sha256"]:
         raise ContractError("answer_digest","接受答案产物摘要不一致。")
     answer=json.loads(raw)
-    if answer["session_id"]!=session_id or answer["answer_id"]!=reference["answer_id"] or answer["schema"] not in READABLE_SCHEMAS:
+    if answer["session_id"]!=session_id or answer["answer_id"]!=reference["answer_id"] or answer["schema"] != SCHEMA:
         raise ContractError("answer_identity","接受答案身份不一致。")
     if digest(answer["body"])!=answer["content_sha256"] or answer["content_sha256"]!=reference["content_sha256"]:
         raise ContractError("answer_body","接受答案正文摘要不一致。")
@@ -160,27 +160,9 @@ def _claim_current_identities(claim):
 
 
 def _snapshot_current_claims(snapshot):
-    """Distinguish proved empty current uses from missing historical coverage.
-
-    A legacy child view cannot prove that no separate parent obligation was
-    fulfilled. An already retained, structurally valid parent-window claim
-    with the EXACT SAME full source proof does supply every related current
-    source dependency through the original identity/producer/raw fences.
-    This proves dependency coverage only, not an old need inventory or any
-    completion credit. It never creates a new parent-current gate.
-    """
+    """Read the current producer's explicit inventory of retained uses."""
     from .contracts import retained_use_claims
-    if 'current_use_views' in snapshot:
-        return [*snapshot['claims'], *retained_use_claims(snapshot['claims'], snapshot['current_use_views'])]
-    from .native import filter_claim_current_identities
-    parent_proofs, child_proofs = set(), set()
-    for claim in snapshot['claims']:
-        if current := filter_claim_current_identities(claim):
-            (child_proofs if len(current) == 1 else parent_proofs).add(encode(claim['target']['source_scope']))
-    if child_proofs - parent_proofs:
-        raise ContractError('legacy_current_use_unproved',
-            '旧接受答案缺少必要用途证明，且现有完整父窗口门不能覆盖其子表来源；不能授予当前复用。')
-    return snapshot['claims']
+    return [*snapshot['claims'], *retained_use_claims(snapshot['claims'], snapshot['current_use_views'])]
 
 
 def _snapshot_current_identities(snapshot, *, claims=None):

@@ -1,4 +1,5 @@
 """Observe the actual chart manifest and file at the ordinary HTTP commit boundary."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import hashlib
 import io
@@ -96,7 +97,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
         assert seen, (model.calls, model.authorization_requests)
         reference, expected, actual, calls, touched = seen[0]
         saved = load_session(sid)["messages"][-1]
-        answer = runtime.read_answer(sid, saved["answer_ref"])
+        answer = accepted_answer_owner.read_answer(sid, saved["answer_ref"])
         panel = http.get(f"/api/sessions/{sid}").get_json()
         assert any(row.get("answer_ref") == saved["answer_ref"] and row["content"] == answer["body"]
                    for row in panel["messages"])

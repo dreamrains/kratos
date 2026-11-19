@@ -39,13 +39,19 @@ class BudgetAuthor(PermissionClient):
         return response
 
 
+def _proposed_count():
+    from data_agent.llm.client import ToolCall
+    return [ToolCall('original_budget_action','describe_dataset',
+        {'name':'orders','record_count':True,'sum_columns':[]})]
+
+
 def authorize(loop, profile=OMITTED, *, text=ANALYSIS, route='direct'):
     from data_agent.agent.execution_authorization import authorize_once
     root = prepare_original_request(loop, text)
     state = loop.context.turn_state
     author = BudgetAuthor(loop, profile=profile, request=text, permitted='none')
     install(loop, author, route)
-    authorize_once(loop)
+    authorize_once(loop, proposed=_proposed_count())
     return root, state, author
 
 
@@ -54,7 +60,7 @@ def authorize(loop, profile=OMITTED, *, text=ANALYSIS, route='direct'):
     (OMITTED, 130, 8, ANALYSIS), ('interactive', 50, 3, CONCEPT),
     ('analysis', 130, 8, ANALYSIS), ('deep', 200, 15, REPORT),
 ])
-def test_same_front_typed_budget_is_bound_before_main_without_granting_tools(engine, route, profile, expected, fallback, text):
+def test_same_c14_typed_budget_binds_after_actual_proposal_without_granting_tools(engine, route, profile, expected, fallback, text):
     from data_agent.agent.execution_authorization import authorization_needed, require_tool_permission
     from data_agent.agent.publication.contracts import ContractError
     loop, cfg = engine
@@ -77,7 +83,7 @@ def test_same_front_typed_budget_is_bound_before_main_without_granting_tools(eng
     assert request['input']['budget_policy']['host_restrictions'] == {}
     assert record['allowed_contracts'] == {} and not authorization_needed(loop)
     with pytest.raises(ContractError) as denied:
-        require_tool_permission(loop, 'describe_dataset')
+        require_tool_permission(loop, 'describe_dataset', {'name':'orders','record_count':True,'sum_columns':[]})
     assert denied.value.code == 'execution_not_authorized'
     events = list(loop._model_round(1, streaming=False))
     assert any(e['type'] == '_response' for e in events), events
@@ -142,7 +148,7 @@ def test_tighter_host_limits_are_original_input_not_model_numeric_allowance(engi
     started = state.started_at
     author = BudgetAuthor(loop, profile='deep', request=REPORT, permitted='none')
     install(loop, author, 'direct')
-    authorize_once(loop)
+    authorize_once(loop, proposed=_proposed_count())
     assert loop.context.turn_state is state and state.started_at == started
     assert state.budget.profile == 'deep'
     assert (state.budget.max_tool_calls, state.budget.max_fallback_calls) == (tool_limit, fallback_limit)
@@ -179,11 +185,11 @@ def test_decided_response_can_apply_once_after_local_application_interruption_wi
     with monkeypatch.context() as fault:
         fault.setattr(TurnExecutionState, '__setattr__', interrupt)
         with pytest.raises(InterruptedError):
-            authorize_once(loop)
+            authorize_once(loop, proposed=_proposed_count())
     assert observed == ['decided'] and len(author.authorizations) == 1
     assert state.budget.profile == 'analysis' and state.tool_calls == 0
     assert not authorization_needed(loop)
-    authorize_once(loop)
+    authorize_once(loop, proposed=_proposed_count())
     assert loop.context.turn_state is state and state.started_at == started
     assert state.budget.profile == 'deep' and state.budget.max_tool_calls == 200
     assert state.tool_calls == 0 and len(author.authorizations) == 1
@@ -191,7 +197,7 @@ def test_decided_response_can_apply_once_after_local_application_interruption_wi
 
 @pytest.mark.parametrize('fault', ['projection', 'live_limit', 'live_profile'])
 def test_budget_projection_and_post_authorization_state_drift_reject_at_real_owner(engine, fault):
-    from data_agent.agent.execution_authorization import allowed_tool_names
+    from data_agent.agent.execution_authorization import validate_execution_budget
     from data_agent.agent.publication.contracts import ContractError
     loop, _ = engine
     root, state, author = authorize(loop, 'deep', text=REPORT)
@@ -203,7 +209,7 @@ def test_budget_projection_and_post_authorization_state_drift_reject_at_real_own
     else:
         state.budget.profile = 'analysis'
     with pytest.raises(ContractError) as rejected:
-        allowed_tool_names(loop)
+        validate_execution_budget(loop)
     assert rejected.value.code == ('execution_authorization_original' if fault == 'projection' else 'execution_authorization_budget_state')
     assert len(author.authorizations) == 1 and not loop.context.analysis_state.tool_receipts
 
@@ -246,7 +252,8 @@ def test_actual_confirmation_checkpoint_keeps_selected_profile_counts_elapsed_an
     assert current.tool_errors == checkpoint['state']['tool_errors']
     assert current.elapsed_seconds >= checkpoint['elapsed_seconds']
     assert next(r['execution_authorization'] for r in loop.context.analysis_state.answer_requirements if r.get('request_root')) == original
-    assert len(author.authorizations) == len(author.main.native.audit_requests) == 1
+    assert len(author.authorizations)==1
+    assert len(author.main.native.audit_requests)==0
     assert accepted(loop)['requirement_outcomes'][0]['status'] == 'answered'
 
 
@@ -259,6 +266,8 @@ def test_cold_checkpoint_budget_drift_reaches_budget_guard_before_restoring_or_a
     monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
     loop, _ = engine
     base = _confirmation_author(loop)
+    base.main.native.actions.insert(0,('start_analysis',{'datasets':['orders']}))
+    base.main.native.bind_new_business=False
     author = BudgetAuthor(loop, profile='deep', request=CHOICE_REQUEST, permitted=base.permitted, main=base.main)
     install(loop, author, 'direct')
     first = loop.run_turn_structured(CHOICE_REQUEST)
@@ -295,7 +304,7 @@ def test_direct_host_without_turn_budget_uses_exact_v1_and_old_checkpoint_not_ne
     root = ensure_request_root(loop)
     author = BudgetAuthor(loop, request=CONCEPT, permitted='none')
     install(loop, author, 'sdk')
-    authorize_once(loop)
+    authorize_once(loop, proposed=_proposed_count())
     record = root['execution_authorization']
     raw = (cfg.sessions_resolved / loop.session_id / record['request_ref']['path']).read_bytes()
     request = json.loads(raw)
@@ -342,7 +351,7 @@ def test_legacy_v1_unsolicited_profile_stays_an_unknown_field_rejection(engine):
     loop.context.turn_state = state  # Existing direct-host owner, not a fresh native selection.
     author = BudgetAuthor(loop, profile='deep', request=CONCEPT, permitted='none')
     install(loop, author, 'sdk')
-    authorize_once(loop)
+    authorize_once(loop, proposed=_proposed_count())
     record = root['execution_authorization']
     assert 'budget_policy' not in author.authorizations[0]
     assert record['status'] == 'rejected' and record['error_code'] == 'execution_authorization_contract'
@@ -363,7 +372,7 @@ def test_foreign_fresh_initialization_marker_cannot_be_reinterpreted_as_componen
     author = BudgetAuthor(loop, profile='deep', request=REPORT, permitted='none')
     install(loop, author, 'direct')
     with pytest.raises(ContractError) as rejected:
-        authorize_once(loop)
+        authorize_once(loop, proposed=_proposed_count())
     assert rejected.value.code == 'execution_authorization_budget_state' and not author.authorizations
 
 
@@ -385,7 +394,7 @@ def test_front_inflight_budget_or_consumption_change_cannot_acquire_late_profile
     author.after_authorization = changed
     install(loop, author, 'sdk')
     with pytest.raises(ContractError) as rejected:
-        authorize_once(loop)
+        authorize_once(loop, proposed=_proposed_count())
     assert rejected.value.code == 'stale_execution_authorization'
     assert root['execution_authorization']['status'] == 'unavailable'
     assert root['execution_authorization']['allowed_contracts'] == {} and 'budget_selection' not in root['execution_authorization']

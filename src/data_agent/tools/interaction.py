@@ -364,7 +364,7 @@ from data_agent.agent.confirmation.runtime import measurement_mapping_schema
             },
             "confirmation_type": {
                 "type": "string",
-                "description": "结构化确认类型：scope_confirmation/data_requirement_confirmation/method_confirmation/data_quality_confirmation/follow_up_choice",
+                "description": "结构化确认类型：scope_confirmation/data_requirement_confirmation/data_quality_confirmation/follow_up_choice",
             },
             "blocking_reason": {
                 "type": "string",

@@ -15,7 +15,7 @@ from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comp
 @pytest.mark.parametrize('mode',['unavailable','explicit_gap','checked_history'])
 def test_original_revoked_charts_cannot_carry_old_complete_delivery_prose(engine,monkeypatch,tmp_path,mode):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import PublicationService
     from data_agent.agent.publication.contracts import PreparedDraft,SCHEMA,encode,digest

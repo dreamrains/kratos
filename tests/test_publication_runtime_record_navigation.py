@@ -98,7 +98,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
@@ -137,7 +137,8 @@ def test_six_record_entries_cold_restore_keep_original_objects_and_catalogue(eng
     from tests.support.publication_runtime import draft
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import collect_products, read_answer
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.deliveries import catalogue
@@ -200,7 +201,8 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine
 def test_missing_receipt_original_cold_restore_keeps_saved_answer_but_rejects_new_catalogue_grant(engine,tmp_path,route):
     from tests.support.publication_runtime import draft
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import collect_products, read_answer
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -239,7 +241,7 @@ def test_normal_missing_receipt_original_keeps_old_answer_and_new_gap_across_col
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     content='加载附件将其命名为sales；按currency原单位交付amount合计。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})));initial=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec])

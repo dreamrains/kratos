@@ -142,7 +142,7 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.m05_transport import BUSINESS_CONTENT, M05Transport, OPTIONAL_REJECTED_TEXT
     loop, _ = engine

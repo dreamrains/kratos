@@ -1,12 +1,13 @@
 """Stop-target binding on the normal HTTP entry.
 
-The interrupt interface accepts an optional ``turn_id``. A stop that names an
+The interrupt interface requires the actual ``turn_id``. A stop that names an
 earlier turn must be reported ``stale`` and must not end the run that replaced
 it; a stop that names the current turn still cancels it and persists
 ``cancelled``.
 """
 import json
 import threading
+import pytest
 
 
 from tests.test_shared_contract_normal_chains import _Main, _app
@@ -106,6 +107,25 @@ def _fresh(engine):
     main = BlockingMain()
     app, manager = _app(main, object())
     return cfg, app, manager, main
+
+
+@pytest.mark.parametrize('target', [None, ''])
+def test_identity_free_stop_cannot_interrupt_the_current_run(engine, target):
+    cfg, app, manager, _ = _fresh(engine)
+    sid = 'stop_requires_identity'
+    loop = manager.get_or_create(session_id=sid)
+    manager.runs.begin(sid, 'current')
+    path = cfg.sessions_resolved / sid / 'run_state.json'
+    before = path.read_bytes()
+    payload = {'session_id':sid}
+    if target is not None:
+        payload['turn_id'] = target
+    with app.test_client() as http:
+        result = http.post('/api/chat/interrupt', json=payload).get_json()
+    assert result['status'] == 'stale'
+    assert result['run_state']['turn_id'] == 'current' and result['run_state']['status'] == 'running'
+    assert not loop._interrupt_event.is_set() and path.read_bytes() == before
+    manager.runs.finish(sid, 'current', 'completed')
 
 
 def test_stop_naming_the_current_turn_cancels_it_and_persists_cancelled(engine):

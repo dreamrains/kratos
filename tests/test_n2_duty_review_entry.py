@@ -50,7 +50,7 @@ def _products_only_main():
 @pytest.mark.parametrize('original', ['评估当前订单规模。', '给出记录数和amount合计，保留未知单位与限制。'])
 @pytest.mark.parametrize('outcome', ['satisfied', 'missing'])
 def test_supported_duty_without_prose_enters_the_single_review(engine, original, outcome):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     loop.client = _products_only_main()
@@ -72,7 +72,7 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
 
 
 def test_unsupported_duty_stays_a_named_gap_without_a_review_call(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel
     loop, _ = engine
     seed(loop)

@@ -109,7 +109,7 @@ def _expanded_public_history(messages: list[dict], session_id: str, *, strict=Fa
 
 def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
     """Verify the canonical reply and its exact persisted accepted answer."""
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     if answer is None:
         answer = read_answer(session_id, message['answer_ref'])

@@ -219,7 +219,7 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
     suspended=None
     if case=="high_risk":
         payload={"question":"amount单位仍需原业务确认","confirmation_type":"scope_confirmation","blocking_reason":"原清洗记录指出amount风险，当前交付依赖该字段。","options":[{"label":"元","value":"yuan"},{"label":"暂不确认","value":"unconfirmed"}]}
-        if route=="automatic":suspended=loop._suspend_for_required_question_payload(payload,source="question_need_detector",operation="scope_confirmation")
+        if route=="automatic":suspended=loop._suspend_for_required_question_payload(payload,source="native_input_fields",operation="scope_confirmation")
         else:
             try:ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
             except UserConfirmationRequired as signal:suspended=loop._suspend_for_confirmation_request(signal,turn_id=loop._publication_turn_id)
@@ -258,7 +258,7 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
 
 @pytest.mark.parametrize("language",["zh","en"])
 @pytest.mark.parametrize("case",["export_only","analysis"])
-def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_path,language,case,no_retired_intent_decision):
+def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_path,language,case):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -279,14 +279,14 @@ def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_p
 
 
 @pytest.mark.parametrize("case",["no_data","missing_column"])
-def test_original_i12_normal_missing_data_does_not_create_computed_result(engine,tmp_path,case,no_retired_intent_decision):
+def test_original_i12_normal_missing_data_does_not_create_computed_result(engine,tmp_path,case):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     import io
     _,cfg=engine;frame,args,spec=_p1_comparison();content="分析sales的amount在2026-09-01至2026-09-06与2026-09-07至2026-09-12的变化；没有sales或amount时请提供必要数据，不能补造。"
     if case=="missing_column":content="加载附件将其命名为sales；"+content
@@ -330,7 +330,7 @@ def test_original_i12_normal_missing_data_does_not_create_computed_result(engine
 
 
 @pytest.mark.parametrize("language",["zh","en"])
-def test_original_i04_normal_contradiction_waits_for_original_choice_before_analysis(engine,tmp_path,language,no_retired_intent_decision):
+def test_original_i04_normal_contradiction_waits_for_original_choice_before_analysis(engine,tmp_path,language):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response,ToolCall
@@ -338,7 +338,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     content="加载附件将其命名为sales；"+({"zh":"我说的不是不要报告；请先确认主任务，不要猜测。","en":"I did not say do not create a full report; clarify my main task before acting."}[language])
     class Conflict(_NativeProductModel):
         asked=False
@@ -377,7 +377,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
     assert answer["body"]==owner["content"] and answer["source_snapshot"]["confirmation_refs"]
 
 
-def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path,no_retired_intent_decision):
+def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path):
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -428,62 +428,17 @@ def test_original_blocked_distribution_preserves_only_verified_empty_diagnostic(
     else:assert not owned and req["gap"]
 
 
-@pytest.mark.parametrize("route",["direct","registry","automatic"])
-@pytest.mark.parametrize("prior_plan",[False,True])
-def test_original_q06_loaded_same_filename_selection_then_actual_compute(engine,tmp_path,monkeypatch,route,prior_plan):
-    from data_agent.tools.data_io import load_data
-    from data_agent.tools.interaction import ask_user_question
-    from data_agent.agent.loop import UserConfirmationRequired
-    from tests.support.legacy_analysis.question_need_detector import detect_question_need
-    from tests.test_question_need_detector import _intent
-    from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    loop,cfg=engine
-    for name,values in [("sales_a",[10,20]),("sales_b",[100,200])]:
-        path=cfg.workspace_resolved/name/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('amount\n'+'\n'.join(map(str,values))+'\n',encoding='utf-8')
-        result=load_data(str(path),name);assert loop.context.workspace.exists(name),result
-    state=loop.context.analysis_state
-    if prior_plan:
-        request(loop,'上一请求分别报告sales_a和sales_b的记录数。',[{'kind':'measurement','scope':{'datasets':[n],'quantity':'rows'}} for n in ['sales_a','sales_b']])
-        state.analysis_plan['contract_version']='stage3c0b.v2'
-        state.analysis_plan['method_plan'][0]['dataset_contract_ids']=[r['id'] for r in state.dataset_contracts if r.get('dataset') in {'sales_a','sales_b'}]
-    request(loop,'分析sales.csv的amount合计，尚未选择具体文件。')
-    reads=[];original=loop.context.workspace.get
-    def get(name):reads.append(name);return original(name)
-    monkeypatch.setattr(loop.context.workspace,'get',get)
-    gate=detect_question_need('分析sales.csv的amount合计',_intent(),state)
-    assert gate['question_type']=='file_scope_selection' and len({o['label'] for o in gate['options']})==2,gate
-    assert not reads
-    loop._publication_turn_id='q06_original';loop._turn_existing_pending_ids=set()
-    if route=='automatic':
-        loop._turn_question_need=gate;suspended=loop._maybe_auto_suspend_for_required_question()
-    else:
-        payload={'question':gate['question'],'options':gate['options'],'confirmation_type':gate['question_type'],'blocking_reason':gate['reason'],'state_updates':json.dumps(gate.get('state_updates',{}))}
-        try:ask_user_question(**payload) if route=='direct' else registry.execute('ask_user_question',payload)
-        except UserConfirmationRequired as signal:suspended=loop._suspend_for_confirmation_request(signal,turn_id='q06_original')
-    assert suspended and not reads
-    chosen=next(p for p in state.data_pool if p['dataset']=='sales_b')['file_id']
-    loop._confirmation_runtime().respond(loop.session_id,suspended.confirmation_id,chosen,suspended.version,'q06_original_choice')
-    request(loop,'按原选择sales_b计算amount合计，不读取sales_a。',{'kind':'measurement','scope':{'datasets':['sales_b'],'metrics':['amount'],'quantity':'sum'}})
-    rid,raw=execute(loop,'describe_dataset',{'name':'sales_b'});host=snapshot_for_turn(loop).as_dict();owned=[c for c in host['claims'] if c['id'] in host['requirements'][-1]['claim_ids']]
-    (tmp_path/'q06-cross.json').write_text(json.dumps({'route':route,'prior_plan':prior_plan,'gate':gate,'selected':chosen,'reads':reads,'raw':raw,'host':host,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert any(c['value']==300 and c['basis_refs'][0]['receipt_id']==rid for c in owned) and 'sales_a' not in reads
-
-
 @pytest.mark.parametrize("route",["direct","registry"])
 @pytest.mark.parametrize("case",["ready","missing_feature"])
 def test_original_q07_explicit_classification_keeps_checks_without_name_approval(engine,tmp_path,route,case):
     from tests.support.native_method_cases import _ml_frame
     from tests.test_trusted_publication_runtime import request
-    from tests.support.legacy_analysis.question_need_detector import detect_question_need
-    from tests.test_question_need_detector import _intent
     loop,_=engine;loop.context.workspace.add('modeldata',_ml_frame(True,labels=(2,3)))
     args={'name':'modeldata','target_col':'target','features':'x,z' if case=='ready' else 'absent','method':'logistic'}
     request(loop,'已授权用modeldata的x,z预测分类target，只报告当前随机留出评估，分类名称不需要额外审批。',{'kind':'fit','scope':{'datasets':['modeldata'],'metrics':['target'],'parameters':{'classification_method':'logistic','model_output':'metrics','cv_folds':0}}})
-    gate=detect_question_need('用modeldata的x,z做target分类计算',_intent(),loop.context.analysis_state)
     rid,raw,summary=_p1_original_call(loop,route,'classification',args)
-    (tmp_path/'q07-cross.json').write_text(json.dumps({'route':route,'case':case,'gate':gate,'raw':raw,'summary':summary,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert gate.get('question_type')!='method_confirmation' and not loop.context.analysis_state.pending_confirmations
+    (tmp_path/'q07-cross.json').write_text(json.dumps({'route':route,'case':case,'raw':raw,'summary':summary,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
+    assert not loop.context.analysis_state.pending_confirmations
     if case=='ready':assert raw['metrics']['accuracy']>=0 and raw['data_identity']
     else:assert raw.get('error') and not raw.get('metrics')
 
@@ -538,7 +493,7 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;initial='第一份附件将其命名为sales_a，第二份附件将其命名为sales_b；报告两份已加载对象各自记录数。';query='分析sales.csv的amount合计；请先明确指的是哪份文件，未选择前不要计算。'
@@ -555,11 +510,11 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
                 return super().chat(messages,system=system,**kw)
             if is_publication_review(system):return super().chat(messages,system=system,**kw)
             if self.phase=='question' and not self.asked:
-                self.asked=True;self.calls.append('ask_user_question')
+                self.asked=True;self.calls.extend(['start_analysis','ask_user_question'])
                 return Response(tool_calls=[ToolCall('original_source_choice','ask_user_question',{
-                    'question':'sales.csv对应两份已加载对象，请选择sales_a或sales_b。','confirmation_type':'scope_confirmation',
-                    'blocking_reason':'原请求尚未指定具体来源，不能代替用户选择同名文件。',
-                    'options':[{'label':'sales_a：第一份sales.csv','value':'sales_a'},{'label':'sales_b：第二份sales.csv','value':'sales_b'}]})])
+                    'question':'请选择本次计算使用的已加载sales.csv。','confirmation_type':'file_scope',
+                    'options':[{'value':name,'label':name+'：'+position+'份sales.csv'}
+                               for name,position in [('sales_a','第一'),('sales_b','第二')]]})])
             if self.phase=='selected' and not self.selected:
                 self.selected=True;self.bind_new_business=False
                 self.actions=[('start_analysis',{'datasets':['sales_b']}),('describe_dataset',{'name':'sales_b','record_count':False,'sum_columns':['amount']})]
@@ -594,21 +549,6 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
     app.config['agent_manager']=factory()
     with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()
     assert any(m.get('answer_ref')==owner['answer_ref'] and m['content']==answer['body'] for m in cold['messages']);capture.update(cold=cold,export=exported);save()
-
-
-def test_original_q06_exact_current_formal_binding_still_resolves_filename(engine,tmp_path):
-    from data_agent.tools.data_io import load_data
-    from tests.test_trusted_publication_runtime import request
-    from tests.support.legacy_analysis.question_need_detector import detect_question_need
-    from tests.test_question_need_detector import _intent
-    loop,cfg=engine
-    for name,value in [('sales_a',30),('sales_b',300)]:
-        path=cfg.workspace_resolved/name/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('amount\n'+str(value)+'\n',encoding='utf-8');load_data(str(path),name)
-    request(loop,'当前原需求明确选择sales_b计算amount合计。',{'kind':'measurement','scope':{'datasets':['sales_b'],'metrics':['amount'],'quantity':'sum'}})
-    state=loop.context.analysis_state;state.analysis_plan['contract_version']='stage3c0b.v2';state.analysis_plan['method_plan'][0]['dataset_contract_ids']=[r['id'] for r in state.dataset_contracts if r.get('dataset')=='sales_b']
-    gate=detect_question_need('分析sales.csv的amount合计',_intent(),state)
-    (tmp_path/'q06-current-plan.json').write_text(json.dumps({'gate':gate,'plan':state.analysis_plan,'current_requirements':loop.context.turn_requirement_ids,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert gate.get('question_type')!='file_scope_selection',gate
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -810,7 +750,7 @@ def test_original_e01_reused_six_questions_normal_current_app(engine,tmp_path,ca
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall,StreamTextDelta,StreamComplete
@@ -851,51 +791,6 @@ def test_original_e01_reused_six_questions_normal_current_app(engine,tmp_path,ca
  (E/(case+'-cold.json')).write_text(json.dumps(dict(cold=cold,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize('entry',['select','choose'])
-@pytest.mark.parametrize('case',['valid_empty','valid_full','timeout','exception','empty','invalid_json','unknown_id','wrong_shape'])
-def test_original_o01_o02_sources_failure_reasons_and_one_auxiliary_attempt(tmp_path,caplog,entry,case):
-    from tests.support.legacy_analysis.method_playbooks import select_playbooks,choose_playbook
-    from data_agent.agent.intent import TurnIntent
-    from data_agent.llm.client import Response
-    from data_agent.utils.logging import JSONFormatter
-    import logging
-    caplog.set_level(logging.INFO,logger='data_agent');secret='secret-token-not-for-logs'
-    class Client:
-        manages_request_timeout=True
-        calls=0
-        def chat(self,*a,**kw):
-            self.calls+=1
-            if case=='timeout':raise TimeoutError(secret)
-            if case=='exception':raise ConnectionError(secret)
-            if case=='empty':return Response(text='')
-            if case=='invalid_json':return Response(text=secret)
-            if case=='unknown_id':return Response(text=json.dumps(dict(primary='not_a_playbook',supporting=[])))
-            if case=='wrong_shape':return Response(text='[]')
-            return Response(text=json.dumps(dict(primary='metric_overview',supporting=[] if case=='valid_empty' else ['revenue_profitability'],reason='controlled original selection')))
-    client=Client();intent=TurnIntent('directed_analysis','clear','data_loaded','execute','run_analysis',execution_readiness='ready');text='请分析这份业务记录的变化并说明适用范围。'
-    def select():return select_playbooks(text,intent,dataset_profile='sales: 3 rows; amount',llm_client=client) if entry=='select' else choose_playbook(text,intent,has_data=True,llm_client=client)
-    if case in {'timeout','exception'}:
-        from data_agent.llm.client import AuxiliaryRequestError
-        with pytest.raises(AuxiliaryRequestError):select()
-        records=[dict(getattr(q,'extra_data',{}) or {}) for q in caplog.records if q.getMessage() in {'LLM playbook result','Playbook selection'}]
-        assert client.calls==1 and len(records)==1 and records[0]['reason_code']==case
-        assert not any(q.get('event')=='playbook_selection' for q in records)
-        assert secret not in '\n'.join(JSONFormatter().format(q) for q in caplog.records)
-        (tmp_path/'o01-o02.json').write_text(json.dumps(dict(entry=entry,case=case,calls=client.calls,records=records,closed_error='AuxiliaryRequestError',Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
-        return
-    selected=select()
-    records=[dict(getattr(q,'extra_data',{}) or {}) for q in caplog.records if q.getMessage() in {'LLM playbook result','Playbook selection'}]
-    (tmp_path/'o01-o02.json').write_text(json.dumps(dict(entry=entry,case=case,selection=vars(selected),calls=client.calls,records=records,Provider=0,remote_MCP=0),ensure_ascii=False,indent=2,default=str),encoding='utf-8')
-    assert client.calls==1
-    outcomes=[q for q in records if q.get('event')=='llm_playbook_result'];sources=[q for q in records if q.get('event')=='playbook_selection'];assert len(outcomes)==len(sources)==1,records
-    expected='ok' if case.startswith('valid_') else case
-    assert outcomes[0]['reason_code']==expected and sources[0]['primary_source']==selected.primary_source and sources[0]['supporting_source']==selected.supporting_source
-    assert secret not in '\n'.join(JSONFormatter().format(q) for q in caplog.records)
-    assert selected.primary_source==('llm' if case.startswith('valid_') else 'default')
-    if case=='valid_empty':assert selected.supporting_source=='rule'
-    if case=='valid_full':assert selected.supporting_source=='llm' and selected.supporting_playbook_ids==['revenue_profitability']
-
-
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
 @pytest.mark.parametrize('case',['necessary','advisory','reused','stale'])
 def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_path,monkeypatch,caplog,route,case):
@@ -909,7 +804,7 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     payload=dict(question='本次orders合计采用哪个观测窗口？',confirmation_type='time_window',options=[dict(label='第一周',value='2026-10-01~2026-10-07'),dict(label='前两周',value='2026-10-01~2026-10-14')],blocking_reason='窗口实质影响当前合计。')
     def invoke(args):
         with use_agent_context(loop.context):
-            if route=='automatic':return loop._suspend_for_required_question_payload(args,source='question_need_detector',operation='time_window')
+            if route=='automatic':return loop._suspend_for_required_question_payload(args,source='native_input_fields',operation='time_window')
             try:ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args)
             except UserConfirmationRequired as request:return loop._suspend_for_confirmation_request(request,turn_id=loop._publication_turn_id)
             raise AssertionError('Original ask signal missing')
@@ -925,7 +820,7 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     capture=dict(route=route,case=case,expected_disposition=expected,expected_suspended=case in {'necessary','stale'},actual_suspended=suspended,events=events,Provider=0,remote_MCP=0)
     (tmp_path/'o03-o04.json').write_text(json.dumps(capture,ensure_ascii=False,indent=2),encoding='utf-8')
     assert len(events)==1,events
-    event=events[0];assert event['event']=='confirmation_decision' and event['producer']==('question_need_detector' if route=='automatic' else 'ask_user_question')
+    event=events[0];assert event['event']=='confirmation_decision' and event['producer']==('native_input_fields' if route=='automatic' else 'ask_user_question')
     assert event['disposition']==expected and event['suspended']==suspended==capture['expected_suspended'] and event['reason']
     assert event['scope_summary']['requirement_count']==1 and 'data_version' in event['scope_summary'] and 'spec_version' in event['scope_summary']
     if case=='reused':assert loop._confirmation_runtime().checkpoint(loop.session_id) is None

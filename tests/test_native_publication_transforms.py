@@ -1,4 +1,5 @@
 """Native cleaning, conversion, joins, aggregation, and partial resampling."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 
 import json
 from copy import deepcopy
@@ -717,7 +718,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         assert len(styles) == 1
         assert next(o for o in second['requirement_outcomes'] if o['requirement_id'] == styles[0]['id'])['status'] == 'answered'
         assert state.tool_receipts == before_receipts
-        assert runtime.read_answer(loop.session_id, original_ref) == first
+        assert accepted_answer_owner.read_answer(loop.session_id, original_ref) == first
         assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == first_raw
         completed.append(stages[1])
 
@@ -799,7 +800,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         assert state.tool_receipts == before_receipts
         assert not any(r['tool_name'] == 'describe_dataset' for r in state.tool_receipts), 'Do not manufacture a sum delivery for the negative.'
         assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == first_raw
-        assert runtime.read_answer(loop.session_id, original_ref) == first
+        assert accepted_answer_owner.read_answer(loop.session_id, original_ref) == first
         completed.append(stages[2])
         observations.save('partial-three-stage-results', completed=completed, blocked=[])
     except BaseException as error:

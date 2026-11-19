@@ -340,14 +340,6 @@ def answer_summary(baseline):
             for r in baseline['requirements'] if r.get('request_root')))}
 
 
-def completed_requirement_ids(host, request_id, baselines):
-    """Inspect the legacy inheritance field in stored historical snapshots."""
-    original_ids = {row['answer_id'] for row in baselines}
-    return {r['id'] for r in host['requirements']
-            if not r['withdrawn'] and r['source_turn'] != request_id
-            and r.get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') in original_ids}
-
-
 def remaining_request_ranges(original, checks):
     ranges = []
     cursor = 0

@@ -1004,11 +1004,10 @@ class AgentLoop:
         )
         if self.context.user_proficiency == "auto":
             self.context.detected_proficiency = proficiency
-        # Audience and synthesis consume the same original preference owner.
-        from data_agent.agent.synthesis_policy import derive_synthesis_policy
+        # Audience reads the actual registered presentation preference.
+        from data_agent.agent.publication.requirements import current_presentation_style
         request_id=source_message.get("request_id")
-        style=derive_synthesis_policy(state=self.context.analysis_state,
-            proficiency=self.context.user_proficiency,current_request_id=request_id).wording_style
+        style=current_presentation_style(self.context.analysis_state.answer_requirements, request_id)
         audience=style if style in {"business","analyst","manager"} else "general"
         self.context.audience = audience
 
@@ -1151,7 +1150,6 @@ class AgentLoop:
 
     def _prepare_analysis_turn(self, user_input: str):
         """Prepare only host state; semantics arrive in the first main response."""
-        self.context.turn_intent = None  # Historical metadata has no execution role.
         current = next((m.get('request_id') for m in reversed(self.messages)
                         if m.get('role')=='user' and m.get('request_id')),None)
         if getattr(self.context.turn_state,'_budget_policy_origin',None)!=(self.session_id,current):
@@ -2075,17 +2073,6 @@ class AgentLoop:
         from data_agent.agent.confirmation.runtime import bind_referenced_decision
         candidate = bind_referenced_decision(candidate, service=service, context=self.context,
             scope=scope, request_id=request_id)
-        if candidate.source=='ask_user_question':
-            from data_agent.agent.publication.turns import current_request_root
-            from data_agent.agent.publication.contracts import ContractError
-            root=current_request_root(self.context.analysis_state,self.messages)
-            if root and root.get('uses_data'):
-                existing=service._store(self.session_id).load_records()
-                decision=service.policy.evaluate(candidate,existing=existing.values())
-                if decision.disposition==RequestDisposition.CONFIRMATION:
-                    raise ContractError('necessary_scope_required',
-                        '当前问题没有可核的必要依赖证明；已有范围不自动授权追加必要问题。确需范围判断时可提议原文锚定的necessary_scope；真实字段/指标风险须沿原宿主证据与确认入口。',
-                        path=['necessary_scope'],fault_scope='call',recoverability='correct_proposal')
         candidate = replace(candidate,continuation_context={
             "turn_id":getattr(self,"_publication_turn_id",candidate.turn_id),
             "request_id":current_request_message(self.session_id, self.messages).get("request_id"),
@@ -3113,7 +3100,7 @@ class AgentLoop:
             return None
         from data_agent.agent.publication.contracts import digest
         return self._suspend_for_required_question_payload(question,
-            source='question_need_detector', operation='data_quality_confirmation',
+            source='native_input_fields', operation='data_quality_confirmation',
             producer_spec_version='cleaning_fields.v1:' + digest(question['business_scope']))
 
     @contextmanager
@@ -3188,6 +3175,7 @@ class AgentLoop:
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
+        from data_agent.agent.confirmation.models import ConfirmationContractError
         from data_agent.agent.publication.turns import bind_turn_owner
         from data_agent.tools.registry import ToolResult
         import time
@@ -3312,21 +3300,18 @@ class AgentLoop:
             with self._tool_lock:
                 try:
                     suspension = self._suspend_for_confirmation_request(exc, turn_id=tc.id,frame=frame)
-                except ContractError as error:
-                    data=error.as_tool_error(phase='admission')
-                    if turn_state is not None:turn_state.record_tool_error(tc.name,args,data)
-                    self.messages.append({'role':'tool','tool_call_id':tc.id,'name':tc.name,
-                        'content':json.dumps(data,ensure_ascii=False),'tool_issue':{
-                            **{k:data[k] for k in ('code','phase','fault_scope','recoverability','path')},
-                            'requirement_ids':list(self.context.turn_requirement_ids),'sources':{},'tool_name':tc.name}})
-                    return events+[{'type':'tool_result','tool_call_id':tc.id,'name':tc.name,'web':None,'duration_ms':0}]
-                if isinstance(suspension, str):
-                    self.messages.append({"role": "tool", "tool_call_id": tc.id, "content": suspension})
-                    return events + [{"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
-                                      "web": None, "duration_ms": 0}]
-                self.messages.append({"role": "tool", "tool_call_id": tc.id,
-                    "content": "Suspended for user confirmation. confirmation_id=" + (suspension.confirmation_id or suspension.suspension_id)})
-                return events + [self._suspended_event(suspension)]
+                except (ContractError, ConfirmationContractError) as error:
+                    if isinstance(error,ConfirmationContractError):
+                        error=ContractError('confirmation_contract',str(error),fault_scope='call',recoverability='correct_proposal')
+                    result=ToolResult.from_str(json.dumps(error.as_tool_error(phase='admission'),ensure_ascii=False))
+                else:
+                    if isinstance(suspension, str):
+                        self.messages.append({"role": "tool", "tool_call_id": tc.id, "content": suspension})
+                        return events + [{"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
+                                          "web": None, "duration_ms": 0}]
+                    self.messages.append({"role": "tool", "tool_call_id": tc.id,
+                        "content": "Suspended for user confirmation. confirmation_id=" + (suspension.confirmation_id or suspension.suspension_id)})
+                    return events + [self._suspended_event(suspension)]
         except BudgetExceeded as exc:
             self._close_tools_on_budget_exhaustion(exc)
             result = ToolResult.from_str(json.dumps({"error": str(exc), "error_type": exc.code,

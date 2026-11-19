@@ -189,8 +189,8 @@ def test_real_empty_workspace_keeps_missing_data_recovery(engine):
     loop._prepare_analysis_turn(original)
     # Preserve the existing explicit data-analysis/no-source prompt branch;
     # this intent object does not grant any tool or source permission.
-    from data_agent.agent.intent import TurnIntent
-    loop.context.turn_intent = TurnIntent('directed_analysis', 'clear', 'unknown', 'scope', 'guide_analysis')
+
+
     assert not loop.context.workspace.list_datasets()
     assert '<no_data_recovery>' in loop._get_system_prompt()
 

@@ -65,30 +65,3 @@ def test_core_evidence_record_marks_missing_statistical_details(tmp_path):
     assert record["statistical_detail_status"] == "missing"
     assert "sample_size" in record["statistical_detail_gaps"]
     assert "significance" in record["statistical_detail_gaps"]
-
-
-def test_analysis_completeness_flags_missing_core_quality_fields():
-    from data_agent.agent.analysis_state import analysis_completeness_summary
-
-    state = AnalysisSessionState(session_id="complete_check", goal="evaluate feature effect")
-    state.evidence_records.append({
-        "id": "ev_1",
-        "claim": "功能上线后付费下降",
-        "dataset": "orders",
-        "method": "before-after",
-        "tool_calls": ["compare_periods"],
-        "result_summary": "下降 31.8%",
-        "limitations": "缺少对照组",
-        "confidence": "medium",
-        "statistical_detail_status": "missing",
-        "statistical_detail_gaps": ["sample_size", "significance"],
-    })
-
-    summary = analysis_completeness_summary(state, require_charts=True)
-
-    assert summary["status"] == "incomplete"
-    assert "statistical_details" in summary["missing"]
-    assert "charts" not in summary["missing"]
-    # expert_synthesis is not checked by analysis_completeness_summary;
-    # it would be checked by analysis_quality_summary for expert-facing output
-    assert summary["status"] == "incomplete"

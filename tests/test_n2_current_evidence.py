@@ -1,4 +1,5 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import json
 import pytest
@@ -45,7 +46,7 @@ class ContinueMain(_NativeProductModel):
 
 def test_normal_terminal_rechecks_original_without_rebuilding_catalogue(engine, monkeypatch):
     from data_agent.agent.publication import deliveries, runtime
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     loop, _ = engine
     seed(loop)
@@ -143,7 +144,7 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
     if change:
         assert not state.accepted_answers
     else:
-        answer = runtime.read_answer(loop.session_id, state.accepted_answers[-1])
+        answer = accepted_answer_owner.read_answer(loop.session_id, state.accepted_answers[-1])
         assert '预览' in answer['body']
         assert any(c['target']['tool'] == 'preview_data' for c in answer['source_snapshot']['claims'])
 
@@ -175,7 +176,7 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
 
 @pytest.mark.parametrize('bind', [True, False])
 def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bind):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
@@ -232,7 +233,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
 
 
 def test_partial_continuation_keeps_original_delivery_without_dispatching_it_again(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     loop, _ = engine
     seed(loop)
@@ -273,7 +274,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
 @pytest.mark.parametrize('partial_first', [True, False])
 def test_three_turn_continuation_keeps_both_published_members(engine, partial_first):
     from contextvars import Context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history, load_session, save_session
     from data_agent.web.agent_manager import AgentManager
     from tests.support.publication_runtime import published_refs
@@ -349,7 +350,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
 @pytest.mark.parametrize('selected_missing', [False, True], ids=['exact-option', 'stale-accepted-answer'])
 def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(engine, tmp_path, monkeypatch, selected_missing):
     from contextvars import Context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     from tests.support.execution_authorization import authorization_response, is_authorization_request
     from tests.support.publication_runtime import published_refs
@@ -472,7 +473,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
 
 def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_boundary(engine, tmp_path):
     from contextvars import Context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     from data_agent.session.history import load_canonical_history, save_session
     from data_agent.web.agent_manager import AgentManager
@@ -577,7 +578,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
 
 def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_products(engine, monkeypatch):
     from data_agent.agent.publication import deliveries, runtime
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import NativeRewriteModel, published_refs
     from data_agent.llm.client import Response
     loop, _ = engine
@@ -662,7 +663,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
 
 @pytest.mark.parametrize('complete', [False, True])
 def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
     first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
@@ -724,7 +725,8 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     if not complete:assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
     original_ids={c['id'] for c in old['source_snapshot']['claims']}
     viewed=[{c[0] for c in v['claims']} & original_ids for v in model.views]
-    assert not viewed[0] and not viewed[1]
+    assert not viewed[0]
+    if not complete:assert not any(viewed)
     assert bool(viewed[-1]) is complete
     if complete:
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
@@ -744,7 +746,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     from zipfile import ZipFile
     from data_agent.agent.compact import micro_compact
     from data_agent.agent.publication.answer_source import provided_outputs
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app

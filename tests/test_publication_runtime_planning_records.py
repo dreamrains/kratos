@@ -96,7 +96,7 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(engine,tm
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
@@ -156,7 +156,7 @@ def test_saved_planning_record_has_original_effect_without_business_or_data_fact
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session,list_artifacts
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
     payload=_planning_payload(action,'save_only_'+action)
     payload['goal']='保存原草案；其中记录数9999只是未核声明。'
@@ -282,7 +282,7 @@ def test_normal_display_nested_spec_then_cold_next_turn_keeps_original_row_answe
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response

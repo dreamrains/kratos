@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from data_agent.agent.publication.runtime import read_answer
+from data_agent.agent.publication.accepted_answers import read_answer
 from tests.test_native_business_contracts import seed
 from tests.test_trusted_publication_semantics import engine
 from tests.test_n2_multiturn_context import A, C, COUNT, SUM, ReturnAuthor, fixed_client, run
@@ -92,7 +92,8 @@ def test_explicit_readback_publishes_only_the_sum_and_its_exact_answer(engine):
     slots = {view['products'][slot]['source'] for slot in delivery['products']
              if view['products'][slot]['kind'] == 'claim'}
     assert [c['value'] for c in view['claims'] if c['id'] in slots] == [180]
-    assert '12' not in answer['body']
+    from tests.support.rendered_text import has_numeric_literal
+    assert not has_numeric_literal(answer['body'],12)
 
 
 def test_explicit_cumulative_request_keeps_both_precise_members(engine):

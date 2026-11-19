@@ -467,7 +467,6 @@ class AgentContext:
     audience: str = "general"  # "general" | "business" | "analyst" | "manager" (per-turn)
     detected_proficiency: str = ""  # cached auto-detection; user_proficiency stays "auto"
     user_quality_requirements: str = ""  # Extracted user quality/format requirements
-    turn_intent: object | None = None
 
     @property
     def object_name(self) -> Optional[str]:
@@ -529,7 +528,6 @@ def _create_agent_context_type(
         audience: str = "general",
         detected_proficiency: str = "",
         user_quality_requirements: str = "",
-        turn_intent: object | None = None,
     ) -> None:
         identity_operation(self, "initialize", session_id, project_name)
         object.__setattr__(self, "active_tool_groups", {"core"} if active_tool_groups is None else active_tool_groups)
@@ -542,7 +540,6 @@ def _create_agent_context_type(
         object.__setattr__(self, "publication_read", None)
         object.__setattr__(self, "turn_requirement_ids", [] if turn_requirement_ids is None else list(turn_requirement_ids))
         object.__setattr__(self, "requirement_revision", int(requirement_revision or 0))
-        object.__setattr__(self, "turn_intent", turn_intent)
         object.__setattr__(self, "user_proficiency", user_proficiency)
         object.__setattr__(self, "audience", audience)
         object.__setattr__(self, "detected_proficiency", detected_proficiency)

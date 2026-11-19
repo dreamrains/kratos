@@ -29,7 +29,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from data_agent.agent.context import use_agent_context

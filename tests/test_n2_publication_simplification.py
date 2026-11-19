@@ -551,7 +551,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         from tests.test_n2_current_evidence import ContinueMain
         from tests.test_n2_multiturn_context import fixed_client
         from tests.test_shared_contract_normal_chains import _app, _cold_refresh_export, _events
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.session.history import load_canonical_history, load_session
 
         state = loop.context.analysis_state
@@ -1018,7 +1018,7 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
     assert len(answer['artifact_refs'])==5 and changed[0] not in {a['id'] for a in answer['artifact_refs']}
     assert len(published_refs(answer,'claim'))==6
     assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
-    assert not any(r.get('prior_delivery') for r in answer['source_snapshot']['requirements'])
+    assert not any(r.get('prior_deliveries') for r in answer['source_snapshot']['requirements'])
     assert not [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
     assert '提交前部分产物失效' in answer['body']
 

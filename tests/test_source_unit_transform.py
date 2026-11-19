@@ -48,7 +48,7 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='top_n',arguments=args)));content='加载附件将其命名为sales；仅按amount排序保存全部2条到ranked，保留原数据和派生关系。';initial=_NativeProductModel(content,'sales','top_n',args,[spec]);loop,first=_joint_http_answer(engine,tmp_path,initial,['sales'],[pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))],'ac25_derived_child_normal');_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     class Child(_NativeProductModel):
         def __init__(self):super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。','','describe_dataset',dict(name='ranked'),[dict(kind='measurement',scope=dict(datasets=['ranked'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]);self.public_results=[]
@@ -194,7 +194,7 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     args=dict(name='sales',operation='select',columns=['amount','currency'],save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args)));content='加载附件将其命名为sales；仅选取amount与currency两列保存全部2条到ranked，保留原数据和派生关系。';initial=_NativeProductModel(content,'sales','transform_data',args,[spec]);loop,first=_joint_http_answer(engine,tmp_path,initial,['sales'],[pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))],'ac25_select_contract_gap');_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     class Child(_NativeProductModel):
         def __init__(self):super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。','','describe_dataset',dict(name='ranked'),[dict(kind='measurement',scope=dict(datasets=['ranked'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]);self.public_results=[]
@@ -296,7 +296,7 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     names=['sales'] if case=='sort' else ['sales_a','sales_b'];frames=[pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))]+([] if case=='sort' else [pd.DataFrame(dict(key=[1,2],cost=[2.,4.],cost_currency=['USD','CNY' if case=='merge_mixed' else 'USD']))]);args=dict(name=names[0],operation='sort',sort_by=['amount'],ascending=False,save_as='current_child') if case=='sort' else dict(name='sales_a',operation='merge',other_name='sales_b',merge_on='key',save_as='current_child');spec=dict(kind='operation',scope=dict(datasets=names,operation=dict(action='transform_data',arguments=args)));content=('加载附件将其命名为sales；' if case=='sort' else '加载两附件，将其命名为sales_a和将其命名为sales_b；')+'按明确参数生成current_child，先保留实际变换原件和来源。'

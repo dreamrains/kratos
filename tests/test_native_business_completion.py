@@ -128,7 +128,7 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
 def test_read_new_source_then_replace_keeps_original_current_business(engine):
     import pandas as pd
     from tests.test_native_business_contracts import run,seed
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
     args={'name':'orders','record_count':False,'sum_columns':['amount']}
     run(loop,'独立业务B计算orders总额。',[('describe_dataset',args)])
@@ -167,7 +167,7 @@ def test_actual_m04_original_two_turns_cannot_be_all_answered(engine,tmp_path):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     class Replay(ScriptedClient):
         mains=iter([1,2,3,4,5,7,8,9,10,11]);reviews=iter([6,12])
         def stream_chat_structured(self,messages,tools=None,system=None):

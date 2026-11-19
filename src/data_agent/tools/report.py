@@ -406,7 +406,7 @@ def _conversation_source(session_id, include_charts, bound=None):
     from data_agent.session.history import load_session, load_canonical_history, _history_sha256
     from data_agent.session.public_messages import _expanded_public_history, public_messages
     from data_agent.agent.publication.contracts import digest, encode
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     history = load_canonical_history(session_id)
     stored = load_session(session_id) or {}
     count = bound["message_count"] if bound else len(history.messages)
@@ -421,8 +421,8 @@ def _conversation_source(session_id, include_charts, bound=None):
     archives = [{"filename": name, "sha256": "sha256:" + hashlib.sha256(raw).hexdigest()}
                 for name, raw in raw_archives.items()]
     current_schema = stored.get("publication_schema", "")
-    from data_agent.agent.publication.contracts import READABLE_SCHEMAS
-    messages = public_messages(prefix if current_schema in READABLE_SCHEMAS else stored.get("messages", []), session_id)
+    from data_agent.agent.publication.contracts import SCHEMA
+    messages = public_messages(prefix if current_schema == SCHEMA else stored.get("messages", []), session_id)
     answers = []
     for message in messages:
         if message.get("answer_ref"):

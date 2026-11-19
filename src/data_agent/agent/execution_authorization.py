@@ -79,10 +79,6 @@ def _create_execution_authorization_owner():
                         '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
         if _budget_policy(request) is not None:
             instructions += BUDGET_INSTRUCTIONS
-        if request.get('attachment_analysis'):  # Reproduce historical sealed request bytes.
-            instructions += (' attachment_analysis 仅把实际提议的业务登记和拟合槽与本轮真实票据一起呈现。'
-                             '核原问确实使用该附件、未指向其他对象，并核实际列、拟合及情景点。'
-                             '备用附件、否定或来源不明确时不选；只有两项都符合原问才同时选择。')
         if request.get('proposed_rewrite'):
             instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
         if request.get('rewrite_confirmation'):
@@ -1174,7 +1170,7 @@ def _create_execution_authorization_owner():
                 if remaining < 0:
                     raise ContractError('execution_rewrite_scope', '所选原答的原请求超过本次许可上下文容量。')
                 if confirmation:
-                    from .publication.runtime import answer_sources_current
+                    from .publication.accepted_answers import answer_sources_current
                     if not answer_sources_current(loop, origin.answer['source_snapshot']):
                         raise ContractError('stale_answer_baseline', '同名原答的已选来源版本已变化。')
                     return [], [pinned], {}, False
@@ -1696,7 +1692,7 @@ def _create_execution_authorization_owner():
     )
 
 
-    def require_tool_permission(loop, name, arguments=None):
+    def require_tool_permission(loop, name, arguments):
         from data_agent.tools.registry import registry
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
             deny_action, approved_preview_completed, approved_preview_scope)
@@ -1856,6 +1852,7 @@ def _create_execution_authorization_owner():
         proposed = []
         projection = None
         staged_inputs = set()
+        registration_pending = False
         for call in calls:
             tool = registry.get(call.name)
             arguments = canonical_action_arguments(loop, call.name, call.arguments)
@@ -1885,6 +1882,9 @@ def _create_execution_authorization_owner():
                     if uploaded is not None:
                         staged_inputs.add(uploaded)
                 if current_request_local_permission(loop, root, call.name, arguments, bound, replacement):
+                    if (call.name == 'start_analysis' and root.get('business_requirement_id') != root['id']
+                            and not any(row['name'] not in NON_EFFECT_TOOLS for row in proposed)):
+                        registration_pending = True
                     continue
             except ContractError:
                 continue  # Dispatch will return the original scope or target fault.
@@ -1901,6 +1901,12 @@ def _create_execution_authorization_owner():
         actions = _order_same_alias_replacement(loop, root, actions)
         actions = _order_comparison_preview_actions(loop, root, actions)
         ordered = list(actions.values())
+        if registration_pending:
+            # The same response is reconsidered after the real local start.
+            # Only older proposals need carrying; these calls still belong to
+            # this frame and must not be replayed or reordered as old work.
+            _save_pending(loop, binding, retained)
+            return
         if not _authorization_ready(loop, root, approval, ordered):
             _save_pending(loop, binding, ordered)
             return  # Keep the sole C14 available for a real, ready test set.

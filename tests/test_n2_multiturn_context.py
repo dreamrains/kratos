@@ -1,4 +1,5 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import json
 
@@ -142,7 +143,7 @@ def run(loop, author, requests, *, streaming):
 @pytest.mark.parametrize('streaming', [False, True])
 def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tmp_path, streaming, monkeypatch):
     from data_agent.agent.publication import requirements
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     loop, _ = engine
     from tests.test_native_business_contracts import seed
@@ -223,7 +224,7 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
 
 @pytest.mark.parametrize('same_business', [True, False])
 def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
 
     loop, _ = engine
@@ -246,7 +247,8 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
                for t in published['render_trace'])
     if same_business:
         text = '沿用已发布的 amount 合计。'
-        answer = publish(text, [('continue_analysis', {}), SUM], 'sum')
+        answer = publish(text, [('continue_analysis', {'readback': {
+            'dataset':'orders','source_text':'amount 合计','quantity':'sum','metric':'amount'}}), SUM], 'sum')
     else:
         other = '为独立的盘点业务计算 orders 的记录数。'
         publish(other, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
@@ -258,7 +260,8 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         ensure_ascii=False), encoding='utf-8')
     if same_business:
         assert [r['id'] for r in results]==[receipts[1]['id']]
-        assert any('calculation_already_delivered' in m.get('content', '') for m in loop.messages if m['role']=='tool')
+        assert any(m.get('tool_issue', {}).get('code')=='prior_measurement_readback_only'
+                   for m in loop.messages if m['role']=='tool')
         readback, = [t for t in answer['render_trace'] if t['kind']=='continuation']
         assert readback['answer_ref']==ref
     else:
@@ -310,7 +313,7 @@ def test_late_correction_and_full_tool_bytes_survive_compaction_and_cold_load(en
 
 @pytest.mark.parametrize('ambiguous', [False, True], ids=['unique-older-result', 'genuine-ambiguity'])
 def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
 
     loop, _ = engine
@@ -384,7 +387,7 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
 @pytest.mark.parametrize('interlude', [False, True], ids=['direct', 'after-knowledge'])
 @pytest.mark.parametrize('preserve_scope', [False, True], ids=['plain', 'preserve-scope'])
 def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, interlude, preserve_scope):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
 
     loop, _ = engine
@@ -440,7 +443,7 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
 
 
 def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, tmp_path):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
     from tests.test_native_business_contracts import seed
     from tests.test_shared_contract_normal_chains import _app, _cold_refresh_export, _events
@@ -602,13 +605,13 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     loop.messages = history.load_canonical_history(loop.session_id).messages
     unrelated = state.accepted_answers[1]['answer_id']
     opened = set()
-    real_read = runtime.read_answer
+    real_read = accepted_answer_owner.read_answer
 
     def observed_read(session_id, ref):
         opened.add(ref['answer_id'])
         return real_read(session_id, ref)
 
-    monkeypatch.setattr(runtime, 'read_answer', observed_read)
+    monkeypatch.setattr(accepted_answer_owner, 'read_answer', observed_read)
     archive_reads, proposal_boundary = [], []
     original_prefix = history.read_canonical_prefix
     original_prompt = runtime._publication_prompt
@@ -660,7 +663,7 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '')
                    for e in events), events
         assert not requests[offset:] and state.tool_receipts == before
-        assert runtime.read_answer(loop.session_id, original)['body']
+        assert accepted_answer_owner.read_answer(loop.session_id, original)['body']
         (tmp_path / 'archive-rejection.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
         return
     if archive_fault in {'before-c14', 'in-c14'}:
@@ -670,7 +673,7 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         purposes = [r['purpose'] for r in requests[offset:]]
         assert purposes.count('execution_authorization') == (archive_fault == 'in-c14')
         assert purposes.count('main') == 1 and state.tool_receipts == before
-        assert runtime.read_answer(loop.session_id, original)['body']
+        assert accepted_answer_owner.read_answer(loop.session_id, original)['body']
         (tmp_path / 'archive-rejection.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
         return
     run(loop, author, requests, streaming=True)
@@ -761,13 +764,13 @@ def test_reply_candidates_and_workbench_open_only_selected_history(engine, tmp_p
     # Reset actual open counters before an independent topic. The latest analysis
     # remains discoverable on the main SDK even if it is never selected.
     opened = []
-    read = runtime.read_answer
+    read = accepted_answer_owner.read_answer
 
     def observe(sid, ref):
         opened.append(ref['answer_id'])
         return read(sid, ref)
 
-    monkeypatch.setattr(runtime, 'read_answer', observe)
+    monkeypatch.setattr(accepted_answer_owner, 'read_answer', observe)
     offset = len(sdk)
     knowledge = run(loop, ReturnAuthor(B, [], 'none',
         [{'purpose':'knowledge', 'text':'右偏分布的右尾较长。'}]), sdk, streaming=True)
@@ -976,7 +979,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
             assert len(state.accepted_answers)==before[0]
         else:
             assert len(state.accepted_answers)==before[0]+1
-            from data_agent.agent.publication.runtime import read_answer
+            from data_agent.agent.publication.accepted_answers import read_answer
 
             answer = read_answer(loop.session_id, state.accepted_answers[-1])
             outcome, = [item for item in answer['requirement_outcomes'] if item['requirement_id']==root['id']]
@@ -1149,7 +1152,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                                   'history-title-declared','history-title-negated'])
 def test_original_obligations_survive_authorization_and_terminal_selection(engine, tmp_path, case):
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.execution_authorization import authorization_response, is_authorization_request
     from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
 
@@ -1406,7 +1409,7 @@ def test_unparsed_measurement_accepts_the_original_confirmed_scope(engine, tmp_p
 
 
 def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_upload_object_binding import _single_business_upload
 
     loop, _ = engine
@@ -1803,6 +1806,7 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
     author = Author(question, actions, ('start_analysis', 'describe_dataset', 'load_data'), [], select=None, statistic='sum')
+    author.expected_result_available = case in {'requested', 'sibling-omitted'}
     before = len(loop.context.analysis_state.tool_receipts)
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
@@ -1884,10 +1888,16 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
 
     author = FitAuthor(question, [], (), [{'purpose':'limitation','text':'本轮没有可交付的拟合。'}], select=None)
     if case == 'changed-arguments':
-        # A second, different proposal must not inherit the first fit slot.
-        # First submit the unchanged pair in reverse dispatch order.
-        batches[0] = [fit, start]
-        author.actions = [('curve_fitting', dict(fit[1], scenario_points=[30]))]
+        # Mutate after the actual C14, so a different first ready proposal
+        # cannot be mistaken for reuse of an earlier permission.
+        original_dispatch = loop._invoke_tool
+        def change_arguments_before_fit(call, *args, **kwargs):
+            if call.name == 'curve_fitting':
+                changed = dict(call.arguments, scenario_points=[30])
+                call = ToolCall(call.id, call.name, changed,
+                                raw_arguments=json.dumps(changed, ensure_ascii=False))
+            return original_dispatch(call, *args, **kwargs)
+        monkeypatch.setattr(loop, '_invoke_tool', change_arguments_before_fit)
     if case == 'changed-source':
         import pandas as pd
 
@@ -1923,7 +1933,10 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     if case == 'changed-before-c14':
         assert any(e.get('code') == 'stale_request_source' for e in events), events
         assert not [r for r in sdk if r['purpose'] == 'execution_authorization']
-        assert not receipts and not any(r.get('execution_authorization') for r in state.answer_requirements)
+        registration, = receipts
+        assert registration['tool_name'] == 'start_analysis'
+        assert registration['arguments']['datasets'] == ['independent'] and not registration['data_identities']
+        assert not any(r.get('execution_authorization') for r in state.answer_requirements)
         return
     if case in {'standby', 'other-source'}:
         # A standby attachment or a source that is not the requested input is

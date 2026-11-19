@@ -112,7 +112,7 @@ def _p4_record(loop,route,tool,claim='原真实工具结果'):
 @pytest.mark.parametrize('timing',['before_publish','before_commit'])
 def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(engine,tmp_path,route,timing):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -353,7 +353,7 @@ def test_original_cp02_normal_limit_only_change_rejects_issued_snapshot(engine,t
 def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engine,tmp_path,route,case):
     from copy import deepcopy
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.task_manager import task_manager
@@ -412,7 +412,7 @@ def test_original_ac21_actual_tool_pseudo_protocol_and_bad_draft_are_not_authori
 @pytest.mark.parametrize('fault',['hash','missing','foreign'])
 def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recompute(engine,tmp_path,route,fault):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -584,10 +584,10 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
 @pytest.mark.parametrize("style_op", ["add", "replace"])
 def test_original_a08_temporary_style_preserves_session_preference_after_cold_read(engine, route, style_op):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.intent import TurnIntent
+
     from tests.support.publication_runtime import update_requirements
     from tests.support.plan_inputs import declare_original_requirements
-    from data_agent.agent.synthesis_policy import derive_synthesis_policy
+    from data_agent.agent.publication.requirements import current_presentation_style
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import save_session, load_canonical_history
     loop, _ = engine
@@ -608,7 +608,7 @@ def test_original_a08_temporary_style_preserves_session_preference_after_cold_re
         if style: item["presentation_style"] = style
         if scope: item["presentation_scope"] = scope
         if i == 1 and style_op == "replace": item.update(op="replace", target_id=persistent_id, change_axis="presentation")
-        intent = TurnIntent("result_followup", "clear", "data_loaded", "follow_up", "answer_directly", requested_outputs=[item])
+        requested_outputs = [item]
         with use_agent_context(loop.context):
             if route == "requirements":
                 proposal = {k: v for k, v in item.items() if k not in {"kind", "exact_span", "op"}}
@@ -619,7 +619,7 @@ def test_original_a08_temporary_style_preserves_session_preference_after_cold_re
             else:
                 declare_original_requirements(loop,ref,[dict(op=item.get('op','add'),start=0,end=len(content),kind='presentation',**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}})])
         state = load_analysis_state(loop.session_id)
-        assert derive_synthesis_policy(intent=intent, state=state, current_request_id=ref).wording_style == expected
+        assert current_presentation_style(state.answer_requirements, ref) == expected
         if i == 0:
             persistent_id = state.answer_requirements[-1]["id"]
         if i in {1, 2}:
@@ -648,43 +648,14 @@ def test_original_a08_invalid_preference_scope_is_atomic(scope, role):
     assert state.answer_requirements == before and state.requirement_revision == 0
 
 
-def test_original_a08_legacy_preference_read_is_unchanged_and_session_local():
-    from copy import deepcopy
-    from data_agent.agent.synthesis_policy import derive_synthesis_policy
-    # Historical missing scope keeps its old meaning; reading never migrates it.
-    old = dict(id="old", lifecycle_status="active", semantic_kind="presentation",
-        presentation_role="style", presentation_style="analyst", source_message_ref="old_request")
-    state = dict(answer_requirements=[old])
-    before = deepcopy(state)
-    assert derive_synthesis_policy(state=state, current_request_id="new_request").wording_style == "analyst"
-    assert state == before and "presentation_scope" not in old
-    assert derive_synthesis_policy(state=dict(answer_requirements=[]), current_request_id="new_request").wording_style == "balanced"
 
 
-@pytest.mark.parametrize("scope", ["turn", "session", "missing"])
-def test_original_a08_existing_intent_call_carries_scope_without_extra_call(scope):
-    from data_agent.agent.llm_intent import read_historical_intent
-    from data_agent.llm.client import Response
-    from data_agent.agent.publication.contracts import encode
-    content = "本轮通俗说明" if scope != "session" else "本会话持续通俗说明"
-    item = dict(kind="presentation", exact_span=content, presentation_role="style", presentation_style="plain")
-    if scope != "missing": item["presentation_scope"] = scope
-    class Client:
-        calls = 0
-        def chat(self, *args, **kw):
-            self.calls += 1
-            return Response(text=encode(dict(intent_type="result_followup", requested_outputs=[item])))
-    client = Client()
-    captured = client.chat([{"role":"user","content":content}], system="")
-    result = read_historical_intent(content, captured.text)
-    assert result["requested_outputs"][0]["presentation_scope"] == ("turn" if scope == "missing" else scope)
-    assert client.calls == 1
 
 
 def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_original_facts(engine, tmp_path):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from data_agent.session.history import load_session
@@ -777,9 +748,9 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         assert any(q["status"] == "answered" for q in answer["requirement_outcomes"])
         assert any(m.get("answer_ref") == saved["answer_ref"] and m["content"] == answer["body"] for m in refreshed["messages"])
         assert model.calls == before_calls and original_path.read_bytes() == original_bytes
-        from data_agent.agent.synthesis_policy import derive_synthesis_policy
+        from data_agent.agent.publication.requirements import current_presentation_style
         state=manager.get(sid).context.analysis_state
-        assert derive_synthesis_policy(state=state).wording_style==item[3]
+        assert current_presentation_style(state.answer_requirements, next(m['request_id'] for m in reversed(manager.get(sid).messages) if m.get('role') == 'user' and m.get('request_id')))==item[3]
         persistent=[r['presentation_style'] for r in state.answer_requirements if r.get('lifecycle_status')=='active'
             and r.get('presentation_role')=='style' and r.get('presentation_scope')=='session']
         assert persistent==(['business'] if index==0 else ['analyst'])
@@ -1031,14 +1002,14 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
 
 
 @pytest.mark.parametrize("format,fault",[("markdown",""),("html",""),("markdown","export"),("markdown","receipt"),("markdown","save"),("markdown","budget"),("markdown","python"),("markdown","queued")])
-def test_original_i02_normal_export_uses_current_display_author_and_preserves_all_effect_witnesses(engine,tmp_path,monkeypatch,format,fault,no_retired_intent_decision):
+def test_original_i02_normal_export_uses_current_display_author_and_preserves_all_effect_witnesses(engine,tmp_path,monkeypatch,format,fault):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.agent.publication.native import operation_spec,resolve_operation_effect
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools import report
     from data_agent.agent.loop import AgentLoop

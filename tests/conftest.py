@@ -6,29 +6,6 @@ import os
 import pytest
 
 
-# The poison code resolves this name in each original owner's globals.
-_o01_retired_calls: list[str]
-
-
-@pytest.fixture
-def no_retired_intent_decision(monkeypatch):
-    """Reject the retired semantic owner, including previously captured aliases."""
-    from data_agent.agent import intent, llm_intent
-
-    calls = []
-
-    def forbidden(*args, **kwargs):
-        _o01_retired_calls.append('retired_intent_decision')
-        raise AssertionError('The retired intent classifier cannot decide a current request.')
-
-    for fn in (intent.plan_turn_intent, intent._try_llm_classify, llm_intent.classify_intent_llm):
-        assert not fn.__closure__ and not forbidden.__closure__
-        monkeypatch.setitem(fn.__globals__, '_o01_retired_calls', calls)
-        monkeypatch.setattr(fn, '__code__', forbidden.__code__)
-    yield
-    assert calls == [], 'A caught classifier failure must not hide use of its old decision path.'
-
-
 os.environ.update({
     "API_BASE": "http://127.0.0.1:9",
     "API_KEY": "data-agent-offline-no-provider",

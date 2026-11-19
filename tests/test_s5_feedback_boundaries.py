@@ -76,7 +76,7 @@ def test_exposed_plan_preserves_host_acceptance_and_rejection_boundaries():
 def test_consultation_and_mixed_request_keep_their_actual_public_native_authority(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_native_business_contracts import run,seed
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     model=_NativeProductModel('先定义有效记录和度量列；均值是有效观测值之和除以有效数量。',None,None,None,[],
         authorization_permissions='none')

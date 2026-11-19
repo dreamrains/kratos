@@ -205,26 +205,6 @@ def test_public_evidence_schema_exposes_executable_conditional_fields(engine):
     assert validator.is_valid({"record_json": executable})
 
 
-@pytest.mark.parametrize("purpose", ["intent", "default_intent", "method"])
-def test_auxiliary_transport_failure_stops_intent_without_silent_fallback(purpose, monkeypatch):
-    from data_agent.agent.intent import _try_llm_classify, plan_turn_intent
-    class Client:
-        manages_request_timeout = True
-        def chat(self, *args, **kwargs):
-            raise RuntimeError("closed SDK failure")
-    if purpose != "method":
-        from data_agent.llm import client
-
-        monkeypatch.setattr(client, "LLMClient", lambda *_a, **_kw: pytest.fail("Retired intent dispatch reached Provider"))
-        with pytest.raises(RuntimeError, match="classification was retired"):
-            if purpose == "intent":
-                _try_llm_classify("Compute original result", "Original loaded data", client=Client())
-            else:
-                plan_turn_intent("Compute original result", "Original loaded data")
-        return
-    from tests.support.legacy_analysis.method_playbooks import select_playbooks
-    with pytest.raises(RuntimeError, match="closed SDK failure"):
-        select_playbooks("Compute original result", SimpleNamespace(data_state="data_loaded"), llm_client=Client())
 
 
 @pytest.mark.parametrize("malformed_scope", [False, True, "persist_fail", "version_change"])
@@ -240,7 +220,7 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     before=[];after=[];original=registry.get('start_analysis').func
     @wraps(original)
     def observed(*args,**kwargs):

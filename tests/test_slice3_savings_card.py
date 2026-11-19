@@ -135,7 +135,7 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
     request(loop,'复购分母尚未定义，30天窗口为9月1日至30日；请选择全部购卡用户或窗口付费用户。',specs)
     payload={'question':'复购分母采用全部购卡用户还是窗口付费用户？','confirmation_type':'metric_scope','blocking_reason':'两种真实分母分别为3与4，会改变结果。','options':[{'label':'全部购卡用户','value':'buyers'},{'label':'窗口付费用户','value':'payers'}]}
     def invoke():
-        if route=='automatic':return loop._suspend_for_required_question_payload(payload,source='question_need_detector',operation='metric_scope')
+        if route=='automatic':return loop._suspend_for_required_question_payload(payload,source='native_input_fields',operation='metric_scope')
         try:ask_user_question(**payload) if route=='direct' else registry.execute('ask_user_question',payload)
         except UserConfirmationRequired as signal:return loop._suspend_for_confirmation_request(signal,turn_id=loop._publication_turn_id)
         raise AssertionError('actual question signal missing')
@@ -299,7 +299,7 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;cards,payments=_f1_frames();mode='renewal' if case=='due' else 'buyers';days=7 if case=='known7' else 30
@@ -444,12 +444,11 @@ def _joint_python_receipt(loop, route, code, *, inputs, outputs):
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,tmp_path,monkeypatch,route):
-    from tests.support.legacy_analysis.method_playbooks import choose_playbook
-    from data_agent.agent.intent import TurnIntent
+
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
-    monkeypatch.setattr("tests.support.legacy_analysis.llm_playbook.select_playbook_llm",lambda **kw:None)
+
     loop,cfg=engine;_,names,frames,code,specs=_f1_card_case(cfg,"coupon")
     for name,frame in zip(names,frames):
         frame.to_csv(cfg.workspace_resolved/"inbox"/(name+".csv"),index=False);execute(loop,"load_data",{"source":name+".csv","name":name})
@@ -458,9 +457,7 @@ def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,t
     for d in specs:d["scope"].pop("parameters",None)
     request(loop,content,specs);code+="\nresult={'最终收益':result['最终收益'],'成本核查':result['成本核查']}\nresult\n"
     rid,raw=_joint_python_receipt(loop,route,code,inputs=names,outputs=[{'key':'最终收益','kind':'measurement'},{'key':'成本核查','kind':'table'}]);snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();body,error=publish(loop,draft(snapshot))
-    selected=choose_playbook(content,TurnIntent("directed_analysis","clear","data_loaded","execute","run_analysis","ready"),has_data=True)
-    (tmp_path/"m03-cross.json").write_text(json.dumps({"route":route,"receipt":rid,"raw":raw,"host":host,"body":body,"selection":vars(selected),"error":error,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
-    assert selected.primary_playbook_id in {"revenue_profitability","product_feature_analysis","effect_evaluation"}
+    (tmp_path/"m03-cross.json").write_text(json.dumps({"route":route,"receipt":rid,"raw":raw,"host":host,"body":body,"error":error,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert raw["result_data"]["最终收益"]==124. and any(r['gap'] is not None for r in host['requirements'] if not r['withdrawn'])
     assert all(d["scope"]["metrics"] in [["最终收益"],["成本核查"]] for d in loop.context.analysis_state.analysis_plan["method_plan"][0]["required_deliveries"])
     assert not any(r["tool_name"] in {"curve_fitting","cohort_analysis"} for r in loop.context.analysis_state.tool_receipts)

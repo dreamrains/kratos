@@ -183,7 +183,7 @@ def test_time_series_closed_adapter_rejects_real_source_or_method_tampering(engi
 
 @pytest.mark.parametrize("fault",[None,"date","value","metric","kind"])
 def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -330,7 +330,7 @@ def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engi
 
 @pytest.mark.parametrize("fault",[None,"date","method","metric","kind"])
 def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -468,7 +468,7 @@ def test_periods_closed_adapter_rejects_coherent_but_false_actual_values(engine,
 
 @pytest.mark.parametrize("fault",[None,"date","dimensions","formula","metric","kind"])
 def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -522,7 +522,7 @@ def test_periods_unknown_first_period_does_not_erase_or_downgrade_independent_kn
 @pytest.mark.parametrize("output",["comparison","observation"])
 def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projection(engine,tmp_path,output):
     from tests.support.publication_runtime import model_publication_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -566,7 +566,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
 
 def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     """Explicit valid backtest request closes the actual forecast and saved answer."""
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session

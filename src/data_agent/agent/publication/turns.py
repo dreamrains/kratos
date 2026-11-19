@@ -129,7 +129,7 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
         yield deepcopy(proof)
     except ContractError as error:
         try:
-            from .runtime import _archive_product_failure
+            from .accepted_answers import _archive_product_failure
             if not getattr(error, '_product_view_diagnostic_attempted', False):
                 _archive_product_failure(loop, frame, None, '', error, None, None, None, None,
                     selection={'metadata_selection': proof, 'workspace_scope': vars(loop.context.workspace_scope)},
@@ -585,7 +585,8 @@ class RequestFrame:
 
     def _read_baseline(self, loop, answer_slot, *, with_products=False):
         import json
-        from .runtime import answer_baselines, _baseline_product_views, _archive_product_failure, read_answer
+        from .runtime import answer_baselines, _baseline_product_views
+        from .accepted_answers import _archive_product_failure, read_answer
         offered = json.loads(self.view_json).get('reusable_answers', [])
         if len({b['answer_id'] for b in offered}) != len(offered):
             raise ContractError('answer_baseline','实际提供的原接受答案身份重复。')
@@ -1494,7 +1495,7 @@ def _prepare_terminal_draft(loop, response):
         expected = (rewrite_products[kind][ref] if rewrite_products is not None and ref in rewrite_products[kind]
                     else frozen_products.get(kind, {}).get(ref))
         if ref not in available[kind] or expected != available[kind][ref]:
-            from .runtime import _archive_product_failure
+            from .accepted_answers import _archive_product_failure
             exc = ContractError('stale_terminal_product', '产品原件、版本、范围或证明在请求期间变化。')
             _archive_product_failure(loop, frame, loop._publication_runtime.snapshot, encode(raw), exc, kind, ref,
                 expected, available[kind].get(ref), selection={'answer_id': baseline['answer_id'],

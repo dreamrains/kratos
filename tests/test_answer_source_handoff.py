@@ -118,7 +118,7 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
     if current_ref != ref:
         # A local correct_proposal refusal can still close with an honest
         # partial answer. Saving a partial is distinct from accepting a source.
-        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.agent.publication.accepted_answers import read_answer
         current = read_answer(loop.session_id, current_ref)
         assert any(o['status'] != 'answered' for o in current['requirement_outcomes'])
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
@@ -178,7 +178,7 @@ class BatchedSourceAuthor(ExactContinuationRewrite):
 
 
 def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compaction(engine):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     _, _, ref, old, raw = completed_original(loop, cfg)
     model = BatchedSourceAuthor(old)
@@ -194,7 +194,7 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
 
 @pytest.mark.parametrize('read_scope', ['turn', 'session'])
 def test_terminal_session_scope_requires_its_own_complete_source_read(engine, read_scope):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     _, _, ref, old, raw = completed_original(loop, cfg)
     model = BatchedSourceAuthor(old, page_chars=2000, read_scope=read_scope, rewrite_scope='session')
@@ -242,7 +242,7 @@ def test_late_local_refusal_leaves_no_persisted_or_live_rewrite_relationship(eng
 
 def test_host_only_original_product_representation_keeps_the_existing_no_new_prose_path(engine):
     from tests.support.publication_runtime import NativeRewriteModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     _, _, ref, old, raw = completed_original(loop, cfg)
     receipts = deepcopy(loop.context.analysis_state.tool_receipts)

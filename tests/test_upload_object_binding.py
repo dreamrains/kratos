@@ -42,7 +42,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
     original = loop.run_turn_structured(''.join(
         f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial))
     assert original.content and len(loop.context.analysis_state.accepted_answers) == 1
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[0])
     selected = {p['ref'] for p in answer['render_trace'] if p['kind'] == 'claim' and p['disposition'] == 'accepted'}
     sums = [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in selected]
@@ -92,7 +92,8 @@ def select_binding(loop, candidate, targets):
 
 
 def test_object_selection_records_only_and_selected_other_preserves_original_m06_answer(engine, tmp_path):
-    from data_agent.agent.publication.runtime import read_answer, answer_baselines
+    from data_agent.agent.publication.runtime import answer_baselines
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
     loop, _, _, candidate, tickets = binding_case(engine, tmp_path)
     state = loop.context.analysis_state
@@ -162,7 +163,7 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
 
 def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(engine, tmp_path):
     from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2, filename='same-replacement.csv')
     assert len(tickets) == 2 and tickets[0].filename == tickets[1].filename == 'same-replacement.csv'
     assert tickets[0].upload_id != tickets[1].upload_id and tickets[0].sha256 != tickets[1].sha256
@@ -407,7 +408,7 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
 
 
 def test_real_filename_containing_old_alias_does_not_identify_replacement_target(engine, tmp_path):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     filename = 'm06_promo-v2.csv'
     user = '请将 ' + filename + ' 作为同一业务对象新版载入并更新其业务来源。'
     loop, _, frame, _, tickets = binding_case(engine, tmp_path, filename=filename, user=user, build_card=False,
@@ -452,7 +453,7 @@ def _single_business_upload(loop, amount, filename, *, dated=False):
 
 def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, complete=True, pending_history=False,
                              alias='m06_promo', previous_alias='m06_promo'):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     input_tool = 'load_data' if initial or previous_alias != alias else 'reload_data'
     actions = [(input_tool, {'source': 'upload:' + ticket.upload_id, 'name': alias})]
@@ -524,7 +525,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
 
 
 def test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence(engine, tmp_path):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.source_archives import verified_route_archive
 
     loop, cfg = engine
@@ -582,7 +583,8 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     from pathlib import Path
 
     from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs, trust_delivery_gap
-    from data_agent.agent.publication.runtime import collect_products, read_answer
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.source_archives import verified_route_archive
     from data_agent.session.workspace_metadata import decode_workspace_metadata, encode_workspace_metadata
     from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client
@@ -682,7 +684,7 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
 
 @pytest.mark.parametrize('complete', [True, False])
 def test_ordinary_followup_keeps_exact_history_after_three_real_uploads(engine, tmp_path, complete):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_n2_multiturn_context import ReturnAuthor, run
 
     loop, cfg = engine
@@ -725,7 +727,7 @@ def test_ordinary_followup_keeps_exact_history_after_three_real_uploads(engine, 
 
 @pytest.mark.parametrize('complete', [True, False], ids=['delivered', 'unresolved'])
 def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, complete):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_n2_multiturn_context import ReturnAuthor, run
 
     loop, _ = engine
@@ -839,7 +841,7 @@ def test_single_business_remaining_frozen_edge_faults(engine, tmp_path, monkeypa
 def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkeypatch, record_property, fault):
     from contextvars import Context
     from data_agent.agent.context import use_agent_context, get_current_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager
     from pathlib import Path
     import hashlib
@@ -1055,7 +1057,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
 
 def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     from data_agent.agent.execution_scope import resolve_workspace_scope
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.task_manager import task_manager
 
     loop, cfg = engine
@@ -1096,7 +1098,7 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
 
 
 def test_single_business_same_value_other_ticket_keeps_full_choice_and_selected_other_preserves_m06(engine, tmp_path, monkeypatch, record_property):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
     measurements = _measure_single_business_reads(monkeypatch)
     loop, cfg = engine
@@ -1239,7 +1241,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
 
 @pytest.mark.parametrize('explicit', [False, True])
 def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains(engine, tmp_path, explicit):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import publication_prompt
     from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine
@@ -1276,7 +1278,7 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
 
 @pytest.mark.parametrize('wrong_source', ['other_ticket', 'ordinary_file'])
 def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine, tmp_path, wrong_source):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import ContractError, digest
     from data_agent.web.blueprints.uploads import guard_upload_object_replacement
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2)
@@ -1322,7 +1324,7 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
 
 
 def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_reload(engine, tmp_path):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     user = '请将本轮附件替换 m06_promo，再继续报告原合计。'
     loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False)
     alias = json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset']

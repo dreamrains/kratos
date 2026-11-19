@@ -768,7 +768,7 @@ def project_comparison_charts(root, artifacts, receipts):
     from data_agent.agent.context import get_current_context
     from data_agent.tools.visualization import comparison_chart_input
     from .requirements import bound_comparison_charts, analysis_obligation_sources
-    from .runtime import read_chart_metadata
+    from .facts import read_chart_metadata
 
     duties = bound_comparison_charts(root)
     sources = analysis_obligation_sources(root)

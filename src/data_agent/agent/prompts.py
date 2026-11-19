@@ -180,7 +180,7 @@ def build_system_prompt(
     tool_list: str, project_rules: str = "", domain_knowledge: str = "",
     experience_log: str = "", session_context: str = "", skill_instructions: str = "",
     skill_descriptions: str = "", user_input: str = "", proficiency: str = "intermediate",
-    user_requirements: str = "", audience: str = "general", turn_intent=None,
+    user_requirements: str = "", audience: str = "general",
 ) -> str:
     parts = [MAIN_AGENT_ROLE]
     parts.extend([_audience_block(audience), _get_proficiency_instruction(proficiency)])

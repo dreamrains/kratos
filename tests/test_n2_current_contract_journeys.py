@@ -225,7 +225,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
 def test_current_m01_windows_and_explicit_difference_share_live_and_saved_selection(engine, limited):
     import pandas as pd
     from pathlib import Path
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.renderer import claim_text
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.session.history import load_session

@@ -11,7 +11,7 @@ from tests.test_execution_authorization import PermissionClient, install, run, C
 @pytest.mark.parametrize('streaming', [False, True])
 def test_stable_closed_nonpermission_reaches_original_answer_without_execution(engine, monkeypatch, route, streaming):
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     physical = []
     monkeypatch.setattr(registry, 'execute', lambda *args: physical.append(args))
@@ -164,7 +164,7 @@ def test_hard_stop_preserves_only_independent_pinned_verified_products(engine, m
     from tests.test_publication_runtime_files import _file_spec
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     import pandas as pd
     loop, _ = engine
     request(loop, '报告amount原合计并列目录；失败项不称完成。', [

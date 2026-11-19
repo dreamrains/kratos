@@ -123,7 +123,7 @@ class TestRecordAnalysisSpec:
         assert result["type"] == "analysis_spec"
         assert result["analysis_spec_id"]
 
-    def test_legacy_spec_is_display_only_and_does_not_create_workflow(self, monkeypatch):
+    def test_saved_specification_does_not_create_workflow(self, monkeypatch):
         from data_agent.tools.analysis_flow import record_analysis_spec
         from data_agent.tools import task_tools
 
@@ -149,12 +149,9 @@ class TestRecordAnalysisSpec:
             }
             result = json.loads(record_analysis_spec(json.dumps(spec)))
 
-        assert result["workflow"] == {
-            "created": 0,
-            "task_ids": [],
-            "display_only": True,
-            "reason": "legacy_analysis_spec_display_only",
-        }
+        assert result['type']=='analysis_spec' and result['analysis_spec_id']
+        assert ctx.analysis_state.analysis_spec['goal']==spec['goal']
+        assert 'workflow' not in result
 
     def test_missing_fields(self):
         from data_agent.tools.analysis_flow import record_analysis_spec

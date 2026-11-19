@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import threading
@@ -104,7 +103,6 @@ class ConfirmationService:
                 )
             store = self._store(candidate.session_id)
             records = store.load_records()
-            candidate = self._replace_obsolete_collision_id(candidate, records)
             current_records = tuple(
                 record for record in records.values()
                 if not is_obsolete_confirmation_record(record)
@@ -174,38 +172,6 @@ class ConfirmationService:
                 record=record,
             )
 
-    @staticmethod
-    def _replace_obsolete_collision_id(
-        candidate: QuestionCandidate,
-        records: dict[str, ConfirmationRecord],
-    ) -> QuestionCandidate:
-        occupied = records.get(candidate.confirmation_id)
-        if occupied is None or not is_obsolete_confirmation_record(occupied):
-            return candidate
-
-        encoded = json.dumps(
-            ConfirmationRequest.from_candidate(candidate).to_dict(),
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        base_id = f"{candidate.confirmation_id}_r{hashlib.sha256(encoded).hexdigest()[:10]}"
-        replacement_id = base_id
-        suffix = 2
-        while True:
-            replacement = replace(candidate, confirmation_id=replacement_id)
-            existing = records.get(replacement_id)
-            if existing is None:
-                return replacement
-            request_payload = ConfirmationRequest.from_candidate(replacement).to_dict()
-            existing_payload = existing.to_dict()
-            if (
-                not is_obsolete_confirmation_record(existing)
-                and all(existing_payload[key] == value for key, value in request_payload.items())
-            ):
-                return replacement
-            replacement_id = f"{base_id}_{suffix}"
-            suffix += 1
 
     def checkpoint(self, session_id: str, *, eligible_ids: set[str] | None = None) -> ConfirmationRecord | None:
         with _session_lock(self.sessions_root, session_id):

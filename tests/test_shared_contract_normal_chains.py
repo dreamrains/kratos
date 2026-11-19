@@ -578,7 +578,7 @@ def _answer(http, manager, sid, events, *, audit_status='reviewed'):
     assert not qualification_errors, json.dumps({'fixed_client_qualification_errors':qualification_errors,
         'meaning':'Exact public expectation/actual mismatch; product-vs-author attribution remains independent. This is not a real Provider transport failure.'},
         ensure_ascii=False,indent=2,default=str)
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     ends = [value for name, value in events if name == "turn_end"]
     assert len(ends) == 1 and ends[0]["status"] == "completed", events
@@ -739,7 +739,7 @@ def _source_original(loop, cfg, name, ticket, identity):
 
 def _cold_refresh_export(cfg, sid, saved, answer):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     def cold_read():
         # A new manager and actual cold context, never the old engine context.
@@ -901,11 +901,8 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
             {**row, 'scope': {**row['scope'], 'datasets': ['sales', 'processing']}} for row in net_scopes],
          "explicit_limit_refs": ["$original_message"]},
     ]}
-    obligations = [{"dataset": "sales", "source_text": "计算收入合计"},
-                   {"dataset": "processing", "source_text": "手续费合计"},
-                   {"dataset": "voucher", "source_text": "已知券成本"}]
     actions = [
-        ("start_analysis", {"datasets": ["sales", "processing", "voucher"], "obligations": obligations}),
+        ("start_analysis", {"datasets": ["sales", "processing", "voucher"]}),
         ("ask_user_question", {"question": "本次净值包含哪些原成本？", "options": [
             {"label": "手续费与券成本都纳入", "value": "both"}, {"label": "仅纳入手续费", "value": "processing_only"}]}),
         ("transform_data", {"name": "processing", "operation": "rename", "rename_mapping": {"cost": "processing_cost"}, "save_as": "processing_named"}),
@@ -913,13 +910,13 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
         ("transform_data", {"name": "sales", "operation": "merge", "other_name": "processing_named", "merge_on": "day", "merge_how": "inner", "save_as": "sales_processing"}),
         ("transform_data", {"name": "sales_processing", "operation": "merge", "other_name": "voucher_named", "merge_on": "day", "merge_how": "inner", "save_as": "all_costs"}),
         ("derive_field", {"name": "all_costs", "field_name": "net", "expression": "amount - processing_cost - voucher_cost"}),
-        ("describe_dataset", {"name": "sales", "record_count": True, "sum_columns": ["amount"]}),
-        ("describe_dataset", {"name": "processing", "record_count": True, "sum_columns": ["cost"]}),
-        ("describe_dataset", {"name": "voucher", "record_count": True, "sum_columns": ["cost"]}),
+        ("describe_dataset", {"name": "sales", "record_count": False, "sum_columns": ["amount"]}),
+        ("describe_dataset", {"name": "processing", "record_count": False, "sum_columns": ["cost"]}),
+        ("describe_dataset", {"name": "voucher", "record_count": False, "sum_columns": ["cost"]}),
         ("compare_periods", {"name": "all_costs_net", "date_col": "day", "metrics": ["net"], "period_a": "2026-09-01~2026-09-01", "period_b": "2026-09-02~2026-09-02"}),
     ]
     if not missing:
-        actions.append(("describe_dataset", {"name": "all_costs_net", "record_count": True, "sum_columns": ["net"]}))
+        actions.append(("describe_dataset", {"name": "all_costs_net", "record_count": False, "sum_columns": ["net"]}))
     filters = [{"kind": "claim", "tool": "describe_dataset", "dataset": name, "statistic": "sum", "metric": metric}
                for name, metric in (("sales", "amount"), ("processing", "cost"), ("voucher", "cost"))]
     filters.append({"kind": "claim", "tool": "compare_periods", "dataset": "all_costs_net", "metric": "net"})
@@ -1024,7 +1021,7 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
 
 def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_cold_read(engine, tmp_path):
     """No extra initial scope card is invented to manufacture a later replaces ID."""
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _, cfg = engine
     first = _Main([("start_analysis", {"datasets": ["orders"]}), ("describe_dataset", _COUNT_ARGS)], _COUNT_FILTERS)
     first_review = _Reviewer(_COUNT_PROMPT, _count_checks(15), ("tool_search", "load_data", "start_analysis", "describe_dataset"))
@@ -1186,7 +1183,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     ('请撤回 orders 的记录数，不要撤回 orders 的记录数。', {'datasets':['orders'],'quantity':'rows'}),
 ], ids=['preserve','wrong-source','wrong-metric','wrong-window','conflict'])
 def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview
 

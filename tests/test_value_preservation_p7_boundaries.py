@@ -3,6 +3,7 @@
 These exercise real host gates with structured fixtures, not a browser or a
 Provider. Keep the expected safety behavior when repairing the implementation.
 """
+from tests.support.hypothesis_cases import declared_revenue_candidates
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 import hashlib
@@ -12,7 +13,6 @@ import pytest
 
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.hypotheses import (
-    build_hypothesis_set,
     update_hypotheses_from_evidence,
 )
 from tests.test_trusted_publication_semantics import engine,execute
@@ -25,11 +25,26 @@ import pandas as pd
 
 def _p7_actual(loop,include_b):
     loop.context.workspace.add("channel_A",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
-    request(loop,"解释渠道 A 的留存边界",{'kind': 'series', 'scope': {'datasets': ['channel_A'], 'metrics': ['retention']}},kind="result",purposes=["interpretation"])
-    execute(loop,"curve_fitting",{"name":"channel_A","x_col":"day","y_col":"retention"})
+    specs=[{'kind':'series','scope':{'datasets':['channel_A'],'metrics':['retention']}}]
     if include_b:
         loop.context.workspace.add("channel_B",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
-        request(loop,"解释渠道 B 的留存",{'kind': 'series', 'scope': {'datasets': ['channel_B'], 'metrics': ['retention']}},kind="result",purposes=["interpretation"])
+        specs.append({'kind':'series','scope':{'datasets':['channel_B'],'metrics':['retention']}})
+    from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
+    from data_agent.session.history import save_session
+    from tests.support.plan_inputs import declare_original_requirements,declare_goal_deliveries
+    loop._reset_turn_tracking()
+    loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
+    clauses=['解释渠道 A 的留存边界']+(['解释渠道 B 的留存'] if include_b else [])
+    content='；'.join(clauses);request_id='msg_p7_original_channels'
+    loop.messages.append({'role':'user','content':content,'request_id':request_id})
+    save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
+    loop._last_jsonl_idx=len(loop.messages)
+    ids=declare_original_requirements(loop,request_id,[dict(op='add',start=content.index(text),end=content.index(text)+len(text),
+        kind='result',purposes=['interpretation'],business_scope=spec['scope']) for text,spec in zip(clauses,specs)])
+    declare_goal_deliveries(loop,[(rid,spec['kind'],spec['scope']) for rid,spec in zip(ids,specs)])
+    loop._publication_turn_id='runtime_turn'
+    execute(loop,"curve_fitting",{"name":"channel_A","x_col":"day","y_col":"retention"})
+    if include_b:
         from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
         from data_agent.agent.confirmation.service import ConfirmationService
         from data_agent.session.history import load_canonical_history
@@ -128,11 +143,7 @@ def test_p7_relation_must_satisfy_target_predicate(metric, delta, relation, expe
         "dataset": "sales",
         "field_roles": {"date": ["date"], "metrics": ["revenue", "orders"]},
     }]
-    hypothesis_set = build_hypothesis_set(
-        "compare revenue by period",
-        {"decision": "direct_analysis", "dataset": "sales", "route": "period_compare"},
-        state,
-    )
+    hypothesis_set = declared_revenue_candidates(state)
     target = hypothesis_set["hypotheses"][0]
     assert target["claim"] == "revenue changed between the compared periods in sales."
     observed = "increased" if delta > 0 else "flat"
@@ -219,11 +230,7 @@ def _p7_relation_state():
         "dataset": "sales",
         "field_roles": {"date": ["date"], "metrics": ["revenue", "orders"]},
     }]
-    hypothesis_set = build_hypothesis_set(
-        "compare revenue by period",
-        {"decision": "direct_analysis", "dataset": "sales", "route": "period_compare"},
-        state,
-    )
+    hypothesis_set = declared_revenue_candidates(state)
     return hypothesis_set
 
 

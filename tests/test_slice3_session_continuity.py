@@ -25,7 +25,7 @@ def test_original_s06_normal_unresolved_choice_preserves_independent_original(en
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     content='加载附件将其命名为sales；报告记录数与净收益net_total；净收益成本口径未定，请先让我选择，跳过或取消时保留记录数，净收益保持未知。'
@@ -71,7 +71,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     specs=[{'kind':'measurement','scope':{'datasets':['sales_net_total'],'metrics':['net_total'],'quantity':'sum'}}];content='加载附件将其命名为sales，计算当前net_total合计。';code="result={'net_total':float(get_dataset('sales')['amount'].sum())}"
     originals=[]
@@ -155,7 +155,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
 def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_answers(engine, tmp_path):
     """One normal chain for the previously missing order and archive cardinality."""
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from data_agent.session.history import load_session, load_canonical_history
@@ -311,7 +311,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
 def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine, tmp_path, monkeypatch):
     """One real session combines publication replay, both write faults and recovery."""
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import commit
     from data_agent.agent.context import use_agent_context
     from data_agent.session.history import load_session,load_canonical_history
@@ -392,7 +392,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
 def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream(engine,tmp_path,monkeypatch,streaming,case):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.session.history import load_session
@@ -480,7 +480,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from data_agent.session.history import load_session,load_canonical_history
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine;cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.llm.client import ToolCall
@@ -556,7 +556,7 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
     from data_agent.web.app import create_app
     from data_agent.session.history import load_session
     from data_agent.agent.loop import AgentLoop
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine;cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     from tests.support.publication_runtime import _NativeProductModel
     up='hyp在9月2日的amount高于9月1日。';flat='hyp在9月3日的amount高于9月2日。';cause='渠道构成导致hyp的amount变化。'
@@ -648,7 +648,6 @@ def test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original(
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.confirmation_policy import retire_method_approval_confirmations
     from copy import deepcopy
     import hashlib,logging
     caplog.set_level(logging.INFO,logger='data_agent');_,cfg=engine;_seed_legacy_confirmation_fixture();sid='ic-b05-legacy';root=cfg.sessions_resolved/sid
@@ -662,10 +661,6 @@ def test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original(
             for endpoint,payload in [('/api/chat',dict(message='恢复原审批并继续')),('/api/chat/resume',dict(confirmation_id=original['id'],expected_version=1,idempotency_key='old_skip',user_response='skipped'))]:
                 response=http.post(endpoint,json=dict(session_id=sid,**payload));assert response.status_code==409 and response.get_json()['error_type']=='legacy_session_readonly'
     assert not calls and {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
-    # Trace the named template's retirement policy on an in-memory copy only.
-    copy=AnalysisSessionState(session_id='policy_copy');copy.pending_confirmations=[deepcopy(original)]
-    assert retire_method_approval_confirmations(copy)==1 and retire_method_approval_confirmations(copy)==0
-    retired=copy.pending_confirmations[0];assert retired['status']=='retired' and retired['retired_reason']=='policy_retired' and retired['question']==original['question']
     new=tmp_path/'new_protocol';new.mkdir();test_original_s06_normal_unresolved_choice_preserves_independent_original(engine,new,'skipped')
     current=json.loads((new/'s06-final.json').read_text(encoding='utf-8'));assert current['answer']['requirement_outcomes'][0]['status']=='partial'
     assert load_session(sid)['messages']==views[0]['messages'] and {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
@@ -682,7 +677,7 @@ def test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original(
                for m in load_session('original_s06_skipped')['messages'])
     decisions=[dict(getattr(r,'extra_data',{})) for r in caplog.records if r.getMessage()=='Confirmation decision'];assert len(decisions)==1 and decisions[0]['suspended'] is True and decisions[0]['producer']=='host_necessary_scope.v1'
     assert decisions[0]['producer']==record.source
-    (tmp_path/'named-f5-readonly.json').write_text(json.dumps(dict(fixture_identity='Current portable F5 producer,not recovered 2026-09-25 historical session',sid=sid,original=original,original_sha256={p:hashlib.sha256(b).hexdigest() for p,b in before.items()},views=views,in_memory_retirement=retired,new_protocol=current,decisions=decisions,Provider=0,remote_MCP=0,historical_record='unavailable;original IC-B05 remains partial'),ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path/'named-f5-readonly.json').write_text(json.dumps(dict(fixture_identity='Current portable F5 producer,not recovered 2026-09-25 historical session',sid=sid,original=original,original_sha256={p:hashlib.sha256(b).hexdigest() for p,b in before.items()},views=views,new_protocol=current,decisions=decisions,Provider=0,remote_MCP=0,historical_record='unavailable;original IC-B05 remains partial'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('family', ['F2'])
@@ -693,7 +688,7 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from data_agent.agent.context import use_agent_context

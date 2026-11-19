@@ -74,9 +74,8 @@ class RunStates:
         """Select and interrupt one run under the begin/finish ownership lock."""
         with self._lock:
             state = self._active.get(sid)
-            if target_turn and (not state or state['turn_id'] != target_turn):
+            if not target_turn or not state or state['turn_id'] != target_turn:
                 return {'status': 'stale', 'run_state': self.snapshot(sid)}
-            # Identity-free clients retain the existing session stop semantics.
             if state:
                 self._active[sid] = self._write(sid, {**state, 'status': 'cancelling'})
             interrupt()

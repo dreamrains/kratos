@@ -66,7 +66,7 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
         try:loop, saved, answer = _answer(http, manager, sid, events)
         except AssertionError:
             from data_agent.session.history import load_session
-            from data_agent.agent.publication.runtime import read_answer
+            from data_agent.agent.publication.accepted_answers import read_answer
             stored=load_session(sid);ref=next(m['answer_ref'] for m in reversed(stored['messages']) if m.get('answer_ref'))
             original=read_answer(sid,ref)
             (tmp_path/'r4-alias-original.json').write_text(json.dumps({'answer':original,'host_requests':getattr(reviewer,'host_review_requests',[]),'wire_requests':reviewer.audit_requests,'failures':getattr(reviewer,'review_failures',[])},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -116,7 +116,7 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
     from tests.test_s5_abc_handoffs import ORIGINAL, REWRITE
     from tests.support.execution_authorization import is_authorization_request
     from data_agent.llm.client import Response, ToolCall
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     class Model(_NativeProductModel):
         def chat_once(self,messages,system='',response_format=None,**kwargs):

@@ -41,7 +41,7 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response
@@ -132,28 +132,25 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
 
 
 @pytest.mark.parametrize("restart",[False,True])
-def test_s3_normal_single_card_filters_reused_method_and_restores_one_batch_answer(engine,restart):
+def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(engine,restart):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response,ToolCall
     _,cfg=engine
     content="加载上传数据并将其命名为experiment，我将回答成本口径和窗口；计算amount的分期合计，不要求计算净收益。"
     cost={"question":"净收益的成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}]}
-    method={"question":"是否使用留存方法继续分析？","options":[{"label":"按此方法继续","value":"yes"}],"confirmation_type":"method_confirmation"}
     window={"question":"比较窗口采用近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_formulas":{},"period_a":"2026-10-01~2026-10-07","period_b":"2026-10-08~2026-10-14","comparison_output":"comparison"}
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":params}}]
-    # Original questions remain authored in order. The unrelated cost
-    # proposal has no dependency proof and must not acquire a blocking card.
-    # Group reuse/advisory/answer-order remains the lower protocol owner's
-    # original test; this normal HTTP path has one real necessary-scope card.
-    original_questions=[cost,method,window]
+    # The requested ordinary cost answer records no calculation authority.
+    # The actual comparison still waits for its original necessary window.
+    original_questions=[cost,window]
     scope_choice={'choices':[{'value':'window7','label':window['options'][0]['label'],
         'results':[{'source_ref':'$original_message','meaning':'比较amount两个相邻七日窗口的分期原值和差值；不要求计算净收益',
             'scope':{'datasets':['experiment'],'metrics':['amount'],'quantity':'difference',
@@ -172,12 +169,19 @@ def test_s3_normal_single_card_filters_reused_method_and_restores_one_batch_answ
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"experiment.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]}));active=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
+        assert active and active['question']==cost['question'],first
+        cost_events=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,
+            'confirmation_id':active['confirmation_id'],'expected_version':active['version'],
+            'idempotency_key':'ordinary_cost_once','user_response':'include'}))
+        ordinary=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+        assert ordinary.resolution_action=='record_confirmation_answer' and ordinary.response=='include'
+        assert not ordinary.resolution_params.get('state_updates')
+        active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
         batch=active
         assert batch and batch['confirmation_type']=='scope_confirmation' and content in batch['question'],first
         assert batch['question']!=cost['question']
         visible=batch['options'];assert {o['value'] for o in visible}=={'window7','revise_scope'}
-        assert [q['question'] for q in original_questions]==[cost['question'],method['question'],window['question']]
-        assert any(m.get('tool_issue',{}).get('code')=='necessary_scope_required' for m in manager.get(sid).messages)
+        assert [q['question'] for q in original_questions]==[cost['question'],window['question']]
         payload={"session_id":sid,"confirmation_id":batch["confirmation_id"],"expected_version":batch["version"],"idempotency_key":"window_once","user_response":"window7"}
         if restart:manager=factory();app.config["agent_manager"]=manager
         final=_askq_events(http.post("/api/chat/resume",json=payload));calls=list(model.calls)
@@ -185,7 +189,7 @@ def test_s3_normal_single_card_filters_reused_method_and_restores_one_batch_answ
     saved=load_session(sid);loop=manager.get(sid);last=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));answer=read_answer(sid,last["answer_ref"])
     service=loop._confirmation_runtime();record=service.get(sid,batch["confirmation_id"])
     assert record.source=='host_necessary_scope.v1' and record.response=='window7'
-    assert len(service._store(sid).load_records())==1
+    assert len(service._store(sid).load_records())==2
     assert record.resolution_params['necessary_scope']['choices'][0]['results'][0]['scope']=={
         'datasets':['experiment'],'metrics':['amount'],'quantity':'difference',
         'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}
@@ -196,7 +200,7 @@ def test_s3_normal_single_card_filters_reused_method_and_restores_one_batch_answ
     assert any(c['id'] in accepted and _s3_original_comparison_product(c,'experiment',['metrics','amount','exact_aggregates','diff'],'measurement','difference') and c['value']==70 for c in answer['source_snapshot']['claims'])
     assert model.calls==calls and model.calls.count("compare_periods")==1
     assert refreshed["active_confirmation"] is None and all(r["status"]=="answered" for r in answer["requirement_outcomes"])
-    for events,status in [(first,"suspended"),(final,"completed"),(replay,"completed")]:
+    for events,status in [(first,"suspended"),(cost_events,"suspended"),(final,"completed"),(replay,"completed")]:
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]==status
     assert answer["body"]==last["content"]==next(d["reply_content"] for e,d in final if e=="turn_end")
     _s3_assert_workbench_uses_original_accepted_parts(view, answer)
@@ -216,7 +220,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response
@@ -275,7 +279,10 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
             old_saved=load_session(sid)["messages"][-1];old_answer=read_answer(sid,old_saved["answer_ref"])
             assert all(o["status"]=="answered" for o in old_answer["requirement_outcomes"]),first_resume
         if restart:manager=factory();app.config["agent_manager"]=manager
-        old_persisted_sha=hashlib.sha256((cfg.sessions_resolved/sid/"data"/"experiment.pkl").read_bytes()).hexdigest()
+        old_paths=[p for p in (cfg.sessions_resolved/sid/'data').glob('experiment.*') if p.suffix in {'.parquet','.pkl'}]
+        assert len(old_paths)==1,old_paths
+        old_path,=old_paths
+        old_persisted_sha=hashlib.sha256(old_path.read_bytes()).hexdigest()
         params=parameters(15);model.replacing=True;model.content=replacement;model.step=0
         # The actual replace transaction rebinds the old selected source name;
         # only a resolved original card can name an old necessary scope.
@@ -333,7 +340,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
     with use_agent_context(loop.context):
         identity=loop.context.workspace._publication_data_identity("experiment_v2")
         exported=export_assistant_reply(sid,answer["body"],"md",reply_id=last["reply_id"])
-    assert hashlib.sha256((cfg.sessions_resolved/sid/"data"/"experiment.pkl").read_bytes()).hexdigest()==old_persisted_sha
+    assert hashlib.sha256(old_path.read_bytes()).hexdigest()==old_persisted_sha
     assert identity["source_origins"][0]["file_sha256"]==new_ticket["sha256"]=="sha256:"+hashlib.sha256(newer).hexdigest()
     assert exported["status"]=="exported"
     out=Path(os.environ.get("DATA_AGENT_S3_ASK_EVIDENCE",str(cfg.sessions_resolved/"evidence")));out.mkdir(parents=True,exist_ok=True)
@@ -349,7 +356,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response,ToolCall

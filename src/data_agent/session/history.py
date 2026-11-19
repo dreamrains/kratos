@@ -397,8 +397,8 @@ def load_session(session_id: str) -> Optional[dict]:
             pass
 
     snapshot = load_canonical_history(session_id)
-    from data_agent.agent.publication.contracts import READABLE_SCHEMAS
-    messages = list(snapshot.messages) if meta.get("publication_schema") in READABLE_SCHEMAS else _sanitize_messages(list(snapshot.messages))
+    from data_agent.agent.publication.contracts import SCHEMA
+    messages = list(snapshot.messages) if meta.get("publication_schema") == SCHEMA else _sanitize_messages(list(snapshot.messages))
     result = {
         "session_id": session_id,
         "publication_schema": meta.get("publication_schema", ""),
@@ -661,12 +661,12 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
     if parent_data is None:
         return {"success": False, "message": f"Session {parent_id} not found"}
     conv = deepcopy(parent_data["messages"])
-    from data_agent.agent.publication.contracts import READABLE_SCHEMAS, SCHEMA
-    current = parent_data.get("publication_schema") in READABLE_SCHEMAS
+    from data_agent.agent.publication.contracts import SCHEMA
+    current = parent_data.get("publication_schema") == SCHEMA
     archives = {}
     try:
         if current:
-            from data_agent.agent.publication.runtime import read_answer
+            from data_agent.agent.publication.accepted_answers import read_answer
             for message in conv:
                 if message.get("answer_ref"):
                     answer = read_answer(parent_id, message["answer_ref"])

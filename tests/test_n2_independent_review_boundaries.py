@@ -90,7 +90,7 @@ def test_same_method_progress_names_identify_each_real_source_and_parameter(engi
 def test_ordinary_consultation_preserves_general_numeric_knowledge(engine,streaming):
     from tests.support.publication_runtime import AppClient
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     author=AppClient(loop,authorization_permissions='none')
     author.native.content='p值取值范围为0到1；它不能直接解释为假设为真的概率。'

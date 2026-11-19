@@ -89,7 +89,7 @@ def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):
     monkeypatch.setattr(run_state, "_session_dir", lambda sid: tmp_path / sid)
     runs = run_state.RunStates()
     runs.begin("one", "turn1")
-    runs.request_stop("one", None, lambda: None)
+    runs.request_stop("one", "turn1", lambda: None)
     with pytest.raises(run_state.SessionBusy):
         runs.begin("one", "turn2")
     runs.finish("one", "turn1", "cancelled")

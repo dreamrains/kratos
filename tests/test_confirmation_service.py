@@ -409,7 +409,7 @@ def test_matching_open_decision_is_not_queued_twice(tmp_path):
     assert service.checkpoint("session_1").confirmation_id == "cf_1"
 
 
-def test_obsolete_record_id_collision_gets_deterministic_replacement_and_reuses_it(tmp_path):
+def test_retired_record_id_collision_is_rejected_without_changing_originals(tmp_path):
     service, _, _ = _service(tmp_path)
     obsolete = _append_obsolete_id_collision(tmp_path)
     candidate = _candidate(
@@ -419,17 +419,40 @@ def test_obsolete_record_id_collision_gets_deterministic_replacement_and_reuses_
         resolution_params={"confirmation_type": "metric_scope", "decision_kind": "metric_definition", "missing_value": "对比指标", "affected_operations": ["period_compare"]},
     )
 
-    first = service.request(candidate)
-    repeated = service.request(candidate)
-
-    assert first.disposition == RequestDisposition.CONFIRMATION
-    assert first.record is not None
-    assert first.record.confirmation_id != obsolete.confirmation_id
-    assert first.record.confirmation_id.startswith("cf_1_")
-    assert repeated.record == first.record
+    folder=tmp_path/'session_1'
+    before={p.relative_to(folder):p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+    for _ in range(2):
+        with pytest.raises(ConfirmationVersionConflict):service.request(candidate)
     assert service.get("session_1", "cf_1") == obsolete
     records = service._store("session_1").load_records()
-    assert set(records) == {"cf_1", first.record.confirmation_id}
+    assert set(records) == {"cf_1"}
+    assert before=={p.relative_to(folder):p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+
+
+@pytest.mark.parametrize('retired', ['type','action','state_update'])
+def test_retired_method_approval_has_no_registered_action_or_state_effect(tmp_path,retired):
+    from copy import deepcopy
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.actions import ResolutionContext,UnknownResolutionAction
+    registry=build_action_registry()
+    context=ResolutionContext('session_1','retired_method',{'state_updates':{
+        'method_confirmation':{'analysis_spec_id':'spec_1','playbook_id':'retention_lifecycle'}}})
+    with pytest.raises(UnknownResolutionAction):
+        registry.apply('confirm_method',context,'confirm_method','retired_resolution')
+    state=AnalysisSessionState(session_id='session_1')
+    state.analysis_spec={'id':'spec_1','goal':'Original current business'}
+    before=deepcopy(state.to_dict())
+    state.apply_state_updates(dict(context.parameters)['state_updates'],answer='confirm_method')
+    assert state.to_dict()==before and not hasattr(state,'_apply_method_confirmation')
+    candidate=_candidate(resolution_params={'confirmation_type':'scope_confirmation'},resolution_action='record_confirmation_answer')
+    from dataclasses import replace
+    if retired=='type':candidate=replace(candidate,resolution_params={'confirmation_type':'method_confirmation'})
+    elif retired=='action':candidate=replace(candidate,resolution_action='confirm_method')
+    else:candidate=replace(candidate,resolution_params=dict(context.parameters))
+    service=ConfirmationService(tmp_path,action_registry=registry)
+    assert service.request(candidate).disposition==RequestDisposition.REJECTED
+    assert not [p for p in tmp_path.rglob('*') if p.is_file()]
 
 
 def test_user_operations_reject_obsolete_record_without_writing_events(tmp_path):
