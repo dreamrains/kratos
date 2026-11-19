@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from tests.support.review_observation import observe_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from data_agent.tools.analysis_flow import commit_analysis_plan
@@ -144,8 +146,6 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     from data_agent.tools.registry import registry
     from data_agent.session.task_manager import task_manager as manager
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import encode
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import _NativeProductModel
@@ -226,7 +226,7 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     assert manager.get(first['id'])['status']=='superseded'
     current_second=manager.get(second['id'])
     assert current_second['status']=='in_progress' and current_second['required_evidence_step_ids']==[rows['step_id']]
-    first_snapshot=snapshot_for_turn(loop).as_dict()
+    first_snapshot=component_snapshot(loop).as_dict()
     assert [r['id'] for r in first_snapshot['requirements']]==[original_requirement_id]
     assert not state.accepted_answers and not getattr(loop,'_publication_audit_used',False)
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in first_snapshot['claims'])
@@ -238,7 +238,7 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     assert manager.get(second['id'])['status']=='superseded'
     active=manager.list_active_for_scope(session_id=loop.session_id)
     assert len(active)==2 and all(t['status']=='completed' for t in active)
-    final=snapshot_for_turn(loop).as_dict()
+    final=component_snapshot(loop).as_dict()
     assert [r['id'] for r in final['requirements']]==[original_requirement_id]
     assert {c['target']['statistic']:c['value'] for c in final['claims']
         if c['target'].get('statistic') in {'rows','mean'}}=={'rows':12,'mean':15.0}
@@ -271,12 +271,12 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[original_requirement_id],
         'parts':[{'kind':'claim','ref':selected[statistic]['id']} for statistic in ('rows','mean')]}]})
     with observe_review(reviewer):
-        body,error=publish(loop,raw)
+        body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []))
     assert len(reviewer.host_review_requests)==1
     assert error is None and len(reviewer.audit_requests)==1
     assert not reviewer.authorization_requests
     assert has_numeric_literal(body,12) and has_numeric_literal(body,15.0)
-    assert commit(loop,{'role':'assistant'},body) is None
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
     assert len(state.accepted_answers)==1
     answer=read_answer(loop.session_id,state.accepted_answers[0])
     assert answer['body']==body and answer['audit_status']=='reviewed'

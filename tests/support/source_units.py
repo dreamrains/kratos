@@ -7,6 +7,14 @@ import pandas as pd
 from tests.support.publication_runtime import _NativeProductModel
 
 
+def source_unit_disclosures(loop):
+    """Observe native unit disclosures; callers explicitly choose the owners."""
+    from data_agent.agent.publication.runtime import collect_products
+    loop._auto_save()
+    return [gap['public_context'] for gap in collect_products(loop.context.analysis_state,loop.session_id)[2]
+        if gap.get('public_context',{}).get('kind')=='source_unit']
+
+
 def _ac25_unit_plan(loop,route,names,deliveries,marker):
     from data_agent.tools.registry import registry
     from data_agent.tools.analysis_flow import commit_analysis_plan

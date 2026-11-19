@@ -1,6 +1,8 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+from data_agent.agent.publication import runtime as _publication_owner
+from tests.support.component_drafts import persist_component_answer
 from tests.support.rewrite_author import rewrite_response
 
 import json
@@ -313,7 +315,6 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
     """One real session combines publication replay, both write faults and recovery."""
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import commit
     from data_agent.agent.context import use_agent_context
     from data_agent.session.history import load_session,load_canonical_history
     import data_agent.session.history as store
@@ -339,7 +340,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
     model=Model(initial,initial=True)
     loop,original=_joint_http_answer(engine,tmp_path,model,[name],[pd.DataFrame(dict(amount=[10,20,30]))],'original_ac04_ac05')
     sid=loop.session_id;root=cfg.sessions_resolved/sid;msg=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));ref=msg['answer_ref'];raw=(root/ref['path']).read_bytes();before=load_canonical_history(sid)
-    for _ in range(2):assert commit(loop,dict(role='assistant'),original['body']) is None
+    for _ in range(2):assert _publication_owner.commit(loop,dict(role='assistant'),original['body']) is None
     assert load_canonical_history(sid)==before and len(loop.context.analysis_state.accepted_answers)==1
     traces=[t['rendered_text'] for t in original['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'];assert len(traces)==1 and original['body'].count(traces[0])==1
     factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)

@@ -100,6 +100,8 @@ def test_explanation_does_not_discard_later_scope_or_another_measurement():
 
 
 def test_complete_trailing_explanation_preserves_plain_measurement():
-    from data_agent.agent.publication.requirements import _literal_measurement
+    from data_agent.agent.publication.requirements import _literal_measurement, _verify_source_measurements
     assert _literal_measurement('记录数并说明解释和限制') == {'quantity':'rows','metrics':[]}
     assert _literal_measurement('amount原合计，并说明仍未核验的口径') == {'quantity':'sum','metrics':['amount']}
+    assert _verify_source_measurements('报告orders的和平金额合计', 'orders', False, dataset='orders') == [
+        {'quantity':'sum','metrics':['和平金额']}]

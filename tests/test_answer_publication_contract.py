@@ -1,3 +1,6 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
 import hashlib
 import json
 
@@ -15,21 +18,20 @@ def test_ac02_digest_changes_for_value_limit_version_and_verification(engine):
     import pandas as pd
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    before=snapshot_for_turn(loop)
+    before=component_snapshot(loop)
     # Diagnostic annotations are not another publication authority.
     loop.context.analysis_state.verification_reports=[{"overall_status":"pass","confidence":1}]
-    assert snapshot_for_turn(loop).digest==before.digest
+    assert component_snapshot(loop).digest==before.digest
     loop.context.analysis_state.verification_reports=[{"overall_status":"fail","confidence":0}]
-    assert snapshot_for_turn(loop).digest==before.digest
+    assert component_snapshot(loop).digest==before.digest
     loop.context.workspace.add("orders",pd.DataFrame({"amount":[10,20,30]}))
-    stale=snapshot_for_turn(loop)
+    stale=component_snapshot(loop)
     assert stale.digest!=before.digest and stale.as_dict()["claims"]==[]
     execute(loop,"describe_dataset",{"name":"orders"})
-    current=snapshot_for_turn(loop)
+    current=component_snapshot(loop)
     assert current.digest not in {before.digest,stale.digest}
     assert next(c["value"] for c in current.as_dict()["claims"] if c["label"]=="记录数")==3
 
@@ -37,12 +39,11 @@ def test_ac02_digest_changes_for_value_limit_version_and_verification(engine):
 def test_ac03_packet_keeps_current_data_identity_without_cross_session_lookup(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.facts import load_receipt_result
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     rid,_=execute(loop,"describe_dataset",{"name":"orders"})
-    current=snapshot_for_turn(loop).as_dict()
+    current=component_snapshot(loop).as_dict()
     identity=loop.context.workspace.get_data_identity("orders")
     assert current["session_id"]==loop.session_id and current["data_identities"]["orders"]==identity
     with pytest.raises(ValueError): load_receipt_result(session_id="other",receipt_id=rid)
@@ -50,8 +51,6 @@ def test_ac03_packet_keeps_current_data_identity_without_cross_session_lookup(en
 
 
 def test_ac04_reply_projection_keeps_exact_publication_binding(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -59,8 +58,8 @@ def test_ac04_reply_projection_keeps_exact_publication_binding(engine):
     for _ in range(2):
         request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
         execute(loop,"describe_dataset",{"name":"orders"})
-        body,error=publish(loop,draft(snapshot_for_turn(loop)));assert error is None
-        assert commit(loop,{"role":"assistant"},body) is None
+        body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []));assert error is None
+        assert persist_component_answer(loop,{"role":"assistant"},body) is None
         bodies.append(body)
     replies=assistant_replies(loop.messages,loop.session_id)
     refs=loop.context.analysis_state.accepted_answers
@@ -71,29 +70,25 @@ def test_ac04_reply_projection_keeps_exact_publication_binding(engine):
 
 
 def test_ac04_same_snapshot_answer_is_idempotent_and_revision_gets_new_binding(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    raw=draft(snapshot_for_turn(loop));first,error=publish(loop,raw);assert error is None
+    raw=draft(component_snapshot(loop));first,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []));assert error is None
     identity=loop._accepted_answer["answer_id"]
-    assert publish(loop,raw)==(first,None) and loop._accepted_answer["answer_id"]==identity
-    assert commit(loop,{"role":"assistant"},first) is None
-    assert commit(loop,{"role":"assistant"},first) is None
+    assert component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []))==(first,None) and loop._accepted_answer["answer_id"]==identity
+    assert persist_component_answer(loop,{"role":"assistant"},first) is None
+    assert persist_component_answer(loop,{"role":"assistant"},first) is None
     assert len(loop.context.analysis_state.accepted_answers)==1
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    revised,error=publish(loop,draft(snapshot_for_turn(loop)));assert error is None
+    revised,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []));assert error is None
     assert loop._accepted_answer["answer_id"]!=identity
-    assert commit(loop,{"role":"assistant"},revised) is None
+    assert persist_component_answer(loop,{"role":"assistant"},revised) is None
     assert len(loop.context.analysis_state.accepted_answers)==2
 
 
 def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.history import load_canonical_history
@@ -101,17 +96,15 @@ def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    body,error=publish(loop,draft(snapshot_for_turn(loop)));assert error is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []));assert error is None
     before=load_canonical_history(loop.session_id)
     def fail(*a,**k): raise OSError("disk full")
     monkeypatch.setattr(history,"_write_json_atomic",fail)
-    assert commit(loop,{"role":"assistant"},body)
+    assert persist_component_answer(loop,{"role":"assistant"},body)
     assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
 
 
 def test_ac05_session_save_failure_rolls_back_public_reply_and_packet(engine,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.history import load_canonical_history
@@ -119,10 +112,10 @@ def test_ac05_session_save_failure_rolls_back_public_reply_and_packet(engine,mon
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    body,error=publish(loop,draft(snapshot_for_turn(loop)));assert error is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []));assert error is None
     before=load_canonical_history(loop.session_id)
     monkeypatch.setattr(history,"save_session",lambda *a,**k:(_ for _ in ()).throw(OSError("save failed")))
-    assert commit(loop,{"role":"assistant"},body)
+    assert persist_component_answer(loop,{"role":"assistant"},body)
     assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
     assert not [m for m in loop.messages if m.get("answer_ref")]
 
@@ -140,12 +133,11 @@ def test_ac06_rejected_candidate_never_enters_public_projection():
 def test_ac10_fact_groups_remain_whole_and_naturally_ordered(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     _group_data(loop,12)
     request(loop,"逐一列出全部分组",{'kind': 'table', 'scope': {'datasets': ['orders']}})
     execute(loop,"run_python",{"code":"result = {'groups': get_dataset('orders').to_dict('records')}",'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
-    current=snapshot_for_turn(loop)
+    current=component_snapshot(loop)
     groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
     assert groups==[{"name":f"segment_{i}","count":i*10,"revenue":i*100} for i in range(12)]
     assert current.as_dict()['requirements'][0]['gap']['status']=='evidence_insufficient'
@@ -154,13 +146,12 @@ def test_ac10_fact_groups_remain_whole_and_naturally_ordered(engine):
 def test_ac12_scan_limit_is_disclosed_and_detail_ref_closes_omission(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.facts import load_receipt_result
     loop,_=engine
     _group_data(loop,150)
     request(loop,"保留全部一百五十分组",{'kind': 'table', 'scope': {'datasets': ['orders']}})
     rid,_=execute(loop,"run_python",{"code":"result = {'groups': get_dataset('orders').to_dict('records')}",'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
-    current=snapshot_for_turn(loop)
+    current=component_snapshot(loop)
     value=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
     _,_,original,binding=load_receipt_result(session_id=loop.session_id,receipt_id=rid)
     assert len(value)==150 and value[-1]=={"name":"segment_149","count":1490,"revenue":14900}
@@ -232,8 +223,6 @@ def test_ac38_small_medium_large_fixtures_stay_bounded_without_provider_calls(en
     from pathlib import Path
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt
     loop,_=engine
     manifest=json.loads((Path(__file__).parent/"fixtures/answer_content/manifest.json").read_text(encoding="utf-8"))
     for case in manifest["cases"]:
@@ -243,10 +232,10 @@ def test_ac38_small_medium_large_fixtures_stay_bounded_without_provider_calls(en
         execute(loop,"run_python",{"code":code,'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
         from tests.support.publication_runtime import kernel_request_frame
         kernel_request_frame(loop,[])
-        current=snapshot_for_turn(loop)
+        current=_publication_owner.snapshot_for_turn(loop)
         groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
         assert len(groups)==case["group_count"] and groups[-1]["count"]==(case["group_count"]-1)*10
-        assert len(publication_prompt(loop))<=manifest["prompt_max_chars"]
+        assert len(_publication_owner.publication_prompt(loop))<=manifest["prompt_max_chars"]
     assert manifest["provider_calls"]==0
 
 

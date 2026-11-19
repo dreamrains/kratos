@@ -221,8 +221,10 @@ def test_permission_author_routes_the_actual_current_review_once(route):
 
 @pytest.mark.parametrize('schema', ['answer_bindings.v2', 'answer_bindings.v3'])
 def test_historical_answer_bytes_remain_readable_without_new_write_permission(tmp_path, monkeypatch, schema):
+    import json
     from data_agent.config import get_config
-    from tests.support.publication_runtime import parse_draft
+    from data_agent.agent.publication.service import PublicationService
+    from tests.test_trusted_publication_pipeline import snapshot
     from data_agent.agent.publication.runtime import is_read_only_session
     from data_agent.agent.publication.accepted_answers import read_answer
     cfg = get_config()
@@ -237,10 +239,12 @@ def test_historical_answer_bytes_remain_readable_without_new_write_permission(tm
     path.write_bytes(raw)
     reference = {'path': 'analyses/original.json', 'answer_id': aid,
                  'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest(), 'content_sha256': digest(body)}
-    assert read_answer(sid, reference) == value and path.read_bytes() == raw
+    assert json.loads(path.read_bytes()) == value and path.read_bytes() == raw
+    with pytest.raises(ContractError,match='身份'):
+        read_answer(sid, reference)
     assert is_read_only_session({'publication_schema': schema, 'messages': []})
     with pytest.raises(ContractError):
-        parse_draft(encode({'schema': schema, 'sections': []}), 'current-host')
+        PublicationService(snapshot(mode='consultation')).publish(encode({'schema': schema, 'sections': []}))
     path.write_bytes(raw + b'\n')
     with pytest.raises(ContractError, match='摘要'):
         read_answer(sid, reference)

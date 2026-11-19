@@ -533,11 +533,8 @@ class ScriptedClient:
     model_id = "p7-browser-scripted"
     max_tokens = 2048
 
-    def __init__(self, trace: RunTrace, *, card_replay: str = "native", authorization_oracle: dict | None = None) -> None:
+    def __init__(self, trace: RunTrace, *, authorization_oracle: dict | None = None) -> None:
         # Explicit fixed-test author choice; never a public HTTP/product mode.
-        if card_replay not in {"native", "program"}:
-            raise ValueError("unknown fixed card replay author")
-        self._card_replay = card_replay
         # None retains the existing explicit maximum-permission unit fixture.
         # Every actual G3 service factory supplies its frozen original-input map.
         self._authorization_oracle = authorization_oracle
@@ -623,6 +620,10 @@ class ScriptedClient:
                     relation = 'unresolved'
                     if part['text'] == '当前观测amount发生变化。':
                         relation = 'supported' if current != prior else 'refuted'
+                    elif part['text'] == 'amount逐日严格增长，每个相邻日都高于前一日。':
+                        relation = 'refuted'
+                    elif part['text'] == 'amount先升后稳，次日高于首日且末日与次日持平。':
+                        relation = 'refuted' if is_v2 else 'supported'
                     vote.update(relation=relation, limitations=['仅限当前来源窗口的描述性比较。'])
                 decisions[slot] = vote
             self.trace.append('scripted_semantic_audit', request=request, decisions=decisions)
@@ -740,7 +741,9 @@ class ScriptedClient:
                     actions.append(('replace_current_analysis_source',{'data':'M04-hyp-v1','replacement':data}))
                 actions.extend([('propose_hypotheses',{'data':data,'candidates':[
                     {'statement':'当前观测amount发生变化。','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}},
-                    {'statement':'渠道构成导致amount变化。','claim_type':'causal','target_metrics':['amount']}]}),
+                    {'statement':'渠道构成导致amount变化。','claim_type':'causal','target_metrics':['amount']},
+                    {'statement':'amount逐日严格增长，每个相邻日都高于前一日。','claim_type':'descriptive','target_metrics':['amount']},
+                    {'statement':'amount先升后稳，次日高于首日且末日与次日持平。','claim_type':'descriptive','target_metrics':['amount']}]}),
                     ('compare_periods',{'name':data,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})])
                 if number==1:
                     actions.append(('compare_periods', {**actions[-1][1], 'period_b':'2026-09-02~2026-09-02'}))
@@ -1030,18 +1033,14 @@ class ScriptedClient:
                 return self._response(calls=[("load_data",{"source":f,"name":n}) for f,n in [
                     ("F-CARD.csv","card_users"),("F-COUPON.csv","card_coupons"),
                     ("F-PAY-BEFORE.csv","card_before"),("F-PAY-AFTER.csv","card_after")]])
-            if self._card_replay == 'program':
-                if step == 1:
-                    return self._response(calls=[("run_python",{"code":P4_CARD_CODE,"inputs":["card_users","card_coupons","card_before","card_after"],"outputs":[{"key":metric,"kind":"table" if metric in {"购买偏好","付费频次","金额区间分布"} else "measurement"} for metric in P4_CARD_METRICS if metric!="付费ARPU"]})])
-            else:
-                plans=getattr(self,'_p4_card_actions',{});self._p4_card_actions=plans
-                if marker not in plans:
-                    names=['card_users','card_coupons','card_before','card_after']
-                    accounting,_=_p4_native_accounting_actions(names,['coupon_cost'],'p4_card')
-                    profile,_=_p4_native_payment_profile_actions(names,'p4_card')
-                    plans[marker]=[('start_analysis',{'datasets':names})]+accounting+profile
-                if plans[marker]:
-                    return self._response(calls=[plans[marker].pop(0)])
+            plans=getattr(self,'_p4_card_actions',{});self._p4_card_actions=plans
+            if marker not in plans:
+                names=['card_users','card_coupons','card_before','card_after']
+                accounting,_=_p4_native_accounting_actions(names,['coupon_cost'],'p4_card')
+                profile,_=_p4_native_payment_profile_actions(names,'p4_card')
+                plans[marker]=[('start_analysis',{'datasets':names})]+accounting+profile
+            if plans[marker]:
+                return self._response(calls=[plans[marker].pop(0)])
             return self._draft(messages,system,P4_REQUESTS[marker][2], gap_guidance={
                 "付费ARPU": {
                     "limitation": "当前缺少与支付额同范围的全体有效用户分母；现有付费用户数不能替代该分母。",

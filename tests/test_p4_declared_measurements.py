@@ -1,3 +1,6 @@
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Canonical source declarations retain the existing scale and receipt fences."""
 from copy import deepcopy
 import json
@@ -41,7 +44,6 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.models import ConfirmationRequest
     from data_agent.agent.publication.requirements import resolve_confirmation
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     loop, cfg, rid = declared_input(engine, declaration, scale=scale)
     loaded = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only()
@@ -56,7 +58,7 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
     assert fresh is not None, (record.resolution_params, loop.context.analysis_state.answer_requirements)
     assert resolve_confirmation(ConfirmationRequest.from_candidate(fresh))['response'] == scale
     original_files = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'confirmations').iterdir() if p.is_file()}
-    host = snapshot_for_turn(loop).as_dict()
+    host = _publication_owner.snapshot_for_turn(loop).as_dict()
     points, = [c for c in host['claims'] if c['basis_refs'][0]['receipt_id'] == rid
                and c['basis_refs'][0]['result_path'] == ['points']]
     assert points['value'][-1]['y']==.1 and points['target']['curve_scale_binding']['unit']==unit
@@ -81,13 +83,12 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
 ])
 def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(engine, declaration, column):
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_pipeline import accept_all
     loop, cfg, rid = declared_input(engine, declaration, column=column)
     assert not ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records
-    snapshot = snapshot_for_turn(loop)
+    snapshot = _publication_owner.snapshot_for_turn(loop)
     points, = [c for c in snapshot.as_dict()['claims'] if c['basis_refs'][0]['receipt_id'] == rid
                and c['basis_refs'][0]['result_path'] == ['points']]
     assert points['unit'] is None and points['target']['curve_display']['source_unit_verified'] is False
@@ -95,7 +96,7 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
     text = 'D7 为 10%，这是已核原观测。'
     payload['sections'][0]['parts'].append({'kind': 'text', 'purpose': 'interpretation',
                                           'text': text, 'claim_refs': [points['id']]})
-    answer = PublicationService(snapshot, auditor=accept_all).publish(encode(payload)).as_dict()
+    answer = compose_component(PublicationService(snapshot, auditor=accept_all), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     assert text not in answer['body']
     assert any(issue['code'] == 'audit_numeric_coverage' for issue in answer['issues'])
 

@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Original scenario oracles migrated to actual receipts and v2 references.
 
 The old r2 summary failed clause-local family pairing. Family/value order is
@@ -12,8 +15,7 @@ import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.test_trusted_publication_runtime import request, draft
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 
@@ -23,7 +25,7 @@ def scope(engine):
     loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"rate":[.55,.42,.31,.24,.18,.13,.10]}))
     request(loop,"计算 D30 参数情景并解释范围",[{'kind':k,'scope':{'datasets':['orders'],'parameters':{'scenario_points':[30]}}} for k in ['series','fit','scenario']],kind="result",purposes=["interpretation"])
     rid,result=execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"rate","scenario_points":[30]})
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     claim=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["scenarios"])
     assert claim["basis_refs"][0]["receipt_id"]==rid and claim["value"]==result["scenarios"]
     return snapshot,result,claim
@@ -44,7 +46,7 @@ def _publish(scope, *, text=None, disposition="accept", reverse=False, extra=Non
         from tests.support.audit_return import bind,document
         return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen scenario oracle",
                           "evidence_refs":p.get("support_refs") or p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]))
-    answer=PublicationService(snapshot,auditor=audit).publish(encode(payload)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert accepted=={cid for r in snapshot.as_dict()["requirements"] if not r["withdrawn"] for cid in r["claim_ids"]}
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
@@ -132,7 +134,7 @@ class TestHostRenderedDisclosure:
         loop,_=engine
         request(loop,"描述当前数据",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
         execute(loop,"describe_dataset",{"name":"orders"})
-        snapshot=snapshot_for_turn(loop)
-        answer=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
+        snapshot=component_snapshot(loop)
+        answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
         assert all(c["basis_refs"][0]["tool_name"]=="describe_dataset" for c in snapshot.as_dict()["claims"])
         assert "参数情景" not in answer["body"] and not has_record(answer["body"], {'状态':'unvalidated'})

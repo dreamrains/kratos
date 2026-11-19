@@ -1,4 +1,6 @@
 """Chart modes, finite values, and immutable rendering metadata."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
 import base64
 import hashlib
@@ -136,13 +138,11 @@ def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
 @pytest.mark.parametrize('stage',['collection','commit'])
 def test_heatmap_metadata_immutable_range_proof_s3_chart_modes(engine,stage):
  from data_agent.agent.publication.runtime import collect_products
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
  loop,cfg=engine;loop.context.workspace.add('orders',_chart_modes_frame('heat_finite'));request(loop,'交付热图',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_chart_modes_args('heat_finite','orders'))
  assert result['completion_gap'] and result['correlation_audit']['pairwise_counts']['a']['b']==4
  path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
  if stage=='commit':
-  snap=snapshot_for_turn(loop);host=snap.as_dict();proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=publish(loop,proposal);assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=commit(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
+  snap=component_snapshot(loop);host=snap.as_dict();proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(proposal).get('sections', []));assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=persist_component_answer(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
  else:
   path.write_bytes(raw+b' ');claims,artifacts,gaps,identities,effects=collect_products(loop.context.analysis_state,loop.session_id);assert not artifacts and any(g['code']=='chart_metadata' for g in gaps)
  _save_chart_modes_probe('metadata_tamper_'+stage+'.json',{'stage':stage,'result':result,'actual_metadata_path':str(path),'old_sha256':hashlib.sha256(raw).hexdigest(),'new_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'accepted_answers_unchanged':loop.context.analysis_state.accepted_answers==before,'provider_calls':0})
@@ -247,13 +247,11 @@ def test_count_nonfinite_entries_remains_count_s3_chart_finite(engine,monkeypatc
 @pytest.mark.parametrize('chart_type',['bar','scatter','histogram'])
 def test_finite_chart_metadata_proof_s3_chart_finite(engine,monkeypatch,stage,chart_type):
  from data_agent.agent.publication.runtime import collect_products
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
  import plotly.graph_objects as go
  def no_png(*a,**kw):raise RuntimeError('controlled original first PNG failure')
  monkeypatch.setattr(go.Figure,'to_image',no_png);loop,cfg=engine;case=chart_type+'_nonfinite';loop.context.workspace.add('orders',_finite_chart_frame(case));request(loop,'交付原范围图表',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_finite_chart_args(case,'orders'));assert result['completion_gap'] and result['observation_audit']['columns']['amount']['nonfinite_count']==1;path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
  if stage=='commit':
-  snap=snapshot_for_turn(loop);host=snap.as_dict();proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=publish(loop,proposal);assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=commit(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
+  snap=component_snapshot(loop);host=snap.as_dict();proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(proposal).get('sections', []));assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=persist_component_answer(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
  else:
   path.write_bytes(raw+b' ');claims,artifacts,gaps,identities,effects=collect_products(loop.context.analysis_state,loop.session_id);assert not artifacts and any(g['code']=='chart_metadata' for g in gaps)
  _save_finite_chart_probe('tamper_'+chart_type+'_'+stage+'.json',{'input':_finite_chart_args(case,'orders'),'stage':stage,'result':result,'actual_metadata_path':str(path),'old_sha256':hashlib.sha256(raw).hexdigest(),'new_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'accepted_answers_unchanged':loop.context.analysis_state.accepted_answers==before,'provider_calls':0})

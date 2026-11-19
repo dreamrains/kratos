@@ -1,4 +1,5 @@
 """Confirmed changes retain the original necessary-result owner and history."""
+from data_agent.agent.publication import runtime as _publication_owner
 import json
 from copy import deepcopy
 
@@ -84,7 +85,6 @@ def change_scope(loop,confirmation_id,before,after,content,*,turn_id):
 def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_after_cold_load(engine):
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     rows={'datasets':['orders'],'quantity':'rows'}
     total={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
@@ -109,7 +109,7 @@ def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_aft
     assert {d['scope']['quantity']:d['id'] for d in original_root['necessary_deliveries']}=={'rows':ids['rows'],'max':ids['sum']}
     assert [c['confirmation_id'] for c in original_root['confirmed_necessary_scope']['scope_changes']]==[
         first.confirmation_id,second.confirmation_id]
-    host=snapshot_for_turn(loop).as_dict()
+    host=_publication_owner.snapshot_for_turn(loop).as_dict()
     projected=next(r for r in host['requirements'] if r['id']==initial['id'])
     assert projected['necessary_scope']==original_root['confirmed_necessary_scope']
     assert json.dumps(loop._confirmation_runtime().get(loop.session_id,original.confirmation_id).to_dict(),

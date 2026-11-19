@@ -1,3 +1,6 @@
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 import json
 import sys
 from pathlib import Path
@@ -502,8 +505,6 @@ def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engin
 @pytest.mark.parametrize("historical_report", [False, True])
 def test_unverified_historical_evidence_and_report_never_become_current_facts(engine,historical_report):
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt, publish
     loop,_=engine
     state=loop.context.analysis_state
     state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]
@@ -511,10 +512,10 @@ def test_unverified_historical_evidence_and_report_never_become_current_facts(en
     if historical_report: state.verification_reports=[{"id":"old_failure","overall_status":"fail"}]
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,[],"计算当前留存")
-    snapshot=snapshot_for_turn(loop)
+    snapshot=_publication_owner.snapshot_for_turn(loop)
     assert snapshot.as_dict()["claims"]==[]
-    assert "<accepted_answer_contract>" in publication_prompt(loop)
-    body,error=publish(loop,draft(snapshot))
+    assert "<accepted_answer_contract>" in _publication_owner.publication_prompt(loop)
+    body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])))
     assert error is None and "未完成" in body and "500%" not in body
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered"
 

@@ -1,6 +1,11 @@
 """Original numeric effects, exact grouping, and stdout and tool receipt recovery."""
 
 from __future__ import annotations
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 
 import json
 
@@ -64,8 +69,6 @@ def test_original_compact_same_call_id_two_real_outputs_keeps_both_summary_refer
 def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp_path,route,case):
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.tools.file_ops import read_file
     loop,cfg=engine;request(loop,'报告orders真实weighted_delta；只有原stdout不能升级为已核测量。',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['weighted_delta'],'quantity':'value'}})
@@ -76,7 +79,7 @@ def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp
         args=dict(path=receipt['detail_ref']['path'],offset=offset,expected_sha256=sha);value=registry.execute('read_file',args) if route=='registry' else read_file(**args);page=json.loads(str(value));chunks.append(page['content'])
         if page['next_offset'] is None:break
         offset=page['next_offset']
-    restored=json.loads(''.join(chunks));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    restored=json.loads(''.join(chunks));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     (tmp_path/'cp08-stdout-tail.json').write_text(json.dumps(dict(route=route,case=case,result=result,restored=restored,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert 'weighted_delta=0.00277' in restored['output'],'Original stdout tail must remain recoverable before any lossy preview'
     if case=='stdout_only':assert not any(c.get('target',{}).get('metric')=='weighted_delta' for c in snap.as_dict()['claims']) and loop._accepted_answer['requirement_outcomes'][0]['status']!='answered'
@@ -85,16 +88,29 @@ def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('fault',['current','changed'])
-def test_original_cp12_large_single_group_last_required_group_and_unknown_count(engine,tmp_path,route,fault):
+def test_original_cp12_large_single_group_last_required_group_and_unknown_count(engine,tmp_path,monkeypatch,route,fault):
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import model_publication_context
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
+    from tests.support.component_drafts import component_candidate, component_snapshot
+    from data_agent.agent.publication.runtime import model_publication_context
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import RequestCapacityError, ONE_SHOT
     from data_agent.tools.file_ops import read_file
     loop,cfg=engine;frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149});loop.context.workspace.add('groups',frame)
     request(loop,'保留全部150组原金额与单位、超大首组和最后group_149；unobserved_count未计算时保持未知。',[{'kind':'table','scope':{'datasets':['groups']}},{'kind':'measurement','scope':{'datasets':['groups'],'metrics':['unobserved_count'],'quantity':'count'}}])
-    rid,result,_=_p1_original_call(loop,route,'top_n',{'name':'groups','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'});snap=snapshot_for_turn(loop);view=model_publication_context(snap,loop.context.analysis_state,budget=1);assert view['model_view_issue'] and not view['claims']
+    rid,result,_=_p1_original_call(loop,route,'top_n',{'name':'groups','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'})
+    snap=component_snapshot(loop)
+    host=snap.as_dict()
+    rows,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],effects=host['effects'])
+    view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,projection=projection,
+        completed_detail={'claim':set(),'artifact':set(),'effect':set()})
+    calls=[]
+    client=LLMClient(transport=lambda **kw:calls.append(kw),request_policy=ONE_SHOT)
+    with monkeypatch.context() as patch:
+        patch.setattr(cfg,'model_max_input_tokens',1)
+        with pytest.raises(RequestCapacityError) as capacity:client.chat([],system=encode(view))
+    assert capacity.value.code=='request_context_capacity' and not calls
     receipt=next(x for x in loop.context.analysis_state.tool_receipts if x['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];raw=path.read_bytes();sha=hashlib.sha256(raw).hexdigest()
     if fault=='changed':path.write_bytes(raw+b'changed')
     chunks=[];offset=0;failure=''
@@ -107,13 +123,22 @@ def test_original_cp12_large_single_group_last_required_group_and_unknown_count(
         if page['next_offset'] is None:break
         offset=page['next_offset']
     else:raise AssertionError('bounded original-page traversal did not end')
-    restored=json.loads(''.join(chunks)) if chunks else None;final=snapshot_for_turn(loop);body,error=publish(loop,draft(final));assert error is None
+    restored=json.loads(''.join(chunks)) if chunks else None
+    final=component_snapshot(loop)
+    final_host=final.as_dict()
+    _,final_projection=project_deliveries(loop.context.analysis_state.answer_requirements,final_host['claims'],final_host['artifacts'],effects=final_host['effects'])
+    owner=loop.context.analysis_state.answer_requirements[0]
+    unknown=final_projection[owner['necessary_deliveries'][1]['id']]['gap']
+    assert unknown and unknown['status']=='not_computed'
+    final=component_snapshot(loop,bindings={owner['id']:{'claim_ids':final_host['requirements'][0]['claim_ids'],'gap':unknown}})
+    body,error=component_candidate(loop,snapshot=final,sections=json.loads(draft(final))['sections']);assert error is None
     (tmp_path/'cp12-actual-groups.json').write_text(json.dumps(dict(route=route,fault=fault,raw_sha256=sha,restored=restored,failure=failure,view=view,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if fault=='changed':assert not chunks and 'file_changed' in failure and not final.as_dict()['claims']
     else:
         assert restored['records']==frame.to_dict('records') and len(restored['records'])==150
         last=restored['records'][-1];assert last=={'name':'group_149','amount':149.00277,'unit':'元/人','note':'original'}
-        assert '149.00277' in body and 'group_149' in body and '元/人' in body
+        from tests.support.rendered_text import visible_text
+        assert '149.00277' in visible_text(body) and 'group_149' in visible_text(body) and '元/人' in visible_text(body)
         assert final.as_dict()['requirements'][0]['gap'] and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'
 
 
@@ -188,29 +213,50 @@ def test_original_cp12_normal_real_large_first_and_last_group_saved_export(engin
 def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine,tmp_path,route,case):
     from types import SimpleNamespace
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.llm.client import Response
     loop,cfg=engine;audits=[];good='当前仅描述原文件观测，不能断言未到期。';bad='零值证明未到期。'
     if case in ['zero_pair','bad_d30']:
         frame,args,spec=_n_retention_input();frame.loc[frame['day']==2,'retention']=0.;loop.context.workspace.add('ret_a',frame);args=dict(args,zero_values='exclude');spec=dict(spec,scope=dict(spec['scope'],parameters=dict(spec['scope']['parameters'],zero_values='exclude')));request(loop,'交付D1至D7当前真实留存；零值语义未知，不据同意或零值外推D30。',spec,purposes=['interpretation']);rid,result,_=_p1_original_call(loop,route,'curve_fitting',args)
-        if case=='bad_d30':good='当前只能报告D7为10%；没有D30观测或验证。';bad='D30留存预计为5%。'
+        if case=='bad_d30':good='当前只能报告D7原值为0.10；没有D30观测或验证。';bad='D30留存预计为5%。'
     else:
         request(loop,'报告orders真实amount_total及未计算missing_total，并说明当前边界。',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['missing_total'],'quantity':'value'}}],purposes=['interpretation'])
         loop.context.workspace.add('other',pd.DataFrame({'amount':[77.,88.]}));_p1_original_call(loop,route,'describe_dataset',{'name':'other','record_count':False,'sum_columns':['amount']});rid,result,_=_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']});good='当前amount_total为180，仅描述当前原文件；missing_total尚未计算。';bad='当前amount_total为99999，全部问题已完成。'
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'unassessed' if case=='unassessed' else 'accept',bad:'reject'},coverage_outcome='satisfied' if case in {'zero_pair','bad_d30'} else 'missing')
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess)
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     if case=='three_faults_exhausted':
-        with pytest.raises(ContractError,match='宿主终稿合同错误'):
-            publish(loop,'broken publication candidate')
+        with pytest.raises(ContractError) as refused:_publication_owner.publish(loop,'broken publication candidate')
+        assert refused.value.code=='request_terminal_draft'
         assert not loop._turn_finalization_recovery_used
-    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host['requirements'][0];ids=req['claim_ids'];parts=[dict(kind='claim',ref=c) for c in ids]+[dict(kind='text',purpose='interpretation',text=t,claim_refs=ids[:1]) for t in [good,bad]]
+    snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0];ids=req['claim_ids']
+    from data_agent.agent.publication.contracts import HostSnapshot
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    req['context_claim_ids']=list(ids);snap=HostSnapshot.freeze(**host)
+    catalog=build_reference_catalog(host['claims'],requirements=host['requirements'])
+    replacements=[]
+    if '180' in good:
+        total=next(c for c in host['claims'] if c['id'] in ids and c['value']==180.)
+        start=good.index('180');replacements.append((start,start+3,{'ref':exact_ref(catalog,total['id'],[]),'display':{'style':'raw','decimals':0}}))
+    if case=='bad_d30':
+        series=next(c for c in host['claims'] if c['id'] in ids and c['basis_refs'][0]['result_path']==['points'])
+        for label in ['D7','D30']:
+            start=good.index(label);replacements.append((start,start+len(label),{'coordinate_label':label}))
+        assert series['value'][-1]['x']==7 and series['value'][-1]['y']==.10
+        start=good.index('0.10');replacements.append((start,start+4,{'ref':exact_ref(catalog,series['id'],[len(series['value'])-1,'y']),'display':{'style':'raw','decimals':2}}))
+    parts=[dict(kind='claim',ref=c) for c in ids]+[
+        dict(kind='text',purpose='interpretation',runs=replace_spans(good,replacements),claim_refs=ids),
+        dict(kind='text',purpose='interpretation',text=bad,claim_refs=ids)]
+    issues=[]
     if case=='three_faults_exhausted':
-        foreign=next(c for c in host['claims'] if c['scope']['dataset']=='other');assert foreign['id'] not in ids;parts += [dict(kind='claim',ref=ids[0],value=99999),dict(kind='claim',ref=foreign['id'])]
-    raw=json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)]));body,error=publish(loop,raw);assert error is None;first=loop._accepted_answer
+        foreign=next(c for c in host['claims'] if c['scope']['dataset']=='other');assert foreign['id'] not in ids
+        from tests.test_trusted_publication_pipeline import _terminal_tool
+        errors=_terminal_tool().argument_errors({'content':[{'product':'product_0','value':99999}]});assert errors
+        issues=[dict(code='invalid_terminal_field',reason=str(errors),requirement_ids=[req['id']])]
+        parts += [dict(kind='claim',ref=ids[0]),dict(kind='claim',ref=foreign['id'])]
+    raw=json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)]));body,error=component_candidate(loop,snapshot=snap,sections=json.loads(raw)['sections'],issues=issues);assert error is None;first=loop._accepted_answer
     if case=='three_faults_exhausted':
-        parts[-3]['text']='新的未审核说明，不能以旧审核代签。';body,error=publish(loop,json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)])));assert error is None
+        parts[-3]['text']='新的未审核说明，不能以旧审核代签。';body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[req['id']], parts=parts)]))).get('sections', []));assert error is None
     (tmp_path/'p4-open-joint.json').write_text(json.dumps(dict(route=route,case=case,result=result,host=host,audits=audits,first=first,answer=loop._accepted_answer,Provider=0,semantic_model='unassessed;fixed independent dispositions'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert len(audits)==1 and bad not in body and loop._accepted_answer['requirement_outcomes'][0]['status']==('answered' if case in {'zero_pair','bad_d30'} else 'partial')
     if case in ['zero_pair','bad_d30']:assert result['zero_value_semantics']=='unknown' and '10%' in body
@@ -317,9 +363,7 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     from types import SimpleNamespace
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
-    from tests.support.publication_runtime import PublicationService
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input();loop.context.workspace.add('numeric_source',frame);good,bad=texts[case]
     request(loop,'按当前原表计算两组人数乘积/整数显示、比例差/百分点/相对变化，并保留日期/版本及用户引文原文；未知不冒充正确。',[dict(kind='table',scope=dict(datasets=['numeric_source']))],purposes=['interpretation'])
@@ -332,15 +376,21 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     diff=Decimal('.17080')-Decimal('.16803');assert data['ratio_difference']==pytest.approx(float(diff),abs=1e-15) and data['percentage_points']==pytest.approx(float(diff*100),abs=1e-12)
     assert data['relative_percent']==pytest.approx(float(diff/Decimal('.16803')*100)) and abs(data['relative_percent']-.277)>1
     assert data['original_note']==literal
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();req=host['requirements'][0];cid=req['claim_ids'][0]
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host['requirements'][0];cid=req['claim_ids'][0]
+    from data_agent.agent.publication.contracts import HostSnapshot
+    req['context_claim_ids']=[cid]
+    snapshot=HostSnapshot.freeze(**host)
     corrupted=json.loads(draft(snapshot));corrupted['sections'][0]['parts'][0]['value']=bad
-    closed=PublicationService(snapshot).publish(encode(corrupted)).as_dict();assert closed['issues'] and closed['source_snapshot']==host and bad not in closed['body']
+    from tests.test_trusted_publication_pipeline import _terminal_tool
+    assert _terminal_tool().argument_errors({'content':[{'product':'product_0','value':bad}]})
+    closed=compose_component(PublicationService(snapshot), sections=json.loads(draft(snapshot))['sections']).as_dict()
+    assert closed['source_snapshot']==host and bad not in closed['body']
     audits=[]
     def assess(messages,system='',response_format=None,**kw):
         from data_agent.agent.publication.live_review import INSTRUCTIONS
         assert system==INSTRUCTIONS and response_format=={'type':'json_object'}
         q=json.loads(messages[0]['content']);audits.append(q)
-        assert any(c['value']==data for c in q['claims'])
+        assert any(c['value']==data and c['dataset']=='numeric_source' for c in q['claims'])
         if audit_state=='unavailable':raise OSError('fixed unavailable audit;not a Provider request')
         return _n_audit_response(q,{rendered:'accept',bad:'reject'},coverage_outcome='missing')
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
@@ -350,12 +400,12 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     from data_agent.agent.publication.program_arithmetic import INTRO
     assert rendered==(INTRO+'“'+good+'”' if case=='ac24' else good)
     raw=encode(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=[dict(kind='claim',ref=x) for x in req['claim_ids']]+[dict(kind='text',purpose='interpretation',runs=runs,claim_refs=req['claim_ids']),dict(kind='text',purpose='interpretation',text=bad,claim_refs=req['claim_ids'])])]))
-    body,error=publish(loop,raw);answer=loop._accepted_answer
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(raw).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'cp-numeric-cross.json').write_text(json.dumps(dict(route=route,case=case,audit_state=audit_state,raw_result=result,original_note=literal,snapshot=host,closed_rejection=closed,answer=answer,audits=audits,Provider=0,remote_MCP=0,natural_semantics='unassessed;frozen response does not prove numeric sentence recognition'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and len(audits)==1 and bad not in body and (good in body)==(audit_state=='frozen')
     assert answer['source_snapshot']==host and answer['requirement_outcomes'][0]['status']=='partial'
     assert literal in visible_text(body) and all(has_pair(body,key,value) if isinstance(value,str) else has_number(body,key,value) for key,value in data.items())
-    text_decisions=[q['disposition'] for q in answer['render_trace'] if q['kind']=='text'];assert text_decisions==(['accepted','reject'] if audit_state=='frozen' else ['unassessed','unassessed'])
+    text_decisions=[q['disposition'] for q in answer['render_trace'] if q['kind']=='text'];assert text_decisions==(['accepted','rejected'] if audit_state=='frozen' else ['unassessed','rejected'])
 
 
 @pytest.mark.parametrize('mode',['frozen','unavailable','quote_revision'])

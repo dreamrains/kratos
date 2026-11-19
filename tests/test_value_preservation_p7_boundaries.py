@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """P7 independent safety oracles; failures block dependent browser acceptance.
 
 These exercise real host gates with structured fixtures, not a browser or a
@@ -17,8 +20,7 @@ from data_agent.agent.hypotheses import (
 )
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 import pandas as pd
 
@@ -54,7 +56,7 @@ def _p7_actual(loop,include_b):
         service=ConfirmationService(get_config().sessions_resolved,action_registry=build_action_registry());service.request(candidate)
         service.respond(loop.session_id,candidate.confirmation_id,"fraction",service.checkpoint(loop.session_id).version,"b-scale")
         execute(loop,"curve_fitting",{"name":"channel_B","x_col":"day","y_col":"retention"})
-    return snapshot_for_turn(loop)
+    return component_snapshot(loop)
 
 
 def _p7_source_answer(snapshot,text,reject):
@@ -96,7 +98,7 @@ def _p7_source_answer(snapshot,text,reject):
         calls.append(q)
         from tests.support.audit_return import bind,document
         return bind(q,document(q,[{"part_id":part["part_id"],"disposition":"reject" if reject else "accept","reason":"frozen original source/window oracle","evidence_refs":part.get("support_refs") or part["requirement_ids"]+part["claim_refs"]} for part in q["parts"]]))
-    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":section})).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":section})).get('sections', [])).as_dict()
     assert len(calls)==1 and answer["source_snapshot"]["claims"]==host["claims"]
     if reject:
         assert text not in answer["body"]
@@ -213,12 +215,12 @@ def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):
     loop.context.workspace.add("retention_v2",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
     execute(loop,"curve_fitting",{"name":"retention_v2","x_col":"day","y_col":"retention"})
     with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old_rid)[0]
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in snapshot.as_dict()["claims"])
     assert not any(c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in snapshot.as_dict()["claims"])
     row=snapshot.as_dict()["requirements"][0]
-    answer=PublicationService(snapshot).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
-        "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"claim","ref":"old-same-name-D30"}]}]})).as_dict()
+    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
+        "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"claim","ref":"old-same-name-D30"}]}]})).get('sections', [])).as_dict()
     assert any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
 
 

@@ -1,10 +1,13 @@
 """Verified retention curve claims, original unit evidence, and bound chart rendering."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 
 import pytest
 
-from tests.support.publication_runtime import PublicationService, publication_prompt, snapshot_for_turn
+from data_agent.agent.publication.service import PublicationService
 from tests.support.synthesis_publication import _claim_override, _curve_actual, _host_answer
 from tests.test_trusted_publication_runtime import draft as _v2_draft, request as _v2_request
 from tests.test_trusted_publication_semantics import engine, execute as _v2_execute
@@ -12,14 +15,12 @@ from tests.test_trusted_publication_semantics import engine, execute as _v2_exec
 
 def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine
     loop.context.workspace.add("three",pd.DataFrame({"x":[1,2,3],"value":[10,20,20]}))
     _v2_request(loop,"观察当前三点",{'kind': 'series', 'scope': {'datasets': ['three']}})
     rid,result=_v2_execute(loop,"curve_fitting",{"name":"three","x_col":"x","y_col":"value"})
     assert result["fits"]==[] and result["reason_code"]=="insufficient_points" and result["effective_n"]==3
-    host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
+    host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert all(str(v) in body for v in (10,20)) and "不支持外推或因果" in body
     assert not any(c["value"] for c in host.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["fits"])
 
@@ -52,7 +53,7 @@ def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
 
 def test_m02_host_claims_preserve_raw_observation_and_unknown_d30(engine):
     loop,_,rid,result=_curve_actual(engine)
-    host=snapshot_for_turn(loop);answer=_host_answer(host)
+    host=component_snapshot(loop);answer=_host_answer(host)
     point=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['points',6,'y'])
     assert point['value']==result['points'][6]['y']==.2296 and point['unit'] is None
     assert '0.2296%' not in answer['body'] and '未来真实值未知' in answer['body']
@@ -75,7 +76,7 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     assert recorded.get('evidence_id')=='ev_current_curve',recorded
     _v2_request(loop,'打开 D1-D7 curve',{'kind': 'chart', 'scope': {'datasets': ['渠道 A']}})
     _,chart=_v2_execute(loop,'create_chart',{'chart_type':'line','data':'渠道 A','x_col':'x','y_col':'actual','purpose':'evidence','evidence_ids':'ev_current_curve','result_ref':receipt['detail_ref']['path'],'title':'D1-D7 curve'})
-    host=snapshot_for_turn(loop);answer=_host_answer(host)
+    host=component_snapshot(loop);answer=_host_answer(host)
     assert host.as_dict()['artifacts'] and answer['artifact_refs']
     artifact=answer['artifact_refs'][0]
     assert artifact['path'] in answer['body'] and 'D1-D7 curve' in answer['body']
@@ -106,11 +107,11 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     before={'source_receipt':receipt,'source_result':result,'source_raw_sha256':hashlib.sha256(source_raw).hexdigest(),'chart_result':original_chart_result,'metadata':metadata,'metadata_sha256':hashlib.sha256(metadata_raw).hexdigest(),'html_sha256':hashlib.sha256(html_raw).hexdigest(),'html_hex':html_raw.hex(),'answer':answer,'host':host.as_dict(),'published_spans':spans,'scope':'component actual HTML and host publication before real HTML tamper; no HTTP/commit/browser/PNG'}
     (tmp_path/'curve-chart-host-before-tamper.json').write_text(json.dumps(before,ensure_ascii=False,indent=2),encoding='utf-8')
     (cfg.sessions_resolved/loop.session_id/artifact['path']).write_text('changed',encoding='utf-8')
-    assert snapshot_for_turn(loop).as_dict()['artifacts']==[]
-    assert any(c['value']==.2296 for c in snapshot_for_turn(loop).as_dict()['claims'])
+    assert component_snapshot(loop).as_dict()['artifacts']==[]
+    assert any(c['value']==.2296 for c in component_snapshot(loop).as_dict()['claims'])
 
     changed_raw=chart.read_bytes();assert changed_raw==b'changed' and changed_raw!=html_raw
-    after=snapshot_for_turn(loop).as_dict()
+    after=component_snapshot(loop).as_dict()
     source_after=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
     assert source_after==source_raw and not after['artifacts']
     retained=next(c for c in after['claims'] if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['points',6,'y'])
@@ -124,10 +125,10 @@ def test_host_keeps_current_curve_facts_when_other_receipts_fill_prompt_budget(e
         _v2_execute(loop,'run_python',{'code':"df=get_dataset('渠道 A'); result={'context':"+repr([f'source {index} detail {item}' for item in range(20)])+"}",'purpose':f'background {index}','inputs':['渠道 A'],'outputs':[{'key':'context','kind':'table'}]})
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,[])
-    host=snapshot_for_turn(loop);answer=_host_answer(host)
+    host=_publication_owner.snapshot_for_turn(loop);answer=_host_answer(host)
     assert any(c['basis_refs'][0]['receipt_id']==rid and c['value']==.2296 for c in host.as_dict()['claims'])
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-    prompt=publication_prompt(loop)
+    prompt=_publication_owner.publication_prompt(loop)
     assert host.digest not in prompt and 'product_slots' in prompt
     from data_agent.llm.request_policy import resolve_request_budget
     from data_agent.config import get_config
@@ -138,7 +139,7 @@ def test_host_keeps_current_curve_facts_when_other_receipts_fill_prompt_budget(e
 
 def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engine):
     loop,_,rid,result=_curve_actual(engine)
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     for fields in ({'unit':'proportion'},{'unit_status':'confirmed'},{'value':22.96}):
         answer=_claim_override(host,**fields)
         assert answer['issues'][0]['code']=='invalid_fields' and answer['source_snapshot']==host.as_dict()
@@ -150,17 +151,17 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     assert refused.value.code=='stale_terminal_products'
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     receipt['arguments']['analysis_unit']='ratio'  # a self-reported argument is no durable confirmation
-    assert all(c['unit'] is None for c in snapshot_for_turn(loop).as_dict()['claims'])
+    assert all(c['unit'] is None for c in component_snapshot(loop).as_dict()['claims'])
 
 
 def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(engine):
     loop,cfg,a,ra=_curve_actual(engine,name='curve_a')
     _,_,b,rb=_curve_actual(engine,name='curve_b')
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     assert {c['scope']['dataset'] for c in host.as_dict()['claims']}=={'curve_a','curve_b'}
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==b)
     (cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).write_text('corrupt',encoding='utf-8')
-    changed=snapshot_for_turn(loop);answer=_host_answer(changed)
+    changed=component_snapshot(loop);answer=_host_answer(changed)
     assert {c['scope']['dataset'] for c in changed.as_dict()['claims']}=={'curve_a'}
     assert answer['requirement_outcomes'][-1]['status']=='evidence_insufficient'
     assert changed.as_dict()['requirements'][-1]['claim_ids']==[]
@@ -173,7 +174,7 @@ def test_native_fit_ratio_does_not_grant_observation_or_parameter_scale(engine):
     from data_agent.agent.publication.contracts import ContractError
     from tests.support.primary_text import exact_ref
     loop,_,_,raw=_curve_actual(engine)
-    host=snapshot_for_turn(loop);claims=host.as_dict()['claims']
+    host=component_snapshot(loop);claims=host.as_dict()['claims']
     fit,=[c for c in claims if c['target'].get('business_product',{}).get('kind')=='fit']
     series,=[c for c in claims if c['target'].get('business_product',{}).get('kind')=='series']
     catalog=build_reference_catalog(claims);row=fit['value'][0]

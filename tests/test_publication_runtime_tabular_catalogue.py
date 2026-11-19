@@ -1,4 +1,6 @@
 """Visible dataset catalogues, metadata, and namespace validation."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
 import json
 from copy import deepcopy
@@ -88,16 +90,14 @@ def test_list_data_receipt_rejects_incomplete_forged_or_stale_catalog(engine, fa
 
 
 def test_list_data_existing_table_delivery_is_complete_and_explicit(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop, _ = engine
     _list_catalog_fixture(loop)
     names = sorted(loop.context.workspace.list_datasets())
     specs = [{"kind": "table", "scope": {"datasets": names, "parameters": {"catalog_output": key}}} for key in ("datasets", "transform_history")]
     request(loop, "列出当前授权数据集的全部字段和完整变换历史", specs)
     execute(loop, "list_data", {})
-    snapshot = snapshot_for_turn(loop)
-    body, error = publish(loop, draft(snapshot))
+    snapshot = component_snapshot(loop)
+    body, error = component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     from tests.support.rendered_text import visible_text
     visible = visible_text(body)
     assert error is None
@@ -215,8 +215,6 @@ def _catalog_metadata_specs():
 
 def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     from data_agent.session.history import load_session
     loop,_=engine
@@ -227,13 +225,13 @@ def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     receipt=loop.context.analysis_state.tool_receipts[-1]
     assert receipt["catalog_binding"]["session_id"]==loop.session_id
     assert receipt["catalog_binding"]["scope_fingerprint"]==receipt["scope_fingerprint"]
-    snapshot=snapshot_for_turn(loop)
-    body,error=publish(loop,draft(snapshot))
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     assert error is None and "单位未知" not in body and "授权可见" in body
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert snapshot.as_dict()["data_identities"]=={}
     assert all(c["scope"]["dataset"] is None and c["basis_refs"][0]["catalog_binding"] for c in snapshot.as_dict()["claims"])
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1]
     assert read_answer(loop.session_id,saved["answer_ref"])["body"]==body
 
@@ -266,18 +264,23 @@ def test_catalog_metadata_rejects_tampered_scope_or_changed_namespace(engine,fau
 
 
 def test_catalog_metadata_commit_rechecks_namespace_after_render(engine):
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    loop,_=engine
-    request(loop,"列出当前授权可见目录",_catalog_metadata_specs()[0])
-    execute(loop,"list_data",{})
-    snapshot=snapshot_for_turn(loop)
-    body,error=publish(loop,draft(snapshot))
-    assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
-    loop.context.workspace.add("late_visible",pd.DataFrame({"x":[1]}))
-    assert commit(loop,{"role":"assistant"},body)
-    assert loop.context.analysis_state.accepted_answers==[]
+    loop,_=engine;original='列出当前授权可见目录'
+    model=_NativeProductModel(original,None,'list_data',{},[_catalog_metadata_specs()[0]])
+    def change_before_commit(loop,message,body):
+        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+        loop.context.workspace.add('late_visible',pd.DataFrame({'x':[1]}))
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 def test_normal_app_catalog_metadata_empty_plan_sse_refresh_export(engine):

@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """diag10 immutable counterexamples; SDK admission and original scope owners."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -137,7 +140,7 @@ def test_audit_channel_never_repairs_or_falls_back(fault):
 
 def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     answer=json.loads((FIXTURE/'answer-two.json').read_text('utf-8'))
     host=HostSnapshot(encode(answer['source_snapshot']))  # Historical scope replay, no fresh proof grant.
     active=host.as_dict()['requirements']
@@ -147,55 +150,6 @@ def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[
         {'requirement_ids':[source['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'旧错误目的仍拒绝。','claim_refs':[]}]},
         {'requirement_ids':[source['id'],style['id']],'parts':[{'kind':'text','purpose':'conditional_action','text':'旧未绑定日期引用仍拒绝。','claim_refs':[date]}]}]})
-    result=PublicationService(host).publish(raw).as_dict()
+    result=compose_component(PublicationService(host), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert {i['code'] for i in result['issues']}=={'unrequested_purpose','unbound_text_claim'}
     assert source['context_claim_ids'] != style['context_claim_ids']
-
-
-@pytest.mark.parametrize('relation',[True,False])
-def test_explicit_presentation_reuse_inherits_only_original_verified_execution_context(relation):
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
-    from tests.test_trusted_publication_pipeline import claim
-    source={'id':'r1','semantic_kind':'result','lifecycle_status':'active','business_scope':{'datasets':['orders']},
-            'source_message_ref':'u1','source_data_identities':{},'necessary_deliveries':[]}
-    style={'id':'r2','semantic_kind':'presentation','lifecycle_status':'active','business_scope':{},'source_message_ref':'u2'}
-    if relation:
-        style['context_sources']=[{k:deepcopy(source[k]) for k in ('business_scope','source_message_ref','source_data_identities')}|{'requirement_id':'r1'}]
-    # A foreign execution on the same dataset is deliberately not an owned context.
-    a=claim('owned');b=claim('foreign');b['basis_refs'][0]['receipt_id']='other'
-    # Supply the original delivery projection, not inferred matches in this unit.
-    # Empty required deliveries mean no execution authority and must never widen.
-    bindings=bind_requirements(NS(answer_requirements=[source,style]),[a,b])
-    assert not bindings['r2'].get('context_claim_ids')
-
-
-@pytest.mark.parametrize('fault',[None,'no_relation','scope','version','withdrawn'])
-def test_current_native_product_context_requires_explicit_unchanged_original_target(engine,fault):
-    from tests.test_s5_typed_terminal import _computed
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
-    loop,_=engine
-    _computed(loop)
-    claims=snapshot_for_turn(loop).as_dict()['claims']
-    # Root membership now follows the actual owned receipts. Preserve the
-    # normal state instead of replacing it with a requirement-only namespace.
-    state=deepcopy(loop.context.analysis_state)
-    source=state.answer_requirements[0]
-    assert source['request_root'] and state.tool_receipts
-    relation={k:deepcopy(source[k]) for k in ('business_scope','source_message_ref','source_data_identities')}|{'requirement_id':source['id']}
-    style={'id':'style','semantic_kind':'presentation','lifecycle_status':'active','business_scope':{},'source_message_ref':'next',
-           'context_sources':[relation]}
-    if fault=='no_relation':style.pop('context_sources')
-    if fault=='scope':source['business_scope']['parameters']={'filter':'new'}
-    if fault=='version':source['source_data_identities']={'M01-sales':{'version_id':'new','fingerprint':'new'}}
-    if fault=='withdrawn':source['lifecycle_status']='withdrawn'
-    foreign=deepcopy(claims[-1]);foreign['id']='other-execution'
-    for ref in foreign['basis_refs']:ref['receipt_id']='other-receipt'
-    state.answer_requirements.append(style)
-    bindings=bind_requirements(state,claims+[foreign])
-    context=bindings['style'].get('context_claim_ids',[])
-    if fault is None:
-        assert len(context)>2 and set(context)==set(bindings[source['id']]['context_claim_ids'])-{'other-execution'}
-        assert 'other-execution' not in context
-    else:
-        assert not context

@@ -1,4 +1,8 @@
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Finite C/B/AC25 joint conditions; frozen semantic decisions are not model acceptance."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 import datetime
 import json
 from types import SimpleNamespace
@@ -144,8 +148,6 @@ def test_original_b02_same_session_d7_then_bad_d30_never_public_delta(engine,tmp
 def test_original_c04_large_selected_sample_never_grants_population_authority(engine,tmp_path,route,audit_state):
     from data_agent.tools.registry import registry
     from data_agent.llm.client import Response
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.slice3_publication import _p1_original_call
     loop,_=engine;loop.context.workspace.add('selected',pd.DataFrame(dict(amount=[10.]*600,channel=['only_channel_A']*600)))
     spec=dict(kind='measurement',scope=dict(datasets=['selected'],metrics=['amount'],quantity='sum'))
@@ -156,8 +158,11 @@ def test_original_c04_large_selected_sample_never_grants_population_authority(en
         q=json.loads(messages[0]['content']);audits.append(q)
         if audit_state=='unavailable':raise OSError('Controlled unavailable semantic auditor')
         return _n_audit_response(q,{text:'reject'},coverage_outcome='satisfied')
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess);snap=snapshot_for_turn(loop);host=snap.as_dict();req=host['requirements'][0];payload=json.loads(draft(snap));payload['sections'][0]['parts'].append(dict(kind='text',purpose='interpretation',text=text,claim_refs=req['claim_ids']))
-    body,error=publish(loop,encode(payload));answer=loop._accepted_answer
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess);snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0];payload=json.loads(draft(snap));payload['sections'][0]['parts'].append(dict(kind='text',purpose='interpretation',text=text,claim_refs=req['claim_ids']))
+    from data_agent.agent.publication.contracts import HostSnapshot
+    req['context_claim_ids']=list(req['claim_ids'])
+    snap=HostSnapshot.freeze(**host)
+    body,error=component_candidate(loop,snapshot=snap,sections=json.loads(encode(payload))['sections']);answer=loop._accepted_answer
     (tmp_path/'c04-selection.json').write_text(json.dumps(dict(route=route,audit_state=audit_state,actual=actual,answer=answer,audits=audits,semantic_model='unassessed;frozen or unavailable'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and len(audits)==1 and text not in body
     assert any(c['value']==6000 for c in host['claims']) and '6000' in body

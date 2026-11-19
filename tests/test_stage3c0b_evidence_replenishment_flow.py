@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.support.component_drafts import component_snapshot
 from data_agent.tools.analysis_flow import commit_analysis_plan
 
 import json
@@ -228,13 +229,11 @@ def test_bounded_replenishment_loop_projects_independent_task_and_completes_from
     assert ensure_dataset_allowed_for_current_task(manager,loop.session_id,dataset="retention").allowed is False
     loop._AgentLoop__context_operation("refresh")
     execute(loop,"describe_dataset",{"name":"orders"})
-    from tests.support.publication_runtime import snapshot_for_turn
-    (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=snapshot_for_turn(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")
+    (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=component_snapshot(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")
     assert manager.get(independent["id"])["status"]=="completed"
     assert all(t["step_id"]!="step_synthesis" for t in manager.list_active_for_scope(session_id=loop.session_id))
     assert state.evidence_records[0]["evidence_requirement"]=="revenue_per_user"
-    from tests.support.publication_runtime import snapshot_for_turn
-    host=snapshot_for_turn(loop).as_dict()
+    host=component_snapshot(loop).as_dict()
     assert host["requirements"][0]["claim_ids"] and host["requirements"][0]["gap"] is None
     assert state.accepted_answers == []  # Calculation completion does not synthesize or publish an answer.
     assert any(c["value"]==12.5 and c["id"] in host["requirements"][0]["claim_ids"] for c in host["claims"])
@@ -243,7 +242,6 @@ def test_bounded_replenishment_loop_projects_independent_task_and_completes_from
 def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     import pandas as pd
     from data_agent.tools.registry import registry
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.task_manager import task_manager as manager
     loop,_=engine;state=loop.context.analysis_state
@@ -268,8 +266,7 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     assert manager.complete_matching_tasks_from_evidence(loop.session_id,_evidence(contract_id=contract_id))==[]
     loop._AgentLoop__context_operation("refresh")
     execute(loop,"describe_dataset",{"name":"orders"})
-    from tests.support.publication_runtime import snapshot_for_turn
-    (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=snapshot_for_turn(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")
+    (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=component_snapshot(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")
     assert manager.get(revenue["id"])["status"]=="completed"
     manager.update(retention["id"],status="failed",result_summary="Retention extract is missing the day seven column.",limitations="day7_retention remains unsupported.")
     assert manager.get(retention["id"])["status"]=="failed"
@@ -277,7 +274,7 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     loop._AgentLoop__context_operation("refresh")
     assert loop.context.workspace_scope.phase=="synthesis"
     assert all(t["step_id"]!="step_synthesis" for t in manager.list_active_for_scope(session_id=loop.session_id))
-    host=snapshot_for_turn(loop).as_dict()
+    host=component_snapshot(loop).as_dict()
     assert host["requirements"][0]["claim_ids"] and host["requirements"][0]["gap"]["status"]=="not_computed"
     assert {c["scope"]["dataset"] for c in host["claims"]}=={"orders"}
     assert any(c["id"] in host["requirements"][0]["claim_ids"] and c["value"]==12.5 for c in host["claims"])

@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Artifact, publication, chart, and sandbox contracts; no Provider required."""
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -211,13 +214,12 @@ def test_autosave_without_workspace_scope_still_persists_session(context):
 def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"retention":[.4,.3,.25,.2,.15,.12,.1]}))
     request(loop,"拟合当前观测",{'kind': 'series', 'scope': {'datasets': ['orders']}})
     execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"retention"})
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     facts=snapshot.as_dict()["claims"]
     assert next(c["value"] for c in facts if c["label"]=="curve_fitting：claim_ceiling")=="descriptive"
     assert not any(c["target"]["tool"] in {"ab_test","forecast"} for c in facts)
@@ -226,7 +228,7 @@ def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine
     raw["sections"][0]["parts"]=[p for p in raw["sections"][0]["parts"] if p.get("ref") in allowed]
     raw["sections"][0]["parts"] += [{"kind":"claim","ref":"unperformed_test"},{"kind":"claim","ref":"future_d60"}]
     from tests.test_trusted_publication_pipeline import accept_all
-    answer=PublicationService(snapshot,auditor=accept_all).publish(json.dumps(raw)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=accept_all), sections=_component_json.loads(json.dumps(raw)).get('sections', [])).as_dict()
     assert [i["code"] for i in answer["issues"]]==["unknown_claim_ref"]*2
     assert any(t["kind"]=="claim" and t["disposition"]=="accepted" for t in answer["render_trace"])
     assert answer["requirement_outcomes"][0]["status"]=="answered"

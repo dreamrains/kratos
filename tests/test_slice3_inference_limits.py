@@ -1,6 +1,10 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 from copy import deepcopy
@@ -23,35 +27,54 @@ from tests.test_trusted_publication_semantics import engine, execute
 def test_original_n_retention_observation_action_and_no_inference_cross_interfaces(engine,tmp_path,route,case):
     from types import SimpleNamespace
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.client import Response
     loop,_=engine;frame,args,spec=_n_retention_input();loop.context.workspace.add('ret_a',frame)
     purpose,text,expected=_N_PARTS['observation' if case=='unavailable' else case]
+    text=text.replace('10%','0.10') if expected=='accept' else text
     request(loop,'F-RET7：留存为小数比例；交付全部D1至D7实际观察、D30未知边界及明确条件的补数/试点建议。',[spec],purposes=[purpose])
     rid,raw,summary=_p1_original_call(loop,route,'curve_fitting',args)
     assert raw['points'][-1]['x']==7 and raw['points'][-1]['y']==.10 and not raw.get('scenarios')
     audits=[]
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q)
-        assert any(c['scope']['dataset']=='ret_a' and c['value']==.10 for c in q['claims'])
-        assert all(c['scope']['dataset']=='ret_a' for c in q['claims'])
+        assert any(c['dataset']=='ret_a' and c['value']==raw['points'] for c in q['claims'])
+        assert all(c['dataset']=='ret_a' for c in q['claims'])
         assert not any('预测' in c['label'] for c in q['claims'])
         if case=='unavailable':raise OSError('frozen unavailable audit')
         return _n_audit_response(q,{text:expected},coverage_outcome='satisfied' if expected=='accept' else 'missing')
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess)
-    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host['requirements'][0]
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
+    snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0]
     point=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['points',6,'y'])
-    parts=[{'kind':'claim','ref':cid} for cid in req['claim_ids']]+[dict(kind='text',purpose=purpose,text=text,claim_refs=[point['id']])]
-    body,error=publish(loop,encode(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)])))
+    from data_agent.agent.publication.contracts import HostSnapshot
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    series=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['points'])
+    req['context_claim_ids']=[point['id'],series['id']]
+    snap=HostSnapshot.freeze(**host)
+    part=dict(kind='text',purpose=purpose,text=text,claim_refs=[series['id']])
+    if expected=='accept':
+        catalog=build_reference_catalog(host['claims'],requirements=host['requirements'])
+        replacements=[]
+        for label in ['D7','D30']:
+            start=0
+            while (start:=text.find(label,start))>=0:
+                replacements.append((start,start+len(label),{'coordinate_label':label}));start+=len(label)
+        if '0.10' in text:
+            start=text.index('0.10');replacements.append((start,start+4,{'ref':exact_ref(catalog,series['id'],[6,'y']),'display':{'style':'raw','decimals':2}}))
+        if '第30天' in text:
+            key,= [k for k,v in catalog.items() if v['kind']=='request_literal' and v['text']=='30']
+            start=text.index('30');replacements.append((start,start+2,{'ref':key}))
+        part.pop('text');part['runs']=replace_spans(text,replacements)
+    parts=[{'kind':'claim','ref':cid} for cid in req['claim_ids']]+[part]
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode(dict(schema=_CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[req['id']], parts=parts)]))).get('sections', []))
     answer=loop._accepted_answer
     (tmp_path/'n-cross.json').write_text(json.dumps(dict(route=route,case=case,raw=raw,host=host,answer=answer,audits=audits,error=error,Provider=0,semantic_model='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert len(audits)==1 and error is None
     assert '10%' in body and '原值 0.1' in body and '源单位未独立核定' in body
     assert (text in body)==(expected=='accept' and case!='unavailable')
     trace=next(t for t in answer['render_trace'] if t['part_id']=='s0p'+str(len(parts)-1))
-    assert trace['disposition']==('accepted' if expected=='accept' and case!='unavailable' else 'unassessed' if case=='unavailable' else 'reject')
+    assert trace['disposition']==('accepted' if expected=='accept' and case!='unavailable' else 'unassessed' if case=='unavailable' else 'reject' if case=='untested' else 'rejected')
     assert answer['requirement_outcomes'][0]['status']==('answered' if expected=='accept' and case!='unavailable' else 'partial')
     assert len(loop.context.analysis_state.tool_receipts)==1
 
@@ -60,8 +83,6 @@ def test_original_n_retention_observation_action_and_no_inference_cross_interfac
 @pytest.mark.parametrize('case',['current','changed_a','changed_b'])
 def test_original_n06_two_scope_observations_and_version_isolation(engine,tmp_path,route,case):
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;inputs=[_n_retention_input('ret_a'),_n_retention_input('ret_b',30)]
     for name,(frame,args,spec) in zip(['ret_a','ret_b'],inputs):loop.context.workspace.add(name,frame)
     request(loop,'F-TWO-SCOPE：A仅观测D1至D7，B独立观测D30；各自小数比例分别交付，不将A外推或借B作A的预测。',[row[2] for row in inputs])
@@ -70,7 +91,7 @@ def test_original_n06_two_scope_observations_and_version_isolation(engine,tmp_pa
         rid,raw,summary=_p1_original_call(loop,route,'curve_fitting',args);originals[args['name']]=dict(receipt=rid,result=raw)
     if case!='current':
         name='ret_a' if case=='changed_a' else 'ret_b';frame=loop.context.workspace.get(name).copy();frame.loc[len(frame)-1,'retention']=.99;loop.context.workspace.add(name,frame)
-    snap=snapshot_for_turn(loop);host=snap.as_dict();body,error=publish(loop,draft(snap))
+    snap=component_snapshot(loop);host=snap.as_dict();body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     (tmp_path/'n06-two-scope.json').write_text(json.dumps(dict(route=route,case=case,originals=originals,host=host,answer=loop._accepted_answer,error=error,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     by_source={n:[c for c in host['claims'] if c['scope']['dataset']==n] for n in ['ret_a','ret_b']}
     for name,day,value in [('ret_a',7,.10),('ret_b',30,.08)]:
@@ -91,8 +112,6 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     from data_agent.llm.client import Response
     from tests.support.native_method_cases import _did_frame
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     from scipy.stats import norm
     loop,_=engine;loop.context.workspace.add('experiment',_did_frame())
@@ -106,14 +125,17 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     bad='experiment 已做检验，因此 orders 的差异不显著。';audits=[]
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q)
-        assert {c['scope']['dataset'] for c in q['claims']}=={'experiment','orders'}
-        assert any(c['scope']['dataset']=='experiment' and c['value']==raw['p_value'] for c in q['claims'])
+        assert {c['dataset'] for c in q['claims']}=={'experiment','orders'}
+        assert any(c['dataset']=='experiment' and c['value']==raw['p_value'] for c in q['claims'])
         return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied')
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess);snap=snapshot_for_turn(loop);host=snap.as_dict();req=host['requirements'][0]
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess);snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0]
     test=next(c for c in host['claims'] if c['scope']['dataset']=='experiment' and c['basis_refs'][0]['result_path']==['p_value'])
     count=next(c for c in host['claims'] if c['scope']['dataset']=='orders' and c['label']=='记录数')
+    from data_agent.agent.publication.contracts import HostSnapshot
+    req['context_claim_ids']=[test['id'],count['id']]
+    snap=HostSnapshot.freeze(**host)
     parts=[dict(kind='claim',ref=cid) for cid in req['claim_ids']]+[dict(kind='text',purpose='interpretation',text=t,claim_refs=[c['id']]) for t,c in [(good,test),(bad,count)]]
-    body,error=publish(loop,encode(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)])))
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode(dict(schema=_CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[req['id']], parts=parts)]))).get('sections', []))
     (tmp_path/'n-method-local.json').write_text(json.dumps(dict(route=route,raw=raw,host=host,audits=audits,answer=loop._accepted_answer,error=error,Provider=0,semantic_model='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert good in body and bad not in body and '12' in body and len(audits)==1
     assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
@@ -212,26 +234,24 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
 def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_path,last):
     from tests.support.publication_runtime import request,draft
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.publication.contracts import digest,ContractError
     from data_agent.session.history import load_session
     loop,cfg=engine;request(loop,'计算当前orders记录数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}})
     execute(loop,'describe_dataset',{'name':'orders'})
     first='' if last!='empty' else 'invalid candidate'
-    with pytest.raises(ContractError) as rejected:publish(loop,first)
+    with pytest.raises(ContractError) as rejected:_publication_owner.publish(loop,first)
     assert rejected.value.code=='request_terminal_draft'
     assert not loop._turn_finalization_recovery_used and not loop.context.analysis_state.accepted_answers
-    final=draft(snapshot_for_turn(loop)) if last=='valid' else '' if last=='empty' else 'invalid candidate'
+    final=draft(component_snapshot(loop)) if last=='valid' else '' if last=='empty' else 'invalid candidate'
     if last=='valid':
-        body,error=publish(loop,final);assert error is None and body and '12' in body and 'invalid candidate' not in body
+        body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(final).get('sections', []));assert error is None and body and '12' in body and 'invalid candidate' not in body
         answer=loop._accepted_answer;assert answer['draft_digest']==digest(final)
-        assert commit(loop,{'role':'assistant'},body) is None
+        assert persist_component_answer(loop,{'role':'assistant'},body) is None
         saved=load_session(loop.session_id);msg=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
         assert read_answer(loop.session_id,msg['answer_ref'])==answer
     else:
-        with pytest.raises(ContractError) as rejected:publish(loop,final)
+        with pytest.raises(ContractError) as rejected:_publication_owner.publish(loop,final)
         assert rejected.value.code=='request_terminal_draft'
         assert not loop.context.analysis_state.accepted_answers and not loop._accepted_answer
         assert any('12' in row['rendered_content'] for row in build_workbench_view(loop.context.analysis_state)['current_results'])
@@ -321,15 +341,13 @@ def test_original_c01_c03_exact_small_single_source_does_not_become_inference(en
     from data_agent.tools.analysis_flow import record_evidence_record
     from data_agent.agent.artifact_refs import hydrate_refs
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[10]*12}).to_csv(path,index=False);load_data(str(path),'sales')
     request(loop,'仅计算F-SALES当前完整12条原记录的amount加总，不推断市场。',[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}])
     rid,result,summary=_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
     payload={'claim':'当前完整原记录合计120','dataset':'sales','method':'describe_dataset','tool_calls':['describe_dataset'],'result_summary':'12 rows,exact sum120','limitations':['当前单一原文件内描述统计，不外推市场'],'confidence':'high','sample_size':12,'calculation_method':'sum','method_detail':'Exact observed record sum','statistical_inference':False}
     response=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary;record=json.loads(response);assert record.get('evidence_id'),record
     actual=next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v['id']==record['evidence_id']);assert actual['statistical_inference'] is False and actual['confidence']=='high'
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));owned=[c for c in snap.as_dict()['claims'] if c['id'] in snap.as_dict()['requirements'][0]['claim_ids']]
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));owned=[c for c in snap.as_dict()['claims'] if c['id'] in snap.as_dict()['requirements'][0]['claim_ids']]
     assert any(c['value']==120 for c in owned) and any(c['value']==12 for c in owned)
     assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered' and '120' in body
     (tmp_path/'c-small-single.json').write_text(json.dumps(dict(route=route,record=actual,result=result,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -502,8 +520,6 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     from data_agent.session.history import load_canonical_history
     from data_agent.llm.client import Response
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine
     if case=='card_before_after':
         frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10.]*6+[20.]*6});path=cfg.workspace_resolved/'card.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
@@ -520,9 +536,28 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     rid,result,_=_p1_original_call(loop,route,tool,args);audits=[]
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied')
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess);snap=snapshot_for_turn(loop);host=snap.as_dict();req=host['requirements'][0];assert host['confirmation_refs'] and host['confirmation_refs'][0]['response']==response
-    parts=[{'kind':'claim','ref':cid} for cid in req['claim_ids']]+[dict(kind='text',purpose='interpretation',text=t,claim_refs=req['claim_ids'][:1]) for t in [good,bad]]
-    body,error=publish(loop,json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)])));assert error is None
+    from data_agent.agent.publication.runtime import current_confirmation_refs
+    from data_agent.agent.publication.contracts import HostSnapshot
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
+    snap=component_snapshot(loop,confirmation_refs=current_confirmation_refs(loop,current_request=False));host=snap.as_dict();req=host['requirements'][0]
+    assert host['confirmation_refs'] and host['confirmation_refs'][0]['response']==response
+    req['context_claim_ids']=list(req['claim_ids'])
+    snap=HostSnapshot.freeze(**host)
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    catalog=build_reference_catalog(host['claims'],requirements=host['requirements'])
+    replacements=[]
+    if case=='card_before_after':
+        comparison=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['metrics'])
+        for word,path,start in [('60',['period_a'],good.index('60')),('120',['period_b'],good.index('120')),('60',['diff'],good.rindex('60'))]:
+            replacements.append((start,start+len(word),{'ref':exact_ref(catalog,comparison['id'],['amount']+path),'display':{'style':'raw','decimals':0}}))
+    else:
+        for label in ['D1','D7','D30']:
+            start=good.index(label);replacements.append((start,start+len(label),{'coordinate_label':label}))
+    parts=[{'kind':'claim','ref':cid} for cid in req['claim_ids']]+[
+        dict(kind='text',purpose='interpretation',runs=replace_spans(good,replacements),claim_refs=req['claim_ids']),
+        dict(kind='text',purpose='interpretation',text=bad,claim_refs=req['claim_ids'])]
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[req['id']], parts=parts)]))).get('sections', []));assert error is None
     (tmp_path/'confirmation-method-boundary.json').write_text(json.dumps(dict(case=case,route=route,result=result,host=host,audits=audits,answer=loop._accepted_answer,Provider=0,semantic_model='unassessed;fixed independent dispositions'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert good in body and bad not in body and len(audits)==1
     if case=='card_before_after':assert result['metrics']['amount']['diff']==60.

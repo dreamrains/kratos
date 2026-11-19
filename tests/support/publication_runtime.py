@@ -507,8 +507,9 @@ class _NativeProductModel:
         if self.batch_actions and not loading:
             # An authored SDK response may carry several normal calls. The
             # actual loop still admits every call and commits writes serially.
-            while (name!='ask_user_question' and self.actions and self.actions[0][0] in offered
-                    and self.actions[0][0]!='ask_user_question'
+            while (self.actions and self.actions[0][0] in offered
+                    and (name!='ask_user_question' and self.actions[0][0]!='ask_user_question'
+                         or name in self.coalesce_tools and self.actions[0][0] in self.coalesce_tools)
                     and (self.actions[0][0] in self.coalesce_tools)==(name in self.coalesce_tools)
                     and not (self.bind_new_business and not self.business_started
                         and self.actions[0][0] not in {'load_data','reload_data','load_sql','list_data','ask_user_question'})):
@@ -540,6 +541,7 @@ class NativeRewriteModel(_NativeProductModel):
         from tests.support.execution_authorization import authorization_response, is_authorization_request
         if is_authorization_request(tools):
             doc = json.loads(messages[-1]['content'])
+            self.authorization_requests.append(deepcopy(doc))
             answers = {row['answer_ref']['answer_id'] for key in ('prior_business','prior_requests')
                        for row in doc.get(key, ()) if 'answer_ref' in row}
             selected, = answers
@@ -760,427 +762,28 @@ def prepare_original_request(loop,content):
 
 
 
-def publish(loop, raw):
-    """Run host composition for an explicitly constructed offline draft."""
-    from dataclasses import replace
-    from data_agent.agent.publication import runtime
-    from data_agent.agent.publication.contracts import ContractError, PreparedDraft
-
-    snapshot = raw.snapshot if isinstance(raw, PreparedDraft) else None
-    snapshot = snapshot or snapshot_for_turn(loop)
-    if isinstance(raw, PreparedDraft):
-        draft = replace(raw, snapshot=snapshot)
-    else:
-        try:
-            parse_draft(raw, snapshot.digest)
-        except ContractError as exc:
-            accepted_answer_owner._archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
-            raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path) from exc
-        draft = PreparedDraft(raw, snapshot.digest, snapshot=snapshot)
-    service = runtime._publication_service_for(loop, draft)
-    if not isinstance(raw, PreparedDraft):
-        answer = _compose_sections(service, raw)
-    elif draft.product_admissions is None:
-        answer = _compose_fixture(service, draft.as_dict(), digest(draft.encoded))
-    else:
-        answer = service.publish(draft)
-    return runtime._record_candidate(loop, draft, answer)
-
-
-def commit(loop, assistant_msg, final_text):
-    """Exercise the same commit fences on an explicitly constructed fixture."""
-    from unittest.mock import patch
-    from data_agent.agent.publication import runtime
-    from data_agent.agent.publication.turns import current_request_root
-
-    if current_request_root(loop.context.analysis_state, loop.messages):
-        return runtime._commit(loop, assistant_msg, final_text)
-    def refresh_fixture(owner, **kwargs):
-        kwargs.pop('issued_receipts', None)
-        return snapshot_for_turn(owner, **kwargs)
-    with patch.object(runtime, 'snapshot_for_turn', refresh_fixture):
-        return runtime._commit(loop, assistant_msg, final_text)
-
-
-def model_publication_context(snapshot, state, *, budget=None, measure=None, soft_budget=None):
-    """Legacy fixture view with the original projection-only capacity oracle."""
-    from data_agent.agent.publication.runtime import model_publication_context as render
-    from data_agent.agent.publication.continuation_view import deferred_completed_refs
-    from data_agent.agent.publication.deliveries import matches, project_deliveries
-    from data_agent.config import get_config
-    from data_agent.llm.request_policy import count_request_tokens
-
-    host = snapshot.as_dict()
-    host_ids = {r['id'] for r in host['requirements']}
-    original = [r for r in state.answer_requirements
-                if r['id'] in host_ids and r.get('lifecycle_status') == 'active' and not r.get('request_root')]
-    rows, projection = project_deliveries(original, host['claims'], host['artifacts'],
-        effects=host.get('effects', []))
-    reusable, visible = [], set()
-    for row in rows:
-        ids = [d['id'] for req in original for d in req.get('necessary_deliveries', [])
-               if matches(d, row, req.get('source_data_identities', {}), explicit=True)
-               and row.get('source_message_ref') in {None, req['source_message_ref']}]
-        if ids:
-            reusable.append({'id': row['id'], 'delivery_ids': ids})
-            visible.update(row['claim_ids'])
-    context = render(snapshot, state, request_id=None, rows=rows, projection=projection,
-                     completed_detail=deferred_completed_refs(host, state, None, []), extra_visible_claims=visible)
-    context["reusable_products"] = reusable
-    if budget is None and soft_budget is None:
-        return context
-    cfg = get_config()
-    if soft_budget is not None or measure is None:
-        view_tokens = count_request_tokens(cfg.model_id, [{"role":"system","content":encode(context)}],
-                                           tokenizer_path=cfg.model_tokenizer)["tokens"]
-    if soft_budget is not None:
-        context["model_view_budget"] = {"soft_target_tokens":soft_budget, "expanded_past_soft_target":view_tokens > soft_budget}
-    if budget is None or (measure(context) if measure is not None else view_tokens) <= budget:
-        return context
-    return {"snapshot_digest":snapshot.digest,"model_view_schema":"publication_model_view.v1",
-            "model_view_issue":{"code":"publication_context_size","reason":"必要交付及上下文超过当前模型完整请求的token容量预算；宿主保留全部已核事实，开放解释本轮未核，需分批完成。"},
-            "requirements":[{"id":r["id"],"source_turn":r["source_turn"],"withdrawn":r["withdrawn"]} for r in host["requirements"]],
-            "claims":[],"artifacts":[],"model_view_instruction":"必要目录超预算；仅用实际submit_answer通道提交content=[]，宿主保留事实及容量缺口。不得补值、生成未核解释或宣称全部完成。"}
-
-
-def publication_prompt(loop, *, base_prompt=""):
-    """Inspect a fixture view through the same model transport projection."""
-    from data_agent.agent.publication.runtime import _publication_prompt
-
-    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
-    return _publication_prompt(loop, snapshot, baselines, base_prompt)
-
-
-def _context_claim_ids(requirement, claims, owned):
-    from data_agent.agent.publication.requirements import target_datasets
-    scope=set(target_datasets(requirement)); allowed=[]
-    for claim in claims:
-        if claim["id"] in owned:
-            allowed.append(claim["id"]);continue
-        if requirement.get('request_root'): continue
-        sources={n for p in claim["basis_refs"] for n in p["data_identities"]}
-        if not sources or not sources.issubset(scope): continue
-        parameters=claim.get("target",{}).get("parameters",{})
-        if all(parameters.get(k)==v for k,v in requirement.get("business_scope",{}).get("parameters",{}).items()):
-            allowed.append(claim["id"])
-    return allowed
-
-
-def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), source_answers=None,
-                               product_gaps=(), catalogue_projection=None, request_id=None,
-                               allow_original_duties=True):
-    """Evaluate the pre-root shapes used by the original component fixtures."""
-    from data_agent.agent.publication.deliveries import OPEN_KINDS, project_deliveries
-    from data_agent.agent.publication.requirements import bind_requirements, target_datasets
-    if catalogue_projection is None:
-        catalogue_projection = project_deliveries(state.answer_requirements, claims, artifacts,
-            effects=effects, product_gaps=product_gaps, state=state)
-    _, projection = catalogue_projection
-    source_answers = source_answers or {}
-    bindings = bind_requirements(state, claims, artifacts, effects=effects, source_answers=source_answers,
-        product_gaps=product_gaps, catalogue_projection=catalogue_projection, request_id=request_id,
-        allow_original_duties=allow_original_duties)
-    for req in state.answer_requirements:
-        if (req.get('lifecycle_status') != 'active' or req.get('request_root')
-                or req.get('presentation_role') == 'constraint'):
-            continue
-        binding = {}
-        bindings[req['id']] = binding
-        pending = req.get("source_binding", {})
-        if pending.get('stale_source_dependencies'):
-            binding['gap']={'status':'evidence_insufficient','reason':'当前分析已换源；旧派生对象仍依赖原版本，须在新来源上重建并显式绑定，历史结果不代替当前义务。'}
-            continue
-        load_failures = [v for name, v in pending.get("load_failures", {}).items() if name in target_datasets(req)]
-        if load_failures:
-            binding["gap"] = {"status": "failed", "reason": "；".join(dict.fromkeys(v["reason"] for v in load_failures))}
-            continue
-        if pending.get("status") == "pending" and any(not pending.get("verified_load_receipts", {}).get(n) for n in pending.get("required_load_datasets", [])):
-            binding["gap"] = {"status": "evidence_insufficient", "reason": "新版来源尚未成功加载核验；旧版数据与已接受答案保留，不能代替新版目标。"}
-            continue
-        deliveries=req.get("necessary_deliveries",[])
-        owned=[];produced=[];operated=[];missing=[]
-        for delivery in deliveries:
-            if delivery["kind"] in OPEN_KINDS: continue
-            result=projection[delivery["id"]]
-            owned.extend(result["claim_ids"]);produced.extend(result["artifact_ids"]);operated.extend(result["effect_ids"])
-            if result["gap"]: missing.append(result["gap"])
-        if owned: binding["claim_ids"]=list(dict.fromkeys(owned))
-        if produced: binding["artifact_ids"]=list(dict.fromkeys(produced))
-        if operated: binding["effect_ids"]=list(dict.fromkeys(operated))
-        if missing: binding["gap"]={"status":"failed" if any(g["status"]=="failed" for g in missing) else "evidence_insufficient" if any(g["status"]=="evidence_insufficient" for g in missing) else "not_computed","reason":"；".join(dict.fromkeys(g["reason"] for g in missing))}
-        if req["semantic_kind"]=="result" and not deliveries:
-            binding["gap"]={"status":"not_computed","reason":"原业务目标尚未在执行前声明必要交付；成功工具调用不自动代表目标完成。"}
-        purposes=list(req.get("purposes",[]))
-        purposes.extend(d["kind"] for d in deliveries if d["kind"] in OPEN_KINDS)
-        if not purposes and req["semantic_kind"] in {"knowledge","presentation","conditional_action"}:
-            purposes=[{"knowledge":"knowledge","presentation":"interpretation","conditional_action":"conditional_action"}[req["semantic_kind"]]]
-        if purposes: binding["open_purposes"]=list(dict.fromkeys(purposes))
-        contextual=_context_claim_ids(req,claims,binding.get("claim_ids",[]))
-        if contextual: binding["context_claim_ids"]=contextual
-        if req.get('presentation_role')=='style':
-            # Style describes the whole answer. Explicit extra content belongs
-            # to its original separate goal, never four synthetic deliveries.
-            binding['open_purposes']=[]
-            binding['claim_ids']=[]
-            binding['artifact_ids']=[]
-            binding['effect_ids']=[]
-    return bindings
-
-
-def confirmed_component_snapshot(loop):
-    """Supply actual referenced confirmations as explicit component inputs."""
-    from data_agent.agent.publication.runtime import collect_products, current_confirmation_refs
-    claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
-    used={(c['derivation']['confirmation_id'],c['derivation']['response_id']) for c in claims
-          if c.get('derivation',{}).get('operator')=='confirmed_sum_difference'}
-    refs=[r for r in current_confirmation_refs(loop,current_request=False)
-          if (r['confirmation_id'],r['response_id']) in used]
-    return snapshot_for_turn(loop,_component_confirmation_refs=refs)
-
-
-def snapshot_for_turn(loop, *, _save=True, _component_confirmation_refs=None, **kwargs):
-    """Interpret the original pre-root section-author fixture offline."""
-    from unittest.mock import patch
-    from data_agent.agent.publication import deliveries, runtime
-    from data_agent.agent.publication.contracts import HostSnapshot
-    from data_agent.agent.publication.deliveries import matches
-    from data_agent.agent.publication.turns import current_request_message, current_request_root
-    from data_agent.session.history import load_canonical_history
-
-    state = loop.context.analysis_state
-    if current_request_root(state, loop.messages):
-        return runtime.snapshot_for_turn(loop, _save=_save, **kwargs)
-    if _save:
-        loop._auto_save()
-    history = load_canonical_history(loop.session_id)
-    request = current_request_message(loop.session_id, history.messages)
-    last_request = request.get('request_id')
-
-    selected = [r for r in state.answer_requirements if r['id'] in loop.context.turn_requirement_ids
-                or r.get('source_message_ref') == last_request
-                or r.get('retired_by', {}).get('source_message_ref') == last_request
-                or any(ref['source_message_ref'] == last_request for ref in r.get('continuation_refs', []))]
-    legacy = [req for req in selected if req.get('lifecycle_status') == 'active'
-                and not req.get('request_root') and req.get('necessary_deliveries')]
-    collect_original, project, freeze = runtime.collect_products, deliveries.project_deliveries, HostSnapshot.freeze
-    gaps = []
-
-    def collect(*args, receipt_ids, hypothesis_refs=(), **options):
-        hypotheses = [ref for ref in state.hypothesis_sets if not ref.get('business_requirement_id')]
-        products = collect_original(*args, receipt_ids=None,
-                                    hypothesis_refs=[*hypothesis_refs, *hypotheses], **options)
-        for row in products[-2]:
-            if any(matches(d, row, req.get('source_data_identities', {}), explicit=True)
-                   and row.get('source_message_ref') in {None, req['source_message_ref']}
-                   for req in legacy for d in req['necessary_deliveries']):
-                receipt_ids.update(row['receipt_ids'])
-        gaps[:] = [g for g in products[2] if g.get('receipt_id') in receipt_ids or g.get('hypothesis_id')]
-        return products
-
-    def freeze_legacy(**payload):
-        if _component_confirmation_refs is not None:
-            payload['confirmation_refs']=deepcopy(_component_confirmation_refs)
-        plan = encode(state.analysis_plan or {})
-        pending = _legacy_hypothesis_pending(loop, payload['current_use_requirements'], gaps, history)
-        if pending and plan != encode(state.analysis_plan or {}):
-            from data_agent.agent.publication.contracts import ContractError
-            raise ContractError('hypothesis_pending_context', 'Original pending-role plan changed before snapshot freeze.')
-        for req in payload['requirements']:
-            req['verified_limits'].extend(item for item in pending.get(req['id'], ())
-                                          if item not in req['verified_limits'])
-        return freeze(**payload)
-
-    def recorded_analysis_shape(loop):
-        return any(r['id'] in loop.context.turn_requirement_ids and r.get('lifecycle_status') == 'active'
-                   and r.get('semantic_kind') != 'knowledge' for r in state.answer_requirements)
-
-    with patch.object(runtime, 'current_request_uses_data', recorded_analysis_shape), \
-            patch.object(runtime, 'current_publication_requirement', lambda req: True), \
-            patch.object(runtime, 'bind_requirements', bind_pre_root_requirements):
-        if not legacy:
-            return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
-        with patch.object(runtime, 'collect_products', collect), patch.object(HostSnapshot, 'freeze', freeze_legacy):
-            return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
 
 
 
 
-def _legacy_hypothesis_pending(loop, requirements, gaps, history):
-    """Reconstruct the original test document so its saved contents remain testable."""
-    if not gaps:
-        return {}
-    from data_agent.agent.context import get_current_context
-    state = loop.context.analysis_state
-    context = get_current_context()
-    if (context is None or context.session_id != loop.session_id
-            or context.analysis_state is not state):
-        return {}
-    from data_agent.agent.publication.facts import MAX_RESULT_BYTES
-    from data_agent.config import get_config
-    from pathlib import Path
-    selected = {row['id'] for row in requirements if row.get('request_root')
-                and row.get('business_requirement_id') == row['id']}
-    result = {}
-    for gap in gaps:
-        item, part = gap.get('public_context'), gap.get('semantic_part')
-        if (gap.get('business_requirement_id') is not None
-                or not isinstance(item,dict) or item.get('kind') != 'hypothesis_pending'
-                or not isinstance(part,dict) or part.get('business_requirement_id')):
-            continue
-        try:
-            refs = [ref for ref in state.hypothesis_sets
-                    if ref.get('id') == part.get('hypothesis_set_id')]
-            if len(refs) != 1:
-                continue
-            path = Path(refs[0]['artifact_path']).resolve()
-            own = (get_config().sessions_resolved/loop.session_id).resolve()
-            if not path.is_relative_to(own) or path.stat().st_size > MAX_RESULT_BYTES:
-                continue
-            candidate = json.loads(path.read_text(encoding='utf-8'))
-            plan = state.analysis_plan or {}
-            owners = {delivery['requirement_id'] for step in plan.get('method_plan', [])
-                      for delivery in step.get('required_deliveries', [])
-                      if delivery['kind'] == 'hypothesis' and candidate['dataset'] in delivery['scope']['datasets']
-                      and delivery['requirement_id'] in selected}
-            if (len(owners) != 1 or plan.get('id') != candidate['plan_id']
-                    or part.get('candidate_plan_id') != candidate['plan_id']
-                    or gap.get('plan_id') != candidate['plan_id']
-                    or part.get('source_artifact',{}).get('sha256') != refs[0].get('sha256')
-                    or item.get('dataset') != candidate['dataset']
-                    or part.get('hypothesis_id') != item.get('hypothesis_id')
-                    or not any(row['id'] == item['hypothesis_id'] for row in candidate['hypotheses'])):
-                continue
-            pending = result.setdefault(next(iter(owners)),[])
-            if item not in pending:
-                pending.append(deepcopy(item))
-        except (ValueError,OSError,KeyError,TypeError):
-            continue
-    return result
 
 
-def parse_draft(raw, snapshot_digest):
-    from data_agent.agent.publication.contracts import ContractError, PURPOSES, SCHEMA, fields, refs, strict_loads, text, text_unit_spans
-
-    draft = strict_loads(raw)
-    fields(draft,{"schema","sections"})
-    if draft["schema"] != SCHEMA:
-        raise ContractError("unsupported_schema", "新会话只接受当前 answer_bindings 合同；历史协议仅供只读。")
-    sections = draft["sections"]
-    if not isinstance(sections,list) or len(sections)>64:
-        raise ContractError("invalid_sections", "终局 section 超过上限或格式无效。")
-    total = sum(len(s.get("parts", [])) for s in sections if isinstance(s, dict) and isinstance(s.get("parts"), list))
-    if total > 256:
-        raise ContractError("parts_size", "终局节点超过上限。")
-    issues = []
-    for si,section in enumerate(sections):
-        try:
-            fields(section,{"requirement_ids","parts"})
-            if not refs(section["requirement_ids"]):
-                raise ContractError("unbound_section", "终局 section 没有需求来源。")
-            if not isinstance(section["parts"],list):
-                raise ContractError("invalid_parts", "终局 parts 必须为列表。")
-        except ContractError as exc:
-            issues.append({"code":exc.code,"reason":str(exc),"part_id":f"s{si}"})
-            sections[si] = {"requirement_ids":[],"parts":[]}
-            continue
-        for pi,part in enumerate(section["parts"]):
-            try:
-                if not isinstance(part,dict):
-                    raise ContractError("invalid_part", "终局节点必须为对象。")
-                kind = part.get("kind")
-                if not isinstance(kind, str):
-                    raise ContractError("invalid_kind", "未知终局节点类型。")
-                if kind in {"claim","artifact","effect"}:
-                    fields(part,{"kind","ref"})
-                    text(part["ref"],limit=128)
-                elif kind == "text":
-                    fields(part,{"kind","purpose"},{"text","runs","claim_refs","text_units"})
-                    if ('text' in part) == ('runs' in part):
-                        raise ContractError('invalid_fields', '开放段须择一提交原文或有类型片段。')
-                    if not isinstance(part["purpose"], str) or part["purpose"] not in PURPOSES:
-                        raise ContractError("invalid_purpose", "未知开放片段用途。")
-                    if 'text' in part:
-                        text(part["text"])
-                        if "text_units" in part:text_unit_spans(part["text"],part["text_units"])
-                    part["claim_refs"] = refs(part.get("claim_refs",[]))
-                else:
-                    raise ContractError("invalid_kind", "未知终局节点类型。")
-            except ContractError as exc:
-                # Keep original positions. Model input cannot create this internal node.
-                section["parts"][pi] = {"kind":"invalid","code":exc.code,"reason":str(exc)}
-    draft["issues"] = issues
-    return draft
 
 
-def _compose_sections(service, raw):
-    from data_agent.agent.publication.contracts import ContractError, digest
-    from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
-
-    try:
-        raw_digest = digest(raw if isinstance(raw, str) else "")
-    except UnicodeEncodeError:
-        raw_digest = digest(ascii(raw))
-    try:
-        draft = parse_draft(raw, service.snapshot.digest)
-    except ContractError as exc:
-        draft = {'sections': [], 'issues': [{'code': exc.code, 'reason': str(exc), 'part_id': None}]}
-    host = service.snapshot.as_dict()
-    claims = {row['id']: row for row in host['claims']}
-    requirements = {row['id']: row for row in host['requirements']}
-    for section in draft['sections']:
-        for i, part in enumerate(section['parts']):
-            if part.get('kind') != 'text' or 'runs' not in part:
-                continue
-            try:
-                compiled = compile_runs(part.pop('runs'), build_reference_catalog(
-                    [claims[ref] for ref in part.get('claim_refs', []) if ref in claims],
-                    requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
-                    rule_context=service.rule_context))
-                part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
-            except ContractError as exc:
-                section['parts'][i] = {'kind': 'invalid', 'code': exc.code, 'reason': str(exc)}
-    return _compose_fixture(service, draft, raw_digest)
 
 
-def _compose_fixture(service, draft, raw_digest):
-    from data_agent.agent.publication.deliveries import formal_product_owners, product_admissions
-    from data_agent.agent.publication.runtime import _product_maps
-
-    host = service.snapshot.as_dict()
-    products = _product_maps(host['claims'], host['artifacts'], host['effects'])
-    admissions = product_admissions(host['requirements'], products)
-
-    requirements = {r['id']: r for r in host['requirements']}
-    selected = {}
-    for section in draft['sections']:
-        rids = section['requirement_ids']
-        if not requirements.keys() >= set(rids):
-            continue
-        for part in section['parts']:
-            key = part['kind'], part.get('ref')
-            for rid in rids:
-                req = requirements[rid]
-                if req['withdrawn']:
-                    continue
-                if 'declared' in admissions.get(key, {}).get(rid, ()) or (
-                        key[0] == 'claim' and req.get('request_root') and key[1] in req.get('context_claim_ids', ())):
-                    selected.setdefault(key, set()).add(rid)
-    return service._compose(draft, raw_digest, admissions, formal_product_owners(admissions, selected=selected))
 
 
-from data_agent.agent.publication.service import PublicationService as _CurrentPublicationService
 
 
-class PublicationService(_CurrentPublicationService):
-    """Send original section-author fixtures to the current compositor."""
-    def publish(self, raw):
-        from data_agent.agent.publication.contracts import PreparedDraft
 
-        if isinstance(raw, PreparedDraft):
-            if raw.snapshot_digest != self.snapshot.digest or raw.product_admissions is not None:
-                return super().publish(raw)
-            return _compose_fixture(self, raw.as_dict(), digest(raw.encoded))
-        return _compose_sections(self, raw)
+
+
+
+
+
+
+
 
 
 
@@ -1194,13 +797,6 @@ def candidate_products(requirements, available, *, admissions=None):
             if any('candidate' in roles for roles in owners.values())}
 
 
-
-
-def coverage_slots(request):
-    """Fixed structural slots bound before dispatch, never guessed from a return."""
-    requests=[p for p in request['parts'] if p.get('kind')=='request']
-    return {('request' if len(requests)==1 else 'request_'+str(i)):p
-        for i,p in enumerate(requests)}
 
 
 def expand_answer_references(context):

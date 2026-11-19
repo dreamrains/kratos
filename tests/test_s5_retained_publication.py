@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Retained-body coverage through the real publication and typed SDK boundary.
 
 Saved natural text is immutable. Fixed decisions prove host orchestration only,
@@ -10,7 +12,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from data_agent.agent.publication.contracts import digest, encode
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from tests.support.audit_return import bind
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.test_trusted_publication_semantics import engine
@@ -49,8 +51,7 @@ def test_coverage_cannot_depend_on_rejected_missing_background_or_cyclic_support
     req = dict(requirement(claims=['total'], purposes=['interpretation']), source_request='解释当前总额')
     host = snapshot(requirements=[req], claims=[claim(),claim('context_only',999)])
     seen = []
-    answer = PublicationService(host, auditor=fixed_review(seen, ['accept','reject'], coverage='reject')).publish(
-        draft(host,[text_part('已核解释。', refs=['total']), text_part('拒绝的可选内容。',refs=['total'])])).as_dict()
+    answer = compose_component(PublicationService(host, auditor=fixed_review(seen, ['accept','reject'], coverage='reject')), sections=_component_json.loads(draft(host,[text_part('已核解释。', refs=['total']), text_part('拒绝的可选内容。',refs=['total'])])).get('sections', [])).as_dict()
     assert outcomes(answer)['r1']['status'] == 'partial'
     assert 'context_only' not in seen[0]['parts'][-1]['support_refs']
     # Source selection is now host-owned. Challenge that owner's unchanged
@@ -77,8 +78,7 @@ def test_coverage_cannot_depend_on_rejected_missing_background_or_cyclic_support
 def test_only_required_action_removed_still_fails_without_clearing_correct_facts():
     req = dict(requirement(claims=['total'], purposes=['conditional_action']), source_request='交付总额及条件行动')
     host = snapshot(requirements=[req], claims=[claim()])
-    answer = PublicationService(host, auditor=fixed_review([], ['reject'], coverage='reject')).publish(
-        draft(host,[text_part('这段是唯一必要行动。','conditional_action',['total'])])).as_dict()
+    answer = compose_component(PublicationService(host, auditor=fixed_review([], ['reject'], coverage='reject')), sections=_component_json.loads(draft(host,[text_part('这段是唯一必要行动。','conditional_action',['total'])])).get('sections', [])).as_dict()
     assert outcomes(answer)['r1']['status']=='partial'
     assert '120' in answer['body'] and '这段是唯一必要行动。' not in answer['body']
 
@@ -86,8 +86,8 @@ def test_only_required_action_removed_still_fails_without_clearing_correct_facts
 def test_optional_bad_reference_does_not_poison_independent_completed_coverage():
     req = dict(requirement(claims=['total'], purposes=['interpretation']), source_request='解释总额')
     host = snapshot(requirements=[req], claims=[claim()])
-    answer = PublicationService(host, auditor=fixed_review([])).publish(draft(host,[
-        text_part('正确完整解释。',refs=['total']), {'kind':'claim','ref':'foreign'}])).as_dict()
+    answer = compose_component(PublicationService(host, auditor=fixed_review([])), sections=_component_json.loads(draft(host,[
+        text_part('正确完整解释。',refs=['total']), {'kind':'claim','ref':'foreign'}])).get('sections', [])).as_dict()
     assert outcomes(answer)['r1']['status']=='answered'
     assert any(i['code']=='unknown_claim_ref' for i in answer['issues'])
 
@@ -129,7 +129,7 @@ def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason
         accepted_units.append(content['part_id'])
         assert set(decisions[coverage['part_id']]['evidence_refs']) == {'r1', 'total', *accepted_units}
         return bound
-    answer=PublicationService(host,auditor=reviewer).publish(draft(host,[text_part('当前总额的解释。',refs=['total'])])).as_dict()
+    answer=compose_component(PublicationService(host,auditor=reviewer), sections=_component_json.loads(draft(host,[text_part('当前总额的解释。',refs=['total'])])).get('sections', [])).as_dict()
     assert len(captured)==1 and outcomes(answer)['r1']['status']=='answered'
     assert accepted_units and set(next(t for t in answer['render_trace'] if t['kind']=='request')['evidence_refs']) == {
         'r1', 'total', *accepted_units}

@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, confirmed_component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: statistics. Shared fixtures have one owner."""
@@ -12,8 +14,6 @@ from tests.support.publication_runtime import AppClient, draft, request
 @pytest.mark.parametrize("values,total",[([10]*12,120),([22400,0.051,0.01417],22400.06517),([9007199254740993,1],9007199254740994),([9000000000000000000,9000000000000000000],18000000000000000000),([None,None],None)])
 def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_missing_value_grant(engine,values,total):
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     column=pd.Series(values,dtype="float64") if total is None else pd.Series(values)
     loop.context.workspace.add("orders",pd.DataFrame({"amount":column}))
@@ -21,9 +21,9 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
     _,original=execute(loop,"describe_dataset",{"name":"orders"})
     measured=original["field_statistics"][0]["stats"]["sum"]
     assert measured==pytest.approx(total,rel=0,abs=1e-10) if type(total) is float else measured==total
-    snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
+    snap=component_snapshot(loop);req=snap.as_dict()["requirements"][0]
     owned=[c for c in snap.as_dict()["claims"] if c["id"] in req["claim_ids"]]
-    body,error=publish(loop,draft(snap));assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     if total is None:
         assert not owned and loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
         assert any(c["label"]=="记录数" and c["value"]==2 for c in snap.as_dict()["claims"])
@@ -33,8 +33,6 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
 
 
 def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_distinct_public_gaps(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.workbench_view import build_workbench_view
@@ -45,18 +43,17 @@ def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_disti
     install_requirement_fixtures(state,[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],
         text[text.index('判断'):],source_start=text.index('判断'),semantic_kind='gap',business_scope={})])
     execute(loop,"describe_dataset",{"name":"orders"})
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     statuses={r["status"] for r in loop._accepted_answer["requirement_outcomes"]}
     assert statuses=={"not_computed","evidence_insufficient"}
     assert any(c["target"].get("statistic")=="sum" and c["value"]==180 for c in snap.as_dict()["claims"])
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     assert {p["status"] for p in build_workbench_view(state)["pending_findings"]}==statuses
 
 
 @pytest.mark.parametrize("values,statistic,expected",[([0.051,0.01417],"min",0.01417),([0.051,0.01417],"mean",0.032585),([9007199254740993,9007199254740994],"min",9007199254740993)])
 def test_original_description_statistics_do_not_round_or_float_cast_observed_endpoints(engine,values,statistic,expected):
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"amount":values}))
     request(loop,"该指标的原统计值",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': statistic}})
@@ -64,7 +61,7 @@ def test_original_description_statistics_do_not_round_or_float_cast_observed_end
     value=result["field_statistics"][0]["stats"][statistic]
     assert value==pytest.approx(expected,rel=0,abs=1e-16) if type(expected) is float else value==expected
     if type(expected) is int: assert type(value) is int
-    snap=snapshot_for_turn(loop).as_dict();req=snap["requirements"][0]
+    snap=component_snapshot(loop).as_dict();req=snap["requirements"][0]
     owned=[c for c in snap["claims"] if c["id"] in req["claim_ids"]]
     assert len(owned)==1 and owned[0]["value"]==value and type(owned[0]["value"]) is type(value)
 
@@ -168,7 +165,6 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate,build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
-    from tests.support.publication_runtime import confirmed_component_snapshot as snapshot_for_turn
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     loop,cfg=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
@@ -187,7 +183,7 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
         service.request(candidate);version=service.checkpoint(loop.session_id).version
         service.respond(loop.session_id,candidate.confirmation_id,candidate.options[i].value,version,"choice"+str(i))
     execute(loop,"transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":col,"functions":["sum"]} for col in ["amount","coupon","channel"]]})
-    snap=snapshot_for_turn(loop);host=snap.as_dict()
+    snap=confirmed_component_snapshot(loop);host=snap.as_dict()
     current_req=next(r for r in host["requirements"] if r["id"]==previous)
     owned=[c for c in host["claims"] if c["id"] in current_req["claim_ids"]]
     assert len(owned)==1 and float(owned[0]["value"])==86
@@ -211,28 +207,41 @@ def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,route,ki
 
 
 def test_confirmation_record_change_before_commit_preserves_prior_history(engine):
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from tests.test_native_business_contracts import seed
+    from data_agent.agent.loop import SuspendedForConfirmation
     from dataclasses import replace
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
-    from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.models import ConfirmationEvent,ConfirmationOption
-    from data_agent.session.history import load_canonical_history
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    loop,cfg=engine
-    request(loop,"确认金额后计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    history=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]["request_id"],exact_span="金额",dataset="orders",column="amount")
-    service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate)
-    service.respond(loop.session_id,candidate.confirmation_id,"raw",service.checkpoint(loop.session_id).version,"original_choice")
-    execute(loop,"describe_dataset",{"name":"orders"})
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    record=service.get(loop.session_id,candidate.confirmation_id)
-    changed=replace(record,version=record.version+1,options=record.options+(ConfirmationOption("changed scope","other"),))
-    ConfirmationStore(cfg.sessions_resolved,loop.session_id).append(ConfirmationEvent(event_id="changed_scope",confirmation_id=record.confirmation_id,session_id=loop.session_id,event_type="changed",version=changed.version,occurred_at=record.updated_at,record=changed))
-    before=load_canonical_history(loop.session_id)
-    assert commit(loop,{"role":"assistant"},body)
-    assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
+    loop,cfg=engine;seed(loop)
+    original='确认金额后计算记录数'
+    args={'name':'orders','record_count':True,'sum_columns':['amount']}
+    model=_NativeProductModel(original,'orders','describe_dataset',args,[],[
+        ('start_analysis',{'datasets':['orders']}),
+        ('ask_user_question',{'measurement_mapping':{'exact_span':'金额','dataset':'orders','column':'amount'}})])
+    model.coalesce_tools={'start_analysis','ask_user_question','describe_dataset'}
+    loop.client=loop.auxiliary_llm_client=model
+    first=observed_turn(loop,original)
+    assert isinstance(first,SuspendedForConfirmation)
+    service=loop._confirmation_runtime()
+    record=service.checkpoint(loop.session_id)
+    model.actions=[('describe_dataset',args)]
+    def change_before_commit(loop,message,body):
+        assert '12' in body and loop._accepted_answer['audit_status']=='reviewed'
+        refs=loop._accepted_answer['source_snapshot']['confirmation_refs']
+        assert len(refs)==1 and refs[0]['confirmation_id']==record.confirmation_id
+        current=service.get(loop.session_id,record.confirmation_id)
+        assert current.response=='raw' and current.response_id=='original_choice'
+        changed=replace(current,version=current.version+1,options=current.options+(ConfirmationOption('changed scope','other'),))
+        ConfirmationStore(cfg.sessions_resolved,loop.session_id).append(ConfirmationEvent(
+            event_id='changed_scope',confirmation_id=current.confirmation_id,session_id=loop.session_id,
+            event_type='changed',version=changed.version,occurred_at=current.updated_at,record=changed))
+    with observe_commit(change_before_commit) as records:
+        loop.resume_turn(record.confirmation_id,'raw',expected_version=record.version,idempotency_key='original_choice')
+    assert len(records)==1 and records[0]['error'],records
+    assert records[0]['before'].messages==records[0]['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
 
 
 @pytest.mark.parametrize("prior_message",[False,True])
@@ -287,8 +296,6 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
 def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,marker,tool,kind):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import publication_prompt, publish, commit
-    from tests.support.publication_runtime import parse_draft
     from data_agent.session.history import load_session
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
@@ -337,16 +344,14 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     from data_agent.session.history import branch_session,load_session,load_canonical_history,list_branches,save_session
     from data_agent.agent.publication.runtime import require_writable
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.context import use_agent_context
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.publication.requirements import project_requirements
     loop,cfg=engine
     request(loop,"计算父会话记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     parent_answer=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     if compressed:
         from data_agent.agent.compact import compact_history,CompactState
@@ -376,11 +381,11 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     with use_agent_context(child.context):
         assert child.context.workspace.list_datasets()=={}
         request(child,"解释相关与因果的区别",kind="knowledge")
-        current=snapshot_for_turn(child);host=current.as_dict()
+        current=component_snapshot(child);host=current.as_dict()
         assert host["claims"]==[] and host["mode"]=="consultation"
         rid=host["requirements"][0]["id"]
         raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"相关关系不能独自识别因果。","claim_refs":[]}]}]})
-        text,error=publish(child,raw);assert error is None and commit(child,{"role":"assistant"},text) is None
+        text,error=component_candidate(child,snapshot=current,sections=_component_json.loads(raw).get('sections', []));assert error is None and persist_component_answer(child,{"role":"assistant"},text) is None
         assert read_answer(child_id,load_session(child_id)["messages"][-1]["answer_ref"])["source_snapshot"]["claims"]==[]
         assert load_session(child_id)["forked_from"]==loop.session_id
         if compressed:
@@ -392,7 +397,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
         child.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
         request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
         execute(child,"describe_dataset",{"name":"orders"})
-        current=snapshot_for_turn(child)
+        current=component_snapshot(child)
         assert any(c["label"]=="记录数" and c["value"]==1 for c in current.as_dict()["claims"])
     assert before=={p.relative_to(parent_root).as_posix():p.read_bytes() for p in parent_root.rglob("*") if p.is_file()}
 
@@ -400,13 +405,11 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
 def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
     from data_agent.session.history import branch_session,load_session,save_session
     from data_agent.agent.publication.runtime import require_writable
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
     request(loop,"计算父会话记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    current=snapshot_for_turn(loop);body,error=publish(loop,draft(current));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    current=component_snapshot(loop);body,error=component_candidate(loop,snapshot=current,sections=_component_json.loads(draft(current)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     (cfg.sessions_resolved/loop.session_id/ref["path"]).write_text("tampered",encoding="utf-8")
     result=branch_session(loop.session_id)
@@ -453,8 +456,6 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
     if not loaded:
         loop.context.workspace.remove("orders")
@@ -466,8 +467,8 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     if case=="CONS-04":
         request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
         execute(loop,"describe_dataset",{"name":"orders"})
-        snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-        assert commit(loop,{"role":"assistant"},body) is None
+        snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+        assert persist_component_answer(loop,{"role":"assistant"},body) is None
         prior=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     receipts_before=len(loop.context.analysis_state.tool_receipts)
     audit_before=sum(json.loads(line)['event']=='scripted_semantic_audit' for line in trace.path.read_text('utf-8').splitlines()) if trace.path.exists() else 0
@@ -552,15 +553,13 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
 @pytest.mark.parametrize("path,expected",[( ["result_data","inclusive_days"],12),(["result_data","missing_days"],None),(["stdout"],None),(["dataset_reads",0],None)])
 def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metadata(engine,path,expected):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,_=engine
     request(loop,"订单日期天数",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"value","parameters":{"python_output":path[-1] if len(path)>1 and isinstance(path[-1],str) else "unavailable-field"}}})
     request(loop,"订单金额原值",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity':'value','parameters':{'python_output':'amount_sum'}}})
     rid,result=execute(loop,"run_python",{"code":"df=get_dataset('orders')\nresult={'amount_sum':int(df['amount'].sum()),'inclusive_days':int((df['day'].max().date()-df['day'].min().date()).days)+1}\nresult",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'},{'key':'inclusive_days','kind':'measurement'}]})
     assert result["result_data"]["inclusive_days"]==12
-    snap=snapshot_for_turn(loop);host=snap.as_dict()
+    snap=component_snapshot(loop);host=snap.as_dict()
     selected=host["requirements"][0]
     owned=[c for c in host["claims"] if c["id"] in selected["claim_ids"]]
     if expected is None:
@@ -569,8 +568,8 @@ def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metada
         assert len(owned)==1 and owned[0]["value"]==expected
         assert owned[0]["basis_refs"][0]["receipt_id"]==rid and owned[0]["basis_refs"][0]["result_path"]==path
     assert host['requirements'][1]['claim_ids'] and host['requirements'][1]['gap']['status']=='evidence_insufficient'
-    body,error=publish(loop,draft(snap));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert [o["status"] for o in answer["requirement_outcomes"]]==["failed" if expected is None else "partial","partial"]
 
@@ -584,13 +583,11 @@ def test_selected_result_path_validation_is_atomic(engine,path):
 
 
 def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     loop,_=engine
     request(loop,"计算金额",{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'amount_sum'}}})
     execute(loop,"run_python",{"code":"result={'amount_sum':int(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'}]})
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     original={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert original and any(c['id'] in original and c['value']==180 for c in snap.as_dict()['claims'])
 
@@ -599,7 +596,7 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     loop.messages.append({"role":"user","content":text,"request_id":"msg_field_reword"})
     requested_outputs = [{"kind":"presentation","exact_span":text}]
     declare_component_requirements(loop,[component_record(loop,'msg_field_reword',source_start=0,source_end=len(text),semantic_kind='presentation',business_scope={},attributes={'source_answer_id': loop._accepted_answer['answer_id']})])
-    host=snapshot_for_turn(loop).as_dict()
+    host=component_snapshot(loop).as_dict()
     assert original.issubset({c["id"] for c in host["claims"]})
     assert set(host["requirements"][-1]["claim_ids"])==original
 
@@ -641,8 +638,6 @@ def test_actual_data_export_binds_immutable_current_download_and_not_analysis(en
     from pathlib import Path
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     loop,cfg=engine
@@ -653,10 +648,10 @@ def test_actual_data_export_binds_immutable_current_download_and_not_analysis(en
     assert file.is_file() and "sha256:"+hashlib.sha256(file.read_bytes()).hexdigest()==result["sha256"]
     values=pd.read_csv(file) if fmt=="csv" else pd.read_json(file) if fmt=="json" else pd.read_excel(file)
     assert len(values)==12 and values["amount"].sum()==180
-    snap=snapshot_for_turn(loop);assert snap.as_dict()["requirements"][0]["artifact_ids"]
+    snap=component_snapshot(loop);assert snap.as_dict()["requirements"][0]["artifact_ids"]
     host=snap.as_dict();raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[host["requirements"][0]["id"]],"parts":[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"]]}]})
-    body,error=publish(loop,raw);assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     download=create_app().test_client().get("/api/files/"+result["artifact_path"])
@@ -668,31 +663,95 @@ def test_actual_data_export_binds_immutable_current_download_and_not_analysis(en
 
 @pytest.mark.parametrize("fault",["other_session","traversal","missing_dataset","tampered_download","changed_source"])
 def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from tests.test_native_business_contracts import seed
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
-    request(loop,"只导出当前表",{'kind': 'artifact', 'scope': {'datasets': ['orders']}})
-    if fault in {"other_session","traversal","missing_dataset"}:
+    if fault in {'other_session','traversal','missing_dataset'}:
         from data_agent.tools.registry import registry
-        args={"name":"missing" if fault=="missing_dataset" else "orders","path":"sessions/other/output/data.csv" if fault=="other_session" else "../escape.csv" if fault=="traversal" else "output/current.csv"}
-        result=registry.execute("export_data",args)
+        args={'name':'missing' if fault=='missing_dataset' else 'orders',
+            'path':'sessions/other/output/data.csv' if fault=='other_session' else '../escape.csv' if fault=='traversal' else 'output/current.csv'}
+        result=registry.execute('export_data',args)
         structured=result.data or json.loads(result.summary)
-        assert "error" in structured
+        assert 'error' in structured
         before=list(loop.context.analysis_state.tool_receipts)
-        assert not loop._record_turn_tool_result("export_data",result.summary,args,"export-rejected",structured)
+        assert not loop._record_turn_tool_result('export_data',result.summary,args,'export-rejected',structured)
         assert loop.context.analysis_state.tool_receipts==before
-        assert not snapshot_for_turn(loop).as_dict()["artifacts"]
-    else:
-        _,result=execute(loop,"export_data",{"name":"orders","path":"output/current.csv"})
-        snap=snapshot_for_turn(loop)
-        host=snap.as_dict();raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[host["requirements"][0]["id"]],"parts":[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"]]}]})
-        body,error=publish(loop,raw);assert error is None
-        if fault=="tampered_download": (cfg.sessions_resolved.parent/result["artifact_path"]).write_text("tampered",encoding="utf-8")
+        assert not loop.context.analysis_state.accepted_answers
+        return
+    seed(loop)
+    original='只导出当前表';args={'name':'orders','path':'output/current.csv'}
+    model=_NativeProductModel(original,'orders','export_data',args,[{'kind':'artifact','scope':{'datasets':['orders']}}])
+    loop.client=loop.auxiliary_llm_client=model
+    def change_before_commit(loop,message,body):
+        assert len(loop._accepted_answer['artifact_refs'])==1
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data')
+        result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
+        if fault=='tampered_download':
+            path=cfg.sessions_resolved.parent/result['artifact_path']
+            assert path.is_file()
+            path.write_text('tampered',encoding='utf-8')
         else:
             import pandas as pd
-            loop.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
-        assert commit(loop,{"role":"assistant"},body)
+            path,=list((cfg.sessions_resolved/loop.session_id/'data').glob('orders.*'))
+            previous=path.read_bytes();changed=pd.DataFrame({'amount':[99]})
+            if path.suffix=='.parquet':changed.to_parquet(path,index=False)
+            else:changed.to_pickle(path)
+            assert path.read_bytes()!=previous
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    if record['error']:
+        assert record['before'].messages==record['after'].messages
         assert not loop.context.analysis_state.accepted_answers
+    else:
+        saved=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert not saved['artifact_refs'] and all(o['status']!='answered' for o in saved['requirement_outcomes'])
+        assert 'tampered' not in saved['body'] and '99' not in saved['body']
+
+
+def test_independent_data_exports_keep_unchanged_file_after_other_source_changes(engine):
+    import pandas as pd
+    from tests.test_native_business_contracts import seed
+    from tests.support.slice3_publication import _joint_trust_original
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,cfg=engine;seed(loop)
+    _joint_trust_original(loop,'second',pd.DataFrame({'amount':[5,9]}))
+    loop.context.workspace.persist_dataset(loop.session_id,'second')
+    loop.context.workspace.save_meta(loop.session_id)
+    original='分别导出orders和second当前两张表，分别保留原表全部记录。'
+    actions=[('start_analysis',{'datasets':['orders','second']}),
+        ('export_data',{'name':'orders','path':'output/first.csv'}),
+        ('export_data',{'name':'second','path':'output/second.csv'})]
+    model=_NativeProductModel(original,None,None,None,[],actions,expected_root_kind='result')
+    loop.client=loop.auxiliary_llm_client=model
+    def change_before_commit(loop,message,body):
+        assert len(loop._accepted_answer['artifact_refs'])==2
+        path,=list((cfg.sessions_resolved/loop.session_id/'data').glob('orders.*'))
+        previous=path.read_bytes();changed=pd.DataFrame({'amount':[99]})
+        if path.suffix=='.parquet':changed.to_parquet(path,index=False)
+        else:changed.to_pickle(path)
+        assert path.read_bytes()!=previous
+    with observe_commit(change_before_commit) as records:
+        result=observed_turn(loop,original)
+    assert len(records)==1 and records[0]['error'] is None,records
+    saved=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert result.content==saved['body'] and all(o['status']=='partial' for o in saved['requirement_outcomes'])
+    artifact,=saved['artifact_refs']
+    assert artifact['target']['dataset']=='second'
+    raw=(cfg.sessions_resolved/loop.session_id/artifact['path']).read_bytes()
+    import hashlib,io
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==artifact['sha256']
+    assert pd.read_csv(io.BytesIO(raw))['amount'].tolist()==[5,9]
+    assert artifact['path'] in saved['body']
+    removed={a['path'] for a in records[0]['candidate']['artifact_refs'] if a['target']['dataset']=='orders'}
+    assert all(path not in saved['body'] for path in removed)
+    assert len(model.audit_requests)==1
 
 
 def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
@@ -753,4 +812,3 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     assert raw==(cfg.sessions_resolved/loop.session_id/'output/current.csv').read_bytes()
     rows=list(csv.DictReader(raw.decode('utf-8-sig').splitlines()))
     assert len(rows)==12 and sum(int(r['amount']) for r in rows)==120
-

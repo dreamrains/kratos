@@ -1,4 +1,7 @@
-from tests.support.publication_runtime import confirmed_component_snapshot
+from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, confirmed_component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from data_agent.agent.publication.contracts import PreparedDraft
 from tests.support.publication_runtime import audit_reasons
@@ -20,8 +23,6 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from tests.test_r3_comparison_host_claims import _actual_comparisons
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=_actual_comparisons(engine)
     component_ids=list(loop.context.turn_requirement_ids)
     loop.context.workspace.add("sales",_source())
@@ -34,17 +35,17 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     first=result["measurement_records"][0]
     assert first=={"channel":"A","amount_sum":20.0,"amount_count":2,"amount_size":3,"order_id_nunique":2}
-    host=snapshot_for_turn(loop);body,error=publish(loop,draft(host));assert error is None
+    host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(draft(host)).get('sections', []));assert error is None
     assert "amount_sum" in visible_text(body) and has_number(body, 'amount：后期', 11)
     raw_rows=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==auxiliary_id and c['basis_refs'][0]['result_path']==['result_data','rows'])
     assert raw_rows['value']==auxiliary['result_data']['rows']==4 and raw_rows['target'].get('completion_gap')
     assert any(t['kind']=='claim' and t['ref']==raw_rows['id'] and t['disposition']=='accepted' for t in loop._accepted_answer['render_trace'])
     assert has_number(body,'rows',4)
     auxiliary_req=next(r for r in host.as_dict()['requirements'] if r['text']=='辅助 Python 描述')
-    assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==auxiliary_req['id'])['status']!='answered' 
+    assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==auxiliary_req['id'])['status']!='answered'
     from data_agent.agent.publication.facts import _safe_path
     _safe_path(loop.context.analysis_state.tool_receipts[-2]["detail_ref"]["path"]).write_text("corrupt",encoding="utf-8")
-    changed=snapshot_for_turn(loop);body,error=publish(loop,draft(changed));assert error is None
+    changed=component_snapshot(loop);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', []));assert error is None
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
     assert has_number(body, 'amount：后期', 11) and "保留分组各计数和金额：证据不足" in body
 
@@ -57,18 +58,18 @@ def test_grouped_values_keep_count_size_nunique_and_source_rows(engine):
         {"channel":"A","amount_sum":20.0,"amount_count":2,"amount_size":3,"order_id_nunique":2},
         {"channel":"B","amount_sum":0.0,"amount_count":1,"amount_size":1,"order_id_nunique":1},
     ]
-    snap=snapshot_for_turn(loop); host=snap.as_dict()
+    snap=component_snapshot(loop); host=snap.as_dict()
     source=next(c for c in host["claims"] if c["basis_refs"][0]["result_path"]==["source_observation"])
     assert source["value"]["rows"]==4 and source["scope"]["dataset"]=="sales"
     assert set(source["basis_refs"][0]["data_identities"])=={"sales","by_channel"}
-    body,error=publish(loop,draft(snap)); assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', [])); assert error is None
     (cfg.sessions_resolved/loop.session_id/'r3-grouped-original-observation23.json').write_text(json.dumps({'snapshot':host,'answer':loop._accepted_answer,'body':body},ensure_ascii=False,indent=2),'utf-8')
     assert has_record(body, {'channel':'A','amount_sum':20.0,'amount_count':2,'amount_size':3,'order_id_nunique':2}) and has_record(body, {'channel':'B','amount_sum':0.0,'amount_count':1,'amount_size':1,'order_id_nunique':1})
     assert "非空值个数" in body and "组内行数" in body and "非空唯一值个数" in body
     assert "单位未知" in body
     assert (has_pair(body, '派生表 by_channel 记录数', '2 条') or '派生表 by_channel 记录数：2 条' in visible_text(body)) and has_number(body, 'rows', 4)
     forged=json.loads(draft(snap)); forged["sections"][0]["parts"][0]["value"]=99
-    body,error=publish(loop,json.dumps(forged,ensure_ascii=False)); assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps(forged,ensure_ascii=False)).get('sections', [])); assert error is None
     assert not getattr(loop,"_turn_finalization_recovery_used",False)
     assert any(i["code"]=="invalid_fields" for i in loop._accepted_answer["issues"])
     assert has_number(body, 'amount_sum', 20.0)
@@ -78,21 +79,21 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
     loop, cfg, rid, result = _grouped(engine, dated=True)
     window=result["source_observation"]["observation_window"]["columns"]["date"]
     assert window=={"min":"2026-09-01 00:00:00","max":"2026-09-04 00:00:00","non_null_rows":4,"distinct_values":4}
-    snap=snapshot_for_turn(loop); claims=snap.as_dict()["claims"]
+    snap=component_snapshot(loop); claims=snap.as_dict()["claims"]
     days=next(c for c in claims if c.get("derivation",{}).get("operator")=="inclusive_calendar_days")
     assert days["value"]==4 and days["unit"]=="天"
     assert days["derivation"]["operand_paths"]==[
         ["source_observation","observation_window","columns","date","min"],
         ["source_observation","observation_window","columns","date","max"],
     ]
-    body,error=publish(loop,draft(snap)); assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', [])); assert error is None
     assert "2026-09-01 00:00:00" in body and "2026-09-04 00:00:00" in body
     assert (has_pair(body, '源观测日期含首尾日数', '4 天') or '源观测日期含首尾日数：4 天' in visible_text(body))
     frame=loop.context.workspace.get("sales"); frame.loc[0,"date"]=pd.Timestamp("2026-08-31")
     loop.context.workspace.add("sales",frame)
-    changed=snapshot_for_turn(loop)
+    changed=component_snapshot(loop)
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
-    body,error=publish(loop,draft(changed)); assert error is None
+    body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', [])); assert error is None
     assert "2026-09-01 00:00:00" not in body and "证据不足" in body
 
 
@@ -123,7 +124,7 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     forged={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':['rq_other'],'parts':[
         {'kind':'text','purpose':'interpretation','text':text,'claim_refs':published_refs(original,'claim')}]}]}
     with use_agent_context(loop.context):
-        body,error=publish(loop,json.dumps(forged,ensure_ascii=False));assert error is None
+        body,error=_publication_owner.publish(loop,component_draft(_publication_owner.snapshot_for_turn(loop),sections=_component_json.loads(json.dumps(forged,ensure_ascii=False)).get('sections', [])));assert error is None
     assert text not in body and has_number(body, 'amount_sum', 20.0)
     assert any(i['code']=='unknown_requirement_ref' for i in loop._accepted_answer['issues'])
 
@@ -133,12 +134,12 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
     component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"请给出有条件行动建议。",kind="conditional_action")
     loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
-    snap=snapshot_for_turn(loop);req=next(r for r in snap.as_dict()["requirements"] if r["text"]=="请给出有条件行动建议。")
+    snap=component_snapshot(loop);req=next(r for r in snap.as_dict()["requirements"] if r["text"]=="请给出有条件行动建议。")
     # Inspect missing-content handling through an isolated no-auditor service.
     # This is not a first runtime publication: the real loop below still owns
     # exactly one review, for the rejected action proposal under this root.
-    from tests.support.publication_runtime import PublicationService
-    preview=PublicationService(snap).publish(draft(snap)).as_dict()
+    from data_agent.agent.publication.service import PublicationService
+    preview=compose_component(PublicationService(snap), sections=_component_json.loads(draft(snap)).get('sections', [])).as_dict()
     body=preview['body']
     (cfg.sessions_resolved/loop.session_id/'r3-action-gap-preview-observation51.json').write_text(json.dumps({'scope':'standalone_no_auditor_preview','snapshot':snap.as_dict(),'answer':preview,'body':body},ensure_ascii=False,indent=2),'utf-8')
     assert has_number(body, 'amount_sum', 20.0) and "条件性建议未核" in body
@@ -149,7 +150,7 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
     raw=_open_raw(snap,req,"仅当未来可比窗口的成本和效果两项条件均满足时再作决策；当前未测这些条件。")
     from tests.test_publication_audit_view import AuditClient
     loop.client=AuditClient(["reject"])
-    body,error=publish(loop,raw);assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert has_number(body, 'amount_sum', 20.0) and "两项条件均满足" not in body
     assert len(loop.client.calls)==1 and not any(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"] if o["requirement_id"]==req["id"])
 
@@ -159,7 +160,7 @@ def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(
     component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"判断促销增量是否成立",kind="gap")
     loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
-    snap=confirmed_component_snapshot(loop);body,error=publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
+    snap=confirmed_component_snapshot(loop);body,error=_publication_owner.publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
     assert result["measurement_records"]==[{"channel":"all","order_amount_sum":120}]
     assert has_number(body, 'order_amount_sum', 120) and "账面净收益：未计算" in body and "判断促销增量是否成立：证据不足" in body
     assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snap.as_dict()["claims"])
@@ -227,7 +228,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both" if choice in {"missing_cost","old_version"} else choice,missing=choice=="missing_cost")
     if choice=="old_version":
         frame=loop.context.workspace.get("promo");frame.loc[0,"order_amount"]+=1;loop.context.workspace.add("promo",frame)
-    snap=confirmed_component_snapshot(loop);body,error=publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
+    snap=confirmed_component_snapshot(loop);body,error=_publication_owner.publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
     owned=[c for c in snap.as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
     if expected is None:
         assert not owned and ("账面净收益：证据不足" if choice=="old_version" else "账面净收益：未计算") in body
@@ -242,7 +243,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
         assert "账面净收益："+str(expected) in body and "不授予增量、促销因果" in body and not has_number(body, 'order_amount_sum', 120)
         assert any(c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
         forged=json.loads(draft(snap));forged["sections"][0]["parts"].append({"kind":"claim","ref":"c_forged_net"})
-        body,error=publish(loop,PreparedDraft(json.dumps(forged),snap.digest,snapshot=snap));assert error is None
+        body,error=_publication_owner.publish(loop,PreparedDraft(json.dumps(forged),snap.digest,snapshot=snap));assert error is None
         assert "c_forged_net" not in [t["ref"] for t in loop._accepted_answer["render_trace"] if t["disposition"]=="accepted"]
         assert "账面净收益："+str(expected) in body
 
@@ -305,9 +306,9 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
     else:
         from tests.test_r3_comparison_host_claims import _tamper
         result["dataset"]="foreign_derived";_tamper(loop,cfg,rid,result)
-    snap=snapshot_for_turn(loop)
+    snap=component_snapshot(loop)
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in snap.as_dict()["claims"])
-    body,error=publish(loop,draft(snap));assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert not has_number(body, 'amount_sum', 20.0) and "证据不足" in body
 
 
@@ -318,14 +319,14 @@ def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine
     target=result["dataset"]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     assert target!="sales" and target in receipt["data_identities"]
-    snap=snapshot_for_turn(loop)
+    snap=component_snapshot(loop)
     assert any(c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
     # An unrelated derived frame is not a second authority; the original result names the exact one.
     loop.context.workspace.derive("sales","other_derived",loop.context.workspace.get(target),expression="independent derived copy")
-    assert snapshot_for_turn(loop).as_dict()["claims"]==snap.as_dict()["claims"]
+    assert component_snapshot(loop).as_dict()["claims"]==snap.as_dict()["claims"]
     from tests.test_r3_comparison_host_claims import _tamper
     result["dataset"]="other_derived";_tamper(loop,cfg,rid,result)
-    assert not snapshot_for_turn(loop).as_dict()["claims"]
+    assert not component_snapshot(loop).as_dict()["claims"]
 
 
 def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
@@ -336,10 +337,10 @@ def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     rid,result=execute(loop,"transform_data",{"name":"current_sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
     frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)
-    snap=snapshot_for_turn(loop);claims=snap.as_dict()["claims"]
+    snap=component_snapshot(loop);claims=snap.as_dict()["claims"]
     assert claims and all(c["basis_refs"][0]["receipt_id"]==rid for c in claims)
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in claims)
-    body,error=publish(loop,draft(snap));assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert has_number(body, 'amount_sum', 20.0) and "保留分组各计数、原始行数和观测日期：证据不足" in body
     assert "current_sales" in visible_text(body)
 
@@ -381,8 +382,6 @@ from tests.test_trusted_publication_semantics import engine
 
 from tests.test_trusted_publication_runtime import request, draft
 from tests.test_trusted_publication_semantics import execute
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import publish
 
 
 def _current_grouped(engine,tmp_path):
@@ -458,7 +457,7 @@ def _open_raw(snapshot,req,text):
 def _open(loop,snapshot,req,text):
     from tests.test_publication_audit_view import AuditClient
     loop.client=AuditClient(["accept"])
-    return publish(loop,_open_raw(snapshot,req,text))
+    return component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(_open_raw(snapshot,req,text)).get('sections', []))
 
 
 def _formula(engine,*,choice="both",columns=None,missing=False):

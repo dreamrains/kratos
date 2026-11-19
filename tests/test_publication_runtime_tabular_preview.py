@@ -1,4 +1,5 @@
 """Original data previews, diagnostics, and the boundary of method readiness."""
+from tests.support.component_drafts import component_snapshot
 
 import hashlib
 import json
@@ -123,11 +124,10 @@ def test_preview_cannot_read_record_values_in_forbidden_scope(engine, phase):
 
 @pytest.mark.parametrize("requested", [1, 2])
 def test_preview_delivery_matches_exact_requested_row_count(engine, requested):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     request(loop, "交付当前前两行预览", [{"kind": "table", "scope": {"datasets": ["orders"], "parameters": {"preview_n": requested, "preview_output": "data"}}}])
     execute(loop, "preview_data", {"name": "orders", "n": 2})
-    req = snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req = component_snapshot(loop).as_dict()["requirements"][0]
     assert bool(req["claim_ids"]) == (requested == 2)
 
 

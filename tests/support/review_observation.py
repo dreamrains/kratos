@@ -48,6 +48,26 @@ def observed_turn(loop, *args, **kwargs):
         return loop.run_turn_structured(*args, **kwargs)
 
 
+@contextmanager
+def observe_commit(before):
+    """Observe the real normal-entry commit around a test-local late change."""
+    from copy import deepcopy
+    from data_agent.agent.publication import runtime
+    from data_agent.session.history import load_canonical_history
+    actual=runtime.commit
+    records=[]
+    def traced(loop,message,body):
+        candidate=deepcopy(loop._accepted_answer)
+        before(loop,message,body)
+        previous=load_canonical_history(loop.session_id)
+        error=actual(loop,message,body)
+        records.append({'candidate':candidate,'error':error,'before':previous,
+            'after':load_canonical_history(loop.session_id),'answer':deepcopy(loop._accepted_answer)})
+        return error
+    with patch.object(runtime,'commit',traced):
+        yield records
+
+
 def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2, source_view=False, scope='turn', page_chars=2000):
     """Explicit fixed primary author: read one offered original through read_file.
 

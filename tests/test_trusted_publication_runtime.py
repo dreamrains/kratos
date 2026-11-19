@@ -1,3 +1,6 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -17,16 +20,14 @@ from tests.support.publication_runtime import AppClient, _NativeProductModel, dr
 
 def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop)
-    body,error=publish(loop,draft(snapshot))
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     assert error is None and "12" in body
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)
     message=saved["messages"][-1]
     accepted=read_answer(loop.session_id,message["answer_ref"])
@@ -37,38 +38,55 @@ def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
 
 @pytest.mark.parametrize("fault",["history_revision","requirement_revision","data_version","plan_identity","save_failure"])
 def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,monkeypatch,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from data_agent.session.history import load_canonical_history,push_messages
-    loop,_=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    if fault=="history_revision": push_messages(loop.session_id,[{"role":"user","content":"新需求","request_id":"new"}])
-    if fault=="requirement_revision": loop.context.analysis_state.requirement_revision+=1
-    if fault=="plan_identity": loop.context.analysis_state.analysis_plan={"id":"new-plan"}
-    if fault=="data_version":
-        import pandas as pd
-        loop.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
-    if fault=="save_failure":
-        import data_agent.session.history as store
-        monkeypatch.setattr(store,"save_session",lambda *a,**kw: (_ for _ in ()).throw(OSError("injected save failure")))
-    before=load_canonical_history(loop.session_id)
-    assert commit(loop,{"role":"assistant"},body)
-    assert load_canonical_history(loop.session_id).messages==before.messages
-    assert loop.context.analysis_state.accepted_answers==[]
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.session.history import push_messages
+    from tests.test_native_business_contracts import seed
+    loop,cfg=engine
+    seed(loop)
+    original='计算当前记录数'
+    model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}])
+    def change_before_commit(loop,message,body):
+        assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+        if fault=='history_revision':push_messages(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
+        elif fault=='requirement_revision':loop.context.analysis_state.requirement_revision+=1
+        elif fault=='plan_identity':loop.context.analysis_state.analysis_plan={'id':'new-plan'}
+        elif fault=='data_version':
+            import pandas as pd
+            paths=list((cfg.sessions_resolved/loop.session_id/'data').glob('orders.*'))
+            assert len(paths)==1
+            path,=paths;previous=path.read_bytes()
+            changed=pd.DataFrame({'amount':[99]})
+            if path.suffix=='.parquet':changed.to_parquet(path,index=False)
+            else:changed.to_pickle(path)
+            assert path.read_bytes()!=previous
+        else:
+            import data_agent.session.history as store
+            actual=store.save_session
+            def fail_once(*a,**kw):
+                monkeypatch.setattr(store,'save_session',actual)
+                raise OSError('injected save failure')
+            monkeypatch.setattr(store,'save_session',fail_once)
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     execute(loop,"describe_dataset",{"name":"orders"})
     request(loop,"什么是回归分析？",kind="knowledge")
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     assert snapshot.as_dict()["claims"]==[]
     rid=snapshot.as_dict()["requirements"][0]["id"]
-    body,error=publish(loop,encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"回归描述变量间的条件关系，不证明因果。","claim_refs":[]}]}]}))
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"回归描述变量间的条件关系，不证明因果。","claim_refs":[]}]}]})).get('sections', []))
     assert error is None and "回归" in body and loop._accepted_answer["audit_status"]=="reviewed"
 
 
@@ -152,17 +170,23 @@ def test_old_session_is_readonly_at_api_manager_and_direct_loop(engine):
 
 
 def test_repeated_commit_is_one_terminal_one_reference(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.agent.publication import runtime
     from data_agent.session.history import load_canonical_history
+    from tests.test_native_business_contracts import seed
     loop,_=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    seed(loop)
+    original='计算当前记录数'
+    model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}])
+    loop.client=loop.auxiliary_llm_client=model
+    result=observed_turn(loop,original)
     first=load_canonical_history(loop.session_id)
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert len(loop.context.analysis_state.accepted_answers)==1 and '12' in result.content
+    for _ in range(2):assert runtime.commit(loop,{'role':'assistant'},result.content) is None
     assert load_canonical_history(loop.session_id)==first and len(loop.context.analysis_state.accepted_answers)==1
+
 
 
 def test_group_comparison_preserves_all_groups_including_new_group(engine):
@@ -240,23 +264,19 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
 def _current_evidence_chart(loop):
     # Component setup: real producer, current public catalogue and typed frame.
     # This does not replace the separately exercised ordinary AgentLoop chain.
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt
     from data_agent.agent.publication.turns import bind_turn_owner
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,['create_chart'])
     execute(loop,'describe_dataset',{'name':'orders','record_count':True})
-    claims=snapshot_for_turn(loop).as_dict()['claims']
+    claims=_publication_owner.snapshot_for_turn(loop).as_dict()['claims']
     row,=[c for c in claims if c['target'].get('tool')=='describe_dataset' and c['target'].get('statistic')=='rows']
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     frame=kernel_request_frame(loop,['create_chart'])
     with bind_turn_owner(loop,frame):
         return execute(loop,'create_chart',{'data':'orders','chart_type':'line',
             'x_col':'day','y_col':'amount','purpose':'evidence','evidence_ids':row['id']})
 
 def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engine,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_canonical_history
     import plotly.graph_objects as go
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**kw: (_ for _ in ()).throw(RuntimeError("first static failure")))
@@ -264,30 +284,28 @@ def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engin
     request(loop,"画当前金额趋势",{'kind': 'chart', 'scope': {'datasets': ['orders']}},kind="result")
     rid,result=_current_evidence_chart(loop)
     assert rid,result
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
+    snapshot=_publication_owner.snapshot_for_turn(loop);host=snapshot.as_dict()
     assert len(host["artifacts"])==1 and host["requirements"][0]["artifact_ids"]==[host["artifacts"][0]["id"]]
-    body,error=publish(loop,draft(snapshot));assert error is None and "charts/" in body
+    body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])));assert error is None and "charts/" in body
     before=load_canonical_history(loop.session_id)
     artifact=cfg.sessions_resolved/loop.session_id/host["artifacts"][0]["path"]
     artifact.unlink()
-    assert commit(loop,{"role":"assistant"},body)
+    assert _publication_owner.commit(loop,{"role":"assistant"},body)
     assert load_canonical_history(loop.session_id)==before and loop.context.analysis_state.accepted_answers==[]
 
 
 def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     request(loop,"预测未来三期金额",{'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount']}})
     execute(loop,"forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3})
-    snapshot=snapshot_for_turn(loop)
-    body,error=publish(loop,draft(snapshot));assert error is None
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="evidence_insufficient"
     assert "实际预测序列" in body
 
 
 def test_different_result_goals_cannot_share_one_identical_candidate_mapping(engine):
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from tests.test_trusted_publication_semantics import history,source_ref,change
@@ -305,7 +323,10 @@ def test_different_result_goals_cannot_share_one_identical_candidate_mapping(eng
     declare_goal_deliveries(loop,[(r["id"],"measurement",r["business_scope"]) for r in state.answer_requirements])
     rid,_=execute(loop,"describe_dataset",{"name":"orders"})
     facts=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c.get("target",{}).get("statistic")!="max"]
-    projected=project_requirements(state,history(content),bind_requirements(state,facts))
+    projection=project_deliveries(state.answer_requirements,facts,state=state)[1]
+    projected=project_requirements(state,history(content),{
+        r['id']:{'claim_ids':projection[r['necessary_deliveries'][0]['id']]['claim_ids']}
+        for r in state.answer_requirements})
     assert projected[0]["claim_ids"] and projected[0]["gap"] is None
     assert not projected[1]["claim_ids"] and projected[1]["gap"]["status"]=="not_computed"
 
@@ -379,14 +400,12 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
 
 
 def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(engine,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.web.app import create_app
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     app=create_app()
     # Request under another context is the same no-loop-on-server-restart path.
     from data_agent.agent.context import AgentContext,use_agent_context
@@ -404,8 +423,6 @@ def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(e
 
 
 def test_workbench_invalidates_only_claims_using_changed_source(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.workbench_view import build_workbench_view
     import pandas as pd
     loop,_=engine
@@ -413,8 +430,8 @@ def test_workbench_invalidates_only_claims_using_changed_source(engine):
     request(loop,"计算两个来源各自的记录数",[{"kind":"measurement","scope":{"datasets":[n],"quantity":"rows"}} for n in ["orders","independent"]])
     execute(loop,"describe_dataset",{"name":"orders"})
     execute(loop,"describe_dataset",{"name":"independent"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     initial=build_workbench_view(loop.context.analysis_state)
     independent={c["id"] for c in initial["verified_conclusions"] if c["dataset"]=="independent"}
     orders={c["id"] for c in initial["verified_conclusions"] if c["dataset"]=="orders"}
@@ -563,8 +580,6 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
 
 @pytest.mark.parametrize("statistic,expected",[("mean",15.0),("max",20),("profit",None)])
 def test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_statistics(engine,statistic,expected):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     if expected is None:
         with pytest.raises(ValueError):request(loop,"请求 amount 的 "+statistic,{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":statistic}})
@@ -572,10 +587,10 @@ def test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_s
         return
     request(loop,"请求 amount 的 "+statistic,{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': statistic}})
     _,original=execute(loop,"describe_dataset",{"name":"orders"})
-    snap=snapshot_for_turn(loop);host=snap.as_dict()
+    snap=component_snapshot(loop);host=snap.as_dict()
     req=host["requirements"][0]
     owned=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
-    body,error=publish(loop,draft(snap))
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     assert error is None
     if expected is None:
         assert not owned and loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered"
@@ -715,8 +730,6 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     import plotly.graph_objects as go
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     import data_agent.agent.publication.runtime as runtime
     from data_agent.session.history import load_session, list_artifacts, session_charts_dir
     from data_agent.session.public_messages import public_messages, assistant_replies, accepted_chart_artifacts
@@ -735,9 +748,9 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     request(loop, '画当前金额趋势', {'kind':'chart', 'scope':{'datasets':['orders']}}, kind='result')
     rid,result=_current_evidence_chart(loop)
     assert rid,result
-    snapshot = snapshot_for_turn(loop)
-    body, error = publish(loop, draft(snapshot))
-    assert error is None and commit(loop, {'role':'assistant'}, body) is None
+    snapshot = _publication_owner.snapshot_for_turn(loop)
+    body, error = _publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])))
+    assert error is None and _publication_owner.commit(loop, {'role':'assistant'}, body) is None
     saved = load_session(sid)
     message = saved['messages'][-1]
     answer = read_answer(sid, message['answer_ref'])

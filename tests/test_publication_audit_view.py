@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Original review behavior on the sole publication.v2 and accepted answer.
 
 Legacy shadow/trial/view/revision APIs are replaced, not kept as compatibility.
@@ -12,9 +16,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import encode,digest
 from data_agent.agent.publication.accepted_answers import read_answer
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import publish, commit
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.session.history import load_canonical_history,load_session
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_trusted_publication_semantics import engine,execute
@@ -65,7 +67,7 @@ def _setup(engine):
     loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*12}))
     request(loop,"解释当前记录和观察边界",[{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': q}} for q in ['rows','sum','calendar_days']],kind="result",purposes=["interpretation"])
     rid,_=execute(loop,"describe_dataset",{"name":"orders"})
-    return loop,cfg,rid,snapshot_for_turn(loop)
+    return loop,cfg,rid,component_snapshot(loop)
 
 
 def _raw(snapshot,*texts):
@@ -81,11 +83,11 @@ def _archives(loop,cfg):
 def test_audit_view_locates_latest_reused_answer_without_changing_publication(engine):
     loop,_,_,host=_setup(engine);loop.client=AuditClient(["accept"])
     raw=_raw(host,"当前描述只适用于原观察范围，不证明原因。")
-    body,error=publish(loop,raw);assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id);ref=saved["messages"][-1]["answer_ref"]
     before=load_canonical_history(loop.session_id)
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     accepted=read_answer(loop.session_id,ref)
     assert accepted["body"]==body and load_canonical_history(loop.session_id)==before
     assert loop.context.analysis_state.accepted_answers==[ref] and len(loop.client.calls)==1
@@ -97,8 +99,8 @@ def test_audit_view_locates_latest_reused_answer_without_changing_publication(en
 @pytest.mark.parametrize("fault",["body","trace"])
 def test_audit_view_rejects_changed_answer_or_trace_identity(engine,fault):
     loop,cfg,_,host=_setup(engine);loop.client=AuditClient(["accept"])
-    body,error=publish(loop,_raw(host,"原观察没有证明原因。"));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(_raw(host,"原观察没有证明原因。")).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     path=cfg.sessions_resolved/loop.session_id/ref["path"]
     accepted=json.loads(path.read_text(encoding="utf-8"))
@@ -112,22 +114,22 @@ def test_trial_action_release_updates_only_current_action_coverage(engine):
     loop,_,_,host=_setup(engine)
     request(loop,"另算未提供的成本",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['cost'], 'quantity': 'sum'}})
     request(loop,"未来条件满足才小试，否则暂停并复核",kind="conditional_action")
-    host=snapshot_for_turn(loop);proposal=json.loads(draft(host));action=host.as_dict()["requirements"][-1]
+    host=component_snapshot(loop);proposal=json.loads(draft(host));action=host.as_dict()["requirements"][-1]
     proposal["sections"].append({"requirement_ids":[action["id"]],"parts":[{"kind":"text","purpose":"conditional_action","text":action["text"],"claim_refs":[]}]})
     loop.client=AuditClient(["accept"])
-    body,error=publish(loop,encode(proposal));assert error is None
+    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(encode(proposal)).get('sections', []));assert error is None
     outcomes={o["requirement_id"]:o["status"] for o in loop._accepted_answer["requirement_outcomes"]}
     assert outcomes[action["id"]]=="answered" and outcomes[host.as_dict()["requirements"][1]["id"]]=="not_computed"
     assert outcomes[host.as_dict()["requirements"][0]["id"]]=="partial"
     assert has_number(body, 'amount：sum', 120) and len(loop.client.calls)==1
-    refused=PublicationService(host,auditor=None).publish(encode(proposal)).as_dict()
+    refused=compose_component(PublicationService(host,auditor=None), sections=_component_json.loads(encode(proposal)).get('sections', [])).as_dict()
     assert next(o for o in refused["requirement_outcomes"] if o["requirement_id"]==action["id"])["status"]=="failed"
     assert has_number(refused["body"], 'amount：sum', 120)
 
 def test_nested_describe_summary_and_withheld_draft_enter_existing_audit_view(engine, host_reviews):
     loop,cfg,rid,host=_setup(engine);bad="只有11天，净收益为120，应立即扩大投放。"
     loop.client=AuditClient(["reject"]);raw=_raw(host,bad)
-    body,error=publish(loop,raw);assert error is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []));assert error is None
     audit=loop.client.calls[0]
     host_audit=host_reviews[0]
     assert audit['parts']['part_0']['text']==bad and host_audit["requirements"][0]["text"]=="解释当前记录和观察边界"
@@ -144,7 +146,7 @@ def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine
     loop,_,_,host=_setup(engine);before=load_canonical_history(loop.session_id)
     loop.client=AuditClient(["accept","reject"])
     raw=_raw(host,"当前正确描述已保留。","这个解释仍需核对。")
-    body,error=publish(loop,raw);assert error is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
     audited=loop.client.calls[0]
     assert host_reviews[0]["snapshot_digest"]==host.digest and host_reviews[0]["draft_digest"]==digest(raw)
@@ -157,27 +159,25 @@ def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine
 def test_prepublication_review_limits_one_bad_sentence_and_keeps_adjacent_text(engine):
     loop,_,_,host=_setup(engine);loop.client=AuditClient(["accept","reject"])
     raw=_raw(host,"当前正确结果已保留。这里只描述当前观察边界，不证明原因。","这个解释仍需核对。")
-    body,error=publish(loop,raw);assert error is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert "当前正确结果已保留。" in body and "这个解释仍需核对。" not in body
     assert has_number(body, 'amount：sum', 120) and len(loop.client.calls)==1
     texts=[r for r in loop._accepted_answer["render_trace"] if r["kind"]=="text"]
     assert [r["disposition"] for r in texts]==["accepted","reject"] and texts[1]["start"] is None
     assert not any(r["kind"]=="gap" for r in loop._accepted_answer["render_trace"])
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
-    assert publish(loop,raw)==(body,None) and len(loop.client.calls)==1
+    assert component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []))==(body,None) and len(loop.client.calls)==1
 
 
 def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(engine, host_reviews):
     """The approved replacement limits one bad part in one audit, without revision loops."""
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.llm.client import Response
     loop,_=engine
     request(loop,"解释当前结果",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},kind="result",purposes=["interpretation"])
     execute(loop,"describe_dataset",{"name":"orders"})
-    host=snapshot_for_turn(loop);proposal=json.loads(draft(host));refs=host.as_dict()["requirements"][0]["claim_ids"]
+    host=component_snapshot(loop);proposal=json.loads(draft(host));refs=host.as_dict()["requirements"][0]["claim_ids"]
     proposal["sections"][0]["parts"] += [{"kind":"text","purpose":"interpretation","text":"当前记录的描述不证明原因。","claim_refs":refs},{"kind":"text","purpose":"interpretation","text":"这是促销造成的全部增量。","claim_refs":refs}]
     class Client(AuditClient):
         def __init__(self):super().__init__(['accept','reject']);self.count=0
@@ -188,9 +188,9 @@ def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(
             assert len([p for p in data['parts'].values() if p['kind']=='text'])==2
             return super().chat(messages,**kwargs)
     loop.client=Client();raw=json.dumps(proposal,ensure_ascii=False)
-    body,error=publish(loop,raw)
+    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(raw).get('sections', []))
     assert error is None and "当前记录的描述不证明原因。" in body and "全部增量" not in body and "12" in body
-    assert loop.client.count==1 and publish(loop,raw)==(body,None) and loop.client.count==1
+    assert loop.client.count==1 and component_candidate(loop,snapshot=host,sections=_component_json.loads(raw).get('sections', []))==(body,None) and loop.client.count==1
     assert any(t["disposition"]=="reject" for t in loop._accepted_answer["render_trace"])
     assert not loop.context.analysis_state.accepted_answers
 
@@ -199,7 +199,6 @@ def test_trial_review_locates_plain_open_answer_without_typed_blocks(engine):
     """Plain prose is archived and rejected; it cannot bypass typed admission."""
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from tests.support.publication_runtime import publish
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
@@ -211,9 +210,9 @@ def test_trial_review_locates_plain_open_answer_without_typed_blocks(engine):
     loop.client=NoAudit()
     raw="无绑定的原因解释：促销造成全部增长。"
     from data_agent.agent.publication.contracts import ContractError
-    with pytest.raises(ContractError) as error:publish(loop,raw)
+    with pytest.raises(ContractError) as error:_publication_owner.publish(loop,raw)
     assert error.value.code=='request_terminal_draft'
-    assert any(c['value']==12 for c in snapshot_for_turn(loop).as_dict()['claims'])
+    assert any(c['value']==12 for c in component_snapshot(loop).as_dict()['claims'])
     assert not getattr(loop,'_accepted_answer',None)
     records=[json.loads(p.read_text(encoding="utf-8")) for p in (cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json")]
     assert records and all(r["raw_draft"]==raw and r["reasons"] for r in records)
@@ -221,7 +220,7 @@ def test_trial_review_locates_plain_open_answer_without_typed_blocks(engine):
 
 def test_unavailable_audit_coalesces_adjacent_open_fragments_into_one_gap(engine):
     loop,_,_,host=_setup(engine)
-    answer=PublicationService(host).publish(_raw(host,"当前正确结果已保留。","这个解释仍需核对。")).as_dict()
+    answer=compose_component(PublicationService(host), sections=_component_json.loads(_raw(host,"当前正确结果已保留。","这个解释仍需核对。")).get('sections', [])).as_dict()
     assert answer["audit_status"]=="unavailable" and has_number(answer["body"], 'amount：sum', 120)
     assert "当前正确结果已保留。" not in answer["body"] and "这个解释仍需核对。" not in answer["body"]
     assert sum(t["kind"]=="gap" for t in answer["render_trace"])==1
@@ -231,11 +230,11 @@ def test_unavailable_audit_coalesces_adjacent_open_fragments_into_one_gap(engine
 def test_unbound_natural_action_draft_is_locatable_for_diagnosis_only(engine):
     loop,cfg,_,host=_setup(engine)
     request(loop,"比较两期并给出完整未来条件行动；否则暂停预算。",kind="conditional_action")
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     raw="本期上涨，但下一窗口尚未观测；不得立即执行预算动作。"
     loop.client=AuditClient()
     from data_agent.agent.publication.contracts import ContractError
-    with pytest.raises(ContractError) as error:publish(loop,raw)
+    with pytest.raises(ContractError) as error:_publication_owner.publish(loop,raw)
     assert error.value.code=='request_terminal_draft' and len(loop.client.calls)==0
     assert any(c['value']==120 for c in snapshot.as_dict()['claims'])
     rows=_archives(loop,cfg)
@@ -262,20 +261,20 @@ def test_one_shot_shadow_dispatch_is_bounded_and_keeps_publication_unchanged(eng
         if fault=="foreign_evidence":value["decisions"]["part_0"]["semantic_sources"]=["old-version"]
         if fault=="unknown_fields":value["decisions"]["part_0"]["value"]=999
         return bind(payload,value)
-    service=PublicationService(host,auditor=audit);answer=service.publish(raw).as_dict()
+    service=PublicationService(host,auditor=audit);answer=compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert len(calls)==1 and host.as_dict()==original and not loop.context.analysis_state.accepted_answers
     assert has_number(answer["body"], 'amount：sum', 120)
     assert answer["audit_status"]==("reviewed" if fault in {None,"whitespace"} else "incomplete" if fault in {"foreign_part","foreign_evidence","unknown_fields"} else "unavailable")
-    assert service.publish(raw).as_dict()==answer and len(calls)==1
-    changed=service.publish(_raw(host,"另一段未核解释。")).as_dict()
+    assert compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()==answer and len(calls)==1
+    changed=compose_component(service, sections=_component_json.loads(_raw(host,"另一段未核解释。")).get('sections', [])).as_dict()
     assert len(calls)==1 and "另一段未核解释。" not in changed["body"]
 
 def test_withheld_action_draft_is_locatable_but_has_no_publication_authority(engine, host_reviews):
     from tests.test_r3_comparison_action_inputs import scenario,raw,RULE
     loop,cfg,_,_,calc_id,values=scenario(engine)
-    host=snapshot_for_turn(loop);loop.client=AuditClient(["reject"])
+    host=component_snapshot(loop);loop.client=AuditClient(["reject"])
     candidate=raw(host,"下一窗口两个条件均满足才可小试；否则暂停并复核。")
-    body,error=publish(loop,candidate);assert error is None
+    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(candidate).get('sections', []));assert error is None
     payload=loop.client.calls[0]
     assert len([p for p in payload["parts"].values() if p["kind"]=="text"])==1 and host_reviews[0]["requirements"][-1]["text"].endswith(RULE)
     source=next(c for c in host.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==calc_id)

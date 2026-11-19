@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.plan_inputs import comparison_goal_deliveries
 """Original M01 action inputs through actual tools and one bounded review.
@@ -14,8 +17,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import encode
 from data_agent.agent.publication.native import resolve_native_products
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from tests.test_trusted_publication_semantics import engine, execute, change
 from tests.test_trusted_publication_runtime import request
 
@@ -122,7 +124,7 @@ def test_current_comparison_rechecks_row_arithmetic_and_cost_denominator(engine)
     assert values["periods"]["b"]["cost_per_count"]=={"numerator":175,"denominator":77,"value":pytest.approx(175/77)}
     assert all(p["net_row_arithmetic"] and p["inclusive_days"]==7 for p in values["periods"].values())
     assert values["future_window_observed"] is False
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
+    snapshot=component_snapshot(loop);host=snapshot.as_dict()
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     assert len([c for c in claims if c["target"]["business_product"]["kind"]=="measurement"])==22
     assert len([c for c in claims if c["target"]["business_product"]["kind"]=="table"])==2
@@ -130,7 +132,7 @@ def test_current_comparison_rechecks_row_arithmetic_and_cost_denominator(engine)
     assert original["value"]==values and original["unit"] is None
     assert original["basis_refs"][0]["data_identities"]["action_sales"]==loop.context.workspace.get_data_identity("action_sales")
     calls=[];service=PublicationService(snapshot,auditor=reviewer("accept",calls))
-    answer=service.publish(raw(snapshot,RULE)).as_dict()
+    answer=compose_component(service, sections=_component_json.loads(raw(snapshot,RULE)).get('sections', [])).as_dict()
     assert len(calls)==1 and all(o["status"]=="answered" for o in answer["requirement_outcomes"])
     referenced={cid for part in calls[0]["parts"] for cid in part["claim_refs"]}
     action_refs={cid for part in calls[0]["parts"] if part.get("kind")=="text" and part.get("purpose")=="conditional_action" for cid in part["claim_refs"]}
@@ -158,7 +160,7 @@ def test_current_comparison_rechecks_row_arithmetic_and_cost_denominator(engine)
     assert original["value"]["future_window_observed"] is False
     assert "下一同口径七日窗口" in answer["body"] and "否则暂停预算并复核" in answer["body"]
     forged=json.loads(raw(snapshot,RULE));forged["sections"][1]["parts"][0]["value"]={"count":1}
-    refused=service.publish(encode(forged)).as_dict()
+    refused=compose_component(service, sections=_component_json.loads(encode(forged)).get('sections', [])).as_dict()
     assert any(i["code"]=="invalid_fields" for i in refused["issues"])
     assert original in refused["source_snapshot"]["claims"] and has_number(refused["body"], "分母合计", 77)
     assert has_number(refused["body"], "net_contribution：差值", 35)
@@ -166,10 +168,10 @@ def test_current_comparison_rechecks_row_arithmetic_and_cost_denominator(engine)
 
 def test_stale_or_inconsistent_inputs_fail_closed_and_model_prose_has_no_authority(engine):
     loop,_,rid,_,calc_id,_=scenario(engine)
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     proposal=json.loads(raw(snapshot,"成本每单高于本期也立即加预算。"))
     proposal["sections"][1]["parts"][-1]["rule_source_text"]="模型改写的规则"
-    answer=PublicationService(snapshot).publish(encode(proposal)).as_dict()
+    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(proposal)).get('sections', [])).as_dict()
     assert any(i["code"]=="invalid_fields" for i in answer["issues"])
     assert has_number(answer["body"], "net_contribution：差值", 35)
     frame=loop.context.workspace.get("action_sales").copy()
@@ -177,7 +179,7 @@ def test_stale_or_inconsistent_inputs_fail_closed_and_model_prose_has_no_authori
     loop.context.workspace.add("action_sales",frame)
     for old in (rid,calc_id):
         with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old)[0]
-    assert snapshot_for_turn(loop).as_dict()["claims"]==[]
+    assert component_snapshot(loop).as_dict()["claims"]==[]
     for fault in ("wrong_net","uneven","zero_denominator"):
         loop,_,_,comparison,_,values=scenario(engine,fault=fault)
         if fault=="wrong_net":
@@ -186,8 +188,8 @@ def test_stale_or_inconsistent_inputs_fail_closed_and_model_prose_has_no_authori
         if fault=="uneven":assert values["periods"]["b"]["inclusive_days"]==6
         if fault=="zero_denominator":
             assert values["periods"]["b"]["cost_per_count"]=={"numerator":175,"denominator":0,"value":None}
-        snapshot=snapshot_for_turn(loop);calls=[]
-        answer=PublicationService(snapshot,auditor=reviewer("reject",calls)).publish(raw(snapshot,"立即加预算。" )).as_dict()
+        snapshot=component_snapshot(loop);calls=[]
+        answer=compose_component(PublicationService(snapshot,auditor=reviewer("reject",calls)), sections=_component_json.loads(raw(snapshot,"立即加预算。" )).get('sections', [])).as_dict()
         assert len(calls)==1 and "立即加预算。" not in answer["body"], {"fault":fault,"audit_status":answer["audit_status"],"issues":answer["issues"],"claim_bytes":len(encode(snapshot.as_dict()["claims"]).encode("utf-8")),"requirements":len(snapshot.as_dict()["requirements"])}
         assert has_number(answer["body"], "campaign_cost：后期", 175) if fault!="uneven" else has_number(answer["body"], "campaign_cost：后期", 150)
         assert all(o["status"]!="answered" for o in answer["requirement_outcomes"] if "未交付所需开放内容" in o["reason"])
@@ -195,14 +197,14 @@ def test_stale_or_inconsistent_inputs_fail_closed_and_model_prose_has_no_authori
 
 def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(engine):
     loop,_,_,_,_,_=scenario(engine)
-    snapshot=snapshot_for_turn(loop);calls=[]
+    snapshot=component_snapshot(loop);calls=[]
     partial="净贡献不低于基准期就小试。"
     # The independent negative oracle rejects only the incomplete action and
     # its coverage. The original four-column numerical request remains valid.
     numeric=snapshot.as_dict()["requirements"][0]
     assert numeric["text"]=="比较两期原列 amount,campaign_cost,net_contribution,orders"
-    answer=PublicationService(snapshot,auditor=reviewer("reject",calls,
-        accepted_request_ids=(numeric["id"],))).publish(raw(snapshot,partial)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=reviewer("reject",calls,
+        accepted_request_ids=(numeric["id"],))), sections=_component_json.loads(raw(snapshot,partial)).get('sections', [])).as_dict()
     assert len(calls)==1 and calls[0]["requirements"][1]["text"].endswith(RULE)
     assert partial not in answer["body"] and has_number(answer["body"], "net_contribution：后期", 595)
     assert answer["requirement_outcomes"][0]["status"]=="answered"
@@ -211,7 +213,7 @@ def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(eng
     push_messages(loop.session_id,[{"role":"user","content":"修改后的用户条件","request_id":"changed_rule"}])
     assert load_canonical_history(loop.session_id).revision!=snapshot.as_dict()["history_revision"]
     # Reusing the old closed-input draft against the new snapshot cannot grant coverage.
-    changed=snapshot_for_turn(loop)
+    changed=component_snapshot(loop)
     from data_agent.agent.publication.contracts import PreparedDraft,ContractError
     with pytest.raises(ContractError) as error:
         PublicationService(changed).publish(PreparedDraft(raw(snapshot,RULE),snapshot.digest))
@@ -223,22 +225,22 @@ def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(eng
 
 def test_same_turn_action_fragments_bind_as_one_ordered_current_rule(engine):
     loop,_,_,_,_,_=scenario(engine,fragments=True)
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();calls=[]
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();calls=[]
     current=[r for r in host["requirements"] if "conditional_action" in r["open_purposes"]]
     assert len(current)==4 and current[0]["text"].endswith(RULE)
-    full=PublicationService(snapshot,auditor=reviewer("accept",calls)).publish(raw(snapshot,RULE)).as_dict()
+    full=compose_component(PublicationService(snapshot,auditor=reviewer("accept",calls)), sections=_component_json.loads(raw(snapshot,RULE)).get('sections', [])).as_dict()
     assert len(calls)==1 and all(o["status"]=="answered" for o in full["requirement_outcomes"])
     assert [r["text"] for r in calls[0]["requirements"]][2:]==[r["text"] for r in current[1:]]
     # Reference order is no longer a prose-authority gate. All current rule
     # sources must still be delivered; omitted clauses cannot borrow coverage.
     reverse=json.loads(raw(snapshot,RULE));reverse["sections"].reverse()
-    reordered=PublicationService(snapshot,auditor=reviewer("accept",[])).publish(encode(reverse)).as_dict()
+    reordered=compose_component(PublicationService(snapshot,auditor=reviewer("accept",[])), sections=_component_json.loads(encode(reverse)).get('sections', [])).as_dict()
     assert all(o["status"]=="answered" for o in reordered["requirement_outcomes"])
-    omitted=PublicationService(snapshot,auditor=reviewer("accept",[])).publish(raw(snapshot,RULE,only={current[0]["id"]})).as_dict()
+    omitted=compose_component(PublicationService(snapshot,auditor=reviewer("accept",[])), sections=_component_json.loads(raw(snapshot,RULE,only={current[0]["id"]})).get('sections', [])).as_dict()
     outcomes={o["requirement_id"]:o["status"] for o in omitted["requirement_outcomes"]}
     assert outcomes[current[0]["id"]]=="answered" and all(outcomes[r["id"]]=="failed" for r in current[1:])
     forged=json.loads(raw(snapshot,RULE));forged["sections"][-1]["requirement_ids"]=["old_rule"]
-    refused=PublicationService(snapshot,auditor=reviewer("accept",[])).publish(encode(forged)).as_dict()
+    refused=compose_component(PublicationService(snapshot,auditor=reviewer("accept",[])), sections=_component_json.loads(encode(forged)).get('sections', [])).as_dict()
     assert any(i["code"]=="unknown_requirement_ref" for i in refused["issues"])
     assert refused["requirement_outcomes"][-1]["status"]=="failed"
 

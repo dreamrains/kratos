@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from tests.support.publication_runtime import is_publication_review
 from tests.support.publication_runtime import published_refs
 from tests.test_trusted_publication_semantics import engine
@@ -86,12 +88,11 @@ def test_quality_no_record_diagnostics_in_forbidden_scope(engine,phase):
 
 @pytest.mark.parametrize("kind", ["table","measurement"])
 def test_quality_declared_product_kind_does_not_guess_from_result_shape(engine,kind):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;scope={"datasets":["orders"],"parameters":{"quality_output":"issues"}}
     if kind=="measurement":scope["quantity"]="count"
     request(loop,"交付质量问题清单",[{"kind":kind,"scope":scope}])
     execute(loop,"detect_data_quality",{"name":"orders"})
-    assert bool(snapshot_for_turn(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
+    assert bool(component_snapshot(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
 
 
 @pytest.mark.parametrize("case", [case for case in _QUALITY_CASES if case != "constant"])
@@ -349,12 +350,11 @@ def test_type_advice_no_samples_in_forbidden_scope(engine,phase):
 
 @pytest.mark.parametrize("kind", ["table","measurement"])
 def test_type_advice_formal_kind_is_table(engine,kind):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;scope={"datasets":["orders"],"parameters":{"type_advice_output":"suggestions"}}
     if kind=="measurement":scope["quantity"]="count"
     request(loop,"交付类型建议",[{"kind":kind,"scope":scope}])
     execute(loop,"suggest_column_types",{"name":"orders"})
-    assert bool(snapshot_for_turn(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
+    assert bool(component_snapshot(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
 
 
 @pytest.mark.parametrize("case,values",[("category",[0,1]),("invalid_date",[20260230,20261301]),("valid_date",[20260228,20260301]),("empty",[]),("keep",[12.5,25.2]),("non_finite",[float("inf"),float("-inf")])])
@@ -570,11 +570,10 @@ def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine,case):
 
 @pytest.mark.parametrize("kind",["table","measurement"])
 def test_interpret_formal_product_kind_and_exact_output(engine,kind):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;scope={"datasets":["orders"],"parameters":{"interpret_output":"columns_classified"}}
     if kind=="measurement":scope["quantity"]="count"
     request(loop,"交付列角色候选",[{"kind":kind,"scope":scope}]);execute(loop,"interpret_dataset",{"name":"orders"})
-    assert bool(snapshot_for_turn(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
+    assert bool(component_snapshot(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
 
 
 def test_interpret_execution_scope_excludes_hidden_peers(engine):
@@ -834,8 +833,6 @@ def _file_spec(tool="read_file", **args):
 @pytest.mark.parametrize("case",["text","empty","crlf","page","catalog","empty_catalog"])
 def test_file_delivery_formal_scope(engine,case):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True)
     raw={"text":b"alpha\nbeta\n","empty":b"","crlf":"甲\r\n乙\r丙".encode(),"page":b"alpha\nbeta\n"}.get(case,b"alpha")
@@ -844,11 +841,11 @@ def test_file_delivery_formal_scope(engine,case):
     args={"pattern":"*.txt"} if tool=="list_files" else {"path":"read.txt","offset":6 if case=="page" else 0,"limit":1}
     request(loop,"仅交付文件原文或文件目录",_file_spec(tool,**args))
     rid,result=execute(loop,tool,args)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert "单位未知" not in body
     assert snap.as_dict()["data_identities"]=={}
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1]
     assert read_answer(loop.session_id,saved["answer_ref"])["body"]==body
 
@@ -925,27 +922,37 @@ def test_file_delivery_required_scope_rejects_ambiguous_or_borrowed_identity(fau
 
 @pytest.mark.parametrize("fault",["path","offset","limit","sha"])
 def test_file_delivery_cannot_close_different_requested_range(engine,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);(root/"read.txt").write_text("alpha\nbeta",encoding="utf-8");(root/"other.txt").write_text("alpha\nbeta",encoding="utf-8")
     spec=_file_spec(limit=1)
     p=spec["scope"]["parameters"]
     p[{"path":"file_path","offset":"file_offset","limit":"file_limit","sha":"file_sha256"}[fault]]={"path":"other.txt","offset":1,"limit":2,"sha":"0"*64}[fault]
     request(loop,"交付指定文件范围",spec);execute(loop,"read_file",{"path":"read.txt","limit":1})
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered"
 
 
 @pytest.mark.parametrize("tool",["read_file","list_files"])
 def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);source=root/"read.txt";source.write_text("alpha",encoding="utf-8")
-    args={"path":"read.txt"} if tool=="read_file" else {"pattern":"*.txt"}
-    request(loop,"交付文件范围",_file_spec(tool,**args));execute(loop,tool,args)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    source.write_text("changed",encoding="utf-8")
-    assert commit(loop,{"role":"assistant"},body) and not loop.context.analysis_state.accepted_answers
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    loop,cfg=engine
+    root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True)
+    source=root/'read.txt';source.write_text('alpha',encoding='utf-8')
+    args={'path':'read.txt'} if tool=='read_file' else {'pattern':'*.txt'}
+    original='交付文件范围'
+    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)])
+    def change_before_commit(loop,message,body):
+        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+        source.write_text('changed',encoding='utf-8')
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 @pytest.mark.parametrize("fault",["omit_entry","fake_entry","changed_source","cross_session"])
@@ -962,23 +969,19 @@ def test_file_delivery_catalogue_exact_snapshot_rejects_tamper(engine,fault):
 
 
 def test_file_delivery_catalogue_retains_original_enumeration_time_without_ledger_feedback(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);(root/"read.txt").write_text("alpha",encoding="utf-8")
     # '**/*' includes tool_outputs; persisting this receipt must not mutate its own captured catalogue.
     request(loop,"列出此时全部文件",_file_spec("list_files",pattern="**/*"));rid,result=execute(loop,"list_files",{"pattern":"**/*"})
     (root/"later.txt").write_text("later",encoding="utf-8")
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     claim=next(c for c in snap.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==rid)
     assert claim["value"]==result["entries"] and not any(e["path"]=="later.txt" for e in claim["value"])
-    assert "枚举时点" in body and commit(loop,{"role":"assistant"},body) is None
+    assert "枚举时点" in body and persist_component_answer(loop,{"role":"assistant"},body) is None
 
 
 def test_file_delivery_list_files_discloses_inaccessible_entries_as_partial(engine,monkeypatch):
     from data_agent.tools import file_ops
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);(root/"blocked.txt").write_text("alpha",encoding="utf-8")
     original=file_ops._file_entry
     def blocked(ref):
@@ -987,7 +990,7 @@ def test_file_delivery_list_files_discloses_inaccessible_entries_as_partial(engi
     monkeypatch.setattr(file_ops,"_file_entry",blocked)
     request(loop,"列出文件目录",_file_spec("list_files",pattern="*.txt"));rid,result=execute(loop,"list_files",{"pattern":"*.txt"})
     assert result["entries"]==[] and result["skipped_entries"]==1 and result["status"]=="partial"
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial" and "未覆盖范围不称为空" in body
 
 
@@ -1196,8 +1199,6 @@ def test_file_catalogue_noop_autosave_preserves_captured_sources(engine, tmp_pat
     from data_agent.session import history
     from data_agent.knowledge.evidence import EvidenceStore
     from data_agent.knowledge.sqlite_store import KnowledgeDatabase, _KnowledgeConnection
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
 
     loop, cfg = engine
     root = cfg.project_resolved
@@ -1300,11 +1301,11 @@ def test_file_catalogue_noop_autosave_preserves_captured_sources(engine, tmp_pat
     clock["saved_at"] = "2026-10-25 12:00:01" if cross_second else "2026-10-25 12:00:00"
     try:
         phase["name"] = "noop_snapshot_autosave"
-        snapshot = snapshot_for_turn(loop)
+        snapshot = component_snapshot(loop)
         record["snapshot"] = snapshot.as_dict()
         after_snapshot = capture("after_snapshot")
         phase["name"] = "noop_publication_autosave"
-        body, error = publish(loop, draft(snapshot))
+        body, error = component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
         record.update(body=body, error=error, answer=deepcopy(loop._accepted_answer))
     except Exception as exc:
         record["exception"] = {"type": type(exc).__name__, "message": str(exc)}

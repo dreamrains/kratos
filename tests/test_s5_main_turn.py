@@ -355,14 +355,21 @@ def test_frame_rejects_wrong_owner_and_changes_before_acceptance(engine, fault):
 
 
 def test_v2_is_read_only_and_model_sha_cannot_replace_host_frame():
-    from tests.support.publication_runtime import parse_draft
-    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.contracts import ContractError, PreparedDraft
     from data_agent.agent.publication.runtime import is_read_only_session
+    from data_agent.agent.publication.service import PublicationService
+    from tests.test_trusted_publication_pipeline import snapshot
     assert is_read_only_session({'publication_schema': 'answer_bindings.v2', 'messages': []})
     assert not is_read_only_session({'publication_schema': CURRENT_ANSWER_SCHEMA, 'messages': []})
-    with pytest.raises(ContractError): parse_draft(json.dumps({'schema': 'answer_bindings.v2', 'snapshot_digest': 'current', 'sections': []}), 'current')
-    with pytest.raises(ContractError): parse_draft(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'snapshot_digest': 'current', 'sections': []}), 'current')
-    assert parse_draft(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': []}), 'host-only')['sections'] == []
+    host=snapshot(mode='consultation')
+    service=PublicationService(host)
+    for schema in ('answer_bindings.v2',CURRENT_ANSWER_SCHEMA):
+        raw=json.dumps({'schema':schema,'snapshot_digest':'current','sections':[]})
+        with pytest.raises(ContractError,match='快照'):
+            service.publish(raw)
+        with pytest.raises(ContractError,match='快照'):
+            service.publish(PreparedDraft(raw,'current',snapshot=host,
+                product_admissions={},product_owners={}))
 
 
 def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguous(engine, tmp_path):

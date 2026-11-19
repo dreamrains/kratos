@@ -1,4 +1,9 @@
+from tests.support.source_units import source_unit_disclosures
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Source unit admission, original declarations, and publication authority."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 
@@ -13,8 +18,6 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('route',['direct','registry','executor'])
 @pytest.mark.parametrize('case',['same','mixed','missing'])
 def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_path,route,case):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;units={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]
     frame=pd.DataFrame(dict(amount=[10.,20.],currency=units))
     content='保留sales原记录的amount合计和currency原值，不能把声明币种当作已核源单位。'
@@ -30,7 +33,7 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
         loop.context.workspace.add('sales',frame)
         request(loop,content,dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum')))
         _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-        snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));host=snap.as_dict();answer=loop._accepted_answer
+        snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));host=snap.as_dict();answer=loop._accepted_answer
     claims=[c for c in host['claims'] if c.get('target',{}).get('metric')=='amount' and c['target'].get('statistic')=='sum']
     assert error is None and len(claims)==1 and claims[0]['value']==30 and claims[0]['unit'] is None
     assert all(c['unit'] not in {'CNY','USD'} for c in claims)
@@ -53,13 +56,11 @@ def test_ac25_normal_mixed_currency_formal_total_requires_original_unit_binding(
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same','mixed','missing'])
 def test_ac25_bound_source_units_across_real_interfaces(engine,tmp_path,route,case):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]));loop.context.workspace.add('sales',frame)
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]
     request(loop,'amount源单位来自currency，混币或缺失币种只保留金额缺口及独立行数。',specs)
     _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'bound-units.json').write_text(json.dumps(dict(case=case,route=route,answer=answer),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and any(c['value']==2 and c['unit']=='条' for c in snap.as_dict()['claims'])
     amounts=[c for c in snap.as_dict()['claims'] if c.get('target',{}).get('metric')=='amount' and c.get('target',{}).get('statistic')=='sum']
@@ -70,8 +71,6 @@ def test_ac25_bound_source_units_across_real_interfaces(engine,tmp_path,route,ca
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same','mixed','missing','outside_window','unrelated_change','version_change','permission_change','missing_column'])
 def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,tmp_path,route,case):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     loop,cfg=engine;units=['CNY','USD'] if case=='mixed' else ['CNY',None] if case=='missing' else ['CNY','CNY']
     frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=units))
@@ -86,7 +85,7 @@ def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,t
     if case=='unrelated_change':loop.context.workspace.add('other',pd.DataFrame(dict(x=[1])))
     elif case=='version_change':loop.context.workspace.add('sales',frame.assign(amount=frame.amount*2))
     elif case=='permission_change':receipt['data_identities']['sales']['permission_scope']='another_permission'
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'comparison-units.json').write_text(json.dumps(dict(route=route,case=case,result=raw,answer=answer),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and file.read_bytes()==original
     values=[c for c in snap.as_dict()['claims'] if c.get('target',{}).get('metric')=='amount']
@@ -129,27 +128,46 @@ def test_ac25_bound_units_normal_original_save_refresh_and_export(engine,tmp_pat
 
 @pytest.mark.parametrize('change',['source_version','scope_rebind'])
 def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_unit=['USD','USD']));loop.context.workspace.add('sales',frame)
-    specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]
-    request(loop,'amount原单位明确绑定currency；声明不能在计算后换成other_unit。',specs)
-    _p1_original_call(loop,'registry','describe_dataset',dict(name='sales'));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None and 'CNY' in body
-    receipt=loop.context.analysis_state.tool_receipts[-1];file=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];original=file.read_bytes()
-    if change=='source_version':loop.context.workspace.add('sales',frame.assign(currency=['USD','USD']))
-    else:loop.context.analysis_state.answer_requirements[0]['necessary_deliveries'][0]['scope']['parameters']['source_unit_columns']['amount']='other_unit'
-    assert commit(loop,dict(role='assistant'),body) and not loop.context.analysis_state.accepted_answers
-    assert file.read_bytes()==original
+    from tests.support.review_observation import observed_turn,observe_commit
+    from tests.support.slice3_publication import _joint_trust_original
+    loop,cfg=engine
+    frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_unit=['USD','USD']))
+    _joint_trust_original(loop,'sales',frame)
+    loop.context.workspace.persist_dataset(loop.session_id,'sales')
+    loop.context.workspace.save_meta(loop.session_id)
+    original='amount原单位明确绑定currency；声明不能在计算后换成other_unit。'
+    spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',
+        parameters=dict(source_unit_columns={'amount':'currency'})))
+    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales'},[spec])
+    loop.client=loop.auxiliary_llm_client=model
+    originals={}
+    def change_before_commit(loop,message,body):
+        assert '30.0 CNY' in body and loop._accepted_answer['audit_status']=='reviewed'
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset')
+        file=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
+        originals[file]=file.read_bytes()
+        assert receipt['arguments']['source_unit_columns']=={'amount':'currency'}
+        if change=='source_version':
+            path,=list((cfg.sessions_resolved/loop.session_id/'data').glob('sales.*'))
+            changed=frame.assign(currency=['USD','USD']);previous=path.read_bytes()
+            if path.suffix=='.parquet':changed.to_parquet(path,index=False)
+            else:changed.to_pickle(path)
+            assert path.read_bytes()!=previous
+        else:receipt['arguments']['source_unit_columns']['amount']='other_unit'
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1 and records[0]['error'],records
+    assert records[0]['before'].messages==records[0]['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+    assert originals and all(path.read_bytes()==raw for path,raw in originals.items())
 
 
 @pytest.mark.parametrize('label',['proportion','percent','hypothesis_status'])
 def test_ac25_source_unit_label_cannot_invoke_renderer_protocol_or_rescale(engine,label):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[10.,20.],currency=[label,label])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     request(loop,'源单位标签只原样保留，不授予比例缩放或假设状态协议。',spec)
-    _p1_original_call(loop,'registry','describe_dataset',dict(name='sales'));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap))
+    _p1_original_call(loop,'registry','describe_dataset',dict(name='sales'));snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     expected_label={'hypothesis_status':r'hypothesis\_status'}.get(label,label)
     assert error is None and '30.0 '+expected_label in body and '3000%' not in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
 

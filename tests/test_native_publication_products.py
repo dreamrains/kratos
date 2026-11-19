@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Native product identity, exact delivery binding, and requested output size."""
 
 import json
@@ -44,7 +48,6 @@ def test_actual_family_keeps_original_complete_measurements(engine,tool,args,key
 @pytest.mark.parametrize("fault",[None,"wrong_dataset","wrong_metric","wrong_window","wrong_method"])
 def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fault):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     loop.context.workspace.add("other",pd.DataFrame({"amount":[60,120]}))
     scope={"datasets":["orders"],"metrics":["amount"],"parameters":{"period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}}
@@ -54,7 +57,7 @@ def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fa
     specs=[{"kind":"forecast","scope":scope}] if fault=="wrong_method" else [{"kind":"measurement","scope":dict(scope,quantity=q)} for q in ["sum","difference","relative_change"]]
     request(loop,"比较当前 amount 两期变化",specs)
     execute(loop,"compare_periods",{"name":"orders","date_col":"day","metrics":"amount","period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"})
-    row=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    row=component_snapshot(loop).as_dict()["requirements"][0]
     assert row["id"]==loop.context.analysis_state.answer_requirements[0]["id"]
     if fault:
         assert row["claim_ids"]==[]
@@ -65,22 +68,20 @@ def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fa
 
 @pytest.mark.parametrize("rate,expected",[(.051,1142.4),(.01417,317.408)])
 def test_registered_python_product_uses_original_operands_and_model_cannot_replace_value(engine,rate,expected):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
     request(loop,"Compute product of current operands",{'kind': 'table', 'scope': {'datasets': ['orders']}})
     code="df=get_dataset('orders'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}"
     rid,result=execute(loop,"run_python",{"code":code+"\nresult={'calculation':result}","purpose":"original product","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]})
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     claim=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==rid)
     assert claim["value"]["users"]==22400 and claim["value"]["rate"]==rate
     assert claim["value"]["product"]==pytest.approx(expected,abs=1e-10)
     assert claim["unit"] is None
     proposal=json.loads(draft(snapshot));proposal["sections"][0]["parts"][0]["value"]=11400 if rate==.051 else 3200
     # A local value override is rejected once; original host operands survive.
-    body,error=publish(loop,json.dumps(proposal));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(json.dumps(proposal)).get('sections', []));assert error is None
     assert loop._accepted_answer["issues"][0]["code"]=="invalid_fields"
     assert loop._accepted_answer["source_snapshot"]["claims"][0]["value"]["product"]==pytest.approx(expected,abs=1e-10)
     assert all(has_number(body, key, value) for key, value in claim["value"].items()) and not getattr(loop,"_turn_finalization_recovery_used",False)
@@ -106,8 +107,6 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.session.history import load_session
     loop,_=engine
@@ -136,7 +135,7 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
         execute(loop,"regression_analysis",{"name":"orders","target_col":"amount","features":"x","method":"gbrt"})
     rid,result=execute(loop,tool,args)
     assert "error" not in result,result
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     claims=[c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==rid]
     paths={tuple(c["basis_refs"][0]["result_path"]):c for c in claims}
     for key in keys:
@@ -155,7 +154,7 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
     payload=json.loads(draft(snapshot))
     bound=set(snapshot.as_dict()["requirements"][0]["claim_ids"])
     payload["sections"][0]["parts"]=[part for part in payload["sections"][0]["parts"] if part["ref"] in bound]
-    body,error=publish(loop,json.dumps(payload,ensure_ascii=False))
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(json.dumps(payload,ensure_ascii=False)).get('sections', []))
     assert error is None
     answer=loop._accepted_answer
     assert answer["issues"]==[]
@@ -164,7 +163,7 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
     assert accepted==bound  # Professional body closes the requested deliveries.
     assert {c["id"] for c in claims}.issubset({c["id"] for c in answer["source_snapshot"]["claims"]})  # Full method/provenance remains inspectable.
     # Persist through the same existing runtime CAS/manifest transaction.
-    assert commit(loop,{"role":"assistant"},answer["body"]) is None
+    assert persist_component_answer(loop,{"role":"assistant"},answer["body"]) is None
     message=load_session(loop.session_id)["messages"][-1]
     stored=read_answer(loop.session_id,message["answer_ref"])
     assert stored["body"]==message["content"]==answer["body"]
@@ -186,7 +185,6 @@ def _oversized_program_output_case(engine,tmp_path):
     # One canonical business root; actual native admission owns execution.
     import hashlib
     from data_agent.agent.publication.native import resolve_operation_effect
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_native_business_contracts import seed
     loop,cfg=engine;seed(loop)
     original='保留超大分组及最后必答组'
@@ -213,7 +211,7 @@ def _oversized_program_output_case(engine,tmp_path):
     _save_native_case_observation(tmp_path,loop,'python-effect',effect=effect)
     assert effect['object']['kind']=='program_output' and not effect.get('completion_gap')
     assert effect['details']['outputs']['report']==result['result_data']['report']
-    host=snapshot_for_turn(loop)
+    host=_publication_owner.snapshot_for_turn(loop)
     _save_native_case_observation(tmp_path,loop,'python-host',host=host.as_dict())
     claim=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid
         and c['basis_refs'][0]['result_path']==['result_data','report'])
@@ -265,12 +263,11 @@ def _oversized_program_review(request,original,*,professional=False):
 
 def test_original_oversized_required_group_remains_complete_in_model_context(engine,tmp_path):
     # VP-E05 / CP-AC12 / decision50: full program output, not professional proof.
-    from tests.support.publication_runtime import publication_prompt
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     assert claim['value']['first']==180 and len(claim['value']['oversized_group'])==280
     assert claim['value']['last_required_group']=={'name':'final','amount':999}
-    prompt=publication_prompt(loop)
+    prompt=_publication_owner.publication_prompt(loop)
     from data_agent.llm.request_policy import resolve_request_budget
     from data_agent.config import get_config
     cfg=get_config();policy=resolve_request_budget(cfg.model_id,cfg,cfg.max_tokens)
@@ -293,7 +290,7 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
         return _oversized_program_review(request,original)
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],
         'parts':[{'kind':'effect','ref':effect['id']},{'kind':'claim','ref':claim['id']}]}]})
-    answer=PublicationService(host,auditor=review).publish(proposal).as_dict()
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(proposal).get('sections', [])).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert len(audits)==1 and not answer['issues']
     retained=next(c for c in answer['source_snapshot']['claims'] if c['id']==claim['id'])
@@ -306,7 +303,7 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
 
 
 def test_original_python_output_cannot_satisfy_professional_result_review(engine,tmp_path):
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     audits=[]
     def overclaim(request):
@@ -315,7 +312,7 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
         return _oversized_program_review(request,original,professional=True)
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],
         'parts':[{'kind':'effect','ref':effect['id']},{'kind':'claim','ref':claim['id']}]}]})
-    answer=PublicationService(host,auditor=overclaim).publish(proposal).as_dict()
+    answer=compose_component(PublicationService(host,auditor=overclaim), sections=_component_json.loads(proposal).get('sections', [])).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert len(audits)==1 and any(issue['code']=='invalid_fields' for issue in answer['issues'])
     assert all(row['status']!='answered' for row in answer['requirement_outcomes'])
@@ -325,23 +322,27 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
 
 
 def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unassessed(engine):
-    from tests.support.publication_runtime import model_publication_context
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.llm.request_policy import RequestCapacityError, resolve_request_budget
+    from copy import copy
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
-    loop,_=engine
+    loop,cfg=engine
     request(loop,'当前合计并解释',{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     loop.context.analysis_state.answer_requirements[-1]['purposes']=['interpretation']
     execute(loop,'describe_dataset',{'name':'orders'})
-    host=snapshot_for_turn(loop)
-    view=model_publication_context(host,loop.context.analysis_state,budget=1)
-    assert [r['id'] for r in view['requirements']]==[r['id'] for r in host.as_dict()['requirements']]
+    host=component_snapshot(loop)
+    tiny=copy(cfg);tiny.model_max_input_tokens=1
+    with pytest.raises(RequestCapacityError) as failure:
+        resolve_request_budget(cfg.model_id,tiny,cfg.max_tokens).admit(
+            [{'role':'system','content':encode(host.as_dict())}])
+    assert failure.value.code=='request_context_capacity'
+    issue={'code':'publication_context_size','reason':str(failure.value)}
     audits=[]
-    answer=PublicationService(host,auditor=lambda request:audits.append(request),model_view_issue=view['model_view_issue']).publish(draft(host)).as_dict()
+    answer=compose_component(PublicationService(host,auditor=lambda request:audits.append(request),model_view_issue=issue), sections=_component_json.loads(draft(host)).get('sections', [])).as_dict()
     assert not audits and answer['issues'][0]['code']=='publication_context_size'
     assert answer['source_snapshot']==host.as_dict()
     assert answer['requirement_outcomes'][0]['status']=='partial'
-    assert '预算' in answer['requirement_outcomes'][0]['reason']
+    assert str(failure.value) in answer['requirement_outcomes'][0]['reason']
     assert {t['ref'] for t in answer['render_trace'] if t['kind']=='claim'}==set(host.as_dict()['requirements'][0]['claim_ids'])
 
 
@@ -386,8 +387,6 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
 
 @pytest.mark.parametrize("product",["mean","forecast"])
 def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,product):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
@@ -399,22 +398,20 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     rid,result=execute(loop,"distribution_analysis" if product=="mean" else "forecast",{"name":"orders","columns":"amount"} if product=="mean" else {"name":"orders","target_col":"amount","date_col":"day","periods":3})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
-    snapshot=snapshot_for_turn(loop); req=snapshot.as_dict()["requirements"][0]
+    snapshot=component_snapshot(loop); req=snapshot.as_dict()["requirements"][0]
     assert req["gap"] is None,req
     claims=[c for c in snapshot.as_dict()["claims"] if c["id"] in req["claim_ids"]]
     if product=="mean": assert [c["value"] for c in claims]==[15.5]
     else:
         assert len(claims)==1
         assert [float(row["yhat"]) for row in claims[0]["value"]]==pytest.approx([31,32,33],abs=1e-8)
-    body,error=publish(loop,draft(snapshot))
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(str(v) in body for v in ([15.5] if product=="mean" else [31,32,33]))
 
 
 def test_s1_factual_step_with_open_obligation_unlocks_real_dependent_calculation(engine):
     from data_agent.session.task_manager import task_manager
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
     _s1_register(loop,"记录数、解释与amount均值",[
@@ -427,9 +424,9 @@ def test_s1_factual_step_with_open_obligation_unlocks_real_dependent_calculation
     assert next(t for t in tasks if t["step_id"]=="s1_0")["status"]=="completed",tasks
     assert next(t for t in tasks if t["step_id"]=="s1_1")["status"]=="in_progress",tasks
     execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     assert snapshot.as_dict()["requirements"][0]["open_purposes"]==["interpretation"]
-    body,error=publish(loop,draft(snapshot))
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
 
 
@@ -437,7 +434,6 @@ def test_s1_factual_step_with_open_obligation_unlocks_real_dependent_calculation
 def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engine,monkeypatch,save_failure):
     from copy import deepcopy
     from data_agent.tools.registry import registry
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.task_manager import task_manager
@@ -472,13 +468,12 @@ def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engi
     task=next(t for t in task_manager.list_active_for_scope(session_id=loop.session_id) if t["step_id"]=="s1_0")
     assert task["status"]=="in_progress"
     execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
-    assert snapshot_for_turn(loop).as_dict()["requirements"][0]["gap"] is None
+    assert component_snapshot(loop).as_dict()["requirements"][0]["gap"] is None
     assert state.tool_receipts[0]==before[0]
 
 
 @pytest.mark.parametrize("fault",["parameter","internal_contract","post_dispatch"])
 def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engine,monkeypatch,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     loop,_=engine
@@ -502,7 +497,7 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
         # read_products imports the actual native owner; this witnesses only
         # consumer propagation of that owner's contract failure, not forecasting.
         monkeypatch.setattr("data_agent.agent.publication.native.resolve_native_products",broken)
-    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req=component_snapshot(loop).as_dict()["requirements"][0]
     if fault=="internal_contract":
         assert native_calls and all(c['session_id']==loop.session_id and c['receipt_id']==rid for c in native_calls)
     if fault=="post_dispatch":
@@ -514,34 +509,55 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
 
 
 def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_truncates_rows(engine,monkeypatch):
-    from tests.support.publication_runtime import model_publication_context
-    from tests.support.publication_runtime import snapshot_for_turn
-    from data_agent.llm.request_policy import count_request_tokens
+    from data_agent.agent.publication.runtime import model_publication_context
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.llm.request_policy import count_request_tokens, RequestCapacityError, ONE_SHOT
+    from data_agent.llm.client import LLMClient
+    from types import SimpleNamespace as NS
     from data_agent.agent.publication.contracts import encode
     loop,cfg=engine
     frame=pd.DataFrame({"amount":range(3000),"label":["字段"*30+str(i) for i in range(3000)]})
     loop.context.workspace.add("orders",frame)
     params={"topn_sort_by":"amount","topn_ascending":False,"topn_n":3000,"topn_columns":["amount","label"],"topn_output":"records"}
     _s1_register(loop,"完整交付3000条原值，不截断",[{"kind":"table","scope":{"datasets":["orders"],"metrics":["amount","label"],"parameters":params}}])
-    execute(loop,"top_n",{"name":"orders","n":3000});snapshot=snapshot_for_turn(loop);before=snapshot.as_dict()
-    view=model_publication_context(snapshot,loop.context.analysis_state,budget=164000,soft_budget=65536)
-    assert not view.get("model_view_issue") and view["model_view_budget"]["expanded_past_soft_target"]
+    execute(loop,"top_n",{"name":"orders","n":3000});snapshot=component_snapshot(loop);before=snapshot.as_dict()
+    host=snapshot.as_dict()
+    rows,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],effects=host['effects'])
+    view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,projection=projection,
+        completed_detail={'claim':set(),'artifact':set(),'effect':set()})
+    assert not view.get("model_view_issue")
     assert count_request_tokens(cfg.model_id,[{"role":"system","content":encode(view)}],tokenizer_path=cfg.model_tokenizer)["tokens"]>65536
     values=[dict(zip(view["claim_fields"],r))["value"] for r in view["claims"]]
     records=next(v for v in values if isinstance(v,list))
     assert records==[{"amount":i,"label":"字段"*30+str(i)} for i in reversed(range(3000))]
-    tiny=model_publication_context(snapshot,loop.context.analysis_state,budget=100,soft_budget=65536)
-    assert tiny["model_view_issue"]["code"]=="publication_context_size" and snapshot.as_dict()==before
+    calls=[]
+    def transport(**kwargs):
+        calls.append(kwargs)
+        return NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')])
+    client=LLMClient(transport=transport,request_policy=ONE_SHOT)
+    client.chat([],system=encode(view))
+    assert len(calls)==1 and calls[0]['messages'][0]['content']==encode(view)
+    monkeypatch.setattr(cfg,'model_max_input_tokens',100)
+    with pytest.raises(RequestCapacityError) as failure:client.chat([],system=encode(view))
+    assert failure.value.code=='request_context_capacity' and len(calls)==1 and snapshot.as_dict()==before
 
 
 def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import model_publication_context
-    from tests.support.publication_runtime import snapshot_for_turn
+    from data_agent.agent.publication.runtime import model_publication_context, collect_products
+    from data_agent.agent.publication.deliveries import project_deliveries
     loop,_=engine
     request(loop,"报告当前合计并解释",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}},purposes=["interpretation"])
-    execute(loop,"describe_dataset",{"name":"orders"});snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
-    view=model_publication_context(snapshot,loop.context.analysis_state,budget=1000000)
+    execute(loop,"describe_dataset",{"name":"orders"})
+    claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
+    state=loop.context.analysis_state
+    rows,projection=project_deliveries(state.answer_requirements,claims)
+    binding={'claim_ids':list(dict.fromkeys(cid for delivery in state.answer_requirements[0]['necessary_deliveries']
+        for cid in projection[delivery['id']]['claim_ids'])),'context_claim_ids':[c['id'] for c in claims],
+        'open_purposes':['interpretation']}
+    snapshot=component_snapshot(loop,bindings={state.answer_requirements[0]['id']:binding});host=snapshot.as_dict()
+    view=model_publication_context(host,state,host['requirements'][0],rows=rows,projection=projection,
+        completed_detail={'claim':set(),'artifact':set(),'effect':set()})
     needed=set(host["requirements"][0]["context_claim_ids"])
     assert needed-set(host["requirements"][0]["claim_ids"])
     assert needed.issubset({row[0] for row in view["claims"]})

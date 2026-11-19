@@ -1,4 +1,6 @@
 """diag06 unchanged typed proposals against original owned results, no Provider."""
+from tests.support.component_drafts import component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
 import hashlib
 import json
@@ -7,7 +9,6 @@ from types import SimpleNamespace as NS
 import zipfile
 
 import pytest
-from tests.support.publication_runtime import snapshot_for_turn
 from tests.test_trusted_publication_semantics import engine
 
 ORIGINAL = Path('tests/fixtures/s5-refactor-diag06')
@@ -77,7 +78,7 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
         # The explicit offered archive view was already supplied above. Bind
         # actual canonical offsets and current read-only snapshot correlation;
         # no request root, permission, receipt or successful product is added.
-        actual_snapshot=snapshot_for_turn(loop).as_dict()
+        actual_snapshot=component_snapshot(loop).as_dict()
         loop._publication_terminal_requirements=deepcopy(actual_snapshot['requirements'])
         loop._publication_terminal_products={kind:{item['id']:deepcopy(item) for item in actual_snapshot[key]}
             for kind,key in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
@@ -121,7 +122,7 @@ def test_current_proofs_cannot_authorize_products_omitted_from_actual_offered_co
     import data_agent.agent.publication.runtime as runtime
     loop,_=engine
     _computed(loop)
-    host=snapshot_for_turn(loop).as_dict()
+    host=component_snapshot(loop).as_dict()
     required={c['id'] for c in host['claims'] if c.get('target',{}).get('statistic') in {'rows','sum'}}
     assert len(required)==2
     actual=runtime.model_publication_context
@@ -136,7 +137,7 @@ def test_current_proofs_cannot_authorize_products_omitted_from_actual_offered_co
         for p in ('interpretation','limitation','conditional_action')]})
     with pytest.raises(ContractError) as error:prepare_terminal_draft(loop,response)
     assert error.value.code=='request_context_view'
-    assert snapshot_for_turn(loop).as_dict()==host
+    assert component_snapshot(loop).as_dict()==host
     assert not loop.context.analysis_state.accepted_answers
 
 
@@ -183,12 +184,11 @@ def test_nonempty_main_content_cannot_bypass_original_once_audit(engine):
 
 def test_internal_typed_draft_fault_does_not_request_model_json_repair(engine):
     from tests.test_s5_typed_terminal import _computed
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
     _computed(loop)
     before=deepcopy(loop.messages)
-    with pytest.raises(ContractError) as error:publish(loop,'not JSON')
+    with pytest.raises(ContractError) as error:_publication_owner.publish(loop,'not JSON')
     assert error.value.code=='request_terminal_draft'
     assert loop.messages==before
     assert not loop._turn_finalization_recovery_used

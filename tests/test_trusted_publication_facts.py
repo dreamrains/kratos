@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """New fact resolver must use exact existing receipt files, never model prose."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -92,7 +94,7 @@ def test_fact_resolver_rejects_unbound_or_stale_sources(source,fault):
 
 def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     ctx,_,_,_ = source
     fact = resolve()
     snap = HostSnapshot.freeze(session_id="s1",turn_id="t1",history_revision=1,requirement_revision=1,
@@ -102,7 +104,7 @@ def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
                        "open_purposes":[],"artifact_ids":[],"gap":None,"withdrawn":False}])
     raw=json.dumps({"schema":CURRENT_ANSWER_SCHEMA,
                     "sections":[{"requirement_ids":["r1"],"parts":[{"kind":"claim","ref":fact['id']}]}]})
-    answer=PublicationService(snap).publish(raw).as_dict()
+    answer=compose_component(PublicationService(snap), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert "120" in answer["body"] and "单位未知" in answer["body"]
     assert answer["source_snapshot"]["claims"][0]["basis_refs"][0]["receipt_id"] == "tr1"
     assert answer["requirement_outcomes"][0]["status"] == "answered"

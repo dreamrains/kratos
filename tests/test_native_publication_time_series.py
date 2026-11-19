@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Native temporal analysis, forecasts, and exact period comparisons."""
 
 import json
@@ -22,22 +26,20 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     # VP-C05 / CP-AC11: a valid long window cannot fail because a host
     # requirement accidentally inherits the model's 128-reference limit.
     from tests.support.synthesis_publication import _curve_actual
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
     from data_agent.agent.publication.turns import ensure_request_root
     ensure_request_root(loop)
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]
     assert points[-1]['value']==round(.5*365**(-.4),4)
-    answer=PublicationService(host).publish(draft(host)).as_dict()
+    answer=compose_component(PublicationService(host), sections=_component_json.loads(draft(host)).get('sections', [])).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     assert {t['ref'] for t in answer['render_trace'] if t['kind']=='claim'}==set(host.as_dict()['requirements'][0]['claim_ids'])
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-    prompt=publication_prompt(loop)
+    prompt=_publication_owner.publication_prompt(loop)
     from data_agent.llm.request_policy import resolve_request_budget
     from data_agent.config import get_config
     cfg=get_config();policy=resolve_request_budget(cfg.model_id,cfg,cfg.max_tokens)
@@ -184,8 +186,6 @@ def test_time_series_closed_adapter_rejects_real_source_or_method_tampering(engi
 @pytest.mark.parametrize("fault",[None,"date","value","metric","kind"])
 def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tmp_path,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -195,7 +195,7 @@ def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tm
     if fault=="value":params["time_series_value_col"]="other"
     spec={"kind":"fit" if fault=="kind" else "table","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
     plan=_s1_register(loop,"交付原时间序列统计和边界",[spec]);rid,result=execute(loop,"analyze_time_series",_time_series_args())
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();row=host["requirements"][0]
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     _save_native_case_observation(tmp_path,loop,"time-series-formal-scope",fault=fault,plan=plan,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=host)
     assert bool(row["gap"])==bool(fault),row
@@ -213,10 +213,10 @@ def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tm
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
     loop.auxiliary_llm_client=_NativeProductModel('explicit time-series fact mechanism review',None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_number(body,k,v) for k,v in expected.items())
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"]
     assert accepted["source_snapshot"]["claims"]==host["claims"]
@@ -331,8 +331,6 @@ def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engi
 @pytest.mark.parametrize("fault",[None,"date","method","metric","kind"])
 def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -341,7 +339,7 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,f
     if fault=="date":params["forecast_date_col"]="other"
     if fault=="method":params["forecast_method"]="backtest"
     spec={"kind":"table" if fault=="kind" else "forecast","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
-    plan=_s1_register(loop,"交付未来三小时点预测及未校准启发带",[spec]);rid,result=execute(loop,"forecast",_forecast_args());snapshot=snapshot_for_turn(loop);snap=snapshot.as_dict();row=snap["requirements"][0]
+    plan=_s1_register(loop,"交付未来三小时点预测及未校准启发带",[spec]);rid,result=execute(loop,"forecast",_forecast_args());snapshot=component_snapshot(loop);snap=snapshot.as_dict();row=snap["requirements"][0]
     _save_native_case_observation(tmp_path,loop,"forecast-formal-scope",fault=fault,plan=plan,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=snap)
     assert bool(row["gap"])==bool(fault),snap
@@ -361,11 +359,11 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,f
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
     loop.auxiliary_llm_client=_NativeProductModel('explicit forecast fact mechanism review',None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert "未校准" in visible_text(body)
     assert all(has_record(body,v) for v in result["forecast"])
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"]
     assert accepted["source_snapshot"]["claims"]==snap["claims"]
@@ -469,8 +467,6 @@ def test_periods_closed_adapter_rejects_coherent_but_false_actual_values(engine,
 @pytest.mark.parametrize("fault",[None,"date","dimensions","formula","metric","kind"])
 def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine,tmp_path,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -480,7 +476,7 @@ def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine
     if fault=="dimensions":params["comparison_dimensions"]=["group"]
     if fault=="formula":params["comparison_formulas"]={"amount":{"operator":"ratio_of_sums","numerator":"amount","denominator":"other"}}
     spec={"kind":"fit" if fault=="kind" else "table","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
-    plan=_s1_register(loop,"交付原两期比较和有效范围",[spec]);rid,result=execute(loop,"compare_periods",_periods_args());snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();row=host["requirements"][0]
+    plan=_s1_register(loop,"交付原两期比较和有效范围",[spec]);rid,result=execute(loop,"compare_periods",_periods_args());snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     _save_native_case_observation(tmp_path,loop,"period-formal-scope",fault=fault,plan=plan,receipt=receipt,result=result,host=host)
     assert bool(row["gap"])==bool(fault),row
@@ -498,10 +494,10 @@ def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==dict(params,comparison_formulas={})
     loop.auxiliary_llm_client=_NativeProductModel('explicit period fact mechanism review',None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert has_record(body,{"前期合计":30.,"后期合计":70.,"差值":40.,"变化率":"133.33%","前期日均":15.,"后期日均":35.,"日均差值":20.,"日均变化率":"133.33%"})
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"]
     assert accepted["source_snapshot"]["claims"]==host["claims"]
@@ -521,10 +517,9 @@ def test_periods_unknown_first_period_does_not_erase_or_downgrade_independent_kn
 
 @pytest.mark.parametrize("output",["comparison","observation"])
 def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projection(engine,tmp_path,output):
-    from tests.support.publication_runtime import model_publication_context
+    from data_agent.agent.publication.runtime import model_publication_context
+    from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -532,8 +527,18 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     loop,_=engine;loop.context.workspace.add("orders",_periods_frame("invalid_date"))
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_output":output,"period_a":"2026-09-01~2026-09-02","period_b":"2026-09-03~2026-09-04"}
     plan=_s1_register(loop,"交付完整审计表和真实范围",[{"kind":"table","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":params}}])
-    rid,result=execute(loop,"compare_periods",_periods_args());snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
-    view=model_publication_context(snapshot,loop.context.analysis_state,budget=1000000,soft_budget=1)
+    rid,result=execute(loop,"compare_periods",_periods_args())
+    from data_agent.agent.publication.runtime import collect_products
+    products=collect_products(loop.context.analysis_state,loop.session_id)
+    _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,products[0],products[1],effects=products[4],product_gaps=products[2])
+    need=loop.context.analysis_state.answer_requirements[0]['necessary_deliveries'][0]
+    actual=projected[need['id']]
+    binding={'claim_ids':actual['claim_ids']}
+    if actual['gap']:binding['gap']=actual['gap']
+    snapshot=component_snapshot(loop,bindings={need['requirement_id']:binding});host=snapshot.as_dict()
+    rows,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],effects=host['effects'])
+    view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,projection=projection,
+        completed_detail={'claim':set(),'artifact':set(),'effect':set()})
     required={cid for req in host["requirements"] for cid in req["claim_ids"]}
     assert required and required.issubset({row[0] for row in view["claims"]})
     original={c["id"]:c for c in host["claims"]}
@@ -552,12 +557,12 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     expected_status="partial" if output=="comparison" else "answered"
     assert bool(claims[0]["target"].get("completion_gap"))==(output=="comparison")
     loop.auxiliary_llm_client=_NativeProductModel('explicit period audit mechanism review',None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]==expected_status
     if output=="comparison":assert has_record(body,{"前期合计":30.,"后期合计":70.,"差值":40.,"变化率":"133.33%"})
     else:
         for label,value in [("原始记录数",6),("有效日期记录数",4),("日期排除记录数",2),("日期缺失记录数",1),("坏日期记录数",1)]:assert has_number(body,label,value)
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"] and accepted["source_snapshot"]["claims"]==host["claims"]
     assert accepted["requirement_outcomes"][0]["status"]==expected_status
@@ -567,8 +572,6 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
 def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     """Explicit valid backtest request closes the actual forecast and saved answer."""
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -581,7 +584,7 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     args=_forecast_args(method="backtest")
     rid,result=execute(loop,"forecast",args)
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();row=host["requirements"][0]
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     _save_native_case_observation(tmp_path,loop,"forecast-backtest-formal",plan=plan,receipt=receipt,
         result=result,host=host)
     assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
@@ -600,12 +603,12 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
     loop.auxiliary_llm_client=_NativeProductModel('explicit backtest fact mechanism review',None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["audit_status"]=="reviewed"
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert "未校准" in visible_text(body)
     assert all(has_record(body,v) for v in result["forecast"])
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1]
     accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"]

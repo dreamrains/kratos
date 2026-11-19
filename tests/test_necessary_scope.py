@@ -1,4 +1,5 @@
 """Original intent through real tools, the original card and durable choices."""
+from data_agent.agent.publication import runtime as _publication_owner
 import json
 from copy import deepcopy
 
@@ -328,11 +329,10 @@ def test_ordinary_answer_does_not_expand_the_approved_necessary_scope(engine):
 
 def test_durable_scope_reaches_real_host_snapshot_and_rejects_duplicate_need_identity(engine):
     from data_agent.agent.publication.requirements import validate_confirmed_necessary_scope
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='scope_snapshot',frame=frame)
     record=answer(loop,active,'confirm_scope')
-    snapshot=snapshot_for_turn(loop).as_dict()
+    snapshot=_publication_owner.snapshot_for_turn(loop).as_dict()
     current=next(r for r in snapshot['requirements'] if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
     confirmed=current['necessary_scope']
     assert confirmed['confirmation_id']==record.confirmation_id

@@ -1,4 +1,7 @@
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
 
 import json
@@ -8,11 +11,7 @@ import pytest
 from data_agent.agent.publication.contracts import encode
 
 from tests.support.plan_inputs import comparison_goal_deliveries
-from tests.support.publication_runtime import (
-    decode_review_request,
-    is_publication_review,
-    snapshot_for_turn,
-)
+from tests.support.publication_runtime import decode_review_request, is_publication_review
 from tests.support.rendered_text import has_number, has_numeric_literal
 from tests.support.synthesis_publication import _host_answer, _v2_compare_args
 from tests.test_trusted_publication_runtime import draft as _v2_draft, request as _v2_request
@@ -20,12 +19,10 @@ from tests.test_trusted_publication_semantics import engine, execute as _v2_exec
 
 
 def test_terminal_publication_prepares_the_packet_and_rejects_unbound_comparison(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=_v2_comparison(engine)
-    proposal=json.loads(_v2_draft(snapshot_for_turn(loop)))
+    proposal=json.loads(_v2_draft(component_snapshot(loop)))
     proposal["sections"][0]["parts"].append({"kind":"claim","ref":"foreign_comparison"})
-    body,error=publish(loop,json.dumps(proposal))
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(json.dumps(proposal)).get('sections', []))
     assert error is None and has_number(body, 'amount：前期', 60) and has_number(body, 'amount：后期', 120) and has_number(body, 'amount：差值', 60)
     assert any(i["code"]=="unknown_claim_ref" for i in loop._accepted_answer["issues"])
     assert not loop.context.analysis_state.accepted_answers
@@ -40,18 +37,16 @@ def test_confirmed_analysis_goal_is_guarded_when_semantic_output_is_unavailable(
 
 
 def test_terminal_publication_rebuilds_a_ready_preview_after_late_evidence(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     _v2_request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     early,_=_v2_execute(loop,"describe_dataset",{"name":"orders"})
-    preview=snapshot_for_turn(loop)
+    preview=component_snapshot(loop)
     _v2_request(loop,"比较两期金额",comparison_goal_deliveries('orders',['amount'],'2026-09-01~2026-09-06','2026-09-07~2026-09-12'))
     late,_=_v2_execute(loop,"compare_periods",_v2_compare_args())
     loop.context.analysis_state.evidence_records.append({"id":"ev_annotation","claim":"自报高置信度","confidence":"high"})
-    final=snapshot_for_turn(loop)
+    final=component_snapshot(loop)
     assert final.digest!=preview.digest
-    body,error=publish(loop,_v2_draft(final));assert error is None
+    body,error=component_candidate(loop,snapshot=final,sections=_component_json.loads(_v2_draft(final)).get('sections', []));assert error is None
     assert "12" in body and has_number(body, 'amount：前期', 60) and has_number(body, 'amount：后期', 120)
     assert {p["receipt_id"] for c in final.as_dict()["claims"] for p in c["basis_refs"]}=={early,late}
     assert "自报高置信度" not in body
@@ -61,7 +56,7 @@ def test_explicit_subquestion_requires_visible_result_or_specific_gap(engine):
     from tests.test_trusted_publication_pipeline import accept_all
     loop,_=_income_actual(engine)
     _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
+    host=component_snapshot(loop);answer=_host_answer(host,auditor=accept_all)
     outcomes=answer['requirement_outcomes']
     assert [r['status'] for r in outcomes]==['answered','not_computed']
     assert '100' in answer['body'] and '复购率：未计算' in answer['body']
@@ -118,30 +113,26 @@ def test_presentation_followup_outside_followup_phrases_still_validates(engine,m
 
 
 def test_r1_publication_validator_exception_never_releases_candidate(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.llm.client import Response
     loop,_=engine
     _v2_request(loop,"解释当前记录",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},kind="result",purposes=["interpretation"])
     _v2_execute(loop,"describe_dataset",{"name":"orders"})
-    host=snapshot_for_turn(loop);raw=json.loads(_v2_draft(host));raw["sections"][0]["parts"].append({"kind":"text","purpose":"interpretation","text":"收入为999。","claim_refs":host.as_dict()["requirements"][0]["claim_ids"]})
+    host=component_snapshot(loop);raw=json.loads(_v2_draft(host));raw["sections"][0]["parts"].append({"kind":"text","purpose":"interpretation","text":"收入为999。","claim_refs":host.as_dict()["requirements"][0]["claim_ids"]})
     class BrokenAudit:
         def chat_once(self, messages, system='', response_format=None, **kwargs):
             assert response_format == {'type': 'json_object'}
             return self.chat(messages, system=system, **kwargs)
         def chat(self,*a,**k): raise ZeroDivisionError("unavailable audit")
     loop.client=BrokenAudit()
-    body,error=publish(loop,json.dumps(raw));assert error is None
+    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(raw)).get('sections', []));assert error is None
     assert not has_numeric_literal(body, '999') and "12" in body and loop._accepted_answer["audit_status"]=="unavailable"
 
 
 def test_r1_missing_current_packet_never_releases_candidate(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     _v2_request(loop,"计算收入",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    host=snapshot_for_turn(loop);raw=json.loads(_v2_draft(host));raw["sections"][0]["parts"]=[{"kind":"claim","ref":"fabricated_income_999"}]
-    body,error=publish(loop,json.dumps(raw));assert error is None
+    host=component_snapshot(loop);raw=json.loads(_v2_draft(host));raw["sections"][0]["parts"]=[{"kind":"claim","ref":"fabricated_income_999"}]
+    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(raw)).get('sections', []));assert error is None
     assert not has_numeric_literal(body, '999') and "未计算" in body and host.as_dict()["claims"]==[]
 
 
@@ -149,7 +140,7 @@ def test_r1_exhausted_revision_retains_only_selected_current_receipt_values(engi
     from tests.test_trusted_publication_pipeline import accept_all
     loop,_=_income_actual(engine)
     _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);raw=json.loads(_v2_draft(host))
+    host=component_snapshot(loop);raw=json.loads(_v2_draft(host))
     raw['sections'][0]['parts'].append({'kind':'claim','ref':'invented-repeat-20-percent'})
     answer=_host_answer(host,raw,auditor=accept_all)
     assert '100' in answer['body'] and '复购率为20%' not in answer['body'] and '复购率：未计算' in answer['body']
@@ -158,8 +149,6 @@ def test_r1_exhausted_revision_retains_only_selected_current_receipt_values(engi
 
 
 def test_invalid_internal_draft_rejects_without_rewrite_and_typed_facts_survive(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     _v2_request(loop,"计算金额合计",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     _v2_execute(loop,"describe_dataset",{"name":"orders"})
@@ -167,9 +156,9 @@ def test_invalid_internal_draft_rejects_without_rewrite_and_typed_facts_survive(
     raw="收入为100。复购率为20%。"
     from data_agent.agent.publication.contracts import ContractError
     with pytest.raises(ContractError) as refused:
-        publish(loop,raw)
+        _publication_owner.publish(loop,raw)
     assert refused.value.code=='request_terminal_draft'
-    body,error=publish(loop,_v2_draft(snapshot_for_turn(loop)));assert error is None
+    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(_v2_draft(component_snapshot(loop))).get('sections', []));assert error is None
     assert has_number(body, 'amount：sum', 180) and "复购率为20%" not in body and "计算复购率：未计算" in body
 
 
@@ -184,8 +173,6 @@ def _v2_confirmed_without_result(engine,content):
     from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.session.history import load_canonical_history
     loop,cfg=engine
     _v2_request(loop,content,{'kind': 'series', 'scope': {'datasets': ['orders']}})
@@ -194,7 +181,7 @@ def _v2_confirmed_without_result(engine,content):
     service=loop._confirmation_runtime();service.request(candidate)
     record=service.checkpoint(loop.session_id)
     service.respond(loop.session_id,record.confirmation_id,record.options[0].value,expected_version=record.version,idempotency_key="confirmed_no_result")
-    host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
+    host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert host.as_dict()["confirmation_refs"] and host.as_dict()["claims"]==[]
     assert "未计算" in body and loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
 
@@ -202,7 +189,6 @@ def _v2_confirmed_without_result(engine,content):
 def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=False):
     from tests.test_trusted_publication_runtime import AppClient
 
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.llm.client import Response
     import pandas as pd
     loop,_=engine
@@ -256,7 +242,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
         loop.prepare_for_bound_upload()
         loop.context.workspace.add("orders",pd.DataFrame({"amount":[20,20]}))
         second=loop.run_turn_structured(text).content
-        assert "180块钱" not in second and not snapshot_for_turn(loop).as_dict()["claims"]
+        assert "180块钱" not in second and not _publication_owner.snapshot_for_turn(loop).as_dict()["claims"]
 
 
 def _income_actual(engine):

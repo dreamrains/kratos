@@ -1,6 +1,10 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.hypothesis_cases import register_amount_candidates, amount_candidates
 
 import json
@@ -25,7 +29,6 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     from data_agent.agent.hypotheses import persist_hypothesis_set,hydrate_hypothesis_refs
     from tests.test_trusted_publication_runtime import request
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');load_data(str(path),'sales');assert loop.context.workspace.exists('sales')
     state=loop.context.analysis_state;content='请提出并检验至少两种竞争性假设，分析sales的amount描述性趋势；没有对照时原因保持未决。'
     request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
@@ -40,13 +43,12 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     if source=='changed_version':loop.context.workspace.add('sales',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[90.,80.,70.]}))
     elif source=='missing_original':
         original=Path(next(r['artifact_path'] for r in state.dataset_contracts if r.get('dataset')=='sales'));original_raw=original.read_bytes();original.rename(original.with_suffix('.preserved'));assert original.with_suffix('.preserved').read_bytes()==original_raw and not original.exists()
-    hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)[-1];host=snapshot_for_turn(loop).as_dict()
-    from tests.support.publication_runtime import publish
+    hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)[-1];snapshot=_publication_owner.snapshot_for_turn(loop);host=snapshot.as_dict()
     from tests.test_trusted_publication_runtime import draft
     reviewer=_HOriginalPublicReview(content);loop.auxiliary_llm_client=reviewer
     from tests.support.review_observation import observe_review
     with observe_review(reviewer):
-        body,error=publish(loop,draft(snapshot_for_turn(loop)))
+        body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=json.loads(draft(snapshot))['sections']))
     (tmp_path/'q14-cross.json').write_text(json.dumps({'route':route,'actual_public_review':reviewer.audit_requests,'hypotheses':hypotheses,'raw':raw,'host':host,'body':body,'error':error,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     assert len({h['claim'] for h in hypotheses['hypotheses']})>=2
     hids={h['id'] for h in hypotheses['hypotheses']}
@@ -270,10 +272,8 @@ class _HOriginalPublicReview:
 
 
 def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=False):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import draft
-    snapshot=snapshot_for_turn(loop);review=_HOriginalPublicReview(content,permitted_unknown=permitted_unknown)
+    snapshot=component_snapshot(loop);review=_HOriginalPublicReview(content,permitted_unknown=permitted_unknown)
     loop.auxiliary_llm_client=review
     host=snapshot.as_dict();requirements=[r for r in host['requirements'] if not r['withdrawn']]
     owned={cid for r in requirements for key in ('claim_ids','product_claim_ids','context_claim_ids') for cid in r.get(key,[])}
@@ -282,9 +282,9 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=Fals
     if actions:raw=_h_with_reviewed_action_candidates(raw,host['requirements'])
     from tests.support.review_observation import observe_review
     with observe_review(review):
-        body,error=publish(loop,raw)
+        body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(raw).get('sections', []))
     assert error is None,error
-    assert commit(loop,{'role':'assistant'},body) is None
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
     answer=loop._accepted_answer;assert answer
     for claim in selected:
         spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
@@ -311,7 +311,6 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.hypotheses import update_hypotheses_from_evidence,receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.workbench_view import build_workbench_view
     loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]});path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'sales')
     content='检验sales的amount是否变化；同时保留竞争原因的未决边界。'
@@ -374,7 +373,6 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
     import hashlib
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -416,7 +414,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
         path=root/trend['detail_ref']['path'];backup=path.with_suffix('.preserved-original')
         assert path.resolve().is_relative_to(root.resolve()) and backup.resolve().is_relative_to(root.resolve()) and not backup.exists()
         raw=path.read_bytes();path.rename(backup);assert backup.read_bytes()==raw and not path.exists()
-        snapshot=snapshot_for_turn(loop).as_dict();view=build_workbench_view(state)
+        snapshot=component_snapshot(loop).as_dict();view=build_workbench_view(state)
     assert not trend_ids & {c['id'] for c in snapshot['claims']}
     assert not trend_ids & {c['id'] for c in view['verified_conclusions']}
     assert comparison_ids <= {c['id'] for c in view['verified_conclusions']}
@@ -971,7 +969,6 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.publication import native
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.analysis_flow import commit_analysis_plan
     from tests.support.publication_runtime import request,native_tool_receipt
@@ -1046,7 +1043,7 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
             return value
         with monkeypatch.context() as observers:
             observers.setattr(native,'_hypothesis_execution_context',drift_after_original_builder)
-            with pytest.raises(ContractError) as refused:snapshot_for_turn(loop)
+            with pytest.raises(ContractError) as refused:component_snapshot(loop)
         assert mutations and refused.value.code=='hypothesis_execution_context'
         assert str(refused.value)=='冻结前当前计划或整步骤已变化。'
         assert state.analysis_plan==mutations[0]['committed_plan'] and state.tool_receipts==original_receipts

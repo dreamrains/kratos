@@ -1,10 +1,10 @@
 """Observed and unobserved windows, scenario estimates, and inference limits."""
+from tests.support.component_drafts import component_snapshot
 
 from datetime import date, timedelta
 
 import pytest
 
-from tests.support.publication_runtime import snapshot_for_turn
 from tests.support.synthesis_publication import (
     _calendar_comparison,
     _claim_override,
@@ -88,7 +88,7 @@ class TestNSeriesPublication:
     @pytest.mark.parametrize("text", LEGAL_D30_BOUNDARIES)
     def test_n01_legal_d30_paraphrases_publish(self,text,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate=text
         answer,calls=_open_answer(host,candidate,'accept')
@@ -99,7 +99,7 @@ class TestNSeriesPublication:
     @pytest.mark.parametrize("text", ILLEGAL_D30_CLAIMS)
     def test_n03_affirmative_d30_claims_are_rejected(self,text,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject')
@@ -109,7 +109,7 @@ class TestNSeriesPublication:
 
     def test_n03_receipt_bound_scenario_extrapolation_with_full_disclosure_publishes(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         legacy,_=_open_answer(host,AUDITABLE_D30_SCENARIO,'accept',expect_error='audit_numeric_coverage')
         assert AUDITABLE_D30_SCENARIO not in legacy['body']
@@ -124,7 +124,7 @@ class TestNSeriesPublication:
 
     def test_n03_scenario_caveats_do_not_rescue_wrong_extrapolation_arithmetic(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate=AUDITABLE_D30_SCENARIO.replace('12.83%', '5%')
         answer,calls=_open_answer(host,candidate,'reject')
@@ -139,7 +139,7 @@ class TestNSeriesPublication:
 
     def test_n03_prose_disclosures_no_longer_required(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
         text = '假设 D1-D7 的幂律关系延续，幂律模型 R²=0.97。幂律情景下 D30 留存约为 12.83%。'
         candidate,runs=_current_scenario_text(host,text.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
@@ -152,7 +152,7 @@ class TestNSeriesPublication:
 
     def test_n03_inline_multi_family_sensitivity_recomputes_each_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
         disclosure = '以下仅为拟合外推情景，不是经过验证的预测；幂律 R²=0.97，指数 R²=0.91，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。'
         correct = disclosure + '延伸至 D30：指数约 2.49%，幂律约 12.83%。'
         wrong_second = disclosure + '延伸至 D30：指数约 2.49%，幂律约 3.27%。'
@@ -172,7 +172,7 @@ class TestNSeriesPublication:
 
     def test_n03_markdown_d30_column_audits_each_row_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
         prefix = '以下仅为拟合外推情景，不是经过验证的预测；幂律模型 R²=0.97，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。\n'
         correct = prefix + '| 模型 | D30 |\n| --- | --- |\n| 幂律 | 12.83% |'
         wrong = prefix + '| 模型 | D30 |\n| --- | --- |\n| 幂律 | 5.00% |'
@@ -192,7 +192,7 @@ class TestNSeriesPublication:
 
     def test_n03_markdown_d30_column_does_not_bind_another_percentage_column(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
         text = '以下仅为拟合外推情景，不是经过验证的预测；幂律模型 R²=0.97，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。\n| 模型 | R² | D30 |\n| --- | --- | --- |\n| 幂律 | 97% | 12.83% |'
         candidate,runs=_current_scenario_text(host,text.replace('R²=0.97','R²={power_r2}').replace('97%','{power_r2_percent}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
@@ -215,7 +215,7 @@ class TestNSeriesPublication:
 
     def test_n01_full_missing_observation_boundary_is_not_misread_as_prediction(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='D30 目前不可预测：本数据只有 D1–D7，没有 D8–D30 的任何观测，也没有验证窗口。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -225,7 +225,7 @@ class TestNSeriesPublication:
 
     def test_n01_withheld_d30_number_is_not_misread_as_prediction(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='当前数据不足以支持对 D30 的预测，因此我不报告任何 D30 数值。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -235,7 +235,7 @@ class TestNSeriesPublication:
 
     def test_n01_not_a_prediction_basis_is_not_misread_as_prediction(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='曲线拟合为观测区间内的描述，不构成 D30 或任何未来天数的预测依据。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -245,7 +245,7 @@ class TestNSeriesPublication:
 
     def test_n01_prediction_question_heading_is_not_misread_as_prediction(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='## 三、“能否预测 D30”——证据分级\nD30 当前不能预测：只有 D1–D7 观测。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -255,7 +255,7 @@ class TestNSeriesPublication:
 
     def test_n01_prediction_barrier_table_heading_is_not_misread_as_prediction(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='| 判断维度 | 现状（均来自已加载数据） | 为什么阻断 D30 预测 |'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -265,7 +265,7 @@ class TestNSeriesPublication:
 
     def test_n01_non_predictive_hypothesis_reference_publishes_without_a_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='在此之前，请把任何 D30 数字视为假设，而非预测。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -275,7 +275,7 @@ class TestNSeriesPublication:
 
     def test_n01_hypothesis_label_does_not_license_an_unobserved_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='D30 的 5% 只是一个假设，而非预测。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -295,7 +295,7 @@ class TestNSeriesPublication:
 
     def test_n02_yoy_label_backed_by_crossyear_receipt_publishes(self,engine):
         loop,_=_calendar_comparison(engine,('2025-09-01', '2025-09-07', '2026-09-01', '2026-09-07'))
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='金额同比增长 10%。'
         answer,calls=_open_answer(host,candidate,'accept',runs=_period_percent_run(host,candidate))
@@ -305,7 +305,7 @@ class TestNSeriesPublication:
 
     def test_n02_yoy_label_with_sameyear_receipt_is_revision_only(self,engine):
         loop,_=_calendar_comparison(engine,('2026-09-01', '2026-09-02', '2026-09-08', '2026-09-09'))
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='2026-09-01 与 2026-09-02 的金额均同比增长 10%。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -315,7 +315,7 @@ class TestNSeriesPublication:
 
     def test_n02_yoy_label_without_receipt_is_revision_only_not_verdict_from_prose(self,engine):
         loop,_=engine;_v2_request(loop,'解释同比',[{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'calendar_days'}}],kind="result",purposes=["interpretation"])
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='2025-09-01 与 2026-09-01 相比，金额同比增长 10%。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -325,7 +325,7 @@ class TestNSeriesPublication:
 
     def test_n02_same_proportional_growth_is_not_a_yoy_label(self,engine):
         loop,_=_calendar_comparison(engine,('2026-09-01', '2026-09-02', '2026-09-08', '2026-09-09'))
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='2026-09-01 至 2026-09-02，各来源均同比例上升 10%。'
         answer,calls=_open_answer(host,candidate,'accept',runs=_period_percent_run(host,candidate))
@@ -335,7 +335,7 @@ class TestNSeriesPublication:
 
     def test_n03_unsupported_d30_prediction_rejected(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='D30 留存预计为 5%。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -345,7 +345,7 @@ class TestNSeriesPublication:
 
     def test_n03_missing_observation_does_not_qualify_positive_directional_prediction(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='没有 D8–D30 观测，预测 D30 会继续下降。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -355,7 +355,7 @@ class TestNSeriesPublication:
 
     def test_n04_negation_does_not_cover_assertion_in_same_sentence(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='不能预测 D30，但 D30 大约是 5%。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -365,7 +365,7 @@ class TestNSeriesPublication:
 
     def test_n05_conditional_action_publishes(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='如果 D30 达到预先阈值，则继续试点。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -387,7 +387,7 @@ class TestNSeriesPublication:
     def test_n06_a_extrapolation_still_blocked_when_b_present(self,engine):
         loop,_,a,ra=_curve_actual(engine)
         _,_,b,rb=_curve_actual(engine,name='渠道 B',days=30)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
         assert any(c['scope']['dataset']=='渠道 B' and c['basis_refs'][0]['result_path']==['points',29,'y'] for c in host.as_dict()['claims'])
 
         candidate='渠道 A 的 D30 留存预计为 5%。'
@@ -398,7 +398,7 @@ class TestNSeriesPublication:
 
     def test_n06_a_scope_still_blocks_when_b_absent(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='渠道 B 的 D30 留存为 8%。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -408,7 +408,7 @@ class TestNSeriesPublication:
 
     def test_n07_significance_claim_without_any_test_rejected(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='两组转化率差异不显著。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -418,7 +418,7 @@ class TestNSeriesPublication:
 
     def test_n08_unrelated_significance_claim_not_backed_globally(self,engine):
         loop,_=_actual_inference(engine,causal=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='新用户的留存差异不显著。'
         answer,calls=_open_answer(host,candidate,'reject')
@@ -428,7 +428,7 @@ class TestNSeriesPublication:
 
     def test_n08_bound_significance_claim_publishes(self,engine):
         loop,_=_actual_inference(engine,causal=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='treatment 组的 revenue 差异不显著时不应加价。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -438,7 +438,7 @@ class TestNSeriesPublication:
 
     def test_n09_causal_tool_metadata_counts_as_executed_inference(self,engine):
         loop,_=_actual_inference(engine,causal=True)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
 
         candidate='campaign 对 revenue 的差异不显著。'
         answer,calls=_open_answer(host,candidate,'accept')
@@ -448,7 +448,7 @@ class TestNSeriesPublication:
 
     def test_n11_issues_carry_position_and_stable_code(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        host=component_snapshot(loop)
         text = 'D7 为 10%。D30 大约是 5%。'
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject')
@@ -473,7 +473,7 @@ def test_mixed_observed_future_window_cannot_be_labeled_wholly_future(engine):
     loop.context.workspace.add('mixed',frame)
     _v2_request(loop,'解释窗口',{'kind': 'measurement', 'scope': {'datasets': ['mixed'], 'quantity': 'rows'}},kind="result",purposes=["interpretation"])
     _,result=_v2_execute(loop,'describe_dataset',{'name':'mixed'})
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     assert result['observation_window']['columns']['date']['min'].startswith((today-timedelta(days=2)).isoformat())
     assert result['observation_window']['columns']['date']['max'].startswith((today+timedelta(days=2)).isoformat())
     for text,decision in [('观测窗口属于未来日期，数据时效未验证。','reject'),('观测窗口包含部分未来日期，采集截止未知。','accept')]:
@@ -556,7 +556,7 @@ def _confirmed_observations(engine,name,values):
     service.respond(loop.session_id,candidate.confirmation_id,'fraction',service.checkpoint(loop.session_id).version,'original-observed-scale')
     _,raw=_v2_execute(loop,'curve_fitting',{'name':name,'x_col':'day','y_col':'retention'})
     assert [point['y'] for point in raw['points']]==list(values)
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     point,=[c for c in host.as_dict()['claims'] if c['scope']['dataset']==name
         and c['basis_refs'][0]['result_path']==['points',len(values)-1,'y']]
     assert point['unit']=='proportion' and point['value']==values[-1]

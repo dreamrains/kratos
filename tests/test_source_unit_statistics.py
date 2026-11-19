@@ -1,4 +1,9 @@
+from tests.support.source_units import source_unit_disclosures
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Original source units for distribution and time statistics."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 
@@ -15,8 +20,6 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('tool',['distribution_analysis','analyze_time_series'])
 def test_original_distribution_mean_and_time_statistics_positive_source_unit(engine,tmp_path,route,tool):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY']));path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');params=dict(source_unit_columns={'amount':'currency'})
     if tool=='distribution_analysis':kind='measurement';scope=dict(datasets=['sales'],metrics=['amount'],quantity='mean',parameters=params);args=dict(name='sales',columns='amount')
     else:kind='table';params.update(time_series_date_col='day',time_series_value_col='amount',time_series_output='statistics');scope=dict(datasets=['sales'],metrics=['amount'],parameters=params);args=dict(name='sales',date_col='day',value_col='amount')
@@ -24,7 +27,7 @@ def test_original_distribution_mean_and_time_statistics_positive_source_unit(eng
     (tmp_path/'actual-call.json').write_text(json.dumps(dict(receipt=rid,raw=raw,summary=summary),ensure_ascii=False,indent=2),encoding='utf-8')
     assert (raw['amount']['mean'] if tool=='distribution_analysis' else raw['statistics']['mean'])==15.
     _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;req=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']];signed=[c for c in claims if c['basis_refs'][0]['receipt_id']==rid and c['target'].get('source_unit_proof',{}).get('verified')]
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;req=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']];signed=[c for c in claims if c['basis_refs'][0]['receipt_id']==rid and c['target'].get('source_unit_proof',{}).get('verified')]
     (tmp_path/'original-positive-unit.json').write_text(json.dumps(dict(route=route,tool=tool,result=raw,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and answer['requirement_outcomes'][-1]['status']=='answered' and signed
     if tool=='distribution_analysis':assert any(c['value']==15. and c['unit']=='CNY' for c in signed)
@@ -34,13 +37,11 @@ def test_original_distribution_mean_and_time_statistics_positive_source_unit(eng
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_distribution_bound_original_scalar_statistics_do_not_label_count_or_inference(engine,tmp_path,route):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.,30.,40.],currency=['CNY']*4));path=tmp_path/'distribution.csv';frame.to_csv(path,index=False);load_data(str(path),'sales')
     expected={'mean':25.,'std':(125.)**.5,'min':10.,'25%':17.5,'50%':25.,'75%':32.5,'max':40.}
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity=q,parameters=dict(source_unit_columns={'amount':'currency'}))) for q in expected]
     request(loop,'交付当前amount原分布七项同量纲描述统计，源单位currency；计数及正态性推断不能被附上金额单位。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'distribution_scalar_units');rid,raw,_=_p1_original_call(loop,route,'distribution_analysis',dict(name='sales',columns='amount'))
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));claims=[c for c in snap.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid];signed=[c for c in claims if c['target'].get('source_unit_proof')]
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));claims=[c for c in snap.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid];signed=[c for c in claims if c['target'].get('source_unit_proof')]
     assert error is None and loop._accepted_answer['requirement_outcomes'][-1]['status']=='answered'
     assert {c['target']['statistic'] for c in signed}==set(expected)
     for c in signed:assert c['unit']=='CNY' and c['value']==pytest.approx(expected[c['target']['statistic']],abs=.0001)
@@ -53,8 +54,6 @@ def test_distribution_bound_original_scalar_statistics_do_not_label_count_or_inf
 @pytest.mark.parametrize('case',['mixed','missing','excluded','other_output'])
 def test_original_distribution_time_unit_failures_keep_independent_rows_and_original_range(engine,tmp_path,route,tool,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.source_units import source_unit_observation
     loop,_=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else None if case=='missing' else 'CNY']))
     if case=='excluded':frame=pd.concat([frame,pd.DataFrame(dict(day=['bad' if tool=='analyze_time_series' else '2026-09-03'],amount=[999. if tool=='analyze_time_series' else float('inf')],currency=['USD']))],ignore_index=True)
@@ -66,7 +65,7 @@ def test_original_distribution_time_unit_failures_keep_independent_rows_and_orig
         observation=source_unit_observation(frame,'amount','currency',tool,raw)
         assert observation==dict(reason=None,units=['CNY'],valid_rows=2)
         assert (raw['statistics']['mean'] if tool=='analyze_time_series' else raw['amount']['mean'])==15.
-    _p1_original_call(loop,route,'describe_dataset',dict(name='sales'));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    _p1_original_call(loop,route,'describe_dataset',dict(name='sales'));snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     assert error is None and answer['requirement_outcomes'][-1]['status']!='answered'
     assert any(c['value']==len(frame) and c['target'].get('statistic')=='rows' for c in snap.as_dict()['claims'])
     if case!='excluded':assert not any(c['basis_refs'][0]['receipt_id']==rid and c['target'].get('source_unit_proof') for c in snap.as_dict()['claims'])

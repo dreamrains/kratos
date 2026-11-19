@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 from tests.test_trusted_publication_semantics import engine
@@ -9,8 +11,6 @@ from data_agent.web.app import create_app
 
 def _verified_state(engine,count=1):
     """Declare one/eight actual observations before execution;keep the whole host snapshot."""
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -18,10 +18,10 @@ def _verified_state(engine,count=1):
     specs=[{'kind':'measurement','scope':dict(datasets=['orders'],quantity=q,**({'metrics':['amount']} if q!='rows' else {}))} for q in quantities]
     request(loop,"当前观测事实",specs)
     execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     assert len(snapshot.as_dict()["requirements"][0]["claim_ids"])==count
-    body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     return loop.context.analysis_state
 
 
@@ -142,7 +142,7 @@ def test_u02_pending_findings_are_separate_from_verified(engine):
     causal=next(p for p in workbench['pending_findings'] if p['claim']=='orders cause amount changes')
     assert causal['status']=='evidence_insufficient' and causal['relation']=='unresolved'
     goal=next(p for p in workbench['pending_findings'] if p['claim']=='需要区分订单量因果影响')
-    assert goal['status']=='partial' 
+    assert goal['status']=='partial'
     # All original U03 assertions share this identical, read-only projection.
     pending=workbench["pending_findings"]
     causal=next(p for p in pending if p["claim"]=="需要区分订单量因果影响")

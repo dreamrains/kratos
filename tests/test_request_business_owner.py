@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Request, business transition and coverage share the original host owner.
 
 Fixed semantic decisions only test the contract. Natural validation stays separate.
@@ -11,8 +14,7 @@ import pytest
 
 
 def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_path):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request, draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.agent.publication.contracts import digest, encode
@@ -28,11 +30,11 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
     (tmp_path/'original-source-receipt.bin').write_bytes(raw)
     assert digest(raw.decode('utf-8'))==receipt['detail_ref']['sha256']
     path.write_bytes(b'{}')
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     host=snapshot.as_dict()
     (tmp_path/'source-failure-snapshot.json').write_text(encode(host),'utf-8')
     def forbidden(_): pytest.fail('The host must not ask review to repair a failed current source proof.')
-    answer=PublicationService(snapshot,auditor=forbidden).publish(draft(snapshot)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=forbidden), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     assert not host['claims'] and answer['source_snapshot']==host
     assert {row['status'] for row in answer['requirement_outcomes']}=={'evidence_insufficient'}
     assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
@@ -41,7 +43,7 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
 @pytest.mark.parametrize('case', ['selected_missing','unselected','satisfied','unassessed','explanation_missing','invalid_span','foreign_reference'])
 def test_unavailable_source_product_only_explains_the_reviewed_original_result(case):
     from data_agent.agent.publication.contracts import source_gap_id, ContractError
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.audit import require_obligation_checks
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, outcomes
     from tests.support.audit_return import bind, document
@@ -53,7 +55,7 @@ def test_unavailable_source_product_only_explains_the_reviewed_original_result(c
     host=snapshot(requirements=[req])
     def review(payload):
         pytest.fail('A legacy descriptor is not an actual failed receipt or a reviewable product.')
-    answer=PublicationService(host,auditor=review).publish(draft(host,[])).as_dict()
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(draft(host,[])).get('sections', [])).as_dict()
     # The real evidence_insufficient positive lives immediately above, with
     # actual receipt bytes/SHA. A model's selection of this synthetic descriptor
     # cannot establish that live source failure or grant result completion.
@@ -88,7 +90,7 @@ def test_closed_count_scope_does_not_make_a_broken_amount_product_necessary():
 @pytest.mark.parametrize('missing', [False,True])
 def test_unavailable_optional_product_preserves_independent_actual_result(missing):
     from data_agent.agent.publication.contracts import source_gap_id
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, claim, outcomes
     from tests.support.audit_return import bind, document
     scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
@@ -107,7 +109,7 @@ def test_unavailable_optional_product_preserves_independent_actual_result(missin
             'disposition':'reject' if missing else 'accept',
             'evidence_refs':['total'],'reason':'Original result and optional products are separate.',
             'obligation_checks':checks}]))
-    answer=PublicationService(host,auditor=review).publish(draft(host,[{'kind':'claim','ref':'total'}])).as_dict()
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(draft(host,[{'kind':'claim','ref':'total'}])).get('sections', [])).as_dict()
     assert outcomes(answer)['r1']['status']==('partial' if missing else 'answered')
     assert any(t.get('ref')=='total' and t['disposition']=='accepted' for t in answer['render_trace'])
 
@@ -320,12 +322,11 @@ def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
 
 def test_request_projection_does_not_invent_a_business_owner(engine):
     from data_agent.agent.publication.turns import ensure_request_root
-    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     loop.messages = [{'role':'user','content':'同一业务换成新版本。','request_id':'source_change'}]
     loop._reset_turn_tracking(); loop._auto_save()
     root = ensure_request_root(loop)
-    req = next(r for r in snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==root['id'])
+    req = next(r for r in component_snapshot(loop).as_dict()['requirements'] if r['id']==root['id'])
     assert 'business_context' not in req
 
 
@@ -348,7 +349,7 @@ def test_coverage_identity_belongs_to_host_slots_not_repeated_part_ids():
 @pytest.mark.parametrize('prose_disposition',['accept','reject'])
 def test_available_internal_detail_is_not_automatically_published_or_required(prose_disposition,selected):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind,document
     req=dict(requirement(),request_root=True,source_request='报告当前总额；说明它仅限已上传记录。',
         context_claim_ids=['total','internal_detail'],product_claim_ids=['total','internal_detail'])
@@ -368,10 +369,10 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
     from data_agent.agent.publication.answer_references import build_reference_catalog
     catalog=build_reference_catalog(host.as_dict()['claims'])
     ref, = [key for key,row in catalog.items() if row['kind']=='quantity' and row['claim_id']=='total']
-    answer=PublicationService(host,auditor=review).publish(draft(host,[
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(draft(host,[
         {'kind':'claim','ref':'total'},*([{'kind':'claim','ref':'internal_detail'}] if selected else []),
         {'kind':'text','purpose':'interpretation','runs':[{'text':'当前总额为'},
-            {'ref':ref},{'text':'，仅限已上传记录。'}],'claim_refs':['total']}])).as_dict()
+            {'ref':ref},{'text':'，仅限已上传记录。'}],'claim_refs':['total']}])).get('sections', [])).as_dict()
     assert len(seen)==1 and {c['id'] for c in seen[0]['claims']}=={'total','internal_detail'}
     assert '120' in answer['body'] and ('internal-json-only' in answer['body'])==selected
     assert set(c['id'] for c in answer['source_snapshot']['claims'])=={'total','internal_detail'}
@@ -415,7 +416,7 @@ def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
 def test_partial_original_can_be_rewritten_without_completing_missing_analysis(tmp_path):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
     from data_agent.agent.publication.contracts import digest
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind,document
     source=dict(requirement('source',claims=['total']),
         source_request='报告当前总额并验证未来增长。')
@@ -438,9 +439,9 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(t
     from data_agent.agent.publication.answer_references import build_reference_catalog
     catalog=build_reference_catalog(host.as_dict()['claims'])
     ref, = [key for key,row in catalog.items() if row['kind']=='quantity' and row['claim_id']=='total']
-    answer=PublicationService(host,auditor=review).publish(draft(host,[{'kind':'text',
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(draft(host,[{'kind':'text',
         'purpose':'interpretation','runs':[{'text':'负责人可核对当前总额'},{'ref':ref},
-            {'text':'；未来窗口未观测，增长验证仍未完成。'}],'claim_refs':['total']}],refs=['style'])).as_dict()
+            {'text':'；未来窗口未观测，增长验证仍未完成。'}],'claim_refs':['total']}],refs=['style'])).get('sections', [])).as_dict()
     from data_agent.agent.publication.contracts import encode
     (tmp_path/'partial-style-answer.json').write_text(encode(answer),'utf-8')
     assert outcomes(answer)['source']['status']=='partial'
@@ -531,7 +532,7 @@ def test_failed_source_change_retains_predispatch_necessary_effect(engine):
 
 
 def test_fixed_required_effect_cannot_be_omitted_by_audit_accept():
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, claim, draft, text_part, outcomes
     from tests.support.audit_return import bind, document
     req = dict(requirement(claims=['total'],purposes=['interpretation']),request_root=True,
@@ -551,7 +552,7 @@ def test_fixed_required_effect_cannot_be_omitted_by_audit_accept():
             else: decisions.append(dict(d,part_id=p['part_id']))
         decisions.extend(dict(row,part_id=next(p['part_id'] for p in request['parts'] if p['kind']=='request')) for row in coverage.values())
         return bind(request,document(request,decisions))
-    a = PublicationService(host,auditor=review).publish(draft(host,[text_part('已计算。',refs=['total'])])).as_dict()
+    a = compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(draft(host,[text_part('已计算。',refs=['total'])])).get('sections', [])).as_dict()
     assert outcomes(a)['r1']['status'] != 'answered'
     assert any(i['code']=='business_effect_missing' for i in a['issues'])
 

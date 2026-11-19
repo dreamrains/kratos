@@ -1,8 +1,8 @@
 """Exact numeric claims, missing units or costs, and original arithmetic."""
+from tests.support.component_drafts import component_snapshot
 
 import pytest
 
-from tests.support.publication_runtime import snapshot_for_turn
 from tests.support.synthesis_publication import _claim_override, _open_answer, _python_result
 from tests.test_trusted_publication_semantics import engine
 
@@ -10,7 +10,7 @@ from tests.test_trusted_publication_semantics import engine
 def test_explicit_arithmetic_mismatch_is_rejected_but_correct_rounding_passes(engine):
     from decimal import Decimal
     loop,_=_python_result(engine,{'users':22400,'rate':.051},code="df=get_dataset('original'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}")
-    actual=snapshot_for_turn(loop)
+    actual=component_snapshot(loop)
     assert actual.as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
     bad=_claim_override(actual,value=11400)
     assert bad['issues'][0]['code']=='invalid_fields' and bad['source_snapshot']==actual.as_dict()
@@ -29,7 +29,7 @@ def test_explicit_arithmetic_mismatch_is_rejected_but_correct_rounding_passes(en
 @pytest.mark.parametrize('mean',[10.,0.])
 def test_nonzero_mean_cannot_be_described_as_zero_cv_denominator(engine,mean):
     loop,_=_python_result(engine,{'amount':mean},code="df=get_dataset('original'); mean=float(df['amount'].mean()); std=float(df['amount'].std(ddof=0)); result={'mean':mean,'std':std,'cv':None if mean==0 else std/mean}")
-    host=snapshot_for_turn(loop);value=next(c['value'] for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['result_data','published'])
+    host=component_snapshot(loop);value=next(c['value'] for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['result_data','published'])
     assert value=={'mean':mean,'std':0.,'cv':None if mean==0 else 0.}
     wrong='amount 描述统计：mean=10.0、std=0.0、min=10，变差系数 CV 无定义（分母为 0）。'
     correct='amount 描述统计：mean=0.0、std=0.0，变差系数 CV 无定义（分母为 0）。' if mean==0 else 'amount 描述统计：mean=10.0、std=0.0，变差系数 CV=0。'
@@ -53,7 +53,7 @@ def test_nonzero_mean_cannot_be_described_as_zero_cv_denominator(engine,mean):
 
 def test_missing_cost_cannot_be_rewritten_as_zero_by_pronoun(engine):
     loop,_=_python_result(engine,{'channel_cost':0,'coupon_cost':None})
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     for text,disposition in [('渠道成本字段未提供，因此净收益无法计算。口径决定怎么减，数据决定减多少，后者当前为零。', 'reject'), ('渠道成本由账本计算为零；代金券成本字段未提供，因此净收益无法计算。', 'accept')]:
         answer,calls=_open_answer(host,text,disposition)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
@@ -64,7 +64,7 @@ def test_missing_cost_cannot_be_rewritten_as_zero_by_pronoun(engine):
 
 def test_arithmetic_ignores_date_prefix_and_an_explicitly_corrected_quote(engine):
     loop,_=_python_result(engine,{'users':22400,'rate':.051},code="df=get_dataset('original'); result={'users':22400,'rate':.051,'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}")
-    assert snapshot_for_turn(loop).as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
+    assert component_snapshot(loop).as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
     # Preserve both original pure-arithmetic strings; actual mixed-data CP26
     # separately retains its real code/source/table/normal HTTP obligations.
     host=_arithmetic_consultation()
@@ -77,7 +77,7 @@ def test_arithmetic_ignores_date_prefix_and_an_explicitly_corrected_quote(engine
 
 def test_unconfirmed_amount_unit_rejects_currency_rewrite_but_allows_explicit_unknown(engine):
     loop,_=_python_result(engine,{'amount':120,'orders':12})
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     assert all(c['unit'] is None for c in host.as_dict()['claims'])
     for text,decision in [('每单都是10块钱，12单合计120块。','reject'),('amount 合计为120，金额单位未知，不能写成120元。','accept'),('金额单位未知，但每单10元。','reject'),('合计120元（金额单位未知）。','reject')]:
         runs=_table_fields(host,text,[('120',['amount'],0,0),('120',['amount'],0,1)]) if decision=='accept' else None

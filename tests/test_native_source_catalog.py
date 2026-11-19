@@ -200,6 +200,14 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
         assert all(parts[1][t['ref']]['dataset']=='M04-hyp-v2' for t in relations[1])
         assert all([t['relation'] for t in rows if parts[i][t['ref']]['text']=='渠道构成导致amount变化。']==['unresolved']
             for i,rows in enumerate(relations))
+        expected_patterns={
+            'amount逐日严格增长，每个相邻日都高于前一日。':['refuted','refuted'],
+            'amount先升后稳，次日高于首日且末日与次日持平。':['supported','refuted'],
+        }
+        for statement, expected in expected_patterns.items():
+            assert all(statement in answer['body'] for answer in answers)
+            assert [[t['relation'] for t in rows if parts[i][t['ref']]['text']==statement]
+                    for i,rows in enumerate(relations)]==[[relation] for relation in expected]
         exploration={r['id'] for r in state.tool_receipts if r.get('exploration_only')}
         assert len(exploration)==1
         # The semantic view contains immutable values, not internal proof

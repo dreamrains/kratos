@@ -1,4 +1,5 @@
 """diag05 originals and the main SDK's typed terminal/host product boundary."""
+from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import json
@@ -72,8 +73,7 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     draft=prepare_terminal_draft(loop,_submission(frame,{'content':[],'products':chosen})).as_dict()
     assert draft['schema']==CURRENT_ANSWER_SCHEMA
     # Independent original oracle; no model repeats any claim or requirement ID.
-    from tests.support.publication_runtime import snapshot_for_turn
-    claims={c['id']:c for c in snapshot_for_turn(loop).as_dict()['claims']}
+    claims={c['id']:c for c in component_snapshot(loop).as_dict()['claims']}
     selected=[claims[p['ref']] for s in draft['sections'] for p in s['parts'] if p['kind']=='claim']
     assert len(selected)==2
     assert any(c['value']==12 and c['target']['statistic']=='rows' for c in selected)
@@ -247,8 +247,7 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
         rejected=registry.execute('record_answer_targets',{'bindings':[{'catalogue_ids':[candidates[1]['id']]}]})
         assert json.loads(rejected.summary)['error_type']=='unknown_tool'
         assert state.to_dict()==before
-    from tests.support.publication_runtime import snapshot_for_turn
-    host=snapshot_for_turn(loop).as_dict()
+    host=component_snapshot(loop).as_dict()
     bound=next(r for r in host['requirements'] if r['text']=='计算orders的amount均值及independent的记录数')
     assert independent['id'] in bound['claim_ids']
     selected=set(bound['claim_ids']).intersection(c['id'] for c in candidates)

@@ -387,7 +387,9 @@ def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(engine, tmp_p
 @pytest.mark.parametrize("other_failed", [False, True])
 def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine, other_failed):
     from data_agent.tools.registry import registry
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.requirements import project_requirements
+    from data_agent.session.history import load_canonical_history
     loop, _ = engine
     request(loop, "载入指定SQL来源并报告记录数")
     req = loop.context.analysis_state.answer_requirements[-1]
@@ -400,12 +402,21 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
         except ValueError: structured = None
         return loop._record_turn_tool_result("load_sql", result.summary, args, "sql_" + name + "_" + str(len(loop._turn_tools_used)), structured, execution_binding=binding)
     assert not run("sql_retry", "postgresql://unused/db", "SELECT 1")
-    assert bind_requirements(loop.context.analysis_state, [])[req["id"]]["gap"]["status"] == "failed"
+    failure=req['source_binding']['load_failures']['sql_retry']
+    assert failure['error_type']=='sql_read_only_unsupported' and failure['reason']
     if other_failed: assert not run("second", "postgresql://unused/db", "SELECT 1")
-    assert run("sql_retry", "sqlite://", "SELECT 7 AS amount")
+    receipt=run("sql_retry", "sqlite://", "SELECT 7 AS amount")
+    assert receipt
     assert set(req["source_binding"]["load_failures"]) == ({"second"} if other_failed else set())
-    gap = bind_requirements(loop.context.analysis_state, [])[req["id"]]["gap"]
-    assert gap["status"] == ("failed" if other_failed else "not_computed")
+    if other_failed:
+        assert req['source_binding']['load_failures']['second']['error_type']=='sql_read_only_unsupported'
+    else:
+        projected=project_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),{})
+        assert projected[0]['gap']['status']=='not_computed'
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as failure:
+        resolve_native_products(session_id=loop.session_id,receipt_id=receipt)
+    assert failure.value.code=='native_unsupported'
     assert loop.context.workspace.get("sql_retry")["amount"].tolist() == [7]
 
 

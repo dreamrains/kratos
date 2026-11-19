@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """diag20 originals and business completion across SDK, publisher and App.
 
 Fixed review decisions test ownership and admission, never natural semantics.
@@ -52,7 +54,7 @@ def test_complete_diag20_sdk_originals_replay(number):
 
 def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract():
     from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     old=json.loads(original('sessions/fc66f78b490c/analyses/answer_4941a05c3f47a205f2868fb5.json'))
     review=json.loads(json.loads(original('provider-requests/0012-request.json'))['messages'][-1]['content'])
     sections=[]
@@ -63,8 +65,7 @@ def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract()
     def original_review(request):
         from tests.support.audit_return import admit_review
         return admit_review(request,response)
-    answer=PublicationService(HostSnapshot(encode(old['source_snapshot'])),auditor=original_review).publish(
-        encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).as_dict()
+    answer=compose_component(PublicationService(HostSnapshot(encode(old['source_snapshot'])),auditor=original_review), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).get('sections', [])).as_dict()
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
 
 def replacement_review(request):
@@ -80,7 +81,7 @@ def replacement_review(request):
     return bind(request,document(request,rows))
 
 def test_review_accept_cannot_complete_missing_source_transition(engine):
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     req=dict(requirement(claims=['total'],purposes=['interpretation']),request_root=True,
         source_request='同一业务改用v2并保留v1历史',business_context={
             'original_request':'同一业务改用v2并保留v1历史','current_request':'同一业务改用v2并保留v1历史',
@@ -89,7 +90,7 @@ def test_review_accept_cannot_complete_missing_source_transition(engine):
     req['required_business_effects']=[{'action':'replace_current_analysis_source','arguments':{'data':'v1','replacement':'v2'},'owner_id':'original','source_message_ref':req['source_turn']}]
     child=deepcopy(req);child.pop('required_business_effects');child.update(id='computed',request_root=False,open_purposes=[]);child.pop('business_context')
     host=snapshot(requirements=[req,child],claims=[claim()])
-    a=PublicationService(host,auditor=replacement_review).publish(draft(host,[text_part('v2合计已核。',refs=['total'])])).as_dict()
+    a=compose_component(PublicationService(host,auditor=replacement_review), sections=_component_json.loads(draft(host,[text_part('v2合计已核。',refs=['total'])])).get('sections', [])).as_dict()
     assert outcomes(a)['r1']['status']=='partial'
     assert outcomes(a)['computed']['status']=='answered'
     assert any(i['code']=='business_effect_missing' for i in a['issues']),a['issues']

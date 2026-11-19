@@ -1,4 +1,6 @@
 """Ordinary model proposals cannot grant review exemption or completion."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot
 from copy import deepcopy
 import json
 import pytest
@@ -135,14 +137,12 @@ def test_relative_consultation_review_receives_exact_accepted_context(engine):
 def test_general_knowledge_label_cannot_relax_result_context_quantity_proof(engine):
     from tests.support.publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     request(loop,'计算orders实际记录数，并解释相关概念。',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},purposes=['knowledge'])
     execute(loop,'describe_dataset',{'name':'orders','record_count':True})
-    snapshot=snapshot_for_turn(loop);candidate=json.loads(draft(snapshot))
+    snapshot=component_snapshot(loop);candidate=json.loads(draft(snapshot))
     candidate['sections'][0]['parts'].append({'kind':'text','purpose':'knowledge','text':'orders共有999条记录。'})
-    body,error=publish(loop,json.dumps(candidate,ensure_ascii=False))
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(json.dumps(candidate,ensure_ascii=False)).get('sections', []))
     assert error is None and '999' not in body and '12' in body
     assert any(i['code']=='unbound_text_quantity' for i in loop._accepted_answer['issues'])
 

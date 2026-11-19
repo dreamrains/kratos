@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Sealed bad review returns, the one-request repair instruction, and the
 duplicate-key stream guard.
 
@@ -16,7 +19,6 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_trusted_publication_runtime import draft, request
 from tests.support.audit_return import bind
-from tests.support.publication_runtime import snapshot_for_turn
 
 SEALED = 'tmp/n2-n15g-real-full-02/provider-requests'
 # 0003: renamed slots text_part_0/request_part_1.
@@ -45,21 +47,21 @@ def _six_sealed_documents():
 def _scoped_request_with_parts(loop, parts_text):
     request(loop, '请解释 p 值的定义并给出正确解读。',
             {'kind': 'text', 'text': parts_text})
-    snapshot = snapshot_for_turn(loop)
+    snapshot = component_snapshot(loop)
     return snapshot
 
 
 def _publish_with_auditor(loop, auditor, part_count=1):
     from data_agent.agent.publication.contracts import encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     request(loop, '请解释 p 值的定义并给出正确解读。', kind='knowledge')
-    snapshot = snapshot_for_turn(loop)
+    snapshot = component_snapshot(loop)
     payload = json.loads(draft(snapshot))
     parts = payload['sections'][0]['parts']
     for i in range(part_count):
         parts.append({'kind': 'text', 'purpose': 'interpretation',
                       'text': '第%d段：p 值是原假设成立时观察到当前或更极端数据的概率。' % i, 'claim_refs': []})
-    return PublicationService(snapshot, auditor=auditor).publish(encode(payload)).as_dict()
+    return compose_component(PublicationService(snapshot, auditor=auditor), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
 
 
 def test_sealed_bad_review_returns_are_rejected_at_their_own_boundary(engine):
@@ -85,17 +87,17 @@ def test_legal_review_contract_reaches_a_formal_answer(engine):
     from tests.test_trusted_publication_pipeline import accept_all
     from tests.support.rendered_text import visible_text
     from tests.test_trusted_publication_runtime import execute
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop, _ = engine
     request(loop, '分析 orders 的记录数。', {'kind': 'measurement',
                                             'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop, 'describe_dataset', {'name': 'orders', 'record_count': True})
-    snapshot = snapshot_for_turn(loop)
+    snapshot = component_snapshot(loop)
     payload = json.loads(draft(snapshot))
     payload['sections'][0]['parts'].append({'kind': 'text', 'purpose': 'interpretation',
         'text': '记录数为当前读取表的行数，未作业务去重。', 'claim_refs': []})
     from data_agent.agent.publication.contracts import encode as _encode
-    answer = PublicationService(snapshot, auditor=accept_all).publish(_encode(payload)).as_dict()
+    answer = compose_component(PublicationService(snapshot, auditor=accept_all), sections=_component_json.loads(_encode(payload)).get('sections', [])).as_dict()
     assert answer['audit_status'] == 'reviewed', answer
     assert answer['requirement_outcomes'][0]['status'] == 'answered', answer
     assert '12' in visible_text(answer['body'])

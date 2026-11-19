@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import audit_execution_errors
 from tests.support.publication_runtime import audit_reasons
@@ -114,15 +116,31 @@ def test_skills_catalog_rejects_tampered_result_source_configuration_and_loading
 
 @pytest.mark.parametrize('fault',['source','loaded','rebound_receipt'])
 def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp_path,monkeypatch,fault):
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
- from data_agent.tools.skill_tools import _skills_catalog_snapshot
- loop,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);request(loop,'列出当前Skills目录',_skills_catalog_spec());execute(loop,'list_skills',{});snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
- if fault=='loaded':loop._skill_loader.load('catalog_on')
- else:
-  p=root/'catalog_on/SKILL.md';p.write_text(p.read_text(encoding='utf-8')+'\nChanged instructions.',encoding='utf-8')
-  if fault=='rebound_receipt':owner.discover();loop.context.analysis_state.tool_receipts[-1]['skills_binding']=_skills_catalog_snapshot(loop.context)[1]
- assert commit(loop,{'role':'assistant'},body) and not loop.context.analysis_state.accepted_answers
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.tools.skill_tools import _skills_catalog_snapshot
+    loop,cfg=engine
+    owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False)
+    original='列出当前Skills目录'
+    model=_NativeProductModel(original,None,'list_skills',{},[_skills_catalog_spec()])
+    def change_before_commit(loop,message,body):
+        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+        if fault=='loaded':loop._skill_loader.load('catalog_on')
+        else:
+            path=root/'catalog_on/SKILL.md'
+            path.write_text(path.read_text('utf-8')+'\nChanged instructions.',encoding='utf-8')
+            if fault=='rebound_receipt':
+                owner.discover()
+                next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='list_skills')['skills_binding']=_skills_catalog_snapshot(loop.context)[1]
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 @pytest.mark.parametrize('change',['other_session_loading','unrelated_dataset'])
@@ -384,17 +402,27 @@ def test_mcp_config_effect_rejects_changed_source_result_and_binding(engine,tmp_
 
 @pytest.mark.parametrize('change',['file','configuration_root'])
 def test_mcp_config_commit_rechecks_actual_file_after_render(engine,tmp_path,monkeypatch,change):
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.publication.contracts import encode
- cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];args={'name':'old'}
- request(loop,'仅禁用指定MCP配置',_operation_spec('disable_mcp_server',args));execute(loop,'disable_mcp_server',args);snapshot=snapshot_for_turn(loop)
- data=snapshot.as_dict();body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in data['requirements']],'parts':[{'kind':'effect','ref':e['id']} for e in data['effects']]}]}));assert error is None and '操作完成' in body
- if change=='file':path.write_bytes(path.read_bytes()+b'\n# actual edit\n')
- else:
-  other=tmp_path/'other_home';other.mkdir();monkeypatch.setattr(Path,'home',lambda:other)
- assert commit(loop,{'role':'assistant'},body) and not loop.context.analysis_state.accepted_answers
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
+    loop=engine[0];args={'name':'old'}
+    original='仅禁用指定MCP配置'
+    model=_NativeProductModel(original,None,'disable_mcp_server',args,[_operation_spec('disable_mcp_server',args)])
+    def change_before_commit(loop,message,body):
+        assert '操作完成' in body
+        if change=='file':path.write_bytes(path.read_bytes()+b'\n# actual edit\n')
+        else:
+            other=tmp_path/'other_home';other.mkdir()
+            monkeypatch.setattr(Path,'home',lambda:other)
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 @pytest.mark.parametrize('case',['enable','replace','empty_delete','missing','direct_native','mismatched','failed_write'])
@@ -452,7 +480,6 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
 @pytest.mark.parametrize('case',['clear_after_success','wrong_arguments','unbound','save_failure'])
 def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annotation(engine,tmp_path,monkeypatch,case):
  from data_agent.agent.publication.native import operation_spec
- from tests.support.publication_runtime import snapshot_for_turn
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];action='disable_mcp_server';args={'name':'old'}
  request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=loop._capture_tool_execution_binding(action,args)
  binding.update(plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
@@ -470,7 +497,7 @@ def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annot
  assert list(failures)==binding['required_delivery_ids'] and not state.tool_receipts and path.read_bytes()==old_bytes
  result=registry.execute(action,args);rid=loop._record_turn_tool_result(action,result.summary,args,'success',result.data,execution_binding=binding);assert rid
  assert state.answer_requirements[0]['source_binding']['operation_failures']=={}
- snap=snapshot_for_turn(loop).as_dict();assert snap['effects'] and not snap['claims'] and snap['requirements'][0]['gap'] is None
+ snap=component_snapshot(loop).as_dict();assert snap['effects'] and not snap['claims'] and snap['requirements'][0]['gap'] is None
 
 
 _MCP_CATALOG_OUT=Path('tmp/s3-mcp-catalog-20261013-r1')
@@ -575,15 +602,29 @@ def test_mcp_catalogue_rejects_changed_configuration_runtime_result_and_binding(
 
 @pytest.mark.parametrize('change',['file','runtime','rebound_receipt'])
 def test_mcp_catalogue_final_commit_rechecks_original_configuration_and_cache_proof(engine,tmp_path,monkeypatch,change):
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
- from data_agent.tools.mcp_tools import _mcp_catalog_snapshot
- cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);manager=_mcp_catalog_runtime(monkeypatch,'connected');loop=engine[0];request(loop,'列出配置和当前进程MCP连接记录',_mcp_catalog_specs()[0]);execute(loop,'list_mcp_servers',{});snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
- if change in {'file','rebound_receipt'}:
-  path.write_bytes(path.read_bytes()+b'\n# same config with new bytes\n')
-  if change=='rebound_receipt':loop.context.analysis_state.tool_receipts[-1]['mcp_binding']=_mcp_catalog_snapshot(loop.context)[1]
- else:manager._connections['cached'].session=None
- assert commit(loop,{'role':'assistant'},body) and not loop.context.analysis_state.accepted_answers
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.tools.mcp_tools import _mcp_catalog_snapshot
+    cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
+    manager=_mcp_catalog_runtime(monkeypatch,'connected')
+    loop=engine[0];original='列出配置和当前进程MCP连接记录'
+    model=_NativeProductModel(original,None,'list_mcp_servers',{},[_mcp_catalog_specs()[0]])
+    def change_before_commit(loop,message,body):
+        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+        if change in {'file','rebound_receipt'}:
+            path.write_bytes(path.read_bytes()+b'\n# same config with new bytes\n')
+            if change=='rebound_receipt':
+                next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='list_mcp_servers')['mcp_binding']=_mcp_catalog_snapshot(loop.context)[1]
+        else:manager._connections['cached'].session=None
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 @pytest.mark.parametrize('kind',['measurement','fit','forecast','chart','series','operation'])
@@ -826,14 +867,12 @@ def _conv_pdf_fault(monkeypatch,case):
 
 
 def _conv_unit_effect(engine,monkeypatch,include_charts=False):
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
  from data_agent.agent.publication.native import resolve_operation_effect
  from data_agent.session.history import load_session
  loop,cfg=engine
  request(loop,'说明会话导出用途',kind='knowledge')
- snap=snapshot_for_turn(loop);r=snap.as_dict()['requirements'][0]
- body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'公开会话用于保存已经交流的消息，不验证数据结论。','claim_refs':[]}]}]}));assert error is None and commit(loop,{'role':'assistant'},body) is None
+ snap=component_snapshot(loop);r=snap.as_dict()['requirements'][0]
+ body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'公开会话用于保存已经交流的消息，不验证数据结论。','claim_refs':[]}]}]})).get('sections', []));assert error is None and persist_component_answer(loop,{'role':'assistant'},body) is None
  source_answer=cfg.sessions_resolved/loop.session_id/load_session(loop.session_id)['messages'][-1]['answer_ref']['path']
  if include_charts:
   from data_agent.session.history import session_charts_dir
@@ -873,15 +912,38 @@ def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatc
 
 @pytest.mark.parametrize('change',['output','answer_source','before_rebind'])
 def test_conv_export_final_commit_rechecks_original_source_and_output(engine,monkeypatch,change):
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
- loop,cfg,rid,result,effect,source_answer=_conv_unit_effect(engine,monkeypatch);snap=snapshot_for_turn(loop);host=snap.as_dict();row=next(r for r in host['requirements'] if r['effect_ids'])
- body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[row['id']],'parts':[{'kind':'effect','ref':row['effect_ids'][0]}]}]}));assert error is None
- if change=='output':(cfg.sessions_resolved.parent/result['artifact_path']).write_text('changed after render',encoding='utf-8')
- elif change=='answer_source':source_answer.write_bytes(source_answer.read_bytes()+b' ')
- else:loop.context.analysis_state.tool_receipts[-1]['operation_binding']['source_snapshot']['history_revision']+=1
- assert commit(loop,{'role':'assistant'},body)
- assert len(loop.context.analysis_state.accepted_answers)==1
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop,cfg=engine
+    warm=_NativeProductModel('公开会话用于保存已经交流的消息，不验证数据结论。',None,None,None,[])
+    loop.client=loop.auxiliary_llm_client=warm
+    observed_turn(loop,'请说明会话导出的用途。')
+    original_ref=loop.context.analysis_state.accepted_answers[-1]
+    source_answer=cfg.sessions_resolved/loop.session_id/original_ref['path']
+    original_bytes=source_answer.read_bytes()
+    args={'title':'Exact owned conversation','format':'markdown','include_charts':False}
+    original='只导出当前公开会话'
+    model=_NativeProductModel(original,None,'export_conversation',args,[_operation_spec('export_conversation',args)])
+    loop.client=loop.auxiliary_llm_client=model
+    def change_before_commit(loop,message,body):
+        answer=loop._accepted_answer
+        assert answer['audit_status']=='reviewed' and len(answer['source_snapshot']['effects'])==1
+        assert answer['source_snapshot']['effects'][0]['action']=='export_conversation'
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_conversation')
+        result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],operation=True)[2]
+        assert result['status']=='exported'
+        if change=='output':(cfg.sessions_resolved.parent/result['artifact_path']).write_text('changed after render',encoding='utf-8')
+        elif change=='answer_source':source_answer.write_bytes(original_bytes+b' ')
+        else:receipt['operation_binding']['source_snapshot']['history_revision']+=1
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1 and records[0]['error'],records
+    assert records[0]['before'].messages==records[0]['after'].messages
+    assert loop.context.analysis_state.accepted_answers==[original_ref]
+    assert not any(m.get('answer_ref') and m['answer_ref']!=original_ref for m in load_session(loop.session_id)['messages'])
 
 
 @pytest.mark.parametrize('change',['append','rewrite','remove'])

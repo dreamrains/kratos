@@ -61,8 +61,8 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}
     details.extend(purposes[p] for p in sorted(missing_purposes))
-    if coverage_gaps and not missing_purposes:details.append("原请求必要交付尚未核定")
-    if not details:details.append("该需求的必要交付尚未核定")
+    if coverage_gaps and not missing_purposes:details.append("原请求仍有未完成或未核的交付")
+    if not details:details.append("该需求仍有未完成或未核的交付")
     return details
 
 

@@ -39,22 +39,9 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
     tools = []
     replace_name = 'card_after'
     method_text = P4_REQUESTS['INTENT-04'][2]
+    from tests.support.native_publication_cases import card_method_part
     def method_part():
-        daily='日均付费金额=支付额/最大与最小支付日期相差天数加1（含首尾）'
-        bands='金额区间分布=按[0,20)、[20,40)统计支付记录数'
-        prefix,found,remainder=method_text.partition(daily)
-        middle,found_bands,suffix=remainder.partition(bands)
-        assert found==daily and found_bands==bands
-        return {'purpose':'knowledge','runs':[
-            {'text':prefix},
-            {'example':{'label':'日均付费金额=','constants':{'inclusive':1},'runs':[
-                {'text':'日均付费金额=支付额/最大与最小支付日期相差天数加'},
-                {'constant':'inclusive'},{'text':'（含首尾）'}]}},
-            {'text':middle},
-            {'example':{'label':'金额区间分布=','constants':{'lower':0,'middle':20,'upper':40},'runs':[
-                {'text':'金额区间分布=按['},{'constant':'lower'},{'text':','},{'constant':'middle'},
-                {'text':')、['},{'constant':'middle'},{'text':','},{'constant':'upper'},{'text':')统计支付记录数'}]}},
-            {'text':suffix}]}
+        return card_method_part(method_text)
     from tests.support.publication_runtime import _NativeProductModel, is_publication_review
 
     class Model:

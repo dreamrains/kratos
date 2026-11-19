@@ -1,4 +1,6 @@
 """Native model training, explanations, feature engineering, optimization, and sensitivity."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
 import json
 
@@ -150,8 +152,6 @@ def test_shap_auto_requires_unique_current_model_and_explicit_kind_chooses_exact
 @pytest.mark.parametrize("tool,method",[("classification","rf"),("regression_analysis","linear"),("shap_analysis","rf")])
 def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,method):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_ml_frame(tool!="regression_analysis"))
@@ -165,17 +165,16 @@ def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,m
     args={"name":"orders","target_col":"target"}
     if tool!="shap_analysis":args.update(features="x,z",method=method)
     else:args["model_kind"]="classification"
-    rid,result=execute(loop,tool,args);snapshot=snapshot_for_turn(loop)
+    rid,result=execute(loop,tool,args);snapshot=component_snapshot(loop)
     assert any(r["claim_ids"] and r["gap"] is None for r in snapshot.as_dict()["requirements"])
-    body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert saved["body"]==body
 
 
 @pytest.mark.parametrize("fault",["method","metric","metrics","predictions","cv","positive_class"])
 def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,fault,tmp_path,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     from copy import deepcopy
@@ -223,7 +222,7 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
         return value
     monkeypatch.setattr(native,"resolve_native_products",observe_native)
     try:
-        actual_snapshot=snapshot_for_turn(loop).as_dict();req=actual_snapshot["requirements"][0]
+        actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         assert not req["claim_ids"] and req["gap"]["status"]=="failed",req
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
         assert target_rejections and all(o["code"]=="result_contract_mismatch" for o in target_rejections)
@@ -233,7 +232,6 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
 
 @pytest.mark.parametrize("fault",["identity","model_key","kind","labels","aggregation","overall","observations"])
 def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(engine,fault,tmp_path,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     from copy import deepcopy
@@ -284,10 +282,10 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
         return value
     monkeypatch.setattr(native,"resolve_native_products",observe_native)
     try:
-        actual_snapshot=snapshot_for_turn(loop).as_dict();req=actual_snapshot["requirements"][0]
+        actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         assert req["gap"]["status"]==("evidence_insufficient" if fault=="identity" else "failed"),req
-        assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in snapshot_for_turn(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
-        assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in snapshot_for_turn(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
+        assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in component_snapshot(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
+        assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in component_snapshot(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
         assert target_rejections and all(o["code"]==("native_method_identity" if fault=="identity" else "result_contract_mismatch") for o in target_rejections)
     finally:
@@ -569,7 +567,6 @@ def test_model_scenario_rejects_invalid_change_object_without_inventing_method(e
 
 
 def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;loop.context.workspace.add("orders",_ml_frame(False))
     specs=[{"kind":"scenario","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"simulation_mode":"predict","simulation_feature_changes":{"x":10},"simulation_output":output}}} for output in ("baseline","projected","impact")]
     _s1_register(loop,"当前模型的x加10%算术情景",specs)
@@ -579,7 +576,7 @@ def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(e
     assert n==len(pred["baseline"])==len(pred["projected"])
     assert result["baseline"]==round(sum(pred["baseline"])/n,4)
     assert result["projected"]==round(sum(pred["projected"])/n,4)
-    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req=component_snapshot(loop).as_dict()["requirements"][0]
     assert req["gap"] is None and len(req["claim_ids"])==3
 
 

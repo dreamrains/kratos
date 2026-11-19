@@ -1,3 +1,4 @@
+from tests.support.component_drafts import component_snapshot
 from tests.support.rewrite_author import rewrite_response
 from tests.support.review_observation import observe_review, observed_turn
 """R4 owner handoffs; fixed authors do not qualify natural model semantics."""
@@ -245,7 +246,6 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     from tests.support.publication_runtime import prepare_original_request
     from tests.support.execution_authorization import FixedAuthorizationClient
     from data_agent.agent.execution_authorization import authorize_once
-    from tests.support.publication_runtime import snapshot_for_turn
 
     class Author(FixedAuthorizationClient):
         def chat(self, *args, **kwargs):
@@ -271,7 +271,7 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     assert json.loads(original['tool_calls'][0]['raw_arguments'])==original['tool_calls'][0]['arguments']
     assert record['status']==('decided' if reason=='current_request' else 'rejected')
     assert record['allowed_contracts']=={} and not loop.context.analysis_state.tool_receipts
-    host = snapshot_for_turn(loop).as_dict()
+    host = component_snapshot(loop).as_dict()
     current = next(r for r in host['requirements'] if r['id']==root['id'])
     if reason!='current_request':
         assert current['execution_boundary']=={'source_message_ref':root['source_message_ref'],

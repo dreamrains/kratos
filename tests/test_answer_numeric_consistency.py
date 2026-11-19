@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_candidate, component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 
@@ -107,7 +110,7 @@ def test_ac25_undefined_and_nonfinite_derivations_fail_closed():
 
 def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claims():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     requirement={"id":"rq_knowledge","text":"解释舍入示例","source_turn":"actual_request",
         "claim_ids":[],"artifact_ids":[],"open_purposes":["knowledge"],"gap":None,"withdrawn":False}
     snapshot=HostSnapshot.freeze(session_id="knowledge",turn_id="example",history_revision=1,requirement_revision=1,
@@ -119,17 +122,16 @@ def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claim
         calls.append(request)
         return accept_all(request)
     from tests.test_p4_illustrations import correction_example
-    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
+    answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
         "sections":[{"requirement_ids":["rq_knowledge"],"parts":[{"kind":"text","purpose":"knowledge",
-            "runs":[{"example":correction_example()}],"claim_refs":[]}]}]})).as_dict()
+            "runs":[{"example":correction_example()}],"claim_refs":[]}]}]})).get('sections', [])).as_dict()
     assert answer["body"].startswith(text) and answer["source_snapshot"]["claims"]==[]
     assert answer["audit_status"]=="reviewed" and answer["issues"]==[]
     assert len(calls)==1 and [p["kind"] for p in calls[0]["parts"]]==["text"]
 
 
 def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     import pandas as pd
@@ -139,7 +141,7 @@ def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
     loop.context.workspace.add("retention",pd.DataFrame({"day":range(1,8),"value":[.55,.42,.31,.24,.18,.13,.1]}))
     request(loop,"显示未验证参数情景",{'kind': 'series', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     execute(loop,"curve_fitting",{"name":"retention","x_col":"day","y_col":"value","scenario_points":[30]})
-    snapshot=snapshot_for_turn(loop);answer=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
+    snapshot=component_snapshot(loop);answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     scenario=next(c for c in answer["source_snapshot"]["claims"] if c["target"].get("statistic")=="scenario")
     assert "未验证参数情景" in answer["body"] and "未来真实值未知" in answer["body"]
     assert all(row["validation"]=="none" and row["status"]=="unvalidated" for row in scenario["value"])
@@ -147,33 +149,30 @@ def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
 
 
 def test_ac29_multiple_issue_classes_are_returned_together(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
     request(loop,"计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);rid=snapshot.as_dict()["requirements"][0]["id"]
-    answer=PublicationService(snapshot).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
+    snapshot=component_snapshot(loop);rid=snapshot.as_dict()["requirements"][0]["id"]
+    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
         "sections":[{"requirement_ids":["foreign_requirement"],"parts":[]},
-                    {"requirement_ids":[rid],"parts":[{"kind":"claim","ref":"foreign_claim"}]}]})).as_dict()
+                    {"requirement_ids":[rid],"parts":[{"kind":"claim","ref":"foreign_claim"}]}]})).get('sections', [])).as_dict()
     assert {i["code"] for i in answer["issues"]}=={"unknown_requirement_ref","unknown_claim_ref"}
     assert any(c["label"]=="记录数" and c["value"]==12 for c in answer["source_snapshot"]["claims"])
     assert answer["requirement_outcomes"][0]["status"]!="answered"
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
-    _,error=publish(loop,draft(snapshot))
+    _,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
 
 
 def _actual_product(engine,rate,expected_rounded,wrong_display):
     from decimal import Decimal
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -181,16 +180,24 @@ def _actual_product(engine,rate,expected_rounded,wrong_display):
     request(loop,"计算当前留存人数示例",{'kind': 'table', 'scope': {'datasets': ['population']}})
     execute(loop,"run_python",{"code":"df=get_dataset('population')\nvalue=float(df['population'].iloc[0])*float(df['rate'].iloc[0])\nresult={'summary':{'rounded_count':round(value),'raw_product':value}}\nresult",
         "inputs":["population"],"outputs":[{"key":"summary","kind":"table"}]})
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();cid=host["claims"][0]["id"];rid=host["requirements"][0]["id"]
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();cid=host["claims"][0]["id"];rid=host["requirements"][0]["id"]
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.turns import terminal_tool_definition
+    from data_agent.tools.registry import ToolDefinition
+    owner=loop.context.analysis_state.answer_requirements[0]
+    _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'])
+    gap=projected[owner['necessary_deliveries'][0]['id']]['gap']
+    assert gap and gap['status']=='evidence_insufficient'
+    snapshot=component_snapshot(loop,bindings={rid:{'claim_ids':host['requirements'][0]['claim_ids'],'gap':gap}})
+    host=snapshot.as_dict()
     value=host["claims"][0]["value"]
     assert value["rounded_count"]==expected_rounded==round(Decimal(22400)*Decimal(rate))
     assert abs(Decimal(str(value["raw_product"]))-Decimal(22400)*Decimal(rate))<Decimal("0.000000001")
-    bad=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],
-        "parts":[{"kind":"claim","ref":cid,"value":wrong_display}]}]})
-    rejected=PublicationService(snapshot).publish(bad).as_dict()
-    assert rejected["issues"] and rejected["source_snapshot"]["claims"][0]["value"]==value
-    assert wrong_display not in rejected["body"]
-    accepted=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
+    attack={'content':[{'purpose':'interpretation','runs':[{'ref':'current_quantity','value':wrong_display}]}]}
+    assert ToolDefinition(**terminal_tool_definition(),func=lambda **kwargs:None).argument_errors(attack)
+    assert snapshot.as_dict()['claims'][0]['value']==value
+    accepted=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
+    assert wrong_display not in accepted['body']
     # Original display/rounding is checked independently of method completion.
     assert accepted["issues"]==[] and accepted["requirement_outcomes"][0]["status"]!="answered"
     assert accepted["source_snapshot"]["claims"][0]["value"]==value

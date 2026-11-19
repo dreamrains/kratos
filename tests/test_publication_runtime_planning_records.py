@@ -1,4 +1,8 @@
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Planning requirements, display-only notes, and preservation of the original plan."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import hashlib
 import io
@@ -258,8 +262,6 @@ def test_normal_old_display_rejection_and_native_window_selection_then_exact_ans
 @pytest.mark.parametrize('case',['requirement_nested','spec_nested_signal','spec_protocol_text'])
 def test_six_entry_display_note_internal_shapes_cannot_break_current_plan_or_fact(engine,tmp_path,route,case):
     from data_agent.tools.analysis_flow import get_analysis_summary
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;request(loop,'只报告当前orders的真实行数；旧需求注记和展示方案内部内容不能改写正式交付。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));state=loop.context.analysis_state;plan=deepcopy(state.analysis_plan);goals=deepcopy(state.answer_requirements);revision=state.requirement_revision
     action='record_data_requirement' if case=='requirement_nested' else 'record_analysis_spec';payload=_planning_payload(action,'display_'+case)
@@ -271,7 +273,7 @@ def test_six_entry_display_note_internal_shapes_cannot_break_current_plan_or_fac
     offered = {tool['name'] for tool in loop._tools_for_current_round()}
     assert 'describe_dataset' in offered and 'run_python' not in offered
     from tests.support.slice3_publication import _p1_original_call
-    rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='orders'));snap=snapshot_for_turn(loop);body,fault=publish(loop,draft(snap));answer=loop._accepted_answer
+    rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='orders'));snap=component_snapshot(loop);body,fault=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'display-note-internal.json').write_text(json.dumps(dict(route=route,case=case,payload=payload,result=result,summary=summary,offered=sorted(offered),answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert fault is None and answer['requirement_outcomes'][0]['status']=='answered' and not has_numeric_literal(body, '999')
     assert all(c['value']==12 and all(b['receipt_id']==rid for b in c['basis_refs']) for c in snap.as_dict()['claims'] if c['target'].get('statistic')=='rows')
@@ -304,8 +306,6 @@ def test_normal_display_nested_spec_then_cold_next_turn_keeps_original_row_answe
 @pytest.mark.parametrize('fault',['missing_dependency','cycle','duplicate_step','nontext_dependency'])
 def test_six_entry_actual_plan_dependency_rejection_preserves_original_plan_and_independent_fact(engine,tmp_path,route,fault):
     from data_agent.tools.analysis_flow import commit_analysis_plan
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     from tests.support.slice3_publication import _p1_original_call
     loop,cfg=engine
@@ -324,5 +324,5 @@ def test_six_entry_actual_plan_dependency_rejection_preserves_original_plan_and_
     assert result.get('error_type')==expected,result
     assert state.to_dict()==before and _planning_disk(cfg.sessions_resolved/loop.session_id)==disk
     loop._auto_save()
-    rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='orders'));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][0]['status']=='answered';assert any(c['value']==12 and all(b['receipt_id']==rid for b in c['basis_refs']) for c in snap.as_dict()['claims'])
+    rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='orders'));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][0]['status']=='answered';assert any(c['value']==12 and all(b['receipt_id']==rid for b in c['basis_refs']) for c in snap.as_dict()['claims'])
     (tmp_path/'actual-plan-dependency-reject.json').write_text(json.dumps(dict(route=route,fault=fault,result=result,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')

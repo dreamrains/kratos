@@ -1,4 +1,7 @@
 """Original evidence references, cache revalidation, and tool budgets across sessions."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
 
 import hashlib
 import io
@@ -85,11 +88,9 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
 def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  import pandas as pd
  from data_agent.agent.publication.runtime import model_publication_context
- from tests.support.publication_runtime import snapshot_for_turn
  from data_agent.tools.registry import registry
  from data_agent.tools.file_ops import read_file
  from tests.support.publication_runtime import native_operation_request,native_tool_receipt
- from tests.support.publication_runtime import publication_prompt
  loop,cfg=engine;frame=pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]});loop.context.workspace.add('orders',frame)
  assert loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
  native_operation_request(loop,'报告全部条数',['interpret_dataset','start_analysis','top_n'])
@@ -97,7 +98,7 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  seed(loop)
  native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
  rid,_=native_tool_receipt(loop,'automatic','top_n',{'name':'orders','n':3000})
- host=snapshot_for_turn(loop);before=host.as_dict();v=json.loads(publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
+ host=_publication_owner.snapshot_for_turn(loop);before=host.as_dict();v=json.loads(_publication_owner.publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
  d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
  if fault=='hash':args['expected_sha256']='0'*64
  if fault=='tail':fp.write_bytes(raw+b'changed')
@@ -177,23 +178,21 @@ def test_s3_original_e05_normal_original_detail_read(engine,monkeypatch,fault):
 
 @pytest.mark.parametrize('change',['new_receipt','tamper','missing'])
 def test_s3_original_e09_cached_publication_refreshes_exact_evidence(engine,change):
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish, commit
  from data_agent.session.history import load_canonical_history
  from data_agent.agent.publication.contracts import PreparedDraft,ContractError
- from tests.support.publication_runtime import PublicationService
- loop,cfg=engine;request(loop,'报告当前真实行数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]});first=snapshot_for_turn(loop);before=first.as_dict();old_service=PublicationService(first);loop._publication_service=old_service;assert not getattr(loop,"_publication_audit_used",False)
+ from data_agent.agent.publication.service import PublicationService
+ loop,cfg=engine;request(loop,'报告当前真实行数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]});first=component_snapshot(loop);before=first.as_dict();old_service=PublicationService(first);loop._publication_service=old_service;assert not getattr(loop,"_publication_audit_used",False)
  receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];physical=path.read_bytes()
  if change=='new_receipt':execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
  elif change=='tamper':path.write_bytes(physical+b'changed')
  else:path.unlink()
- second=snapshot_for_turn(loop);assert second.digest!=first.digest and first.as_dict()==before
- with pytest.raises(ContractError) as stale:publish(loop,PreparedDraft(draft(first),first.digest))
+ second=component_snapshot(loop);assert second.digest!=first.digest and first.as_dict()==before
+ with pytest.raises(ContractError) as stale:_publication_owner.publish(loop,PreparedDraft(draft(first),first.digest))
  reason={"code":stale.value.code,"reason":str(stale.value)};assert stale.value.code=="request_terminal_draft"
- second=snapshot_for_turn(loop)  # Recheck after rejected issued identity; no second review budget is granted.
- body,error=publish(loop,draft(second));assert error is None;answer=loop._accepted_answer;assert loop._publication_service is not old_service
+ second=component_snapshot(loop)  # Recheck after rejected issued identity; no second review budget is granted.
+ body,error=component_candidate(loop,snapshot=second,sections=_component_json.loads(draft(second)).get('sections', []));assert error is None;answer=loop._accepted_answer;assert loop._publication_service is not old_service
  assert answer['source_snapshot']==second.as_dict() and answer['snapshot_digest']==second.digest
- assert commit(loop,{'role':'assistant'},body) is None
+ assert persist_component_answer(loop,{'role':'assistant'},body) is None
  saved=load_canonical_history(loop.session_id)
  _s3_budget_output(cfg,'cache_'+change,{'before':before,'first_digest':first.digest,'after':second.as_dict(),'answer':answer,'saved':saved.messages,'old_draft_rejection':reason,'source_path':str(path),'source_preimage_hex':physical.hex(),'provider_calls':0})
  if change=='new_receipt':assert answer['requirement_outcomes'][0]['status']=='answered' and len(second.as_dict()['claims'])>len(before['claims'])

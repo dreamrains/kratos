@@ -1,4 +1,6 @@
 """Native statistical methods, independent oracles, and method readiness."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
 import json
 
@@ -47,8 +49,6 @@ def test_correlation_all_public_methods_preserve_full_matrix_and_undefined_cells
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
 def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_and_method(engine,method):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
@@ -61,16 +61,16 @@ def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_a
     rid,result=execute(loop,"correlation_analysis",{"name":"orders","columns":"x,weak,constant","method":method})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
-    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
+    snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert req["gap"] is None,req
     claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
     matrix=next(c for c in claims if c["basis_refs"][0]["result_path"]==["correlation_matrix"])
     assert matrix["value"]["x"]["weak"]==0 and matrix["value"]["x"]["constant"] is None
     assert matrix["unit"]=="无量纲"
     assert set(matrix["target"]["business_product"]["metrics"])=={"x","weak","constant"}
-    body,error=publish(loop,draft(snap));assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1]
     stored=read_answer(loop.session_id,saved["answer_ref"])
     assert stored["body"]==body==saved["content"] and all(has_matrix_cell(body, row, column, "未知" if value is None else str(value)) for row, entries in result["correlation_matrix"].items() for column, value in entries.items())
@@ -79,7 +79,6 @@ def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_a
 
 @pytest.mark.parametrize("fault",["method","metric","receipt_method","matrix_shape","coefficient_range"])
 def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_goal(engine,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;loop.context.workspace.add("orders",_correlation_frame())
     scope={"datasets":["orders"],"metrics":["x","y"],"parameters":{"correlation_method":"spearman"}}
@@ -90,7 +89,7 @@ def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_go
     if fault=="matrix_shape":result["correlation_matrix"]["x"].pop("y")
     if fault=="coefficient_range":result["correlation_matrix"]["x"]["y"]=2
     if fault not in {"method","metric"}:_tamper(loop,cfg,rid,result)
-    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req=component_snapshot(loop).as_dict()["requirements"][0]
     assert req["gap"]["status"]==("not_computed" if fault=="metric" else "failed") and not req["claim_ids"],req
     if fault!="metric":assert ("product_scope_mismatch" if fault=="method" else "result_contract_mismatch") in req["gap"]["reason"]
 
@@ -163,8 +162,6 @@ def test_did_rejects_inputs_that_do_not_represent_declared_binary_cells(engine,f
 @pytest.mark.parametrize("case",["complete","singletons","missing_cell"])
 def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons"))
@@ -175,24 +172,23 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
            {"kind":"table","scope":dict(scope,parameters={**scope["parameters"],"causal_output":"confidence_interval"})}]
     plan=_s1_register(loop,"报告原DID点估计及95%区间，不把未知当零",specs)
     rid,result=execute(loop,"causal_analysis",{"name":"orders","treatment_col":"treat","outcome_col":"outcome","time_col":"period","method":"did"})
-    snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
+    snap=component_snapshot(loop);req=snap.as_dict()["requirements"][0]
     claims={c["basis_refs"][0]["result_path"][0]:c for c in snap.as_dict()["claims"] if c["id"] in req["claim_ids"]}
     assert claims["did_effect"]["value"]==(None if case=="missing_cell" else 4)
     assert claims["ci_95"]["value"]==([.08,7.92] if case=="complete" else None)
     if case=="complete":assert req["gap"] is None
     else:assert req["gap"]["status"]=="evidence_insufficient"
-    body,error=publish(loop,draft(snap));assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     status=loop._accepted_answer["requirement_outcomes"][0]["status"]
     assert status==({"complete":"answered","singletons":"partial","missing_cell":"partial"}[case])
     if case!="complete":assert "未知" in body and "显著" not in body
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]==status
 
 
 @pytest.mark.parametrize("fault",["effect","p_value","variance","assumptions","metric","missing_effect","singleton_interval"])
 def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(engine,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if fault=="missing_effect" else None,singleton=fault=="singleton_interval"))
     scope={"datasets":["orders"],"metrics":["outcome"],"quantity":"value","parameters":{"causal_method":"did","causal_output":"effect"}}
@@ -206,7 +202,7 @@ def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(
     if fault=="missing_effect":result["did_effect"]=-21
     if fault=="singleton_interval":result["ci_95"]=[4,4]
     _tamper(loop,cfg,rid,result)
-    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req=component_snapshot(loop).as_dict()["requirements"][0]
     assert not req["claim_ids"] and req["gap"]["status"]=="failed",req
     assert "result_contract_mismatch" in req["gap"]["reason"]
 
@@ -312,8 +308,6 @@ def test_ab_each_public_method_has_independent_numeric_oracle_and_actual_method(
 @pytest.mark.parametrize("case",["independent","paired","one_pair","degenerate"])
 def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engine,case):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_ab_frame(case))
@@ -325,22 +319,21 @@ def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engi
     _s1_register(loop,"交付A/B差值和p值，保留配对与未知推断边界",specs)
     args={"name":"orders","group_col":"group","metric_col":"amount","method":"ttest"}
     if case in {"paired","one_pair"}:args["unit_col"]="unit"
-    rid,result=execute(loop,"ab_test",args);snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
+    rid,result=execute(loop,"ab_test",args);snap=component_snapshot(loop);req=snap.as_dict()["requirements"][0]
     claims=[c for c in snap.as_dict()["claims"] if c["id"] in req["claim_ids"]]
     assert {c["target"]["business_product"]["parameters"]["ab_output"] for c in claims}=={"difference","p_value"}
     assert all(c["target"]["business_product"]["metrics"]==["amount"] for c in claims)
-    body,error=publish(loop,draft(snap));assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     status="partial" if case in {"one_pair","degenerate"} else "answered"
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]==status
     if status=="partial":assert "未知" in body
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert saved["body"]==body and saved["requirement_outcomes"][0]["status"]==status
 
 
 @pytest.mark.parametrize("fault",["metric","method","difference","p_value","degenerate_p","wrong_goal_method","wrong_goal_metric"])
 def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(engine,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;loop.context.workspace.add("orders",_ab_frame("degenerate" if fault=="degenerate_p" else "independent"))
     scope={"datasets":["orders"],"metrics":["cost" if fault=="wrong_goal_metric" else "amount"],"quantity":"difference","parameters":{"ab_method":"mannwhitneyu" if fault=="wrong_goal_method" else "ttest","ab_output":"difference"}}
@@ -352,7 +345,7 @@ def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(en
     if fault=="p_value":result["test"]["p_value"]=1.5
     if fault=="degenerate_p":result["test"]["p_value"]=0
     if not fault.startswith("wrong_goal"):_tamper(loop,cfg,rid,result)
-    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req=component_snapshot(loop).as_dict()["requirements"][0]
     assert not req["claim_ids"] and req["gap"]["status"]==("not_computed" if fault=="wrong_goal_metric" else "failed"),req
 
 
@@ -410,12 +403,11 @@ def test_distribution_shapiro_upper_bound_remains_unassessed_with_descriptive_va
 
 @pytest.mark.parametrize("case,expected,partial",[("single",7.,False),("missing",None,True),("nonfinite",2.,True)])
 def test_distribution_actual_mean_keeps_unknown_or_excluded_scope_in_original_goal(engine,case,expected,partial):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;values={"single":[7.],"missing":[None,None],"nonfinite":[1.,float("inf"),3.]}[case]
     loop.context.workspace.add("orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
     _s1_register(loop,"交付amount均值",[{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}])
     rid,result=execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
-    host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
+    host=component_snapshot(loop).as_dict();req=host["requirements"][0]
     claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
     assert len(claims)==1 and claims[0]["value"]==expected
     assert bool(req["gap"])==partial
@@ -556,8 +548,6 @@ def test_factor_closed_adapter_rejects_forged_inference_scope_or_method(engine,m
 @pytest.mark.parametrize("fault",[None,"features","unit","time","metric","kind"])
 def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -571,7 +561,7 @@ def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault)
     source_identity=loop.context.workspace.get_data_identity("orders")
     plan=_s1_register(loop,"交付调整关联和方法边界",[spec])
     rid,result=execute(loop,"attribution_analysis",_factor_args(unit_col="unit",time_col="time"))
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     row=snapshot.as_dict()["requirements"][0]
     assert bool(row["gap"])==bool(fault),row
     host=snapshot.as_dict();receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
@@ -606,11 +596,11 @@ def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault)
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
     loop.auxiliary_llm_client=_NativeProductModel("explicit factor formal mechanism review",None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_record(body,{"feature":feature,**{key:value for key,value in values.items() if key!="confidence_interval_95"}}) for feature,values in expected.items())
     assert all(limit in visible_text(body) for limit in result["limitations"])
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"] and accepted["source_snapshot"]["claims"]==host["claims"]
     assert accepted["answer_id"]==saved["answer_ref"]["answer_id"]==loop._accepted_answer["answer_id"]
@@ -676,8 +666,6 @@ def test_quick_profile_quality_counts_all_missing_columns_not_only_threshold_fai
 @pytest.mark.parametrize("fault",[None,"parameter","output"])
 def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tmp_path,tool,compact,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -689,7 +677,7 @@ def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tm
     params["diagnostic_output"]="overall" if tool=="quick_profile" and fault=="output" else "readiness" if tool=="assess_readiness" and fault=="output" else "column_diagnostics"
     source_identity=loop.context.workspace.get_data_identity("orders")
     plan=_s1_register(loop,"报告实际列级诊断，不验证方法前提",[{"kind":"table","scope":{"datasets":["orders"],"parameters":params}}])
-    rid,result=execute(loop,tool,args);snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();row=host["requirements"][0]
+    rid,result=execute(loop,tool,args);snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     _save_native_case_observation(tmp_path,loop,"diagnostic-formal-"+tool+"-"+str(compact),fault=fault,plan=plan,receipt=receipt,result=result,source_identity=source_identity,host=host)
     assert bool(row["gap"])==bool(fault),row
@@ -710,11 +698,11 @@ def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tm
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
     loop.auxiliary_llm_client=_NativeProductModel('explicit diagnostic fact mechanism review',None,None,{},[])
-    body,error=publish(loop,draft(snapshot));assert error is None
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_record(body,dict({"条目":name},**values)) for name,values in expected.items())
     assert all(limit in visible_text(body) for limit in result["limitations"])
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"] and accepted["source_snapshot"]["claims"]==host["claims"]
     assert accepted["requirement_outcomes"][0]["status"]=="answered"

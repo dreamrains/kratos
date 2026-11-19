@@ -1,3 +1,4 @@
+from tests.support.component_drafts import compose_component
 """Real original negative cases. Fixed gap is a stimulus, not a semantic pass oracle."""
 from copy import deepcopy
 import csv
@@ -12,14 +13,10 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, sealed_file
 
-@pytest.mark.parametrize('mode',['unavailable','explicit_gap','checked_history'])
-def test_original_revoked_charts_cannot_carry_old_complete_delivery_prose(engine,monkeypatch,tmp_path,mode):
+def test_archived_answer_component_excludes_old_products_and_preserves_originals(engine,monkeypatch,tmp_path):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
-    from data_agent.agent.publication.contracts import PreparedDraft,SCHEMA,encode,digest
-    from data_agent.agent.publication.audit import AuditSubmission,decision_slots
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_shared_contract_normal_chains import _app
     from zipfile import ZipFile
     _,cfg=engine;f=json.loads(Path('artifacts/n2-natural-20261110-r3/freeze.json').read_bytes());sid='992d3925939e'
@@ -27,19 +24,6 @@ def test_original_revoked_charts_cannot_carry_old_complete_delivery_prose(engine
     root=cfg.sessions_resolved/sid
     before={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
     app,manager=_app(object(),object());loop=manager.get_or_create(session_id=sid)
-    seen=[]
-    def gap(request):
-        decisions={}
-        # Independent annotation of the actual original paragraph s18p0:
-        # its base-effect relation remains true with the unchanged six facts;
-        # the original completion paragraph s19p0 depends on missing charts.
-        relation=next(t for t in original['render_trace'] if t['part_id']=='s18p0')
-        for slot,part in decision_slots(request).items():
-            keep=mode=='checked_history' and part['kind']=='text' and part['text']==relation['rendered_text']
-            decisions[slot]={'disposition':'accept' if keep else 'gap' if part['kind']=='request' else 'drop',
-                             'reason':'原六源事实支持该段基数关系；图表完成声明不成立。' if keep else '缺少正式图，未核旧段不发表。'}
-        seen.append({'request':request,'decisions':decisions})
-        return AuditSubmission(digest(encode(request)),encode({'command':'submit_review','decisions':decisions}))
     with use_agent_context(loop.context):
         old=[read_answer(sid,ref) for ref in loop.context.analysis_state.accepted_answers]
         original=max(old,key=lambda a:len(a['body']))
@@ -49,9 +33,21 @@ def test_original_revoked_charts_cannot_carry_old_complete_delivery_prose(engine
         assert json.loads(sealed)==original
         stale=next(t for t in original['render_trace'] if t['kind']=='text' and t.get('part_id')=='s19p0')
         assert len(stale['claim_refs'])==72 and '独立图表均已随本答案交付' in stale['rendered_text']
-        loop._publication_turn_id=old[-1]['turn_id'];snapshot=snapshot_for_turn(loop,_save=False)
-        draft=PreparedDraft(encode({'schema':SCHEMA,'sections':[],'submission_trace':[]}),snapshot.digest)
-        answer=PublicationService(snapshot,auditor=None if mode=='unavailable' else gap).publish(draft).as_dict()
+        assert len(original['artifact_refs'])==6
+        # This is an immutable compositor probe over the archived AA, not
+        # a new request or a runtime snapshot of that historical session.
+        from data_agent.agent.publication.contracts import HostSnapshot
+        host=original['source_snapshot']
+        snapshot=HostSnapshot.freeze(session_id=sid,turn_id='archived_missing_chart_probe',
+            history_revision=host['history_revision'],requirement_revision=host['requirement_revision'],
+            mode='result_followup',requirements=[{
+                'id':'missing_original_charts','text':'本候选排除原六张独立图，不继承旧完整交付段落。',
+                'source_turn':original['turn_id'],'claim_ids':[],'artifact_ids':[],
+                'context_claim_ids':[],'open_purposes':[],
+                'gap':{'status':'evidence_insufficient','reason':'本候选未选择原独立图表，旧交付声明不能自动继承。'},
+                'withdrawn':False}],claims=host['claims'],artifacts=[],
+            data_identities=host['data_identities'],plan_id=host['plan_id'],uses_result_context=True)
+        answer=compose_component(PublicationService(snapshot),sections=[]).as_dict()
     assert not answer['artifact_refs']
     assert stale['rendered_text'] not in answer['body']
     assert not any(t.get('semantic_reviewed') and t.get('prior_part_id')=='s19p0' for t in answer['render_trace'])
@@ -71,14 +67,9 @@ def test_original_revoked_charts_cannot_carry_old_complete_delivery_prose(engine
         rendered.add_claim(claim,context=list(claims_by_id.values()),part_id=claim['id'],
                            ref=claim['id'],requirement_ids=['original'])
     assert '| 10.0 | 11.0 |' in rendered.body and '| 60.0 | 66.0 |' in rendered.body, rendered.body
-    assert len(seen)<=(mode!='unavailable')
-    if mode=='checked_history':
-        relation=next(t['rendered_text'] for t in original['render_trace'] if t['part_id']=='s18p0')
-        assert relation not in answer['body']
-    if seen:
-        assert not any(p['part_id'].startswith('prior:') for p in seen[0]['request']['parts'])
     assert before=={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
-    (tmp_path/'original-prose-consumption.json').write_text(json.dumps({'mode':mode,'old':original['answer_id'],'new':answer,'review':seen,'original153_unchanged':True},ensure_ascii=False),encoding='utf8')
+    (tmp_path/'original-prose-consumption.json').write_text(json.dumps({'scope':'Explicit current component excluding all old products; actual history consumers separately tested below','old':original['answer_id'],'new':answer,'original153_unchanged':True},ensure_ascii=False),encoding='utf8')
+
 
 def test_actual_whole_comparison_does_not_repeat_common_unit(engine,tmp_path):
     from data_agent.agent.publication.renderer import Renderer

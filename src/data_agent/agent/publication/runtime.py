@@ -2079,6 +2079,7 @@ def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None
     for row in list_artifacts(session_id) if artifacts else ():
         if row.get('source') != 'publication':
             manifest.setdefault(row['id'], []).append(row)
+    checked_sources=set()
     for artifact in artifacts:
         try:
             records = manifest.get(artifact['id'], ())
@@ -2087,8 +2088,15 @@ def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None
                 raise ContractError('publication_artifact', '原产物登记已变化。')
             if target := artifact.get('target'):
                 rid = target['receipt_id']
-                _, receipt, result, binding = (receipt_original(rid) if receipt_original else
+                context, receipt, result, binding = (receipt_original(rid) if receipt_original else
                                                load_receipt_result(session_id=session_id, receipt_id=rid))
+                if rid not in (producer_products or {}):
+                    for name,identity in binding['data_identities'].items():
+                        key=(name,identity['version_id'],identity['fingerprint'])
+                        if key not in checked_sources:
+                            if not context.workspace._publication_persisted_identity_matches(name,identity):
+                                raise ContractError('publication_artifact','产物的原数据内容或持久版本已变化。')
+                            checked_sources.add(key)
                 if result.get('artifact_path') != records[0]['path'] or target != _artifact_target(
                         session_id, receipt, result, binding, producer_products=producer_products):
                     raise ContractError('publication_artifact', '原产物的工具、参数、范围或路径已变化。')

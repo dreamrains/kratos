@@ -1,4 +1,5 @@
 """Real diagnostic failures replayed across their actual host owners."""
+from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
 from types import SimpleNamespace
 import importlib.util
@@ -31,8 +32,7 @@ def test_aggregate_result_rows_describe_the_child_not_the_original_source(engine
     assert source["value"] == 12
     source_row = next(r for r in catalogue(original_claims) if r["id"] == source["id"])
     assert matches(original, source_row, {"orders": identity("orders")}, explicit=True)
-    from tests.support.publication_runtime import snapshot_for_turn
-    snapshot_for_turn(loop)  # HostSnapshot must accept the same subject proof.
+    component_snapshot(loop)  # HostSnapshot must accept the same subject proof.
 
 
 def test_operation_identity_binding_does_not_require_a_model_data_read_grant(engine, monkeypatch):

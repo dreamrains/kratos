@@ -1,4 +1,8 @@
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Read-only summaries, cold record recovery, and saved answers."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import io
 import json
@@ -73,11 +77,10 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
 
 @pytest.mark.parametrize('kind',['measurement','table'])
 def test_analysis_summary_receipt_cannot_complete_data_delivery_s3_analysis_summary(engine,tmp_path,monkeypatch,kind):
- from tests.support.publication_runtime import snapshot_for_turn
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state
  state.add_evidence_record({'claim':'记录数为9999的未核备注','method':'description','confidence':'high','sample_size':0});state.save();scope={'datasets':['orders']}
  if kind=='measurement':scope['quantity']='rows'
- request(loop,'报告当前真实记录数',[{'kind':kind,'scope':scope}]);rid,result=execute(loop,'get_analysis_summary',{});snapshot=snapshot_for_turn(loop).as_dict();_analysis_summary_capture(cfg,'no_authority_'+kind,{'kind':kind,'snapshot':snapshot,'result':result,'receipt_id':rid,'provider_calls':0});assert not snapshot['claims'] and not snapshot['requirements'][0]['claim_ids'];assert snapshot['requirements'][0]['gap'] is not None
+ request(loop,'报告当前真实记录数',[{'kind':kind,'scope':scope}]);rid,result=execute(loop,'get_analysis_summary',{});snapshot=component_snapshot(loop).as_dict();_analysis_summary_capture(cfg,'no_authority_'+kind,{'kind':kind,'snapshot':snapshot,'result':result,'receipt_id':rid,'provider_calls':0});assert not snapshot['claims'] and not snapshot['requirements'][0]['claim_ids'];assert snapshot['requirements'][0]['gap'] is not None
 
 
 @pytest.mark.parametrize('case',['sql_empty','sql_rows','csv_rows','repeated'])
@@ -180,8 +183,6 @@ def test_normal_missing_receipt_original_keeps_old_answer_and_new_gap_across_col
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_six_entry_summary_preserves_original_note_fields_readonly_and_not_fact(engine,tmp_path,route):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     from tests.support.slice3_publication import _p1_original_call
     from data_agent.agent.analysis_state import load_analysis_state
@@ -190,7 +191,7 @@ def test_six_entry_summary_preserves_original_note_fields_readonly_and_not_fact(
     payload=_evidence_record_payload('upsert');payload.update(claim=quote,sample_size=999,confidence='high');saved=_evidence_record_invoke(payload,route);assert saved.get('saved'),saved;state=loop.context.analysis_state;record=deepcopy(state.evidence_records[0]);before=deepcopy(state.to_dict());root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};summary=_analysis_summary_invoke(route)
     expected={k:record[k] for k in ['claim','method','confidence','sample_size'] if k in record};assert summary['evidence_records']==[expected] and expected['claim']==quote and summary['evidence_count']==1;assert state.to_dict()==before and all(p.read_bytes()==raw for p,raw in originals.items())
     cold=load_analysis_state(loop.session_id);assert cold.evidence_records==state.evidence_records
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][0]['status']=='answered' and not has_numeric_literal(body, '999') and '1.14万人' not in body;assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in snap.as_dict()['claims'])
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][0]['status']=='answered' and not has_numeric_literal(body, '999') and '1.14万人' not in body;assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in snap.as_dict()['claims'])
     (tmp_path/'summary-original-note-readonly.json').write_text(json.dumps(dict(route=route,record=record,summary=summary,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 

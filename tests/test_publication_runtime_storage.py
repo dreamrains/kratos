@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import assert_native_failure
 from tests.support.publication_runtime import audit_execution_codes
@@ -34,7 +36,6 @@ def _rule_operation_spec(content="NEW_GLOBAL_RULE"):
 
 def test_rule_operation_exact_global_file_cache_and_effect_without_data_claim(engine,monkeypatch):
     from data_agent.agent.publication.native import resolve_operation_effect
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch);old=rules.path.read_bytes()
     request(loop,"将全局规则替换为NEW_GLOBAL_RULE",_rule_operation_spec())
     rid,result=execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
@@ -43,7 +44,7 @@ def test_rule_operation_exact_global_file_cache_and_effect_without_data_claim(en
     assert effect["before"]["object_before"]["sha256"]=="sha256:"+hashlib.sha256(old).hexdigest()
     assert effect["object"]["identity"]["sha256"]=="sha256:"+hashlib.sha256(b"NEW_GLOBAL_RULE").hexdigest()
     assert rules.content=="NEW_GLOBAL_RULE" and not effect["data_identities"]
-    snap=snapshot_for_turn(loop).as_dict();assert not snap["claims"] and len(snap["effects"])==1
+    snap=component_snapshot(loop).as_dict();assert not snap["claims"] and len(snap["effects"])==1
 
 
 @pytest.mark.parametrize("case",["undeclared","wrong_content","wrong_permission"])
@@ -83,16 +84,24 @@ def test_rule_operation_rejects_receipt_or_live_rule_tamper(engine,monkeypatch,f
 
 @pytest.mark.parametrize("change",["disk","cache"])
 def test_rule_operation_commit_rechecks_global_file_and_prompt(engine,monkeypatch,change):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch)
-    request(loop,"只更新指定全局规则",_rule_operation_spec());execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
-    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
-    raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})
-    body,error=publish(loop,raw);assert error is None and "操作完成" in body
-    if change=="disk":rules.path.write_bytes(b"CHANGED_AFTER_RENDER")
-    else:rules._content="CHANGED_AFTER_RENDER"
-    assert commit(loop,{"role":"assistant"},body) and not loop.context.analysis_state.accepted_answers
+    original='只更新指定全局规则';args={'content':'NEW_GLOBAL_RULE'}
+    model=_NativeProductModel(original,None,'update_project_rules',args,[_rule_operation_spec()])
+    def change_before_commit(loop,message,body):
+        assert '操作完成' in body and rules._content=='NEW_GLOBAL_RULE'
+        if change=='disk':rules.path.write_bytes(b'CHANGED_AFTER_RENDER')
+        else:rules._content='CHANGED_AFTER_RENDER'
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 @pytest.mark.parametrize("case",["regular","empty","mixed_newlines","failed","undeclared","wrong_content"])
@@ -239,7 +248,6 @@ def _knowledge_operation_spec(args=None):
 @pytest.mark.parametrize("case",["regular","empty","mixed_newlines","sanitized"])
 def test_knowledge_operation_exact_new_row_file_and_existing_effect(engine,monkeypatch,case):
     from data_agent.agent.publication.native import resolve_operation_effect
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args(case)
     request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
@@ -251,7 +259,7 @@ def test_knowledge_operation_exact_new_row_file_and_existing_effect(engine,monke
     assert effect["before"]["object_before"]["existing_ids"]==[old.id]
     assert effect["permission_scope"]=="configured_global_knowledge" and not effect["data_identities"]
     assert library.get(old.id).content=="OLD_KNOWLEDGE"
-    snap=snapshot_for_turn(loop).as_dict();assert len(snap["effects"])==1 and not snap["claims"]
+    snap=component_snapshot(loop).as_dict();assert len(snap["effects"])==1 and not snap["claims"]
 
 
 @pytest.mark.parametrize("case",["undeclared","wrong_content","wrong_root","wrong_db"])
@@ -298,19 +306,31 @@ def test_knowledge_operation_rejects_result_binding_or_live_item_tamper(engine,m
 
 @pytest.mark.parametrize("change",["disk","metadata","version"])
 def test_knowledge_operation_commit_rechecks_actual_file_and_database(engine,monkeypatch,change):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.agent.publication.facts import load_receipt_result
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args()
-    request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
-    snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
-    raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})
-    body,error=publish(loop,raw);assert error is None and "操作完成" in body
-    item=library.get(result["id"])
-    if change=="disk":(library.root/item.path).write_bytes(b"CHANGED_AFTER_RENDER")
-    else:
-        field="summary" if change=="metadata" else "version";value="CHANGED" if change=="metadata" else 2
-        with library.db.connect() as conn:conn.execute("UPDATE knowledge_items SET "+field+"=? WHERE id=?",(value,item.id))
-    assert commit(loop,{"role":"assistant"},body) and not loop.context.analysis_state.accepted_answers
+    original='创建指定正式知识'
+    model=_NativeProductModel(original,None,'create_knowledge_item',args,[_knowledge_operation_spec(args)])
+    def change_before_commit(loop,message,body):
+        assert '操作完成' in body
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_knowledge_item')
+        result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],operation=True)[2]
+        item=library.get(result['id'])
+        if change=='disk':(library.root/item.path).write_bytes(b'CHANGED_AFTER_RENDER')
+        else:
+            field='summary' if change=='metadata' else 'version'
+            value='CHANGED' if change=='metadata' else 2
+            with library.db.connect() as conn:conn.execute('UPDATE knowledge_items SET '+field+'=? WHERE id=?',(value,item.id))
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 def test_knowledge_operation_registry_keeps_direct_mapping_and_structured_result(engine,monkeypatch):
@@ -730,17 +750,28 @@ def test_memory_effect_rejects_result_binding_and_actual_row_tamper(engine,monke
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])
 @pytest.mark.parametrize('change',['text','confidence','delete'])
 def test_memory_effect_commit_rechecks_actual_record(engine,monkeypatch,action,change):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from data_agent.agent.publication.facts import load_receipt_result
     loop,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action)
-    request(loop,'执行指定记忆操作',_memory_effect_spec(action,args));rid,result=execute(loop,action,args)
-    snap=snapshot_for_turn(loop);req=snap.as_dict()['requirements'][0]
-    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[req['id']],'parts':[{'kind':'effect','ref':req['effect_ids'][0]}]}]})
-    body,error=publish(loop,raw);assert error is None and '操作完成' in body
-    with store.db.connect() as conn:
-        if change=='delete':conn.execute('DELETE FROM memory_items WHERE id=?',(result['id'],))
-        else:conn.execute('UPDATE memory_items SET '+change+'=? WHERE id=?',(.13 if change=='confidence' else 'CHANGED_AFTER_RENDER',result['id']))
-    assert commit(loop,{'role':'assistant'},body) and not loop.context.analysis_state.accepted_answers
+    original='执行指定记忆操作'
+    model=_NativeProductModel(original,None,action,args,[_memory_effect_spec(action,args)])
+    def change_before_commit(loop,message,body):
+        assert '操作完成' in body
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']==action)
+        result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],operation=True)[2]
+        with store.db.connect() as conn:
+            if change=='delete':conn.execute('DELETE FROM memory_items WHERE id=?',(result['id'],))
+            else:conn.execute('UPDATE memory_items SET '+change+'=? WHERE id=?',(.13 if change=='confidence' else 'CHANGED_AFTER_RENDER',result['id']))
+    loop.client=loop.auxiliary_llm_client=model
+    with observe_commit(change_before_commit) as records:
+        observed_turn(loop,original)
+    assert len(records)==1,records
+    record,=records
+    assert record['error'],record
+    assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
 
 
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])

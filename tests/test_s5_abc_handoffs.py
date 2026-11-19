@@ -1,4 +1,6 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
+from tests.support.component_drafts import component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
@@ -14,7 +16,6 @@ from tests.test_trusted_publication_semantics import engine
 def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, selection):
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
-    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     frame = _computed(loop)
     slots = json.loads(frame.view_json)['product_slots']
@@ -27,7 +28,7 @@ def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, sel
         payload['products'] = selected if selection == 'explicit' else []
     prepared = prepare_terminal_draft(loop, _submission(frame, payload)).as_dict()
     refs = [p['ref'] for section in prepared['sections'] for p in section['parts'] if p['kind'] == 'claim']
-    claims = {c['id']: c for c in snapshot_for_turn(loop).as_dict()['claims']}
+    claims = {c['id']: c for c in component_snapshot(loop).as_dict()['claims']}
     if selection == 'explicit':
         assert {claims[ref]['target']['statistic']: claims[ref]['value'] for ref in refs} == {'rows': 12, 'sum': 120}
     else:
@@ -38,7 +39,6 @@ def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, sel
 
 def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp_path):
     from tests.test_snapshot_read_proof_boundaries import _source
-    from tests.support.publication_runtime import publication_prompt
     loop, _, _ = _source(engine, tmp_path)
     from data_agent.agent.publication.turns import ensure_request_root
     from data_agent.agent.execution_authorization import authorize_once
@@ -50,7 +50,7 @@ def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp
         authorize_once(loop)
     finally:
         loop.auxiliary_llm_client = auxiliary
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     slots = loop._publication_request_view['product_slots']
     defaults = [p for p in slots.values() if p['included_by_default']]
     assert defaults
@@ -155,7 +155,6 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
 
 def _measured_candidate(loop, tmp_path):
     from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.tools.data_io import reload_data
     # Use the real input producer to establish the source contract required
     # by original independent-plan admission; do not fake metadata or permissions.
@@ -175,7 +174,7 @@ def _measured_candidate(loop, tmp_path):
         {'statement': 'orders的amount合计为180。', 'claim_type': 'descriptive', 'target_metrics': ['amount']},
         {'statement': 'orders的amount合计为0。', 'claim_type': 'descriptive', 'target_metrics': ['amount']}]})
     assert proposed['status'] == 'registered'
-    snapshot = snapshot_for_turn(loop).as_dict()
+    snapshot = _publication_owner.snapshot_for_turn(loop).as_dict()
     assert len(snapshot['hypotheses']) == 2
     part = snapshot['hypotheses'][0]
     assert part['execution_context'] and part['claim_refs']
@@ -187,8 +186,6 @@ def _measured_candidate(loop, tmp_path):
 def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relation(engine, tmp_path):
     from tests.test_upload_object_binding import _single_business_upload
     from tests.support.publication_runtime import native_tool_receipt
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publication_prompt
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
@@ -210,14 +207,14 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     _, continued = native_tool_receipt(loop, 'automatic', 'continue_analysis', {'task_id': owner})
     assert continued['status'] == 'continued'
     assert state.analysis_plan is None and state.hypothesis_sets == candidate_files
-    now = snapshot_for_turn(loop).as_dict()
+    now = _publication_owner.snapshot_for_turn(loop).as_dict()
     assert len(now['hypotheses']) == 2
     for candidate in now['hypotheses']:
         assert candidate['execution_context'] is None and candidate['claim_refs'] == []
         marker = candidate['evidence_snapshot'][-1]['execution_scope']
         assert marker['state'] == 'unassessed' and '当前执行计划尚未建立' in marker['reason']
     assert {c['id'] for c in old['claims']} <= {c['id'] for c in now['claims']}
-    publication_prompt(loop)  # Next actual model request can be built, no Provider call.
+    _publication_owner.publication_prompt(loop)  # Next actual model request can be built, no Provider call.
     assert state.analysis_plan is None and not state.accepted_answers
     # Even a positive semantic proposal cannot grant a closed relation from
     # this no-plan projection; the existing evidence guard must still reject.

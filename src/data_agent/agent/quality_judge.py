@@ -1,7 +1,7 @@
 """LLM judge for golden answer soft dimensions.
 
 Measurement-only. Uses a configurable judge model at temperature 0 and
-parses structured JSON. Mirrors the one-shot pattern in llm_intent.py.
+parses structured JSON with one model request.
 """
 
 from __future__ import annotations

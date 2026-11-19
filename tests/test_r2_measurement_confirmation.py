@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Actual business choices scale only matching current original curve points."""
 import json
 from copy import deepcopy
@@ -8,10 +11,9 @@ from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
 from data_agent.agent.confirmation.service import ConfirmationService
 from data_agent.session.history import load_canonical_history
-from tests.support.publication_runtime import snapshot_for_turn
 from data_agent.agent.publication.native import resolve_native_products
 from data_agent.agent.publication.renderer import claim_text
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 VALUES=[.55,.42,.31,.24,.18,.13,.10]
@@ -42,11 +44,11 @@ def test_real_confirmation_choice_controls_scale(engine,response,unit,expected):
     point=next(c for c in claims if c["basis_refs"][0]["result_path"]==["points",6,"y"])
     assert point["value"]==result["points"][6]["y"]==.1 and point["unit"]==unit
     assert expected in claim_text(point)
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     from tests.test_trusted_publication_pipeline import accept_all
     reviews=[]
     def review(candidate):reviews.append(candidate);return accept_all(candidate)
-    answer=PublicationService(snapshot,auditor=review).publish(draft(snapshot)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=review), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     assert len(reviews)==1 and answer["audit_status"]=="reviewed"
     assert expected in answer["body"] and answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(c["value"]==VALUES[c["basis_refs"][0]["result_path"][1]] for c in claims if len(c["basis_refs"][0]["result_path"])==3)
@@ -75,10 +77,10 @@ def test_stale_or_mismatched_receipt_cannot_inherit_confirmation(engine,mutation
 
 def test_forged_binding_or_confirmation_context_cannot_gain_coverage(engine):
     loop,cfg,rid,_,candidate=setup_actual(engine)
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     original=json.loads(draft(snapshot)); forged=deepcopy(original)
     forged["sections"][0]["parts"][0]["unit"]="proportion"
-    answer=PublicationService(snapshot).publish(encode(forged)).as_dict()
+    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(forged)).get('sections', [])).as_dict()
     assert any(i["code"]=="invalid_fields" for i in answer["issues"])
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
     from data_agent.agent.confirmation.store import ConfirmationStore

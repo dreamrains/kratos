@@ -1,7 +1,7 @@
-"""Real durable control compatibility only; native C14 remains strict.
+"""Durable record-only control restoration; native C14 remains strict.
 
-UNAPPLIED: final candidate must include reviewed rootless-control B first.
-The original native-budget suite and original four control families remain required.
+The native-budget suite and all four control families remain required.
+These current record-only cards grant no state or data action permission.
 """
 from copy import deepcopy
 from dataclasses import asdict

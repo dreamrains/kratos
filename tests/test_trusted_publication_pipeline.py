@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """New publication behavior: model text cannot own host facts or coverage."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
@@ -56,12 +58,18 @@ def accept_all(request):
 
 
 def publish(snap, raw, auditor=None):
-    from tests.support.publication_runtime import PublicationService
-    return PublicationService(snap, auditor=auditor).publish(raw).as_dict()
+    from data_agent.agent.publication.service import PublicationService
+    return compose_component(PublicationService(snap, auditor=auditor), sections=_component_json.loads(raw).get('sections', [])).as_dict()
 
 
 def text_part(text="条件满足时再执行行动。", purpose="interpretation", refs=()):
     return {"kind": "text", "purpose": purpose, "text": text, "claim_refs": list(refs)}
+
+
+def _terminal_tool():
+    from data_agent.agent.publication.turns import terminal_tool_definition
+    from data_agent.tools.registry import ToolDefinition
+    return ToolDefinition(**terminal_tool_definition(),func=lambda **kwargs:None)
 
 
 def outcomes(answer):
@@ -110,22 +118,29 @@ def test_rendered_result_only_settles_owners_with_a_current_display_binding():
     lambda obj: obj.update(snapshot_digest="sha256:" + "b" * 64),
     lambda obj: obj.update(schema="answer_bindings.v1"),
     lambda obj: obj.update(coverage={"r1": "answered"}),
-    lambda obj: obj["sections"][0]["parts"][0].update(value=999),
+    lambda obj: obj["content"][0].update(value=999),
 ])
 def test_model_cannot_replace_values_schema_or_coverage(mutation):
+    from data_agent.agent.publication.service import PublicationService
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
-    obj = json.loads(draft(snap, [{"kind": "claim", "ref": "total"}]))
+    obj = {'content':[{'product':'product_0'}]}
     mutation(obj)
-    answer = publish(snap, json.dumps(obj), accept_all)
+    assert _terminal_tool().argument_errors(obj)
+    answer = compose_component(PublicationService(snap)).as_dict()
     assert "120" in answer["body"] and not has_numeric_literal(answer["body"], '999')
     assert outcomes(answer)["r1"]["status"] == "partial"
-    assert answer["issues"]
+    assert snap.as_dict()['claims'][0]['value']==120
 
 
 @pytest.mark.parametrize("raw", ["not JSON", '{"schema":"answer_bindings.v2","schema":"forged"}', "[]"])
 def test_unparseable_draft_preserves_host_facts_with_specific_gap(raw):
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.service import PublicationService
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
-    answer = publish(snap, raw, accept_all)
+    service=PublicationService(snap)
+    with pytest.raises(ContractError,match='终稿'):
+        service.publish(raw)
+    answer = compose_component(service).as_dict()
     assert "120" in answer["body"]
     assert outcomes(answer)["r1"]["status"] == "partial"
     assert outcomes(answer)["r1"]["reason"]
@@ -190,14 +205,14 @@ def test_model_knowledge_label_cannot_bypass_review_when_result_context_exists()
 
 
 def test_review_is_once_per_turn_and_repeat_publication_is_idempotent():
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     calls = []
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
     service = PublicationService(snap, auditor=lambda req: calls.append(req) or accept_all(req))
     raw = draft(snap, [text_part("有条件的描述性说明。", refs=["total"])])
-    first = service.publish(raw).as_dict()
-    repeat = service.publish(raw).as_dict()
-    changed = service.publish(draft(snap, [text_part("另一个尚未审核的说明。")])).as_dict()
+    first = compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()
+    repeat = compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()
+    changed = compose_component(service, sections=_component_json.loads(draft(snap, [text_part("另一个尚未审核的说明。")])).get('sections', [])).as_dict()
     assert len(calls) == 1
     assert first == repeat
     assert first["answer_id"] != changed["answer_id"]
@@ -306,17 +321,23 @@ def test_host_manifest_cannot_admit_ambiguous_or_stale_claims(invalid):
 
 @pytest.mark.parametrize("fault", ["kind_object","purpose_list","nested_refs","surrogate_text"])
 def test_malformed_node_types_degrade_without_crashing_the_whole_answer(fault):
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.service import PublicationService
     snap = snapshot(claims=[claim()],requirements=[requirement(claims=["total"],purposes=["interpretation"])])
-    obj = json.loads(draft(snap,[text_part(refs=["total"])]))
-    part = obj["sections"][0]["parts"][0]
+    obj = {'content':[{'purpose':'interpretation','text':'当前记录的描述性观察。'}]}
+    part = obj['content'][0]
     if fault == "kind_object": part["kind"] = {}
     if fault == "purpose_list": part["purpose"] = []
-    if fault == "nested_refs": part["claim_refs"] = [["total"]]
+    if fault == "nested_refs": obj['products'] = [['product_0']]
     if fault == "surrogate_text": part["text"] = chr(0xD800)
-    answer = publish(snap,json.dumps(obj))
+    if fault == 'surrogate_text':
+        with pytest.raises(ContractError,match='Unicode'):encode(obj)
+    else:
+        assert _terminal_tool().argument_errors(obj)
+    answer = compose_component(PublicationService(snap)).as_dict()
     assert "120" in answer["body"]
     assert outcomes(answer)["r1"]["status"] == "partial"
-    assert answer["issues"]
+    assert snap.as_dict()['claims'][0]['value']==120
 
 
 def test_six_accepted_presentation_variants_retain_same_facts_but_change_body():
@@ -341,7 +362,11 @@ def artifact(path="charts/chart1.json"):
 def test_repeated_accepted_host_artifact_ref_renders_once():
     req = requirement()
     req["artifact_ids"] = ["a1"]
-    snap = snapshot(artifacts=[artifact()],requirements=[req])
+    chart=artifact()
+    chart['target']={'dataset':'orders','tool':'create_chart','parameters':{},'chart_binding':{
+        'metadata_ref':'charts/chart1.metadata.json','metadata_sha256':'sha256:'+'b'*64,
+        'result_sha256':'sha256:'+'c'*64,'publication_level':'result_bound'}}
+    snap = snapshot(artifacts=[chart],requirements=[req])
     answer = publish(snap,draft(snap,[{"kind":"artifact","ref":"a1"}]*2))
     assert len(answer["artifact_refs"]) == 1
     assert sum(row["kind"]=="artifact" and row["start"] is not None for row in answer["render_trace"]) == 1
@@ -460,25 +485,32 @@ def test_audit_projection_omits_unrequested_proof_graph_and_keeps_full_snapshot(
     assert len(encode(snap.as_dict()).encode("utf-8"))>MAX_AUDIT_BYTES
     captured=[]
     def auditor(request):
-        captured.append(request)
-        assert len(encode(request).encode("utf-8"))<=MAX_AUDIT_BYTES
+        from data_agent.agent.publication.live_review import review_view
+        wire=review_view(request)
+        captured.append(wire)
+        assert len(encode(wire).encode("utf-8"))<=MAX_AUDIT_BYTES
         return accept_all(request)
     raw=draft(snap,[text_part("当前值的范围和限制由原事实确定。",refs=["fact0"])])
     answer=publish(snap,raw,auditor)
     assert answer["audit_status"]=="reviewed" and len(captured)==1
-    assert [c["id"] for c in captured[0]["claims"]]==["fact0"]
+    assert [(c['label'],c['value']) for c in captured[0]['claims']]==[('fact0',0)]
     assert "basis_refs" not in captured[0]["claims"][0]
     assert len(answer["source_snapshot"]["claims"])==122
 
 
 @pytest.mark.parametrize("bad",[{"kind":"text","purpose":"invented","text":"bad"},{"kind":"claim","ref":"total","value":999},["invalid"]])
 def test_local_protocol_fault_preserves_independent_explanation(bad):
+    public=({'purpose':'invented','text':'bad'} if isinstance(bad,dict) and bad.get('kind')=='text'
+            else {'product':'product_0','value':999} if isinstance(bad,dict) else bad)
+    errors=_terminal_tool().argument_errors({'content':[public]})
+    assert errors
     snap=snapshot(claims=[claim()],requirements=[requirement(claims=["total"],purposes=["interpretation"])])
     reviewed=[]
     def auditor(request):
         reviewed.append(request)
         return accept_all(request)
-    answer=publish(snap,draft(snap,[bad,text_part("当前记录的描述性观察。",refs=["total"])]),auditor)
+    rejected={'kind':'invalid','code':'invalid_tool_arguments','reason':errors[0]['message']}
+    answer=publish(snap,draft(snap,[rejected,text_part("当前记录的描述性观察。",refs=["total"])]),auditor)
     assert "当前记录的描述性观察。" in answer["body"] and "120" in answer["body"]
     assert len(reviewed)==1 and [p["part_id"] for p in reviewed[0]["parts"]]==["s0p1"]
     assert any(i["part_id"]=="s0p0" for i in answer["issues"])
@@ -527,13 +559,14 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
         {"requirement_ids":["r1"],"parts":[text_part("当前同范围分母尚未核定。", "limitation"),
             text_part("补充同范围分母并确认口径后再重算。", "conditional_action")]},
         {"requirement_ids":["r2"],"parts":[{"kind":"claim","ref":"total"}]}]}, ensure_ascii=False)
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     service = PublicationService(snap, auditor=reviewer)
-    answer = service.publish(raw).as_dict()
-    assert service.publish(raw).as_dict() == answer and len(calls) == 1
+    answer = compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()
+    assert compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict() == answer and len(calls) == 1
     assert len(calls[0]["parts"]) == 2
-    assert outcomes(answer)["r1"]["status"] == gap_status
-    assert outcomes(answer)["r1"]["reason"] == "原交付仍缺独立分母。"
+    assert outcomes(answer)["r1"]["status"] == 'partial'
+    assert answer['source_snapshot']['requirements'][0]['gap']=={
+        'status':gap_status,'reason':'原交付仍缺独立分母。'}
     assert outcomes(answer)["r2"]["status"] == "answered" and "120" in answer["body"]
     traces = [t for t in answer["render_trace"] if t["kind"] == "text"]
     assert {t["purpose"] for t in traces} == {"limitation", "conditional_action"}
@@ -566,13 +599,15 @@ def test_gap_body_does_not_republish_rejected_numbers_or_internal_diagnostics():
     assert "120" in answer["body"] and "条件性建议未核" in answer["body"]
     assert all(value not in answer["body"] for value in ["99999", "88888", "internal-key", "internal-selector"])
     assert "88888" in outcomes(answer)["r1"]["reason"]
-    assert any("99999" in t["reason"] for t in answer["render_trace"])
+    assert any(i['code']=='unbound_text_quantity' and i['part_id']=='s0p1' for i in answer['issues'])
+    assert any(t['kind']=='text' and t['disposition']=='rejected' for t in answer['render_trace'])
 
 
 def test_one_audit_shares_exact_full_original_request_for_related_parts():
     calls = []
     original = "收入和利润同时增长才增加预算；基准成本保持不变；未来窗口未观测。"
-    req = dict(requirement(claims=["total"], purposes=["conditional_action"]), source_request=original)
+    req = dict(requirement(claims=["total"], purposes=["conditional_action"]),
+               text=original,source_request=original,request_root=True)
     def reviewer(request):
         calls.append(request)
         return accept_all(request)
@@ -582,7 +617,7 @@ def test_one_audit_shares_exact_full_original_request_for_related_parts():
     sources = {(r['source_turn'], r['source_request']) for r in calls[0]['requirements']}
     assert sources == {(req['source_turn'], original)}
     from data_agent.agent.publication.live_review import review_view
-    assert ''.join(review_view(calls[0])['duties'].values()) == original
+    assert [p['text'] for p in review_view(calls[0])['parts'].values() if p['kind']=='request']==[original]
     assert "两项同时达标" in answer["body"]
 
 

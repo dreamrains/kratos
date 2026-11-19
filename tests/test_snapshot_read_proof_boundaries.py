@@ -4,6 +4,7 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+from data_agent.agent.publication import runtime as _publication_owner
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import json
@@ -271,8 +272,6 @@ def test_returned_hydrated_projection_cannot_mutate_another_hit_or_original(engi
 @pytest.mark.parametrize('boundary', ['new_collect', 'issued_view', 'before_commit'])
 def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, boundary):
     from data_agent.agent.publication import runtime
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import PreparedDraft, ContractError
 
     loop, _, ref = _source(engine, tmp_path, formal=boundary != 'before_commit')
@@ -302,14 +301,14 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
             assert not _amounts(saved['source_snapshot']['claims'])
             assert all(outcome['status'] != 'answered' for outcome in saved['requirement_outcomes'])
         return
-    first = snapshot_for_turn(loop)
+    first = _publication_owner.snapshot_for_turn(loop)
     assert [c['value'] for c in _amounts(first.as_dict()['claims'])] == [30.]
     _same_stat_change(ref['artifact_path'])
     if boundary == 'new_collect':
         assert not _amounts(runtime.collect_products(state, loop.session_id)[0])
     else:
         with pytest.raises(ContractError):
-            publish(loop, PreparedDraft(draft(first), first.digest))
+            _publication_owner.publish(loop, PreparedDraft(draft(first), first.digest))
         assert not state.accepted_answers
 
 

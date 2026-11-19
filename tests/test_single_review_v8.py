@@ -1,10 +1,12 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Current single-review qualifications; filename preserves test identity.
 
 v6 migration (P4): the model-authored quantity/professional/coverage
 channels are retired; witnesses below exercise the live verdict protocol
 (scoped_request + {command, decisions}) and the host-owned binding
-guards. Helpers at the top stay import-compatible for the remaining
-sealed-replay suites until their own P4 migrations land.
+guards. Shared author helpers emit only the current live verdict protocol.
 """
 from copy import deepcopy
 import json
@@ -229,16 +231,14 @@ def test_offered_current_view_and_envelope_are_the_same_one_shot_contract():
 
 
 def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary_support(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request as original_request,draft
     from data_agent.agent.publication.audit import decision_slots
-    from tests.support.publication_runtime import coverage_slots
     loop,_=engine
     original_request(loop,'说明所需字段和限制。',kind='knowledge')
     from data_agent.agent.publication.turns import ensure_request_root
     ensure_request_root(loop)
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     raw=json.loads(draft(snapshot))
     good='字段需要用户标识；限制是仅作方案。'
     bad='缺乏依据的额外建议。'
@@ -255,7 +255,7 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
             verdicts[part['part_id']]=(dict(disposition='reject',reason='No basis for optional advice.')
                 if part['text']==bad else dict(disposition='accept',reason='Fields and limitation retained.'))
         return bind_review(q,document(q,[dict(part_id=pid,**v) for pid,v in verdicts.items()]))
-    answer=PublicationService(snapshot,auditor=reviewer).publish(encode(raw)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=reviewer), sections=_component_json.loads(encode(raw)).get('sections', [])).as_dict()
     assert len(calls)==1 and good in answer['body'] and bad not in answer['body']
     texts=[t for t in answer['render_trace'] if t['kind']=='text']
     assert [t['disposition'] for t in texts]==['accepted','reject']
@@ -274,7 +274,7 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     requests=[];evaluate=PublicationService._evaluate_review
     def observe(service, request):
         requests.append(deepcopy(request))

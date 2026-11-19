@@ -3,6 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.support.publication_runtime import is_publication_review, decode_review_request
@@ -764,7 +765,6 @@ def _real_dual_subject_baselines(engine, observations):
     """Real native child A, then another canonical owner B in the SAME business."""
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
     from data_agent.agent.publication.native import resolve_native_products
-    from tests.support.publication_runtime import snapshot_for_turn
     loop, cfg = engine
     file = cfg.workspace_resolved / 'inbox' / 'product-view-original.csv'
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -809,7 +809,7 @@ def _real_dual_subject_baselines(engine, observations):
     assert {p['text'] for p in reviewed['parts'].values() if p['kind']=='request'}=={_VIEW_CHILD_ORIGINAL}
     assert all(row['status'] == 'answered' for row in parent[1]['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts == before, 'Parent view cannot reexecute the original mean.'
-    host = snapshot_for_turn(loop).as_dict()
+    host = _publication_owner.snapshot_for_turn(loop).as_dict()
     observations.save('genuine-dual-baselines', child_ref=child[0], child=child[1], parent_ref=parent[0], parent=parent[1],
                       parent_need=selected, host=host)
     return {'loop': loop, 'cfg': cfg, 'source': file, 'native_mean': native_mean, 'child': child, 'parent': parent,

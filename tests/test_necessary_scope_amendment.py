@@ -1,4 +1,5 @@
 """Unique named-delta guards; original v2, numerical and app matrices remain."""
+from data_agent.agent.publication import runtime as _publication_owner
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -22,9 +23,8 @@ _CHANGE='将原amount均值改为2026-09-07至2026-09-12；撤回全表记录数
 
 def _offer(loop, before=None, after=None):
     # The model may name only the catalogue actually offered for this response.
-    from tests.support.publication_runtime import publication_prompt
     kernel_request_frame(loop,['ask_user_question'])
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     frame=kernel_request_frame(loop,['ask_user_question'])
     view=json.loads(frame.view_json)
     original=[key for key,row in view['original_request_slots'].items() if row['original_text']==_ORIGINAL]

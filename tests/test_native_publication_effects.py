@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_draft, component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Native operation effects, file and skill ownership, and prior answer reuse."""
 
 import json
@@ -20,8 +24,6 @@ from tests.test_trusted_publication_semantics import engine, execute
     ("write_file",{"path":"note.txt","content":"中文效果"}),
 ])
 def test_operation_effect_closes_original_target_without_data_fact_claim(engine,tool,args):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
@@ -32,7 +34,7 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
     else:
         native_operation_request(loop,"只执行指定操作，不做统计分析",[tool])
         rid,result=native_tool_receipt(loop,"registry",tool,args)
-    host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
+    host=_publication_owner.snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
     assert req["gap"] is None and req["claim_ids"]==[]
     assert len([e for e in host["effects"] if e["receipt_id"]==rid])==1
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
@@ -40,7 +42,7 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
     if datasets:assert effect["id"] in req["effect_ids"]
     else:assert req["request_root"] and req["effect_ids"]==[]
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
-    body,error=publish(loop,raw);assert error is None
+    body,error=_publication_owner.publish(loop,component_draft(_publication_owner.snapshot_for_turn(loop),sections=_component_json.loads(raw).get('sections', [])));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in loop._accepted_answer["render_trace"])
     assert "操作完成" in body and "单位未知" not in body
@@ -48,7 +50,6 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
 
 @pytest.mark.parametrize("fault",["parameters","parent","changed_object","missing_predispatch","foreign_session"])
 def test_operation_effect_rejects_mismatched_parameters_parent_object_and_authority(engine,fault):
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import resolve_operation_effect
     loop,_=engine;args={"name":"orders","feature_type":"lag_features","columns":"amount","save_as":"features"}
     declared=dict(args,feature_type="rolling_features") if fault=="parameters" else args
@@ -81,7 +82,6 @@ def test_operation_plan_allows_no_dataset_only_for_exact_nondata_operation(engin
 @pytest.mark.parametrize("action",["load_skill","unload_skill","enable_skill","disable_skill","delete_skill"])
 def test_operation_skill_effect_uses_actual_configured_state_without_dataset(engine,tmp_path,monkeypatch,action):
     from data_agent.skills.loader import SkillLoader
-    from tests.support.publication_runtime import snapshot_for_turn
     import data_agent.tools.skill_tools as skill_tools
     loop,_=engine;directory=tmp_path/"isolated_skills";file=directory/"fixture"/"SKILL.md";file.parent.mkdir(parents=True)
     file.write_text("---\nname: fixture\nenabled: true\n---\nfixture instructions",encoding="utf-8")
@@ -89,7 +89,7 @@ def test_operation_skill_effect_uses_actual_configured_state_without_dataset(eng
     if action in {"unload_skill","disable_skill","delete_skill"}:loader.load("fixture")
     if action=="enable_skill":loader.set_enabled("fixture",False)
     args={"name":"fixture"};native_operation_request(loop,"执行指定扩展管理操作",[action])
-    rid,result=native_tool_receipt(loop,"registry",action,args);host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
+    rid,result=native_tool_receipt(loop,"registry",action,args);host=_publication_owner.snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
     assert not req["gap"] and not req["claim_ids"] and req["request_root"]
     assert not req["effect_ids"] and len(host["effects"])==1
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
@@ -101,8 +101,6 @@ def test_operation_skill_effect_uses_actual_configured_state_without_dataset(eng
 @pytest.mark.parametrize("fault",[None,"changed_file","wrong_session_path","no_plan","forged_ref"])
 def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,fault):
     from data_agent.tools.file_ops import write_file
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_operation_effect
     loop,cfg=engine
     from tests.support.publication_runtime import _NativeProductModel
@@ -121,28 +119,26 @@ def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,f
     if fault=="changed_file":
         file.write_text("tampered",encoding="utf-8")
         with pytest.raises(ValueError):resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
-        assert not snapshot_for_turn(loop).as_dict()["effects"]
+        assert not _publication_owner.snapshot_for_turn(loop).as_dict()["effects"]
         return
-    snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
+    snap=_publication_owner.snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
     effect=next(e for e in snap.as_dict()["effects"] if e["receipt_id"]==rid)
     parts=[dict(kind="effect",ref=effect["id"])]
     if fault=="forged_ref":parts.append(dict(kind="effect",ref="forged_effect"))
-    body,error=publish(loop,encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]}))
+    body,error=_publication_owner.publish(loop,component_draft(snap,sections=_component_json.loads(encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]})).get('sections', [])))
     assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     if fault=="forged_ref":assert any(i["code"]=="unknown_effect_ref" for i in loop._accepted_answer["issues"])
 
 
 def test_operation_file_changed_after_publication_cannot_commit_success(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;args={"path":"x.txt","content":"before"}
     native_operation_request(loop,"写入指定内容",["write_file"])
-    rid,_=native_tool_receipt(loop,"registry","write_file",args);snap=snapshot_for_turn(loop)
+    rid,_=native_tool_receipt(loop,"registry","write_file",args);snap=_publication_owner.snapshot_for_turn(loop)
     req=snap.as_dict()["requirements"][0];effect=next(e for e in snap.as_dict()["effects"] if e["receipt_id"]==rid)
-    body,error=publish(loop,encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [dict(requirement_ids=[req["id"]],parts=[dict(kind="effect",ref=effect["id"])])]}));assert error is None
+    body,error=_publication_owner.publish(loop,component_draft(snap,sections=_component_json.loads(encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [dict(requirement_ids=[req["id"]],parts=[dict(kind="effect",ref=effect["id"])])]})).get('sections', [])));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     (cfg.sessions_resolved/loop.session_id/"output/x.txt").write_text("changed",encoding="utf-8")
-    assert commit(loop,{"role":"assistant"},body) and not loop.context.analysis_state.accepted_answers
+    assert _publication_owner.commit(loop,{"role":"assistant"},body) and not loop.context.analysis_state.accepted_answers
 
 
 def test_operation_invalid_or_nonexistent_skill_cannot_produce_success_receipt(engine,tmp_path,monkeypatch):
@@ -163,11 +159,10 @@ def test_operation_effect_producers_are_serialized_write_capabilities():
 
 
 def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;args={"name":"orders","auto":True}
     _s1_register(loop,"自动类型转换",[_operation_spec("apply_type_conversion",args,["orders"])])
     execute(loop,"apply_type_conversion",args)
-    assert snapshot_for_turn(loop).as_dict()["requirements"][0]["effect_ids"]
+    assert component_snapshot(loop).as_dict()["requirements"][0]["effect_ids"]
 
 
 @pytest.mark.parametrize("changed",[False,True])
@@ -203,15 +198,14 @@ def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_fi
 
 
 def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,_=engine;args={"path":"note.txt","content":"original"}
     native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
-    host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
+    host=_publication_owner.snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
     host["requirements"].append(dict(req,id="other",text="创建另一文件",effect_ids=[],product_effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
     snap=HostSnapshot.freeze(**host)
-    answer=PublicationService(snap).publish(encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': ['other'], 'parts': [{'kind': 'effect', 'ref': req['effect_ids'][0]}]}]})).as_dict()
+    answer=compose_component(PublicationService(snap), sections=_component_json.loads(encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': ['other'], 'parts': [{'kind': 'effect', 'ref': req['effect_ids'][0]}]}]})).get('sections', [])).as_dict()
     assert any(i["code"]=="unbound_deliverable_ref" for i in answer["issues"])
     assert not any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in answer["render_trace"])
 

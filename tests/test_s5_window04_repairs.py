@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Window04 failures at their existing interfaces; all transport is offline."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -112,18 +114,19 @@ def test_audit_accepts_only_one_whole_json_envelope(envelope):
 @pytest.mark.parametrize('support_case',['same_request','rejected_action','foreign_request'])
 def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,support_case):
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from data_agent.agent.publication.requirements import project_requirements
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     content = "说明缺口；只给一个补证动作；不要编造已完成结果"
     state = AnalysisSessionState("offline")
     ids=install_requirement_fixtures(state,[requirement_fixture('offline',history(content),source_ref(content),text,
         source_start=content.index(text),semantic_kind=kind,business_scope={},attributes=attributes)
         for text,kind,attributes in [('说明缺口','gap',{}),('只给一个补证动作','conditional_action',{}),
                                     ('不要编造已完成结果','presentation',{'presentation_role':'constraint'})]])
-    rows = project_requirements(state, history(content), bind_requirements(state, []))
+    rows = project_requirements(state, history(content), {
+        ids[0]:{'gap':{'status':'evidence_insufficient','reason':'当前缺少原始文件。'}},
+        ids[1]:{'open_purposes':['conditional_action']}})
     assert rows[2]["answer_constraint"] is True and not rows[2]["open_purposes"] and rows[2]["gap"] is None
     if support_case=='foreign_request':
         rows[1]['source_turn']='other_original_request'
@@ -164,7 +167,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
             wire['decisions'].pop(constraint_slot)
         return bind(req,wire)
     service = PublicationService(snap, auditor=audit)
-    answer = service.publish(draft).as_dict(); service.publish(draft)
+    answer = compose_component(service, sections=_component_json.loads(draft).get('sections', [])).as_dict(); compose_component(service, sections=_component_json.loads(draft).get('sections', []))
     assert len(calls) == 1 and content in [r['source_request'] for r in calls[0]['requirements']]
     assert ("请上传该原始文件后再计算" in answer["body"])==(support_case!='rejected_action')
     assert not any(line.startswith("不要编造已完成结果：") for line in answer["body"].splitlines())

@@ -5,7 +5,8 @@ import json
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
 
 from tests.support.plan_inputs import comparison_goal_deliveries
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
+from tests.support.component_drafts import compose_component
 from tests.test_trusted_publication_runtime import draft as _v2_draft, request as _v2_request
 from tests.test_trusted_publication_semantics import execute as _v2_execute
 
@@ -15,7 +16,8 @@ def _v2_compare_args():
 
 
 def _host_answer(host,payload=None,*,auditor=None):
-    return PublicationService(host,auditor=auditor).publish(encode(payload) if payload is not None else _v2_draft(host)).as_dict()
+    document=payload if payload is not None else json.loads(_v2_draft(host))
+    return compose_component(PublicationService(host,auditor=auditor),sections=document['sections']).as_dict()
 
 
 def _claim_override(host,**fields):
@@ -76,7 +78,7 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,expect_error=
                     'kind':'result','outcome':'missing','support_refs':[],
                     'reason':'Exploratory execution alone does not validate the original business method.'}])
         return bind(payload,document(payload,decisions))
-    answer=PublicationService(scoped,auditor=audit).publish(encode(raw)).as_dict()
+    answer=compose_component(PublicationService(scoped,auditor=audit),sections=raw['sections']).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     assert len(calls)==1 and calls[0]['parts'][0]['claim_refs']==refs
     expected=[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims'] if c['id'] in set(refs) | {cid for req in requirements if not req['withdrawn'] for cid in req['claim_ids']+req.get('context_claim_ids',[])}]

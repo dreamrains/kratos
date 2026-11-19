@@ -1,115 +1,104 @@
-from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
-from tests.test_trusted_publication_pipeline import accept_all
-from tests.test_trusted_publication_semantics import engine,execute
-from tests.test_trusted_publication_runtime import request,draft
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import publish, commit
-from tests.support.publication_runtime import PublicationService
-from data_agent.agent.publication.contracts import encode
-from data_agent.session.history import save_session,load_canonical_history
-import json
+"""Current compositor coverage with explicit requirements and real products."""
+import pandas as pd
 import pytest
 
+from data_agent.agent.publication.contracts import ContractError, HostSnapshot, PreparedDraft, encode
+from data_agent.agent.publication.native import resolve_native_products
+from data_agent.agent.publication.service import PublicationService
+from tests.support.component_drafts import compose_component, component_draft
+from tests.test_trusted_publication_pipeline import accept_all, requirement
+from tests.test_trusted_publication_semantics import engine, execute
 
 
+def _facts(loop, name='orders'):
+    receipt,_=execute(loop,'describe_dataset',{'name':name,'record_count':True,'sum_columns':['amount']})
+    return resolve_native_products(session_id=loop.session_id,receipt_id=receipt)[0]
 
 
+def _snapshot(loop, requirements, claims=()):
+    return HostSnapshot.freeze(session_id=loop.session_id,turn_id='coverage_component',
+        history_revision=0,requirement_revision=0,mode='analysis',requirements=requirements,
+        claims=list(claims),artifacts=[],data_identities=loop.context.workspace._publication_source_identities())
+
+
+def _sum(claims):
+    value,=[c for c in claims if c.get('target',{}).get('statistic')=='sum'
+            and c['target'].get('metric')=='amount']
+    return value
 
 
 def test_ac16_two_explicit_requirements_cannot_be_satisfied_by_one_metric(engine):
     loop,_=engine
-    request(loop,"回答收入",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    request(loop,"回答复购率",{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['repurchase_rate']}})
-    execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
-    answer=_publish(loop)
-    assert [r["status"] for r in answer["requirement_outcomes"]]==["answered","not_computed"]
-    assert any(c["value"]==180 for c in answer["source_snapshot"]["claims"])
+    facts=_facts(loop);total=_sum(facts)
+    host=_snapshot(loop,[requirement('income',claims=[total['id']]),
+        requirement('repurchase',gap={'status':'not_computed','reason':'复购率尚无计算结果。'})],facts)
+    answer=compose_component(PublicationService(host)).as_dict()
+    assert [r['status'] for r in answer['requirement_outcomes']]==['answered','not_computed']
+    assert total['value']==180 and total in answer['source_snapshot']['claims']
 
 
 def test_ac17_nine_items_allow_eight_answers_and_one_specific_gap(engine):
-    import pandas as pd
     loop,_=engine
+    facts=[];requirements=[]
     for number in range(1,9):
-        name="metric_"+str(number)
-        loop.context.workspace.add(name,pd.DataFrame({"amount":[number]}))
-        request(loop,"指标"+str(number),{'kind': 'measurement', 'scope': {'datasets': [name], 'metrics': ['amount'], 'quantity': 'sum'}})
-        execute(loop,"describe_dataset",{"name":name})
-    request(loop,"指标9复购率缺少分母，请说明证据缺口",kind="gap")
-    answer=_publish(loop)
-    assert len(answer["requirement_outcomes"])==9
-    assert [r["status"] for r in answer["requirement_outcomes"]]==["answered"]*8+["evidence_insufficient"]
-    values=[c["value"] for c in answer["source_snapshot"]["claims"] if c["target"].get("statistic")=="sum"]
+        name='metric_'+str(number)
+        loop.context.workspace.add(name,pd.DataFrame({'amount':[number]}))
+        actual=_facts(loop,name);total=_sum(actual)
+        facts.extend(actual)
+        requirements.append(requirement('指标'+str(number),claims=[total['id']]))
+    requirements.append(requirement('指标9复购率缺少分母，请说明证据缺口',
+        gap={'status':'evidence_insufficient','reason':'当前缺少独立分母。'}))
+    host=_snapshot(loop,requirements,facts)
+    answer=compose_component(PublicationService(host)).as_dict()
+    assert len(answer['requirement_outcomes'])==9
+    assert [r['status'] for r in answer['requirement_outcomes']]==['answered']*8+['evidence_insufficient']
+    values=[c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('statistic')=='sum']
     assert sorted(values)==list(range(1,9))
-    assert "指标9复购率缺少分母" in answer["body"]
+    assert '指标9复购率缺少分母' in answer['body']
 
 
 def test_ac18_not_computed_and_evidence_insufficient_stay_distinct(engine):
     loop,_=engine
-    request(loop,"渠道拆分尚未计算",{'kind': 'table', 'scope': {'datasets': ['orders']}})
-    request(loop,"复购率缺少订单分母，请说明缺口",kind="gap")
-    answer=_publish(loop)
-    assert [r["status"] for r in answer["requirement_outcomes"]]==["not_computed","evidence_insufficient"]
-    assert not answer["source_snapshot"]["claims"]
+    host=_snapshot(loop,[
+        requirement('渠道拆分尚未计算',gap={'status':'not_computed','reason':'渠道拆分尚无计算结果。'}),
+        requirement('复购率缺少订单分母，请说明缺口',gap={'status':'evidence_insufficient','reason':'缺少独立订单分母。'})])
+    answer=compose_component(PublicationService(host)).as_dict()
+    assert [r['status'] for r in answer['requirement_outcomes']]==['not_computed','evidence_insufficient']
+    assert not answer['source_snapshot']['claims']
 
 
-@pytest.mark.parametrize('route',['service','runtime'])
-def test_ac19_host_rejects_model_binding_to_unknown_fact(engine,route):
+def test_ac19_host_rejects_model_binding_to_unknown_fact(engine):
     loop,_=engine
-    request(loop,"计算收入",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    request(loop,"计算复购率",{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['repurchase_rate']}})
-    execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
-    snapshot=snapshot_for_turn(loop);rid=snapshot.as_dict()["requirements"][1]["id"]
-    from tests.support.audit_return import bind,document
+    facts=_facts(loop);total=_sum(facts)
+    host=_snapshot(loop,[requirement('income',claims=[total['id']],purposes=['interpretation']),
+        requirement('repurchase',gap={'status':'not_computed','reason':'复购率尚无计算结果。'})],facts)
     calls=[]
-    def expected_rows(q):
-        calls.append(q)
-        return [{'part_id':p['part_id'],'disposition':'reject' if p.get('kind')=='request' and not p.get('support_refs') else 'accept',
-            'reason':'The original income exists; the requested repurchase rate has no measured result.',
-            'evidence_refs':p.get('support_refs') or p['requirement_ids']+p.get('claim_refs',[])} for p in q['parts']]
-    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'claim','ref':'fact_from_old_version'}]}]})
-    if route=='service':
-        answer=PublicationService(snapshot,auditor=lambda q:bind(q,document(q,expected_rows(q)))).publish(raw).as_dict()
-    else:
-        from types import SimpleNamespace
-        from data_agent.llm.client import Response
-        def review(messages,**kwargs):
-            q=json.loads(messages[-1]['content']);calls.append(q)
-            assert {p['text'] for p in q['parts'].values()} == {'计算收入'}
-            assert any(c['value'] == 180 for c in q['claims'])
-            return Response(text=encode({'command':'submit_review','decisions':{
-                slot:{'disposition':'accept','reason':'收入已交付；复购率没有结果，不能由收入代签。'}
-                for slot in q['parts']}}))
-        loop.auxiliary_llm_client=SimpleNamespace(chat_once=review)
-        from tests.support.publication_runtime import publish
-        body,error=publish(loop,raw);assert error is None
-        answer=loop._accepted_answer
+    def review(request):
+        calls.append(request)
+        assert any(c['value']==180 for c in request['claims'])
+        return accept_all(request)
+    answer=compose_component(PublicationService(host,auditor=review),sections=[
+        {'requirement_ids':['income'],'parts':[{'kind':'text','purpose':'interpretation',
+            'text':'收入只描述当前样本，不能推断因果。','claim_refs':[total['id']]}]},
+        {'requirement_ids':['repurchase'],'parts':[{'kind':'claim','ref':'fact_from_old_version'}]}]).as_dict()
     assert len(calls)==1
-    assert {i["code"] for i in answer["issues"]}=={"unknown_claim_ref"}
-    assert [r["status"] for r in answer["requirement_outcomes"]]==["answered","not_computed"]
-    missing=snapshot.as_dict()['requirements'][1]
-    assert not missing['claim_ids']
-    assert not any(t['kind']=='claim' and t['disposition']=='accepted' and rid in t['requirement_ids'] for t in answer['render_trace'])
-
-
-
-
-
+    assert {i['code'] for i in answer['issues']}=={'unknown_claim_ref'}
+    assert [r['status'] for r in answer['requirement_outcomes']]==['answered','not_computed']
+    assert not host.as_dict()['requirements'][1]['claim_ids']
+    assert not any(t['kind']=='claim' and t['disposition']=='accepted' and 'repurchase' in t['requirement_ids']
+                   for t in answer['render_trace'])
 
 
 def test_ac21_binding_is_removed_and_stale_or_malformed_protocol_is_not_trusted(engine):
     loop,_=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
-    snapshot=snapshot_for_turn(loop);raw=draft(snapshot)
-    good=PublicationService(snapshot).publish(raw).as_dict()
-    assert good["issues"]==[] and "answer_bindings.v2" not in good["body"]
-    from data_agent.agent.publication.contracts import PreparedDraft,ContractError
+    facts=_facts(loop)
+    rows,=[c for c in facts if c['target'].get('statistic')=='rows']
+    host=_snapshot(loop,[requirement(claims=[rows['id']])],facts)
+    service=PublicationService(host)
+    good=service.publish(component_draft(host)).as_dict()
+    assert good['issues']==[] and 'answer_bindings.v2' not in good['body']
     with pytest.raises(ContractError,match='终稿'):
-        PublicationService(snapshot).publish(PreparedDraft(raw,'sha256:old'))
-    answer=PublicationService(snapshot).publish('{bad}').as_dict()
-    assert answer['issues'] and any(c['label']=='记录数' and c['value']==12 for c in answer['source_snapshot']['claims'])
-
-
-def _publish(loop):
-    snapshot=snapshot_for_turn(loop)
-    return PublicationService(snapshot,auditor=accept_all).publish(draft(snapshot)).as_dict()
+        service.publish(PreparedDraft(encode({'sections':[]}), 'sha256:old'))
+    with pytest.raises(ContractError,match='终稿'):
+        service.publish('{bad}')
+    assert rows['value']==12 and rows in good['source_snapshot']['claims']

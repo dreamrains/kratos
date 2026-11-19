@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from tests.support.review_observation import observe_review
 """Offline contracts for quality scope, chart rendering, and bounded export."""
 import json
@@ -68,8 +71,7 @@ def test_static_failure_is_receipted_once_and_exported_as_partial(context, monke
 def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.contracts import encode
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"D1":[.5,0],"D2":[.4,0],"D3":[.3,0],"D4":[.2,0],"D5":[.15,0],"D6":[.12,0],"D7":[.1,0]}))
@@ -77,7 +79,7 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
     _,result=execute(loop,"curve_fitting",{"name":"orders","series_columns":"D1,D2,D3,D4,D5,D6,D7","zero_values":"exclude"})
     assert result["zero_value_semantics"]=="unknown" and result["claim_ceiling"]=="descriptive"
     assert all(p["n_excluded_zeros"]==1 for p in result["points"])
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     payload=json.loads(draft(snapshot))
     payload["sections"][0]["parts"] += [
         {"kind":"text","purpose":"interpretation","text":"零值证明未到期，ROI最高。","claim_refs":[snapshot.as_dict()["claims"][0]["id"]]},
@@ -89,7 +91,7 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
         from tests.support.audit_return import bind,document
         return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":disposition,"reason":reason,"evidence_refs":p["requirement_ids"]+p["claim_refs"]}
                 for p,disposition,reason in zip(candidate["parts"],["reject","accept"],["no maturity or ROI evidence","descriptive boundary"])]))
-    answer=PublicationService(snapshot,auditor=scoped_audit).publish(encode(payload)).as_dict()
+    answer=compose_component(PublicationService(snapshot,auditor=scoped_audit), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     assert len(calls)==1 and "ROI最高" not in answer["body"]
     assert "零值含义未知" in answer["body"]
     assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={cid for r in snapshot.as_dict()["requirements"] if not r["withdrawn"] for cid in r["claim_ids"]}
@@ -162,8 +164,7 @@ def test_html_export_bounds_wide_content_and_workbench_collapses_details():
 def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivered(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     import pytest
     loop,_ = engine
     loop.context.workspace.add("original_cohorts",pd.DataFrame({"cohort_size":[1,3],"D1":[.17634,.16526],"D7":[.05244,.04956]}))
@@ -183,7 +184,7 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
         assert result['result_data'][day]['weighted']==pytest.approx(weighted,abs=1e-14)
         assert result['result_data'][day]['absolute_difference']==pytest.approx(delta,abs=1e-14)
     assert result['result_data']['maximum_difference']==pytest.approx(.00277,abs=1e-14)
-    host=snapshot_for_turn(loop);answer=PublicationService(host).publish(draft(host)).as_dict()
+    host=component_snapshot(loop);answer=compose_component(PublicationService(host), sections=_component_json.loads(draft(host)).get('sections', [])).as_dict()
     assert [o['status'] for o in answer['requirement_outcomes']]==['partial']*3
     claims=host.as_dict()['claims'];bound=[c for c in claims if c['basis_refs'][0]['result_path'] in [['result_data',f] for f in ('D1','D7','maximum_difference')]]
     assert len(bound)==3 and all(c['basis_refs'][0]['receipt_id']==rid for c in bound)

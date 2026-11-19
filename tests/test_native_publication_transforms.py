@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_candidate, component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Native cleaning, conversion, joins, aggregation, and partial resampling."""
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 
@@ -61,18 +65,16 @@ def test_cleaning_all_missing_column_remains_unknown_without_false_filled(engine
 
 
 def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
     args={"name":"orders","missing_strategy":"fill_mean"}
     _s1_register(loop,"对所选全部列按均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
     rid,result=execute(loop,"clean_data",args)
-    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
+    snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert req["effect_ids"] and not req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
-    body,error=publish(loop,raw);assert error is None
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
     assert "操作部分完成" in body and result["dataset"] in body and "text" in body
 
@@ -285,10 +287,9 @@ def test_transform_merge_all_methods_keep_both_actual_parent_versions(engine,how
 
 
 def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;args={"name":"orders","operation":"filter","condition":"amount > 10"}
     _s1_register(loop,"只筛选并保留新表",[_operation_spec("transform_data",args,["orders"])])
-    rid,result=execute(loop,"transform_data",args);host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
+    rid,result=execute(loop,"transform_data",args);host=component_snapshot(loop).as_dict();req=host["requirements"][0]
     assert req["effect_ids"] and not req["claim_ids"] and req["gap"] is None
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["name"]==result["dataset"]
@@ -297,7 +298,6 @@ def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
 @pytest.mark.parametrize("wire",["structured","legacy"])
 def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engine,wire):
     from data_agent.agent.publication.native import resolve_operation_effect
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;loop.context.workspace.add("second",pd.DataFrame({"amount":[10,20],"extra":[100,200]}))
     args={"name":"orders","operation":"merge"}
     if wire=="legacy":args["params"]='{"other_name":"second","on":"amount","how":"left"}'
@@ -307,7 +307,7 @@ def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engi
     assert set(effect["before"]["source_data_identities"])=={"orders","second"}
     assert all(n in effect["data_identities"] for n in ["orders","second",result["dataset"]])
     assert len(effect["object"]["identity"]["parent_version_ids"])==2
-    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    req=component_snapshot(loop).as_dict()["requirements"][0]
     assert req["effect_ids"]==[effect["id"]] and req["gap"] is None
 
 
@@ -407,10 +407,9 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     import hashlib
     from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
     from data_agent.agent.publication.runtime import collect_products
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     from data_agent.agent.publication.requirements import selected_business_owners,business_receipt_current
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_native_business_contracts import seed
     from tests.support.audit_return import document
     loop,cfg=engine
@@ -457,7 +456,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
         native_effect=effect,collected={'claims':collected[0],'artifacts':collected[1],
             'gaps':collected[2],'identities':collected[3],'effects':collected[4]})
     assert table['id'] in {c['id'] for c in collected[0]} and not collected[2]
-    host=snapshot_for_turn(loop)
+    host=_publication_owner.snapshot_for_turn(loop)
     _save_native_case_observation(tmp_path,loop,'resample-host',host=host.as_dict())
     req=next(r for r in host.as_dict()['requirements'] if r['id']==root['id'])
     # A genuine unconfirmed root exposes the actual selected partial products
@@ -484,7 +483,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     parts=[{'kind':'claim','ref':table['id']}]
     if delivery=='operation':parts.insert(0,{'kind':'effect','ref':effect['id']})
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})
-    answer=PublicationService(host,auditor=review).publish(proposal).as_dict()
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(proposal).get('sections', [])).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert audits==[] and not answer['issues'] and answer['audit_status']=='incomplete'
     assert {o['status'] for o in answer['requirement_outcomes']}=={'partial'}
@@ -501,7 +500,6 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
 def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_policy(engine,tmp_path):
     from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
     from data_agent.agent.publication.runtime import collect_products
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
@@ -537,7 +535,7 @@ def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_po
     claims,_,gaps,identities,effects=collect_products(state,loop.session_id,receipt_ids={rid})
     _save_native_case_observation(tmp_path,loop,'ownerless-resample-collected',native_table=table,
         native_effect=effect,collected={'claims':claims,'gaps':gaps,'identities':identities,'effects':effects})
-    _save_native_case_observation(tmp_path,loop,'ownerless-resample-host',host=snapshot_for_turn(loop).as_dict())
+    _save_native_case_observation(tmp_path,loop,'ownerless-resample-host',host=component_snapshot(loop).as_dict())
     assert table['id'] not in {c['id'] for c in claims} and effect['id'] in {e['id'] for e in effects}
     assert any(g['receipt_id']==rid and g['code']=='source_trust' and 'Current scope cannot read this original.' in g['reason'] for g in gaps)
     assert loop.context.workspace_scope==scope and not state.active_business_requirement_id

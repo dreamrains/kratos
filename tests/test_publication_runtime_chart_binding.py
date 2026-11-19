@@ -1,4 +1,8 @@
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Chart source bindings, original count receipts, and literal captions."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import hashlib
 import json
@@ -284,16 +288,23 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  import data_agent.tools.visualization as v
  from data_agent.tools.data_io import load_data
  from data_agent.agent.publication.facts import load_receipt_result
- from tests.support.publication_runtime import snapshot_for_turn
- from tests.support.publication_runtime import publish
  from tests.support.source_units import _ac25_unit_plan
  from tests.support.slice3_publication import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')
  if fault=='sum':frame['amount']=[1]*len(frame)
- path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count')
+ path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count',purpose='evidence',scale_mode='raw')
  if typ=='stacked_bar':p['color_col']='segment'
  if fault=='sum':p['y_col']='amount'
  request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'count_diagnostic')
+ _,preview,_=_p1_original_call(loop,route,'preview_data',{'name':'sales','n':5})
+ assert preview['observation']['returned_rows']==5
+ evidence_id='count_source_original'
+ _,evidence,_=_p1_original_call(loop,route,'record_evidence_record',{'record_json':{
+  'id':evidence_id,'claim':'当前原列的非缺失记录计数制图来源','dataset':'sales',
+  'method':'preview_data','tool_calls':['preview_data'],'result_summary':'当前原表完整五行，计数零值保留',
+  'limitations':['只描述当前列非缺失记录，不证明去重人数。'],'confidence':'medium'}})
+ assert not evidence.get('error'),evidence
+ p['evidence_ids']=evidence_id
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;actual HTML retained')
  monkeypatch.setattr(v.go.Figure,'to_image',no_png);save=v._save_chart
  def original_result(fig,title,metadata):
@@ -307,6 +318,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
  call=_to_tool_result(registry.get('create_chart').func(**p)) if route=='direct' else registry.execute('create_chart',p)
  rid=loop._record_turn_tool_result('create_chart',call.summary,p,'count_original',call.data,execution_binding=binding)
+ assert rid,call.summary
  context,receipt,result,binding=load_receipt_result(session_id=loop.session_id,receipt_id=rid)
  root=cfg.sessions_resolved/loop.session_id;html=root/'charts'/Path(result['artifact_path']).name;meta=html.with_suffix('.json');original_meta=meta.read_bytes();original_html=html.read_bytes()
  _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
@@ -314,8 +326,8 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
   source=meta if fault=='missing_metadata' else html;destination=tmp_path/('retained-original'+source.suffix)
   assert source.resolve().is_relative_to(tmp_path.resolve()) and destination.resolve().is_relative_to(tmp_path.resolve()) and not destination.exists();source.replace(destination)
  if fault=='metadata_bytes':(tmp_path/'metadata-before.json').write_bytes(original_meta);meta.write_bytes(original_meta+b'\n')
- snap=snapshot_for_turn(loop);host=snap.as_dict();parts=[dict(kind='claim',ref=cid) for q in host['requirements'] for cid in q['claim_ids']]+[dict(kind='artifact',ref=aid) for q in host['requirements'] for aid in q.get('artifact_ids',[])]
- body,error=publish(loop,encode(dict(schema=CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[goal],parts=parts)])));answer=loop._accepted_answer
+ snap=component_snapshot(loop);host=snap.as_dict();parts=[dict(kind='claim',ref=cid) for q in host['requirements'] for cid in q['claim_ids']]+[dict(kind='artifact',ref=aid) for q in host['requirements'] for aid in q.get('artifact_ids',[])]
+ body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode(dict(schema=CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[goal], parts=parts)]))).get('sections', []));answer=loop._accepted_answer
  (tmp_path/'original-count-delivery.json').write_text(json.dumps(dict(route=route,type=typ,fault=fault,receipt=receipt,result=result,answer=answer,original_metadata=json.loads(original_meta),html_sha256=hashlib.sha256(original_html).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
  assert error is None
  assert any(c['value']==5 and c['target'].get('statistic')=='rows' for c in host['claims'])

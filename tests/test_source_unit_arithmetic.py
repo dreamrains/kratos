@@ -1,4 +1,9 @@
+from tests.support.source_units import source_unit_disclosures
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Exact source units for grouped values, formulas, ratios, and decomposition."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 
@@ -16,14 +21,12 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('case',['same','mixed','missing','outside_window'])
 def test_ac25_grouped_original_sum_and_current_single_source_unit_applicability(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-01','2026-09-02','2026-09-02'],segment=['A','B','A','B'],amount=[10.,100.,20.,200.],currency=['CNY','USD' if case=='mixed' else 'CNY','CNY','USD' if case=='mixed' else 'CNY']));
     if case=='missing':frame.loc[1,'currency']=None
     if case=='outside_window':frame=pd.concat([frame,pd.DataFrame(dict(day=['2026-09-03'],segment=['A'],amount=[999.],currency=['USD']))],ignore_index=True)
     path=tmp_path/'groups.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';params=dict(source_unit_columns={'amount':'currency'},comparison_date_col='day',comparison_dimensions=['segment'],comparison_formulas={},comparison_output='comparison',period_a=a,period_b=b);specs=[dict(kind='table',scope=dict(datasets=['sales'],metrics=['amount'],parameters=params)),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))];request(loop,'按segment分别交付两个指定日历窗口的amount原合计和差；单位字段currency，只有实际比较范围整体同币时核简单源单位，混币不相加、不换汇。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'group_units_'+case);_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name='sales',date_col='day',metrics='amount',dimensions='segment',period_a=a,period_b=b))
     expected={'A':dict(a=10.,b=20.,diff=10.),'B':dict(a=100.,b=200.,diff=100.)};assert {row['dimension']:row['amount']['exact_aggregates'] for row in raw['comparisons']}==expected
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None;target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);selected=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==len(frame) and c['target'].get('statistic')=='rows' for c in selected), (target.get('gap'), [(c['label'],c.get('target',{}).get('statistic')) for c in snap.as_dict()['claims']], loop._publication_runtime[3])
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None;target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);selected=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==len(frame) and c['target'].get('statistic')=='rows' for c in selected), (target.get('gap'), [(c['label'],c.get('target',{}).get('statistic')) for c in snap.as_dict()['claims']], loop._publication_runtime[3])
     (tmp_path/'group-sum-unit-applicability.json').write_text(json.dumps(dict(route=route,case=case,original=raw,answer=answer,expected_original=expected,boundary='Same original grouped sum;proposed only one current source unit over full actual comparison range,no per-group currency algebra',Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case in {'same','outside_window'}:assert answer['requirement_outcomes'][-1]['status']=='answered' and any(c['target'].get('source_unit_proof',{}).get('units')==['CNY'] for c in selected)
     else:assert answer['requirement_outcomes'][-1]['status']!='answered' and not any(c['target'].get('source_unit_proof',{}).get('verified') for c in selected)
@@ -41,10 +44,8 @@ def test_ac25_normal_grouped_single_currency_original_table_save_cold_exact_expo
 @pytest.mark.parametrize('case',['same','separate_units','second_mixed'])
 def test_ac25_actual_multi_metric_whole_table_keeps_each_original_unit_and_independent_amount(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],cost=[2.,4.],cost_currency=['CNY','CNY'] if case=='same' else ['USD','USD'] if case=='separate_units' else ['USD','CNY']));path=tmp_path/'multi.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';params=dict(source_unit_columns={'amount':'currency','cost':'cost_currency'},comparison_date_col='day',comparison_dimensions=[],comparison_formulas={},comparison_output='comparison',period_a=a,period_b=b);specs=[dict(kind='table',scope=dict(datasets=['sales'],metrics=['amount','cost'],parameters=params)),dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))];request(loop,'交付两个指定窗口amount与cost的完整原表，逐指标源单位分别来自currency和cost_currency，不能给整表套单一币种；同时独立交付amount合计及行数，相关单位失败不得抹掉独立结果。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'multi_units_'+case);_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name='sales',date_col='day',metrics='amount,cost',period_a=a,period_b=b));expected={'amount':dict(period_a=10.,period_b=20.,diff=10.),'cost':dict(period_a=2.,period_b=4.,diff=2.)};assert {m:r['exact_aggregates'] for m,r in raw['metrics'].items()}==expected
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None;target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims);assert any(c['value']==30 and c['unit']=='CNY' and c['target'].get('metric')=='amount' for c in claims)
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None;target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims);assert any(c['value']==30 and c['unit']=='CNY' and c['target'].get('metric')=='amount' for c in claims)
     tables=[c for c in claims if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['metrics']]
     (tmp_path/'multi-metric-original-unit.json').write_text(json.dumps(dict(case=case,route=route,original=raw,answer=answer,tables=tables,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='second_mixed':assert not tables and answer['requirement_outcomes'][-1]['status']!='answered'
@@ -62,10 +63,8 @@ def test_ac25_normal_multi_metric_original_table_and_separate_units_save_cold_ex
 @pytest.mark.parametrize('case',['same_unit','different_units','zero_denominator'])
 def test_ac25_actual_formula_cannot_borrow_output_source_label_for_operand_unit_algebra(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],cost=[0.,4.] if case=='zero_denominator' else [2.,4.],cost_currency=['USD','USD'] if case=='different_units' else ['CNY','CNY']));path=tmp_path/'formula.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';formula={'amount_per_cost':dict(operator='ratio_of_sums',numerator='amount',denominator='cost')};params=dict(source_unit_columns={'amount_per_cost':'currency'},comparison_date_col='day',comparison_dimensions=[],comparison_formulas=formula,comparison_output='comparison',period_a=a,period_b=b);specs=[dict(kind='table',scope=dict(datasets=['sales'],metrics=['amount_per_cost'],parameters=params)),dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))];request(loop,'只核原两窗口amount合计除以cost合计，不允许从输出别名或一个currency列推定分子分母单位；未知单位关系保留缺口，独立amount与行数继续。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'formula_old_label_'+case);_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name='sales',date_col='day',metrics='amount_per_cost',metric_formulas=formula,period_a=a,period_b=b));exact=raw['metrics']['amount_per_cost']['exact_aggregates'];assert exact==dict(period_a=None if case=='zero_denominator' else 5.,period_b=5.,diff=None if case=='zero_denominator' else 0.)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][-1]['status']!='answered';target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==30 and c['unit']=='CNY' for c in claims) and any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims);assert not any(c['basis_refs'][0]['receipt_id']==rid and c.get('target',{}).get('source_unit_proof') for c in claims)
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][-1]['status']!='answered';target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==30 and c['unit']=='CNY' for c in claims) and any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims);assert not any(c['basis_refs'][0]['receipt_id']==rid and c.get('target',{}).get('source_unit_proof') for c in claims)
     (tmp_path/'formula-original-unit-applicability.json').write_text(json.dumps(dict(case=case,route=route,original=raw,answer=answer,Provider=0,boundary='Actual ratio numeric contract unchanged;output label mapping is not a two-operand unit contract'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
@@ -73,8 +72,6 @@ def test_ac25_actual_formula_cannot_borrow_output_source_label_for_operand_unit_
 @pytest.mark.parametrize('case',['same','different','missing','zero','current_child','parent','composite','wrong_formula'])
 def test_ac25_explicit_original_ratio_operand_units_keep_exact_numeric_and_scope(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;child=case in {'current_child','parent','composite'}
     frame=pd.DataFrame(dict(key=[1,2],day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],cost=[0.,4.] if case=='zero' else [2.,4.],cost_currency=['USD','USD'] if case=='different' else ['CNY',None] if case=='missing' else ['CNY','CNY']))
     path=tmp_path/'operand.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');name='sales'
@@ -91,7 +88,7 @@ def test_ac25_explicit_original_ratio_operand_units_keep_exact_numeric_and_scope
     _p1_original_call(loop,route,'describe_dataset',dict(name=name));actual_formula={'amount_per_cost':dict(operator='ratio_of_sums',numerator='cost',denominator='cost')} if case=='wrong_formula' else formula;rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name=name,date_col='day',metrics='amount_per_cost',metric_formulas=actual_formula,period_a=a,period_b=b))
     expected=dict(period_a=1.,period_b=1.,diff=0.) if case=='wrong_formula' else dict(period_a=None if case=='zero' else 5.,period_b=5.,diff=None if case=='zero' else 0.)
     assert raw['metrics']['amount_per_cost']['exact_aggregates']==expected
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None
     target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims)
     ok=case in {'same','current_child'};assert (answer['requirement_outcomes'][-1]['status']=='answered')==ok, (target.get('gap'), answer['requirement_outcomes'])
     tables=[c for c in claims if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['metrics']]
@@ -139,8 +136,6 @@ def test_ac25_normal_explicit_ratio_and_multimetric_table_original_quote_save_co
 @pytest.mark.parametrize('case',['same','mixed'])
 def test_ac25_other_actual_producers_keep_unit_scope_unassessed_without_borrowing(engine,tmp_path,route,tool,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],segment=['A','A'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else 'CNY']));path=tmp_path/'other.csv';frame.to_csv(path,index=False);load_data(str(path),'sales')
     params=dict(source_unit_columns={'amount':'currency'});kind='table';quantity=None
     if tool=='distribution_analysis':args=dict(name='sales',columns='amount')
@@ -159,7 +154,7 @@ def test_ac25_other_actual_producers_keep_unit_scope_unassessed_without_borrowin
         from data_agent.agent.publication.facts import load_receipt_result
         _,_,raw,_=load_receipt_result(session_id=loop.session_id,receipt_id=rid)
         assert raw['result_data']==dict(amount=30.)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None;req=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']]
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None;req=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']]
     assert any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims)
     supported=tool in {'contribute_decomposition','analyze_time_series'} and case=='same'
     assert (answer['requirement_outcomes'][-1]['status']=='answered')==supported
@@ -176,8 +171,6 @@ def test_ac25_other_actual_producers_keep_unit_scope_unassessed_without_borrowin
 @pytest.mark.parametrize('case',['same','mixed','missing','outside','excluded_dimension','mean','whole_table','wrong_window'])
 def test_ac25_original_decomposition_sum_difference_same_unit_positive_capability(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],segment=['A','A'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else None if case=='missing' else 'CNY']))
     if case in {'outside','excluded_dimension'}:frame=pd.concat([frame,pd.DataFrame(dict(day=['2026-09-03' if case=='outside' else '2026-09-02'],segment=['A' if case=='outside' else None],amount=[999.],currency=['USD']))],ignore_index=True)
     aggregation='mean' if case=='mean' else 'sum';path=tmp_path/'original.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';params=dict(source_unit_columns={'amount':'currency'},decomposition_dimension='segment',decomposition_aggregation=aggregation,decomposition_date_col='day',decomposition_output='total_change',period_a=a,period_b=b)
@@ -186,7 +179,7 @@ def test_ac25_original_decomposition_sum_difference_same_unit_positive_capabilit
     else:unit_scope['quantity']='difference'
     if case=='wrong_window':params['period_b']='2026-09-03~2026-09-03'
     request(loop,'核当前原贡献输出及正式范围的单位适用性；未签的整表、mean或不同窗口不得借原sum差额单位证明，独立行数继续。',[dict(kind='table' if case=='whole_table' else 'measurement',scope=unit_scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'decomposition_unit_positive');_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));rid,raw,_=_p1_original_call(loop,route,'contribute_decomposition',dict(name='sales',metric='amount',dimension='segment',date_col='day',period_a=a,period_b=b,agg_func=aggregation));assert raw['total_change']==10.
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'decomposition-original-unit-positive.json').write_text(json.dumps(dict(route=route,original=raw,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     signed=[c for c in snap.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid and c['target'].get('source_unit_proof',{}).get('verified')]
     supported=case in {'same','outside','excluded_dimension'}

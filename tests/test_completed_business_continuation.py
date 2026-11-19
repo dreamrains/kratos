@@ -3,6 +3,8 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+from tests.support.component_drafts import component_snapshot
+from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
 import json
 
@@ -260,7 +262,6 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     from data_agent.agent import loop as loop_module
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.session.workspace import persisted_receipt_identity_matches
     from data_agent.web.agent_manager import AgentManager
@@ -270,7 +271,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     model = ContentOnlyContinuation('原合计为180；原请求已完成。')
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop,'好的，继续。')
-    before = snapshot_for_turn(loop)
+    before = _publication_owner.snapshot_for_turn(loop)
     assert next(r for r in before.as_dict()['requirements'] if r['id'] == owner).get('prior_deliveries')
     session = cfg.sessions_resolved / loop.session_id
     backups = [path for path in (session/'data/orders.parquet', session/'data/orders.pkl') if path.is_file()]
@@ -306,7 +307,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
         cold = manager.get_or_create(loop.session_id)
         with use_agent_context(cold.context):
             assert not cold.context.workspace._publication_dataset_exists('orders')
-            snapshot = snapshot_for_turn(cold)
+            snapshot = _publication_owner.snapshot_for_turn(cold)
             assert not cold._publication_runtime.read_sources and not cold._publication_runtime.source_catalog
             return snapshot
 
@@ -612,7 +613,6 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
 
 def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(engine, monkeypatch):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import continuation_requirement_identity
     from tests.test_necessary_scope import answer as select_scope
     from tests.test_necessary_scope_replacement import change_scope
@@ -624,7 +624,7 @@ def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(en
         {'datasets':['orders'],'metrics':['amount'],'quantity':'mean'},
         '把原 amount 合计必要项替换为 amount 均值，尚未补算。', turn_id='replace_completed_original_scope')
     select_scope(loop,active,'confirm_scope')
-    current = next(r for r in snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==owner)
+    current = next(r for r in _publication_owner.snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==owner)
     assert current['required_delivery_contracts'][0]['id']==prior['required_delivery_contracts'][0]['id']
     assert current['required_delivery_contracts'][0]['scope']['quantity']=='mean'
     assert continuation_requirement_identity(current)!=continuation_requirement_identity(prior)

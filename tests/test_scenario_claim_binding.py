@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Original M02 oracles through actual receipts and the single v2 contract.
 
 Historical names preserve behavior tracing. No v1 parser/packet or phrase gate
@@ -11,9 +15,7 @@ from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_scenario_envelope_and_disclosure import scope,_publish
 from tests.test_r2_measurement_confirmation import setup_actual
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import publication_prompt
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 
@@ -43,7 +45,7 @@ def test_scenario_binding_rejects_foreign_receipt_and_model_supplied_values(scop
     snapshot,_,claim=scope
     payload=json.loads(draft(snapshot))
     payload["sections"][0]["parts"].append({"kind":"claim","ref":claim["id"],**changed})
-    answer=PublicationService(snapshot).publish(encode(payload)).as_dict()
+    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     assert any(i["code"]=="invalid_fields" for i in answer["issues"])
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
 
@@ -60,10 +62,10 @@ def test_unbound_fabricated_d30_value_still_fails_deterministically(scope):
 
 def test_explicit_receipt_ratio_unit_allows_percent_conversion(engine):
     loop,_,_,_,_=setup_actual(engine,scenarios=True)
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     point=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
     scenario=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["scenarios"])
-    answer=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
+    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     assert point["unit"]=="proportion" and point["value"]==.1 and "10%" in answer["body"]
     # Confirmation scales original observations only; scenario records remain
     # original, unvalidated values and do not inherit a fabricated unit grant.
@@ -72,45 +74,41 @@ def test_explicit_receipt_ratio_unit_allows_percent_conversion(engine):
 
 def test_real_packet_builder_exposes_receipt_scope_to_existing_binding_prompt(engine):
     loop,_,_,_,_=setup_actual(engine,scenarios=True)
-    snapshot=snapshot_for_turn(loop)
+    snapshot=component_snapshot(loop)
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,['curve_fitting'])
-    snapshot=snapshot_for_turn(loop)
-    prompt=publication_prompt(loop)
+    snapshot=_publication_owner.snapshot_for_turn(loop)
+    prompt=_publication_owner.publication_prompt(loop)
     assert "submit_answer" in prompt and "product_slots" in prompt and snapshot.digest not in prompt
     assert '"validation":"none"' in prompt and '"status":"unvalidated"' in prompt
     payload=draft(snapshot)
     loop.context.analysis_state.requirement_revision+=1
-    updated=snapshot_for_turn(loop)
+    updated=_publication_owner.snapshot_for_turn(loop)
     assert updated.digest!=snapshot.digest
     from data_agent.agent.publication.contracts import PreparedDraft,ContractError
     with pytest.raises(ContractError,match='终稿'):
         PublicationService(updated).publish(PreparedDraft(payload,snapshot.digest))
-    answer=PublicationService(updated).publish(draft(updated)).as_dict()
+    answer=compose_component(PublicationService(updated), sections=_component_json.loads(draft(updated)).get('sections', [])).as_dict()
     assert answer["source_snapshot"]["claims"]==updated.as_dict()["claims"]
 
 
 def test_finalization_returns_host_rendered_body_not_appendix_only(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
     loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
-    host = snapshot_for_turn(loop)
+    host = component_snapshot(loop)
     raw = draft(host)
-    body, error = publish(loop, raw)
+    body, error = component_candidate(loop,snapshot=host,sections=_component_json.loads(raw).get('sections', []))
     assert error is None and '[[claim:' not in body and ('answer-bindings' not in body)
     assert '未验证参数情景' in body and 'logarithmic' in body and ('exponential' in body)
 
 
 def test_malformed_receipt_fails_closed_without_publishing_placeholder(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
@@ -121,9 +119,9 @@ def test_malformed_receipt_fails_closed_without_publishing_placeholder(engine):
     from data_agent.agent.publication.facts import _safe_path
     path = _safe_path(receipt['detail_ref']['path'])
     path.write_text('{"fits":[{"parameters":{"a":"not-a-number"}}]}', encoding='utf-8')
-    host = snapshot_for_turn(loop)
+    host = component_snapshot(loop)
     raw = draft(host)
-    body, error = publish(loop, raw)
+    body, error = component_candidate(loop,snapshot=host,sections=_component_json.loads(raw).get('sections', []))
     assert error is None and '[[claim:' not in body and ('answer-bindings' not in body)
     assert not host.as_dict()['claims']
     assert loop._accepted_answer['requirement_outcomes'][0]['status'] == 'evidence_insufficient'
@@ -131,20 +129,18 @@ def test_malformed_receipt_fails_closed_without_publishing_placeholder(engine):
 
 def test_placeholder_without_valid_binding_is_never_published(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
     loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
-    host = snapshot_for_turn(loop)
+    host = component_snapshot(loop)
     raw = 'D30 仍未知。[[claim:claim_m02_d30]]'
     from data_agent.agent.publication.contracts import ContractError,digest
     before=list(loop.context.analysis_state.accepted_answers)
     with pytest.raises(ContractError,match='invalid_json') as rejected:
-        publish(loop, raw)
+        _publication_owner.publish(loop, raw)
     assert rejected.value.code=='request_terminal_draft'
     assert loop.context.analysis_state.accepted_answers==before
     assert not getattr(loop,'_accepted_answer',None)
@@ -154,27 +150,25 @@ def test_placeholder_without_valid_binding_is_never_published(engine):
         and a['reasons'][0]['code']=='invalid_json' for a in archives)
     # A new, valid host-bound draft may expose the original scenario products;
     # repeated malformed prose never invokes a retired second-draft repair.
-    body, error = publish(loop, draft(host))
+    body, error = component_candidate(loop,snapshot=host,sections=_component_json.loads(draft(host)).get('sections', []))
     assert error is None and '[[claim:' not in body and ('answer-bindings' not in body)
     assert '未验证参数情景' in body and 'logarithmic' in body and ('exponential' in body)
 
 
 def test_persisted_reply_and_publication_hash_bind_the_host_rendered_body(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
     loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
-    host = snapshot_for_turn(loop)
+    host = component_snapshot(loop)
     raw = draft(host)
-    body, error = publish(loop, raw)
+    body, error = component_candidate(loop,snapshot=host,sections=_component_json.loads(raw).get('sections', []))
     assert error is None and '[[claim:' not in body and ('answer-bindings' not in body)
     assert '未验证参数情景' in body and 'logarithmic' in body and ('exponential' in body)
-    assert commit(loop, {'role': 'assistant'}, body) is None
+    assert persist_component_answer(loop, {'role': 'assistant'}, body) is None
     message = load_session(loop.session_id)['messages'][-1]
     answer = read_answer(loop.session_id, message['answer_ref'])
     assert message['content'] == answer['body'] == body
@@ -184,8 +178,6 @@ def test_persisted_reply_and_publication_hash_bind_the_host_rendered_body(engine
 
 def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     import math
@@ -201,11 +193,11 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
         assert row['value'] == expected and row['validation'] == 'none' and (row['status'] == 'unvalidated')
         assert row['parameters'] == fits[row['family']]['parameters']
     assert next((r['value'] for r in result['scenarios'] if r['family'] == 'logarithmic')) < 0
-    host = snapshot_for_turn(loop)
+    host = component_snapshot(loop)
     from tests.support.publication_runtime import _NativeProductModel
     reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=True)
     loop.auxiliary_llm_client = reviewer
-    body, error = publish(loop, draft(host))
+    body, error = component_candidate(loop,snapshot=host,sections=_component_json.loads(draft(host)).get('sections', []))
     assert error is None
     assert '未验证参数情景' in body and 'exponential' in body and ('logarithmic' in body) and ('power' in body)
     assert '单位未知' in body and '30' in body and ('%' not in body)
@@ -215,7 +207,7 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
         'review':reviewer.audit_requests}
     owned = host.as_dict()['requirements'][0]['claim_ids']
     assert len(owned) == 1 and next((c for c in host.as_dict()['claims'] if c['id'] == owned[0]))['value'] == result['scenarios']
-    assert commit(loop, {'role': 'assistant'}, body) is None
+    assert persist_component_answer(loop, {'role': 'assistant'}, body) is None
     message = load_session(loop.session_id)['messages'][-1]
     assert read_answer(loop.session_id, message['answer_ref'])['body'] == message['content'] == body
 

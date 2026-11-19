@@ -1,6 +1,10 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 from pathlib import Path
@@ -31,8 +35,6 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     from data_agent.agent.artifact_refs import hydrate_refs
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt,_NativeProductModel
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from copy import deepcopy
     loop,_=engine;state=loop.context.analysis_state
     _joint_trust_original(loop,"sales",pd.DataFrame({"amount":[10.,20.,30.]}),form=="blocked_target")
@@ -65,14 +67,14 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
         trust_checks.append({'scope':deepcopy(delivery['scope']),'gap':deepcopy(gap)})
         return gap
     monkeypatch.setattr(trust_owner,'trust_delivery_gap',observe_gap)
-    snap=snapshot_for_turn(loop);host=snap.as_dict()
+    snap=_publication_owner.snapshot_for_turn(loop);host=snap.as_dict()
     parts=[{'kind':'claim','ref':cid} for r in host['requirements'] for cid in r.get('product_claim_ids',[])]
     diagnostic_names=(['sales'] if form=='blocked_target' else [])+(['other'] if form!='ready_dependent' else [])
     limitation='程序输出与真实读取保留；来源质量和方法证明未齐时，原业务结果仍未完成。'
     if diagnostic_names:
         limitation+='原通用质量诊断标记'+ '、'.join(diagnostic_names)+'为blocked；该诊断不代替具体方法前提，Python输出不升级为专业业务证明。'
     parts.append({'kind':'text','purpose':'limitation','text':limitation,'claim_refs':[]})
-    body,error=publish(loop,encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in host['requirements']],'parts':parts}]}))
+    body,error=_publication_owner.publish(loop,component_draft(snap,sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in host['requirements']],'parts':parts}]})).get('sections', [])))
     (tmp_path/"joint-dependency.json").write_text(json.dumps({"route":route,"form":form,"own":own,"dependent":dependent,"host":host,"body":body,"error":error,"trust_checks":trust_checks,"Provider":0,"remote_MCP":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert own[0] and own[1]['result_data']['销售额']==60. and own[1]['dataset_reads']==['sales']
     expected=63. if form=='changed_version' else 660.
@@ -176,8 +178,6 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;frame,args,spec=_p1_comparison();loop.context.workspace.add("sales",frame)
     request(loop,"请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，只能作描述性观察，原因缺少对照时保持证据不足。",[spec],purposes=["interpretation","conditional_action"])
     rid,raw,summary=_p1_original_call(loop,route,"compare_periods",args);assert rid,summary
@@ -186,12 +186,14 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
         q=json.loads(messages[0]["content"]);audits.append(q)
         if audit=="unavailable":raise OSError("frozen unavailable semantic audit")
         from tests.support.audit_return import response,document
-        return response(document(q,[{"part_id":p["part_id"],"disposition":audit,"reason":"frozen mechanism fixture;causal limitation and original facts independently checked","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in q["parts"]]))
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess)
-    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
+        return _n_audit_response(q,{part['text']:audit for part in q['parts'].values() if part['kind']=='text'},coverage_outcome='satisfied' if audit=='accept' else 'missing')
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
+    snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
+    from data_agent.agent.publication.contracts import HostSnapshot
+    req['context_claim_ids']=list(req['claim_ids']);snap=HostSnapshot.freeze(**host)
     parts=[{"kind":"claim","ref":cid} for cid in req["claim_ids"]]
     for purpose,text in [("interpretation","当前同口径比较仅描述下降；没有对照分组和干预证据，不能确证下降原因。"),("conditional_action","分析建议：先逐渠道复核原订单与退款构成；若存在记录缺漏先修复，再设计对照验证，不能据此直接增加预算。")]:parts.append({"kind":"text","purpose":purpose,"text":text,"claim_refs":req["claim_ids"]})
-    body,error=publish(loop,encode({"schema":_CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[req["id"]],"parts":parts}]}))
+    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode({'schema': _CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]})).get('sections', []))
     answer=loop._accepted_answer
     (tmp_path/"i03-cross.json").write_text(json.dumps({"route":route,"audit":audit,"raw":raw,"host":host,"answer":answer,"audit_requests":audits,"error":error,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert "600" in body and "300" in body and "-50" in body and len(audits)==1
@@ -207,8 +209,6 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
     from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,_=engine;frame,args,spec=_p1_comparison()
     if case=="no_data":loop.context.workspace.remove("orders")
     else:loop.context.workspace.add("sales",frame.drop(columns="amount") if case=="missing_column" else frame)
@@ -225,10 +225,16 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
             except UserConfirmationRequired as signal:suspended=loop._suspend_for_confirmation_request(signal,turn_id=loop._publication_turn_id)
         assert isinstance(suspended,SuspendedForConfirmation)
         rid,raw,summary="",None,"not dispatched: pending actual confirmation"
-    else:rid,raw,summary=_p1_original_call(loop,route,"compare_periods",args)
-    snap=snapshot_for_turn(loop);host=snap.as_dict();body,error=publish(loop,draft(snap))
+    else:
+        from data_agent.agent.publication.contracts import ContractError
+        if route=='direct' or case=='no_data':
+            with pytest.raises(ContractError) as refused:_p1_original_call(loop,route,'compare_periods',args)
+            assert refused.value.code=='receipt_persistence'
+            rid,raw,summary='',None,str(refused.value)
+        else:rid,raw,summary=_p1_original_call(loop,route,'compare_periods',args)
+    snap=component_snapshot(loop);host=snap.as_dict();body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     (tmp_path/"i12-cross.json").write_text(json.dumps({"route":route,"case":case,"raw":raw,"summary":summary,"host":host,"body":body,"error":error,"confirmation":vars(suspended) if suspended else None,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
-    assert not host["requirements"][0]["claim_ids"] and host["requirements"][0]["gap"]
+    assert not host["requirements"][0]["claim_ids"] and host["requirements"][0]["pending_deliveries"]
     if case=="high_risk":assert not loop.context.analysis_state.tool_receipts and loop._confirmation_runtime().checkpoint(loop.session_id)
 
 
@@ -405,8 +411,6 @@ def test_original_i03_normal_pure_method_consultation_requests_no_data_execution
 @pytest.mark.parametrize("case",["empty","finite","tampered","missing_original","changed_version"])
 def test_original_blocked_distribution_preserves_only_verified_empty_diagnostic(engine,tmp_path,route,case):
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.test_r3_comparison_host_claims import _tamper
     loop,_=engine;frame=pd.DataFrame({"amount":pd.Series([None,None] if case!="finite" else [1.,3.],dtype=float)})
     _joint_trust_original(loop,"diagnostic",frame,True)
@@ -416,16 +420,16 @@ def test_original_blocked_distribution_preserves_only_verified_empty_diagnostic(
     request(loop,"报告当前amount分布诊断，统计量未知保持未知；源数据blocked不代表数据可用于正式推断。",[{"kind":"table","scope":{"datasets":["diagnostic"],"metrics":["amount"]}},{"kind":"measurement","scope":{"datasets":["diagnostic"],"metrics":["amount"],"quantity":"mean"}}])
     rid,raw,summary=_p1_original_call(loop,route,"distribution_analysis",{"name":"diagnostic","columns":"amount"});assert rid,summary
     if case=="tampered":raw["amount"]["mean"]=999.;_tamper(loop,engine[1],rid,raw)
-    snap=snapshot_for_turn(loop);host=snap.as_dict();body,error=publish(loop,draft(snap));req=host["requirements"][0];owned=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
+    snap=component_snapshot(loop);host=snap.as_dict();body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));req=host["requirements"][0];owned=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
     (tmp_path/"blocked-diagnostic.json").write_text(json.dumps({"route":route,"case":case,"raw":raw,"host":host,"body":body,"error":error,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
     if case=="empty":
         assert any(c["basis_refs"][0]["result_path"]==["amount","mean"] and c["value"] is None for c in owned)
-        assert "未知" in body and req["gap"]
+        assert "未知" in body and req["pending_deliveries"]
     elif case=="finite":
         # PRD49: generic profile thresholds do not veto real finite target columns.
-        assert req["gap"] and any(c['value']==2. and c['target'].get('statistic')=='mean' for c in owned)
+        assert req["pending_deliveries"] and any(c['value']==2. and c['target'].get('statistic')=='mean' for c in owned)
         assert all(c['basis_refs'][0]['tool_name']=='distribution_analysis' for c in owned)
-    else:assert not owned and req["gap"]
+    else:assert not owned and req["pending_deliveries"]
 
 
 @pytest.mark.parametrize("route",["direct","registry"])
@@ -446,12 +450,11 @@ def test_original_q07_explicit_classification_keeps_checks_without_name_approval
 @pytest.mark.parametrize("route",["direct","registry"])
 def test_original_q08_actual_technical_failure_then_legal_recovery_product(engine,tmp_path,route):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;request(loop,'计算orders的amount合计；技术错误沿原预算恢复，不用用户批准换工具。',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
     failed,fault,summary=_p1_original_call(loop,route,'run_python',{'code':"open('forbidden.txt').read()",'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'}]})
     assert fault['error_type']=='sandbox_violation' and not fault.get('result_data')
     rid,raw,summary=_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
-    host=snapshot_for_turn(loop).as_dict();owned=[c for c in host['claims'] if c['id'] in host['requirements'][0]['claim_ids']]
+    host=component_snapshot(loop).as_dict();owned=[c for c in host['claims'] if c['id'] in host['requirements'][0]['claim_ids']]
     (tmp_path/'q08-cross.json').write_text(json.dumps({'route':route,'failed':failed,'fault':fault,'raw':raw,'host':host,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     assert next(c for c in raw['field_statistics'] if c['name']=='amount')['stats']['sum']==180. and any(c['value']==180. and c['basis_refs'][0]['receipt_id']==rid for c in owned)
     assert not loop.context.analysis_state.pending_confirmations
@@ -557,7 +560,6 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
 def test_original_blocked_source_native_diagnostics_are_not_method_readiness(engine,tmp_path,route,tool,case):
     from data_agent.tools.data_io import load_data
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;frame=pd.DataFrame({'x':[None,None]}) if tool=='detect_data_quality' else pd.DataFrame({'amount':[1.,2.,3.],'unused':[None,None,None]})
     path=cfg.workspace_resolved/'diagnostic.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'diagnostic')
     params={'quality_output':'column_diagnostics'} if tool=='detect_data_quality' else {'profile_compact':False,'diagnostic_output':'column_diagnostics'}
@@ -572,7 +574,7 @@ def test_original_blocked_source_native_diagnostics_are_not_method_readiness(eng
     elif case=='analysis_value':
         request(loop,'同时报告diagnostic当前amount均值；诊断不能让数值分析绕过质量门。',{'kind':'measurement','scope':{'datasets':['diagnostic'],'metrics':['amount'],'quantity':'mean'}})
         _p1_original_call(loop,route,'describe_dataset',{'name':'diagnostic'})
-    host=snapshot_for_turn(loop).as_dict();row=host['requirements'][-1]
+    host=component_snapshot(loop).as_dict();row=host['requirements'][-1]
     (tmp_path/'blocked-native-diagnostic.json').write_text(json.dumps({'route':route,'tool':tool,'raw':raw,'host':host,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='current':assert row['claim_ids'] and row['gap'] is None,row
     elif case=='analysis_value':
@@ -625,7 +627,7 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
             self.permissions+=1
             if self.permissions>8:self.safety_cap=True;raise RuntimeError('bounded counterexample cap;host failed to end repeated permission calls')
             self.calls.append('ask_user_question')
-            return Response(tool_calls=[ToolCall('repeat_permission_'+str(self.permissions),'ask_user_question',{'question':'是否同意使用这个分析方法继续？','confirmation_type':'method_confirmation','options':[{'label':'同意','value':'yes'}]})])
+            return Response(tool_calls=[ToolCall('repeat_permission_'+str(self.permissions),'ask_user_question',{'question':'是否使用这个方法继续？','confirmation_type':'scope_confirmation','blocking_reason':'通用方法许可没有待确认业务值。','options':[{'label':'同意','value':'yes'}]})])
     model=Repeating(content,'orders','describe_dataset',{'name':'orders'},specs,expected_result_available=False);loop.client=model;loop.auxiliary_llm_client=model;failure=None;events=[]
     try:
         if streaming:events=list(loop.stream_turn(content))
@@ -642,36 +644,58 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
 
 
 @pytest.mark.parametrize('streaming',[False,True])
-def test_original_s06_same_response_permission_batch_closes_and_pairs_durable_responses(engine,tmp_path,streaming):
+def test_original_s06_same_response_permission_batch_closes_and_pairs_durable_responses(engine,tmp_path,monkeypatch,streaming):
+    from dataclasses import replace
     from data_agent.llm.client import Response,ToolCall
-    from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
-    loop,cfg=engine
-    request(loop,'原orders记录数与未计算net_total分别交付；通用许可不能阻塞真实独立结果。',[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['net_total'],'quantity':'value'}}])
-    _p1_original_call(loop,'registry','describe_dataset',{'name':'orders'})
-    loop.context.turn_state=TurnExecutionState(budget=ToolExecutionBudget(max_repeated_tool_errors=2))
-    calls=[ToolCall('same_batch_'+str(i),'ask_user_question',{'question':q,'confirmation_type':'method_confirmation','options':[{'label':'同意'+str(i),'value':'yes'}]}) for i,q in enumerate(['是否批准使用分析方法？','是否同意按该分析方法继续？','能否执行这个分析方法？','是否允许分析？'])]
-    from tests.support.publication_runtime import kernel_response
-    response=kernel_response(loop,calls)
-    emitted=list(loop._process_tool_calls(response,1))
-    events=emitted if streaming else []
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.execution_authorization import is_authorization_request
+    from tests.support.review_observation import observed_turn
+    from tests.test_native_business_contracts import seed
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
+    loop,cfg=engine;seed(loop)
+    original='报告orders原记录数与未计算net_total；通用方法许可不能阻塞真实独立结果。'
+    actual_prepare=loop._prepare_analysis_turn
+    def prepare(text):
+        value=actual_prepare(text)
+        loop.context.turn_state.budget=replace(loop.context.turn_state.budget,max_repeated_tool_errors=2)
+        return value
+    monkeypatch.setattr(loop,'_prepare_analysis_turn',prepare)
+    calls=[ToolCall('same_batch_'+str(i),'ask_user_question',{
+        'question':question,'confirmation_type':'scope_confirmation',
+        'blocking_reason':'通用方法许可没有待确认业务值。','options':[{'label':'同意','value':'yes'}]})
+        for i,question in enumerate(['是否使用这个方法继续？','是否采用该方法继续？','要不要用这个方法？','是否使用分析方法？'])]
+    class Model(_NativeProductModel):
+        proposed=False
+        def chat(self,messages,system='',tools=None,**kw):
+            if not self.actions and not self.proposed and not is_authorization_request(tools) and not is_publication_review(system):
+                self.proposed=True
+                return Response(tool_calls=calls)
+            return super().chat(messages,system=system,tools=tools,**kw)
+    model=Model(original,'orders','describe_dataset',{'name':'orders','record_count':True},[],expected_result_available=False)
+    loop.client=loop.auxiliary_llm_client=model
+    if streaming:
+        from tests.support.review_observation import observed_events
+        events=observed_events(loop,'stream_turn',original)
+    else:
+        result=observed_turn(loop,original);events=[]
     responses=[m for m in loop.messages if m.get('role')=='tool' and m.get('tool_call_id','').startswith('same_batch_')]
     assert [m['tool_call_id'] for m in responses]==[tc.id for tc in calls]
-    assert all(json.loads(m['content'])['error_type']=='early_termination' for m in responses[2:])
-    assert loop._turn_budget_exhaustion['code']=='repeated_nonblocking_permission' and len(loop.context.turn_state.repeated_errors)==1
+    assert all(json.JSONDecoder().raw_decode(m['content'])[0]['error_type']=='early_termination' for m in responses[2:])
+    assert loop._turn_budget_exhaustion['code']=='repeated_nonblocking_permission'
     assert list(loop.context.turn_state.repeated_errors.values())==[2]
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'
-    (tmp_path/'same-batch-permission.json').write_text(json.dumps(dict(streaming=streaming,events=events,responses=responses,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+    message=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'))
+    answer=read_answer(loop.session_id,message['answer_ref'])
+    assert '12' in answer['body'] and answer['requirement_outcomes'][0]['status']=='partial'
+    assert not loop.context.analysis_state.pending_confirmations and len(model.audit_requests)==1
+    (tmp_path/'same-batch-permission.json').write_text(json.dumps(dict(streaming=streaming,
+        events=events,responses=responses,answer=answer,calls=model.calls,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+
 
 
 @pytest.mark.parametrize('case',['one_shot_failure','over_capacity','changed_snapshot'])
 def test_original_s05_actual_auxiliary_boundary_stops_before_unauthorized_attempt(engine,tmp_path,monkeypatch,case):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import RequestPolicy
     from types import SimpleNamespace
@@ -680,17 +704,24 @@ def test_original_s05_actual_auxiliary_boundary_stops_before_unauthorized_attemp
     def transport(**kw):
         calls.append(kw);q=json.loads(kw['messages'][-1]['content'])
         if case=='one_shot_failure':raise Busy('local scripted auxiliary transport failure')
-        from tests.support.audit_return import sdk_response
-        decisions=[dict(part_id=p['part_id'],disposition='accept',reason='Fixed host plumbing fixture;natural semantics unassessed',evidence_refs=p['requirement_ids']+p['claim_refs']) for p in q['parts']]
-        return sdk_response(q,decisions)
+        from types import SimpleNamespace as NS
+        content=_n_audit_response(q,{part['text']:'accept' for part in q['parts'].values() if part['kind']=='text'},coverage_outcome='satisfied').text
+        return NS(choices=[NS(message=NS(content=content,tool_calls=[],reasoning_content=''),finish_reason='stop')],usage=None)
 
-    client=LLMClient(model_id='private/frozen-budget',transport=transport,request_policy=RequestPolicy(max_attempts=4),max_tokens=100);client._RETRYABLE=(Busy,);loop.auxiliary_llm_client=client
+    client=LLMClient(model_id='private/frozen-budget',transport=transport,request_policy=RequestPolicy(max_attempts=4),max_tokens=4096);client._RETRYABLE=(Busy,);loop.auxiliary_llm_client=client
     if case=='over_capacity':monkeypatch.setattr(cfg,'model_max_input_tokens',32)
     def candidate(snap):
-        req=snap.as_dict()['requirements'][0];return json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=[dict(kind='claim',ref=c) for c in req['claim_ids']]+[dict(kind='text',purpose='interpretation',text='当前12条仅描述当前原文件，未证明外部适用性。',claim_refs=req['claim_ids'])])]))
-    first=snapshot_for_turn(loop);body,error=publish(loop,candidate(first));assert error is None and '12' in body
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        from tests.support.primary_text import exact_ref
+        host=snap.as_dict();req=host['requirements'][0]
+        count=next(c for c in host['claims'] if c['target'].get('statistic')=='rows')
+        runs=[{'text':'当前'},{'ref':exact_ref(build_reference_catalog(host['claims']),count['id'],[]),'display':{'style':'raw','decimals':0}},{'text':'条仅描述当前原文件，未证明外部适用性。'}]
+        return json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=[dict(kind='claim',ref=c) for c in req['claim_ids']]+[dict(kind='text',purpose='interpretation',runs=runs,claim_refs=[count['id']])])]))
+    from data_agent.agent.publication.contracts import HostSnapshot
+    first=component_snapshot(loop);host=first.as_dict();host['requirements'][0]['context_claim_ids']=list(host['requirements'][0]['claim_ids']);first=HostSnapshot.freeze(**host)
+    body,error=component_candidate(loop,snapshot=first,sections=json.loads(candidate(first))['sections']);assert error is None and '12' in body
     if case=='changed_snapshot':
-        _p1_original_call(loop,'registry','describe_dataset',{'name':'orders'});second=snapshot_for_turn(loop);assert second.digest!=first.digest;body,error=publish(loop,candidate(second));assert error is None
+        _p1_original_call(loop,'registry','describe_dataset',{'name':'orders'});second=component_snapshot(loop);assert second.digest!=first.digest;body,error=component_candidate(loop,snapshot=first,sections=_component_json.loads(candidate(second)).get('sections', []));assert error is None
     (tmp_path/'s05-auxiliary-budget.json').write_text(json.dumps(dict(case=case,attempts=len(calls),requests=calls,answer=loop._accepted_answer,Provider=0,scope='Injected local transport only;natural semantic model unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert len(calls)==(0 if case=='over_capacity' else 1) and all(k['num_retries']==0 for k in calls)
 
@@ -832,7 +863,6 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import LLMClient,Response
     from data_agent.llm.request_policy import RequestPolicy
-    from tests.support.publication_runtime import publication_prompt
     from types import SimpleNamespace
     import logging,hashlib
     caplog.set_level(logging.INFO,logger='data_agent')
@@ -876,7 +906,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
     authorization_transport=ExplicitAuthorizationTransport(transport,permitted=authorization_permissions)
     auxiliary=LLMClient(model_id='private/offline-fixed-size',transport=authorization_transport,request_policy=RequestPolicy(max_attempts=1),max_tokens=2048)
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'fixed_sizes_'+size,auxiliary_client=auxiliary)
-    prompt=publication_prompt(loop);groups=next(c['value'] for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['result_data','groups'])
+    prompt=_publication_owner.publication_prompt(loop);groups=next(c['value'] for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['result_data','groups'])
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python');_,cfg=engine;detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];physical=detail.read_bytes()
     logs=[dict(message=r.getMessage(),data=getattr(r,'extra_data',{})) for r in caplog.records if r.getMessage() in ['LLM playbook result','Playbook selection']]
     capture=dict(size=size,fixture=case,calls=calls,main=main,answer=answer,prompt_chars=max(q['system_chars'] for q in main),cold_prompt_chars=len(prompt),detail_ref=receipt['detail_ref'],detail_sha256=hashlib.sha256(physical).hexdigest(),logs=logs,Provider=0,remote_MCP=0,scope='Fixed synthetic cases, injected local transport;retired intent/playbook;one original typed audit,not real Provider or population performance')

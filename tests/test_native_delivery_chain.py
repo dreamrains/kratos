@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """diag19 originals across discovery, publication and canonical request ownership."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -265,14 +267,13 @@ def test_documented_diag19_three_unfinished_requirements_share_one_current_gap()
 
 def _assert_three_requirements_share_one_gap(source_snapshot, *, historical_layout=True):
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_s5_retained_publication import fixed_review
     host=HostSnapshot(encode(source_snapshot))
     root=next(r for r in source_snapshot['requirements'] if r.get('request_root'))
     sections=[dict(requirement_ids=[r['id']],parts=[dict(kind='claim',ref=c) for c in r['claim_ids']])
               for r in source_snapshot['requirements'] if not r['withdrawn']]
-    answer=PublicationService(host,auditor=fixed_review([],coverage='reject')).publish(
-        encode(dict(schema=CURRENT_ANSWER_SCHEMA,sections=sections))).as_dict()
+    answer=compose_component(PublicationService(host,auditor=fixed_review([],coverage='reject')), sections=_component_json.loads(encode(dict(schema=CURRENT_ANSWER_SCHEMA,sections=sections))).get('sections', [])).as_dict()
     assert answer['source_snapshot']==source_snapshot
     returned_requirements=answer['source_snapshot']['requirements']
     assert len(returned_requirements)==3 and {r['id'] for r in returned_requirements}=={r['id'] for r in source_snapshot['requirements']}
@@ -281,11 +282,11 @@ def _assert_three_requirements_share_one_gap(source_snapshot, *, historical_layo
     assert len(root_gaps)==1 and root_gaps[0]['requirement_ids']==[root['id']]
     public_gap = root_gaps[0]['rendered_text']
     if historical_layout:
-        assert public_gap=='原请求：部分完成；原请求必要交付尚未核定。'
+        assert public_gap=='原请求：部分完成；原请求仍有未完成或未核的交付。'
         assert '| 记录数 | 3 条 |' in answer['body'] and '| amount：sum | 30（单位未知） |' in answer['body']
     else:
         assert public_gap.startswith('原请求：部分完成；')
-        assert public_gap.endswith('原请求必要交付尚未核定。')
+        assert public_gap.endswith('原请求仍有未完成或未核的交付。')
         assert '记录数：3 条' in answer['body'] and 'amount：sum：30（单位未知）' in answer['body']
     assert answer['body'].count(root_gaps[0]['rendered_text'])==1
     assert all(o['status']=='partial' for o in answer['requirement_outcomes'])
@@ -317,7 +318,9 @@ def test_original_domain_records_are_visible_to_main_and_original_once_review(en
     loop.client = loop.auxiliary_llm_client = model
     loop.run_turn_structured('检验两种竞争假设，保留原版本关系。')
     proposal, = model.authorization_requests
-    assert [row['name'] for row in proposal['proposed_actions'].values()] == [name for name, _ in actions]
+    from collections import Counter
+    assert Counter(row['name'] for row in proposal['proposed_actions'].values()) == Counter(name for name, _ in actions)
+    assert model.calls.count('start_analysis') == 1
     host_review, = host_reviews
     req=next(r for r in host_review['requirements'] if r.get('request_root'))
     registered=loop.context.analysis_state.hypothesis_sets

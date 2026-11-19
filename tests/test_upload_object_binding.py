@@ -3,6 +3,7 @@
 These are bounded host-contract tests. They do not certify natural model
 semantics or replace the independent HTTP/SDK acceptance chain.
 """
+from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
 import io
 import json
@@ -19,7 +20,6 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
     from data_agent.web.app import create_app
     from data_agent.session.uploads import (bind_uploads_to_session, build_upload_object_binding_candidate,
                                                    ingest_bound_uploads)
-    from tests.support.publication_runtime import publication_prompt
     loop, cfg = engine
     amounts = {'m06_promo':10, 'other':20}
     initial = list(amounts) if upload_count == 2 else ['m06_promo']
@@ -68,7 +68,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
             ToolCall('fixture_reload', 'reload_data', {'source':tickets[0].filename, 'name':'other'})])
         assert author.requests[0]['current_uploads'] == expected_uploads
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     view = json.loads(frame.view_json)
     assert view['current_uploads'] == {k: v for k, v in expected_uploads.items() if k != 'request_id'}
@@ -216,7 +216,6 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     from data_agent.session.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
     from data_agent.agent.publication.contracts import ContractError, digest
     from data_agent.agent.publication.turns import bind_turn_owner
-    from tests.support.publication_runtime import publication_prompt
     permitted = ('tool_search', 'ask_user_question', 'replace_current_analysis_source') if boundary == 'denied_action' else None
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, permitted=permitted)
     if boundary == 'pending':
@@ -242,7 +241,7 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
         assert author.requests[0]['current_uploads'] == {}
         assert loop._current_uploads == previous_uploads
         kernel_request_frame(loop, ['reload_data'])
-        publication_prompt(loop)
+        _publication_owner.publication_prompt(loop)
         frame = kernel_request_frame(loop, ['reload_data'])
         assert json.loads(frame.view_json)['current_uploads'] == {}
         assert loop._current_uploads == previous_uploads
@@ -279,7 +278,6 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
 def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence(engine, tmp_path):
     from contextvars import Context
     from data_agent.agent.context import use_agent_context, get_current_context
-    from tests.support.publication_runtime import publication_prompt
     from data_agent.agent.publication.turns import bind_turn_owner
     from data_agent.agent.publication.contracts import digest
     from data_agent.web.agent_manager import AgentManager
@@ -299,7 +297,7 @@ def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence
             assert validate_upload_object_binding_candidate(cold.context, original)
             cold._reset_turn_tracking()
             kernel_request_frame(cold, ['reload_data'])
-            publication_prompt(cold)
+            _publication_owner.publication_prompt(cold)
             frame = kernel_request_frame(cold, ['reload_data'])
             raw = tickets[0].path.read_bytes()
             with bind_turn_owner(cold, frame):
@@ -760,7 +758,6 @@ def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, co
 
 
 def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
-    from tests.support.publication_runtime import publication_prompt
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
     from uuid import uuid4
@@ -774,7 +771,7 @@ def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
         ToolCall('probe_reload', 'reload_data', {'source': 'upload:' + ticket.upload_id, 'name': proposed_target})])
     assert author.requests[0]['current_uploads']['request_id'] == request_id
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     assert frame.request_id == request_id
     uploads = json.loads(frame.view_json)['current_uploads']['uploads']
@@ -1242,7 +1239,6 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
 @pytest.mark.parametrize('explicit', [False, True])
 def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains(engine, tmp_path, explicit):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import publication_prompt
     from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
@@ -1258,7 +1254,7 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
     loop._prepare_analysis_turn(user)
     authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'))
     kernel_request_frame(loop, ['load_data', 'replace_current_analysis_source'])
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['load_data', 'replace_current_analysis_source'])
     assert set(json.loads(frame.view_json)['current_uploads']['prior_objects']) == {'version-one', 'm06_promo'}
     loaded, result = native_tool_receipt(loop, 'automatic', 'load_data', {'source': 'upload:' + new.upload_id, 'name': 'm06_promo_v2'})

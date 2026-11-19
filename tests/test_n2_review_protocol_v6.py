@@ -86,7 +86,7 @@ def test_retired_coverage_envelope_cannot_change_host_completion():
 
 
 def test_retired_service_mode_cannot_disable_current_duty_and_identity_guards():
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     with pytest.raises(TypeError):
         PublicationService(object(),live_review=False)
 

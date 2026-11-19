@@ -1,4 +1,5 @@
 """Closed R2 failures at their existing owners; these are not natural acceptance."""
+from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -201,7 +202,6 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
     from data_agent.agent.workbench_view import build_workbench_view
-    from tests.support.publication_runtime import snapshot_for_turn
     loop, cfg = engine
     data = pd.read_csv(FIXTURE / 'M01-action.csv', parse_dates=['date'])
     loop.context.workspace.add('M01-action', data)
@@ -215,7 +215,7 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     assert result['period_a']['day_count'] == result['period_b']['day_count'] == 7
     assert {key: (value['period_a'], value['period_b']) for key, value in result['metrics'].items()} == {
         'amount': (700, 770), 'campaign_cost': (140, 175), 'net_contribution': (560, 595), 'orders': (70, 77)}
-    snapshot_for_turn(loop)  # Persist the same verified sources used by cold product readers.
+    component_snapshot(loop)  # Persist the same verified sources used by cold product readers.
     groups = build_workbench_view(loop.context.analysis_state)['current_results']
     group = next(g for g in groups if g['receipt_id'] == rid)
     assert group['status'] == 'ready'

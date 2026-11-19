@@ -1,4 +1,8 @@
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Evidence annotations, original measurements, and canonical arithmetic boundaries."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.hypothesis_cases import register_amount_candidates, amount_candidates
 
 import io
@@ -162,8 +166,6 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     from data_agent.agent.hypotheses import persist_hypothesis_set,receipt_verified_hypothesis_measurements
     from data_agent.agent.artifact_refs import hydrate_refs
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;path=tmp_path/'canonical.csv';pd.DataFrame(dict(day=pd.date_range('2026-09-01',periods=4),amount=[1.,2.,3.,4.])).to_csv(path,index=False);load_data(str(path),'sales')
     content='核当前sales原趋势及竞争假设；模型数值或算术自洽不能替代原测量。'
@@ -196,7 +198,7 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     proposed=next(g['semantic_part'] for g in gaps if g['hypothesis_id']==hid)
     assert proposed['hypothesis_id']==hid and proposed['text']==hs['hypotheses'][0]['claim']
     assert proposed['claim_refs'] and proposed['source_artifact']['sha256']
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=_publication_owner.snapshot_for_turn(loop);body,error=_publication_owner.publish(loop,component_draft(snap,sections=json.loads(draft(snap))['sections']));assert error is None
     assert not has_numeric_literal(body, '999')
     assert not any(c.get('unit')=='hypothesis_status' for c in snap.as_dict()['claims'])
 
@@ -230,8 +232,6 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence
     from tests.test_answer_numeric_consistency import _measurement,_derived
     from data_agent.agent.artifact_refs import hydrate_refs
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;request(loop,'只报告当前orders真实记录数；canonical其余具名算式及其范围只作为核定候选，不能替代原测量。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));rid,_=execute(loop,'describe_dataset',dict(name='orders'));state=loop.context.analysis_state
     operation=case if case in {'difference','product','ratio','percent_change','percentage_point_change'} else {'extra_difference_operand':'difference','duplicate_operand_id':'ratio','cross_version_product':'product','mixed_unit_difference':'difference','cross_population_ratio':'ratio','cross_window_growth':'percent_change','zero_denominator':'ratio','zero_growth_base':'percent_change','wrong_percentage_points':'percentage_point_change'}[case]
@@ -252,7 +252,7 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
     else:
         assert response.get('saved') and len(records)==1,response
         assert Decimal(records[0]['derived_measurements'][0]['result'])==Decimal(expected)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+    snap=_publication_owner.snapshot_for_turn(loop);body,error=_publication_owner.publish(loop,component_draft(snap,sections=json.loads(draft(snap))['sections']));assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
     visible={cid for q in snap.as_dict()['requirements'] for cid in q['claim_ids']};selected=[c for c in snap.as_dict()['claims'] if c['id'] in visible];assert len(selected)==1 and selected[0]['value']==12 and selected[0]['target']['statistic']=='rows'
     assert all(b['tool_name']=='describe_dataset' and b['receipt_id']==rid for c in selected for b in c['basis_refs'])
 
@@ -292,8 +292,6 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
 @pytest.mark.parametrize('action',['record_data_requirement','record_analysis_spec','record_evidence_record'])
 def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(engine,tmp_path,route,action):
     from data_agent.agent.artifact_refs import hydrate_refs
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     from tests.support.slice3_publication import _p1_original_call
     from data_agent.agent.analysis_state import load_analysis_state
@@ -308,7 +306,7 @@ def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(
     assert result.get('saved') and state.analysis_plan==plan and state.answer_requirements==goals
     value=getattr(state,field);original=hydrate_refs(value if isinstance(value,list) else [value]);assert any(x.get('claim' if action=='record_evidence_record' else 'goal')==quote for x in original)
     root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};cold=load_analysis_state(loop.session_id);assert getattr(cold,field)==value and all(p.read_bytes()==raw for p,raw in originals.items())
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     assert error is None and answer['requirement_outcomes'][0]['status']=='answered' and not has_numeric_literal(body, '999') and '1.14万人' not in body
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
     (tmp_path/'original-quote-authority.json').write_text(json.dumps(dict(action=action,route=route,quote=quote,original=original,result=result,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')

@@ -11,6 +11,9 @@ unit enforcement.
 """
 
 from __future__ import annotations
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 
 import threading
@@ -95,7 +98,6 @@ class TestUnitPollutionIsReceiptBound:
         import pandas as pd
         from tests.test_trusted_publication_runtime import request
         from tests.test_trusted_publication_semantics import execute
-        from tests.support.publication_runtime import snapshot_for_turn
         loop,cfg=engine
         loop.context.workspace.add("orders",pd.DataFrame({"amount":[10]*12}))
         request(loop,"计算金额并解释单位",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}},kind="result",purposes=["interpretation"])
@@ -109,13 +111,13 @@ class TestUnitPollutionIsReceiptBound:
             service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate)
             service.respond(loop.session_id,candidate.confirmation_id,"raw",service.checkpoint(loop.session_id).version,"raw-choice")
         execute(loop,"describe_dataset",{"name":"orders"})
-        snapshot=snapshot_for_turn(loop)
+        snapshot=component_snapshot(loop)
         claim=next(c for c in snapshot.as_dict()["claims"] if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
         assert claim["value"]==120 and claim["unit"] is None
         return snapshot,claim
 
     def _answer(self,snapshot,claim,text,disposition,extra=None,*,runs=None):
-        from tests.support.publication_runtime import PublicationService
+        from data_agent.agent.publication.service import PublicationService
         from data_agent.agent.publication.contracts import encode
         row=snapshot.as_dict()["requirements"][0]
         parts=[{"kind":"claim","ref":claim["id"]},{"kind":"text","purpose":"interpretation","text":text,"claim_refs":[claim["id"]]}]
@@ -128,8 +130,8 @@ class TestUnitPollutionIsReceiptBound:
             calls.append(q)
             from tests.support.audit_return import bind,document
             return bind(q,document(q,[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen original unit oracle","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in q["parts"]]))
-        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
-            "sections":[{"requirement_ids":[row["id"]],"parts":parts}]})).as_dict()
+        answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
+            "sections":[{"requirement_ids":[row["id"]],"parts":parts}]})).get('sections', [])).as_dict()
         assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
         assert any(t["ref"]==claim["id"] and t["disposition"]=="accepted" for t in answer["render_trace"])
         return answer,calls
@@ -167,12 +169,11 @@ class TestUnitPollutionIsReceiptBound:
 
     def test_non_currency_word_elements_do_not_trigger(self,engine):
         from tests.test_trusted_publication_runtime import request
-        from tests.support.publication_runtime import snapshot_for_turn
-        from tests.support.publication_runtime import PublicationService
+        from data_agent.agent.publication.service import PublicationService
         from data_agent.agent.publication.contracts import encode
         loop,_=engine
         request(loop,"说明数据列与数组元素的区别",kind="knowledge")
-        snapshot=snapshot_for_turn(loop);row=snapshot.as_dict()["requirements"][0]
+        snapshot=component_snapshot(loop);row=snapshot.as_dict()["requirements"][0]
         text="示例数组包含 3 元素，与业务币种无关。"
         from tests.test_trusted_publication_pipeline import accept_all
         calls=[]
@@ -181,9 +182,9 @@ class TestUnitPollutionIsReceiptBound:
             return accept_all(request)
         example={'label':'示例', 'constants':{'elements':3}, 'runs':[
             {'text':'示例数组包含 '}, {'constant':'elements'}, {'text':' 元素，与业务币种无关。'}]}
-        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
+        answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
             "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"text","purpose":"knowledge",
-                "runs":[{'example':example}],"claim_refs":[]}]}]})).as_dict()
+                "runs":[{'example':example}],"claim_refs":[]}]}]})).get('sections', [])).as_dict()
         assert text in answer["body"] and answer["source_snapshot"]["claims"]==[]
         assert answer["audit_status"]=="reviewed" and not answer["issues"]
         assert len(calls)==1

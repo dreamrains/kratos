@@ -1,4 +1,9 @@
+from tests.support.source_units import source_unit_disclosures
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Original unit evidence across plan replacement, follow-ups, and multiple sources."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 
@@ -24,50 +29,61 @@ def _ac25_register_same_deliveries(loop,route,marker):
     return result
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('change',['same','unrelated','source_changed'])
-def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine,tmp_path,route,change):
-    from pathlib import Path
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from data_agent.session.history import save_session,load_canonical_history
-    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));
+def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engine,tmp_path,change):
+    from tests.support.review_observation import observed_turn
     from tests.support.slice3_publication import _joint_trust_original
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))
     _joint_trust_original(loop,'sales',frame)
-    spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
-    request(loop,'amount原币种来自currency，交付同币总额。',spec);rid=loop.context.turn_requirement_ids[0]
-    first_plan=_ac25_register_same_deliveries(loop,route,'unit_original')
-    _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None and 'CNY' in body
-    assert commit(loop,dict(role='assistant'),body) is None
-    originals={str(p):p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
-    content='沿用原amount同币总额，保留原单位字段；仅重新安排正式步骤。';msgid='unit_reuse_'+change
-    loop._reset_turn_tracking()
-    loop.messages.append(dict(role='user',content=content,request_id=msgid));save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v2'},merge_protect=False);loop._last_jsonl_idx=len(loop.messages)
-    state=loop.context.analysis_state
-    history=load_canonical_history(loop.session_id)
-    owner=next(r for r in state.answer_requirements if r['id']==rid)
-    owner.setdefault('continuation_refs',[]).append(dict(source_message_ref=msgid,source_start=0,source_end=len(content),
-        original_text=content,source_history_revision=history.revision,source_history_digest=history.sha256))
-    state.requirement_revision+=1
-    loop.context.turn_requirement_ids=[rid]
-    if change in {'unrelated','source_changed'}:
+    loop.context.workspace.persist_dataset(loop.session_id,'sales')
+    loop.context.workspace.save_meta(loop.session_id)
+    spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',
+        parameters=dict(source_unit_columns={'amount':'currency'})))
+    original='amount原币种来自currency，交付同币总额。'
+    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales'},[spec])
+    loop.client=loop.auxiliary_llm_client=model
+    first=observed_turn(loop,original)
+    assert '30.0 CNY' in first.content
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    old=read_answer(loop.session_id,reference)
+    originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json')
+        if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
+    receipts=len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])
+    if change=='unrelated':
         loop.prepare_for_bound_upload()
-        result=loop.context.workspace.add('other',pd.DataFrame(dict(x=[999.]))) if change=='unrelated' else loop.context.workspace.add('sales',frame.assign(currency=['USD','USD']))
-        assert not result.startswith('Error:'),result
-        if change=='source_changed':assert loop.context.workspace._publication_data_identity('sales')!=state.answer_requirements[0]['source_data_identities']['sales']
+        result=loop.context.workspace.add('other',pd.DataFrame({'x':[999.]}))
+        assert not result.startswith('Error:')
+    elif change=='source_changed':
+        path,=list((cfg.sessions_resolved/loop.session_id/'data').glob('sales.*'))
+        changed=frame.assign(currency=['USD','USD'])
+        if path.suffix=='.parquet':changed.to_parquet(path,index=False)
+        else:changed.to_pickle(path)
+    followup_text='沿用原amount合计，保留原单位字段；仅重新安排正式步骤。'
+    followup=_NativeProductModel(followup_text,None,'continue_analysis',{
+        'readback':{'dataset':'sales','source_text':'amount合计','quantity':'sum','metric':'amount'}},[],
+        expected_result_available=False if change=='source_changed' else None,
+        terminal_content=[{'purpose':'limitation','text':'当前来源原件已变化，旧口径不能当作本轮结果；需重新确认来源。'}]
+            if change=='source_changed' else [])
+    loop.client=loop.auxiliary_llm_client=followup
+    result=observed_turn(loop,followup_text)
+    current=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert result.content==current['body']
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])==receipts
+    assert 'continue_analysis' in followup.calls
+    assert all(p.read_bytes()==raw for p,raw in originals.items())
+    assert read_answer(loop.session_id,reference)==old
     if change=='source_changed':
-        next_plan=None
-    else:next_plan=_ac25_register_same_deliveries(loop,route,'unit_replacement')
-    after=snapshot_for_turn(loop);next_body,error=publish(loop,draft(after));assert error is None
-    claims=[c for c in after.as_dict()['claims'] if c.get('target',{}).get('metric')=='amount' and c['target'].get('statistic')=='sum']
-    evidence=dict(route=route,change=change,first_plan=first_plan,next_plan=next_plan,snapshot=after.as_dict(),answer=loop._accepted_answer,Provider=0)
-    (tmp_path/'unit-plan-replacement.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
-    assert all(Path(p).read_bytes()==raw for p,raw in originals.items())
-    if change=='source_changed':assert not claims and loop._accepted_answer['requirement_outcomes'][0]['status']!='answered'
+        assert all(o['status']!='answered' for o in current['requirement_outcomes'])
+        assert not current['source_snapshot']['claims']
+        assert '当前来源原件已变化' in current['body']
     else:
-        assert next_plan['id']!=first_plan['id']
-        assert len(claims)==1 and claims[0]['value']==30 and claims[0]['unit']=='CNY' and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+        assert all(o['status']=='answered' for o in current['requirement_outcomes'])
+        from data_agent.session.history import load_session
+        terminal=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref')==reference)
+        assert '/?session_id='+loop.session_id+'&reply_id='+terminal['reply_id'] in current['body']
+        assert '30.0 CNY' in old['body']
+        assert any(c['value']==30 and c['unit']=='CNY' for c in current['source_snapshot']['claims'])
 
 
 def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,tmp_path):
@@ -110,8 +126,6 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
 @pytest.mark.parametrize('fault',['missing','changed','rehashed','unregistered','wrong_step','rebind','new_goal'])
 def test_ac25_old_plan_reuse_requires_original_registration_scope_and_goal(engine,tmp_path,route,fault):
     import hashlib
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_currency=['USD','USD'])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
@@ -141,7 +155,7 @@ def test_ac25_old_plan_reuse_requires_original_registration_scope_and_goal(engin
         request(loop,'新增另一目标的amount同币合计，不能借旧交付ID完成。',spec)
         assert loop.context.turn_requirement_ids[0]!=original_goal
         _ac25_register_same_deliveries(loop,route,'unit_new_goal')
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));answer=loop._accepted_answer
+    snapshot=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'unit-original-plan-guard.json').write_text(json.dumps(dict(route=route,fault=fault,original_goal=original_goal,snapshot=snapshot.as_dict(),answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None
     if fault=='new_goal':
@@ -155,8 +169,6 @@ def test_ac25_old_plan_reuse_requires_original_registration_scope_and_goal(engin
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(engine,tmp_path,route):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
@@ -167,7 +179,7 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
     old=state.answer_requirements[0]['necessary_deliveries'][0];old_copy=json.loads(json.dumps(old));deliveries=[{'id':old['id']},dict(requirement_id=rid,kind='measurement',label='Appended mean',scope=dict(scope,quantity='mean'))]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     _ac25_unit_plan(loop,route,['sales'],deliveries,'unit_append')
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     after=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
     (tmp_path/'unit-append-before-compute.json').write_text(json.dumps(dict(route=route,before=before,after=after,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items()) and old_copy in state.answer_requirements[0]['necessary_deliveries']
@@ -180,8 +192,6 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same_field','different_field','second_mixed'])
 def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,route,case):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;col='currency' if case=='same_field' else 'unit_b'
     _joint_trust_original(loop,'sales_a',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
@@ -192,7 +202,7 @@ def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,
     receipts=[_p1_original_call(loop,route,'describe_dataset',dict(name=name))[0] for name in ['sales_a','sales_b']]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     _ac25_unit_plan(loop,route,['sales_a','sales_b'],[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']],'units_replan')
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'unit-multisource.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
     accepted={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'}
@@ -280,18 +290,16 @@ def _ac25_assert_window_proofs(answer,receipts,mixed=False):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same_field','different_field','second_mixed'])
 def test_ac25_compare_multisource_windows_replan_keeps_exact_original_proofs(engine,tmp_path,route,case):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;names,frames,args,specs=_ac25_window_inputs(case)
     for n,f in zip(names,frames):_joint_trust_original(loop,n,f)
     request(loop,'分别比较两个来源各自明确日期窗口，按各自原单位列核同币金额，不合并来源或借窗口外币种。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     _ac25_unit_plan(loop,route,names,[dict(s,requirement_id=rid,label='Own windows '+str(i)) for i,s in enumerate(specs)],'multi_windows_original')
     receipts=[_p1_original_call(loop,route,'compare_periods',a)[0] for a in args]
-    snap=snapshot_for_turn(loop);_,error=publish(loop,draft(snap));assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     _ac25_unit_plan(loop,route,names,[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']],'multi_windows_replan')
-    snap=snapshot_for_turn(loop);_,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'compare-multisource-original.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,first=first,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
     assert answer['source_snapshot']['requirements'][0]['id']==first['source_snapshot']['requirements'][0]['id']

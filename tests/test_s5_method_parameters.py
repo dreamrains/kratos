@@ -1,4 +1,5 @@
 """Original diag03 proposal/call and host-owned executable parameters."""
+from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -108,8 +109,7 @@ def test_actual_native_parameters_are_not_filled_from_an_old_plan(engine,monkeyp
         assert loop.context.analysis_state.active_business_requirement_id==owner
         assert next(r for r in loop.context.analysis_state.answer_requirements if r['id']==owner)==before
         if supplied['name']=='orders':
-            from tests.support.publication_runtime import snapshot_for_turn
-            host=snapshot_for_turn(loop).as_dict()
+            host=component_snapshot(loop).as_dict()
             original=next(r for r in host['requirements'] if r['id']==owner)
             selected=set(original.get('product_claim_ids',[]))
             assert not any(c['id'] in selected and c['scope']['dataset']=='orders' for c in host['claims'])

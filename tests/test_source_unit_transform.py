@@ -1,4 +1,9 @@
+from tests.support.source_units import source_unit_disclosures
+from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Unit scope across derived data, rankings, transforms, and persisted lineage."""
+import json as _component_json
+from tests.support.component_drafts import component_draft
+from data_agent.agent.publication import runtime as _publication_owner
 
 import json
 
@@ -19,8 +24,6 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('case',['child_bound','ancestor_bound','composite','lookalike'])
 def test_ac25_real_derived_lineage_and_composite_unit_scope_do_not_borrow_parent_authority(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.tools.registry import registry
     loop,cfg=engine;raw=tmp_path/'source.csv';raw.write_text('amount,currency\n10,CNY\n20,CNY\n',encoding='utf-8');loaded=load_data(str(raw),name='sales');assert 'Error:' not in loaded
     parent=loop.context.workspace.get_data_identity('sales');assert parent['source_origins']
@@ -31,7 +34,7 @@ def test_ac25_real_derived_lineage_and_composite_unit_scope_do_not_borrow_parent
         loop.context.workspace.add('lookalike',loop.context.workspace.get('ranked').copy());name='lookalike';copy=loop.context.workspace.get_data_identity(name);assert parent['version_id'] not in copy['ancestor_version_ids'] and copy['fingerprint']==child['fingerprint']
     datasets=['ranked'] if case=='child_bound' else ['sales','ranked'] if case=='composite' else ['sales']
     spec=dict(kind='measurement',scope=dict(datasets=datasets,metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
-    request(loop,'仅对正式交付明确绑定的当前对象核原currency；父对象或复合范围不借派生回执授予新单位。',spec);rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name=name));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    request(loop,'仅对正式交付明确绑定的当前对象核原currency；父对象或复合范围不借派生回执授予新单位。',spec);rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name=name));snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'source-unit-real-lineage.json').write_text(json.dumps(dict(route=route,case=case,parent=parent,child=child,receipt=rid,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None
     visible={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'};monetary=[c for c in answer['source_snapshot']['claims'] if c['id'] in visible and c.get('target',{}).get('statistic')=='sum']
@@ -149,8 +152,6 @@ def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_
 def test_ac25_real_arbitrary_transform_and_multi_parent_scope_keep_unit_gap(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
     from data_agent.tools.registry import registry
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.artifact_refs import verified_child_contract_producer
     loop,cfg=engine
     for name,frame in [('left',pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))),('right',pd.DataFrame(dict(key=[1,2],amount_other=[2.,4.],currency_other=['USD','USD'])))]:
@@ -163,7 +164,7 @@ def test_ac25_real_arbitrary_transform_and_multi_parent_scope_keep_unit_gap(engi
     assert loop.context.workspace._publication_persisted_identity_matches('changed',child)
     assert not [c for c in loop.context.analysis_state.dataset_contracts if c.get('dataset')=='changed'], '118 must not silently expand beyond actual top_n'
     datasets=['changed'] if case=='select_drops_unit' else ['left'] if case=='merge_parent_scope' else ['left','right']
-    scope=dict(datasets=datasets,metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}));request(loop,'当前变换的金额不能借父范围或多父复合范围的单位完成；缺原单位字段保留缺口。',dict(kind='measurement',scope=scope));rid,raw,_=_p1_original_call(loop,route,'describe_dataset',dict(name='changed'));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
+    scope=dict(datasets=datasets,metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}));request(loop,'当前变换的金额不能借父范围或多父复合范围的单位完成；缺原单位字段保留缺口。',dict(kind='measurement',scope=scope));rid,raw,_=_p1_original_call(loop,route,'describe_dataset',dict(name='changed'));snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     assert error is None and answer['requirement_outcomes'][0]['status']!='answered'
     selected={c for q in answer['source_snapshot']['requirements'] for c in q['claim_ids']};assert not any(c['id'] in selected and c['target'].get('statistic')=='sum' and c.get('unit') in {'CNY','USD'} for c in answer['source_snapshot']['claims'])
     assert not verified_child_contract_producer(loop.context,'changed',rid)
@@ -269,8 +270,6 @@ def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_sco
     from data_agent.tools.data_io import load_data
     from data_agent.agent.artifact_refs import hydrate_refs,verified_child_contract_producer
     from data_agent.agent.publication.native import resolve_operation_effect
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine;names,frames,args,metric,unit=_ac25_remaining_transform_input(case)
     for name,frame in zip(names,frames):
         path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_data(str(path),name)
@@ -281,7 +280,7 @@ def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_sco
     assert verified and len(refs)==1,'Actual current child is durable and owned, but its producer cannot register an independent current contract'
     contract=hydrate_refs(refs,trust_records=True)[0];assert contract['row_count']==raw['rows'] and contract['grain']=='unknown' and all(not values for values in contract['field_roles'].values())
     specs=[dict(kind='measurement',scope=dict(datasets=['current_child'],metrics=[metric],quantity='sum',parameters=dict(source_unit_columns={metric:unit}))),dict(kind='measurement',scope=dict(datasets=['current_child'],quantity='rows'))];request(loop,'仅计算明确当前子对象的原金额与行数，不合并单位、不继承父方法；单位缺列或混合仅相关金额保留缺口。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['current_child'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'remaining_'+case)
-    receipt,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='current_child'));snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None
+    receipt,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='current_child'));snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None
     selected={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'};claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in selected];assert any(c['value']==raw['rows'] and c['target'].get('statistic')=='rows' for c in claims)
     monetary=[c for c in claims if c.get('target',{}).get('metric')==metric and c['target'].get('statistic')=='sum']
     if case=='filter':assert len(monetary)==1 and monetary[0]['value']==70 and monetary[0]['unit']=='USD'
@@ -366,8 +365,6 @@ def test_ac25_multi_parent_current_contract_rechecks_all_originals(engine,tmp_pa
 @pytest.mark.parametrize('case',['group','formula','parent','composite'])
 def test_ac25_actual_merged_comparison_cannot_borrow_simple_or_parent_unit_proof(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     loop,cfg=engine
     frames=[pd.DataFrame(dict(key=[1,2],day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],segment=['A','A'],orders=[1.,1.])),pd.DataFrame(dict(key=[1,2],cost=[2.,4.],cost_currency=['USD','USD']))]
     for name,frame in zip(['sales','costs'],frames):
@@ -377,7 +374,7 @@ def test_ac25_actual_merged_comparison_cannot_borrow_simple_or_parent_unit_proof
     specs=[dict(kind='measurement',scope=dict(datasets=names,metrics=[metric],quantity='sum',parameters=params)),dict(kind='measurement',scope=dict(datasets=['current_child'],quantity='rows'))];request(loop,'核指定双窗口的当前子表；分组、公式与父/复合范围不借简单单位合同，独立当前行数仍保留。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,list(dict.fromkeys(['current_child',*names])),[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'compound_'+case)
     _p1_original_call(loop,route,'describe_dataset',dict(name='current_child'));rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name='current_child',date_col='day',metrics=metric,dimensions=','.join(dimensions),metric_formulas=formulas,period_a=a,period_b=b));assert not raw.get('error'),raw
     item=raw['comparisons'][0][metric] if case=='group' else raw['metrics'][metric];exact=item['exact_aggregates'];assert set(exact.values())==({2.,4.} if case=='formula' else {10.,20.}),exact
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None
+    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None
     assert (answer['requirement_outcomes'][-1]['status']=='answered')==(case=='group')
     target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);selected=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['target'].get('statistic')=='rows' and c['value']==2 for c in selected)
     monetary=[c for c in selected if c.get('unit') in {'CNY','USD'} and c.get('target',{}).get('metric')==metric]

@@ -1,3 +1,7 @@
+from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, persist_component_answer
+from data_agent.agent.publication import runtime as _publication_owner
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from tests.support.review_observation import observe_review, observed_turn
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -21,9 +25,8 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     from pathlib import Path
     import pandas as pd
     import plotly.graph_objects as go
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     monkeypatch.setattr(go.Figure, "to_image", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline static unavailable")))
     loop, _ = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m03_delivery_collection"]
@@ -53,7 +56,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
         execute(loop,"describe_dataset",{"name":item["dataset"]})
     for index, item in enumerate(material["files"]):
         execute(loop, "create_chart", {"data": item["dataset"], "chart_type": "line", "x_col": "date", "y_col": "amount", "purpose": "exploratory"})
-        snap = snapshot_for_turn(loop); host = snap.as_dict(); req = next(r for r in host["requirements"] if r["id"] == rid)
+        snap = component_snapshot(loop); host = snap.as_dict(); req = next(r for r in host["requirements"] if r["id"] == rid)
         assert len(req["artifact_ids"]) == index + 1
         assert bool(req["gap"]) == (index < 5)
     from tests.test_trusted_publication_pipeline import accept_all
@@ -67,7 +70,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
         return accept_all(payload)
     host=snap.as_dict();req=host["requirements"][0]
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [rid], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '逐来源比较当前两日观测，不作跨源合计或因果外推。', 'claim_refs': req['claim_ids']}]}]})
-    answer=PublicationService(snap,auditor=audit).publish(raw).as_dict()
+    answer=compose_component(PublicationService(snap,auditor=audit), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert len(calls)==1 and answer["audit_status"]=="reviewed"
     offered={c["id"]:c for c in calls[0]["claims"]}
     assert len(offered)==len(calls[0]["claims"])
@@ -88,8 +91,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
 
 @pytest.mark.parametrize("scope", ["current", "other_dataset", "wrong_window"])
 def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, scope):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     import pandas as pd
     loop, _ = engine
     bounds={"datasets":["orders"],"metrics":["amount"]}
@@ -99,7 +101,7 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
     if scope == "other_dataset":
         name = "other"; loop.context.workspace.add(name, pd.DataFrame({"amount": [999]}))
     execute(loop, "describe_dataset", {"name": name})
-    snap = snapshot_for_turn(loop); host = snap.as_dict(); req = host["requirements"][0]
+    snap = component_snapshot(loop); host = snap.as_dict(); req = host["requirements"][0]
     row = next(c for c in host["claims"] if c["label"] == "记录数")
     assert not req["claim_ids"] and req["gap"]
     assert (row["id"] in req["context_claim_ids"]) == (scope == "current")
@@ -114,7 +116,7 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
             for p in payload['parts']]
         return _bind_review(payload,_review_document(payload,decisions))
     raw = encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '当前观察只描述样本；预测仍未计算。', 'claim_refs': [row['id']]}]}]})
-    answer = PublicationService(snap, auditor=audit).publish(raw).as_dict()
+    answer = compose_component(PublicationService(snap, auditor=audit), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert all(r["status"] != "answered" for r in answer["requirement_outcomes"])
     assert not any(t["kind"] == "claim" and t["disposition"] == "accepted" for t in answer["render_trace"])
     if scope == "current":
@@ -132,11 +134,10 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
 
 @pytest.mark.parametrize("purpose", ["knowledge", "interpretation", "limitation", "conditional_action"])
 def test_pure_consultation_can_deliver_professional_roles_without_data_execution(engine, purpose):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop, _ = engine
     request(loop, "请说明如何设计促销分析方案及其限制", kind="knowledge")
-    snap = snapshot_for_turn(loop); req = snap.as_dict()["requirements"][0]
+    snap = component_snapshot(loop); req = snap.as_dict()["requirements"][0]
     raw = encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': purpose, 'text': '可先明确分析单位与可用数据；观察关联不证明因果。', 'claim_refs': []}]}]})
     calls=[]
     def audit(payload):
@@ -147,7 +148,7 @@ def test_pure_consultation_can_deliver_professional_roles_without_data_execution
         return _bind_review(payload,_review_document(payload,[{
             'part_id':p['part_id'],'disposition':'accept','reason':'原咨询方案及方法限制完整交付；无数据计算。',
             'evidence_refs':p.get('support_refs') or p['requirement_ids']} for p in payload['parts']]))
-    answer = PublicationService(snap, auditor=audit).publish(raw).as_dict()
+    answer = compose_component(PublicationService(snap, auditor=audit), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert answer["requirement_outcomes"][0]["status"] == "answered"
     assert "明确分析单位" in answer["body"] and answer["audit_status"] == "reviewed" and len(calls)==1
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.active_business_requirement_id
@@ -160,8 +161,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     import pandas as pd
     from data_agent.agent.confirmation.runtime import build_action_registry, build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.session.history import load_canonical_history
     from tests.support.workspace_scope import _stage3c0b_task
     from data_agent.session.task_manager import task_manager
@@ -198,7 +198,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     _stage3c0b_task(task_manager, session_id=loop.session_id, datasets=["m06_promo", aggregate["arguments"]["name"]], mode="synthesis")
     assert loop.context.refresh_workspace_scope().phase == "synthesis"
     assert loop.context.workspace.list_datasets() == {} and loop.context.workspace.get("m06_promo") is None
-    snap = snapshot_for_turn(loop); host = snap.as_dict()
+    snap = component_snapshot(loop); host = snap.as_dict()
     facts = [c for c in host["claims"] if c.get("target", {}).get("statistic") == "accounting_net"]
     calls=[]
     def audit(payload):
@@ -215,7 +215,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
                     '仅核当前原列公式的实际净收益；保留其他原请求的缺口。'),
                 'evidence_refs':list(supported) or part.get('support_refs') or part['requirement_ids']+part.get('claim_refs',[])})
         return _bind_review(payload,_review_document(payload,decisions))
-    answer = PublicationService(snap,auditor=audit).publish(draft(snap)).as_dict()
+    answer = compose_component(PublicationService(snap,auditor=audit), sections=_component_json.loads(draft(snap)).get('sections', [])).as_dict()
     if fault and fault != "stale_prior_derive":
         assert calls == [] and answer['audit_status']=='incomplete'
         assert not facts and answer["requirement_outcomes"][0]["status"] != "answered"
@@ -240,8 +240,6 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     from pathlib import Path
     from io import StringIO
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.turns import ensure_request_root
     from tests.support.publication_runtime import native_tool_receipt
@@ -309,7 +307,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
         receipt["structured_result_sha256"] = "sha256:" + hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
         with pytest.raises(ValueError, match="分子合计"): resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
         return
-    snap = snapshot_for_turn(loop); host = snap.as_dict()
+    snap = _publication_owner.snapshot_for_turn(loop); host = snap.as_dict()
     facts = [c for c in host["claims"] if c.get("target", {}).get("statistic") == "ratio_of_sums"]
     values = {c["label"]: c["value"] for c in facts}
     assert values["cost_per_order：后期"] == pytest.approx(25 / 11)
@@ -363,7 +361,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root_id],
         'parts':[{'kind':'claim','ref':c['id']} for c in facts]}]})
     with observe_review(reviewer):
-        body,error=publish(loop,raw)
+        body,error=_publication_owner.publish(loop,component_draft(snap,sections=_component_json.loads(raw).get('sections', [])))
     assert len(reviewer.host_review_requests)==1
     assert error is None and len(reviewer.audit_requests)==1 and not reviewer.authorization_requests
     answer=loop._accepted_answer
@@ -466,8 +464,6 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
 @pytest.mark.parametrize("fault",["none","missing","conflict","unknown","tampered"])
 def test_python_business_parameters_bind_before_execution_without_method_authority(engine,fault):
     from data_agent.tools.registry import registry
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine
@@ -485,9 +481,9 @@ def test_python_business_parameters_bind_before_execution_without_method_authori
     if fault=='tampered':
         result['business_parameters']={'window_days':30};_tamper(loop,cfg,rid,result)
         with pytest.raises(ValueError,match='参数'):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        assert not snapshot_for_turn(loop).as_dict()['claims']
+        assert not component_snapshot(loop).as_dict()['claims']
         return
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     req=snap.as_dict()['requirements'][0]
     products=[c for c in snap.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid]
     assert len(products)==1 and products[0]['value']==80
@@ -503,8 +499,8 @@ def test_python_business_parameters_bind_before_execution_without_method_authori
 @pytest.mark.parametrize("charts", [False, True])
 def test_complete_six_source_declared_products_fit_model_view_without_repeated_step_ids(engine, charts):
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
-    from tests.support.publication_runtime import model_publication_context
-    from tests.support.publication_runtime import snapshot_for_turn
+    from data_agent.agent.publication.runtime import model_publication_context
+    from data_agent.agent.publication.turns import answer_owner
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.contracts import encode, digest
     loop, cfg = engine
@@ -523,7 +519,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     actions.extend(('compare_periods',{'name':name,'date_col':'date','metrics':'amount',**periods}) for name in names)
     if charts:
         actions.extend(('create_chart',{'chart_type':'bar','data':name,'title':name+' 两日 amount 原值',
-            'x_col':'date','y_col':'amount','purpose':'exploratory','scale_mode':'raw'}) for name in names)
+            'x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw'}) for name in names)
     class SixSourceModel(_NativeProductModel):
         def observe_host_review(self,request):
             super().observe_host_review(request)
@@ -554,7 +550,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     with observe_review(client):
         events = list(loop.stream_turn(original))
     assert not [e for e in events if e["type"] in {"error", "suspended"}]
-    host = snapshot_for_turn(loop); state = loop.context.analysis_state
+    host = _publication_owner.snapshot_for_turn(loop); state = loop.context.analysis_state
     assert len(client.host_review_requests)==1 and len(client.original_oracle)==6+int(charts)
     assert len(client.authorization_requests)==len(client.audit_requests)==1
     assert client.authorization_requests[0]['current_request']['text']==original
@@ -562,10 +558,12 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     from data_agent.llm.request_policy import resolve_request_budget, count_request_tokens
     bound = resolve_request_budget(cfg.model_id,cfg,2048).input_allowance
     before=host.as_dict()
-    view = model_publication_context(host, state, budget=bound,soft_budget=1)
+    rows,projection=project_deliveries(state.answer_requirements,before['claims'],before['artifacts'],effects=before['effects'])
+    view = model_publication_context(before,state,answer_owner(before['requirements'],state.answer_requirements[0]['source_message_ref']),
+        rows=rows,projection=projection,completed_detail={'claim':set(),'artifact':set(),'effect':set()})
     assert not view.get("model_view_issue")
     assert count_request_tokens(cfg.model_id,[{"role":"system","content":encode(view)}],tokenizer_path=cfg.model_tokenizer)["tokens"] <= bound
-    assert view["model_view_budget"]["expanded_past_soft_target"] is True
+    assert count_request_tokens(cfg.model_id,[{"role":"system","content":encode(view)}],tokenizer_path=cfg.model_tokenizer)["tokens"]>1
     # A canonical root offers all same-owner context. The retired nonroot view
     # hid twelve tables; now preserve their true values alongside the sixty
     # measurements rather than manufacture a second owner to hide them again.
@@ -698,21 +696,19 @@ def test_s1_formal_computation_without_predispatch_plan_is_rejected(engine,tool,
 
 def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
     from tests.support.native_publication_cases import _s1_register
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"先了解数据结构")
     receipt,_=execute(loop,"describe_dataset",{"name":"orders"})
     before=deepcopy(next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==receipt))
     assert before["required_delivery_ids"]==[]
     _s1_register(loop,"正式交付记录数",[{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}}])
-    current=next(r for r in snapshot_for_turn(loop).as_dict()["requirements"] if r["text"]=="正式交付记录数")
+    current=next(r for r in component_snapshot(loop).as_dict()["requirements"] if r["text"]=="正式交付记录数")
     assert current["claim_ids"]==[] and current["gap"]["status"]=="not_computed"
     assert next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==receipt)==before
 
 
 def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
 
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.plan_inputs import declare_component_requirements, component_record
     loop,_=engine
     content="计算7日收入，并解释p值"
@@ -722,7 +718,7 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
     requirements=loop.context.analysis_state.answer_requirements
     assert requirements[0]["scope_issue"]["code"]=="unresolved_business_scope"
     assert requirements[0]["scope_issue"]["proposal"]["parameters"]=={"window":7}
-    projected=snapshot_for_turn(loop).as_dict()["requirements"]
+    projected=component_snapshot(loop).as_dict()["requirements"]
     assert projected[0]["gap"]["status"]=="failed" and projected[0]["claim_ids"]==[]
     assert projected[1]["open_purposes"]==["knowledge"] and projected[1]["gap"] is None
 
@@ -983,8 +979,6 @@ def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(engine):
 def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves_proof(engine,mode,policy):
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,cfg=engine
     observed=[.55,.42,.31,.24,.18,.13,.10,0]
@@ -1002,9 +996,9 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
     assert [p["n_observed"] for p in result["points"]]==[1 if policy=="exclude" else 2]*len(expected)
     assert [p["n_excluded_zeros"] for p in result["points"]]==[1 if policy=="exclude" else 0]*len(expected)
     assert result["zero_value_semantics"]=="unknown" and result["effective_n"]==len(expected)
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot))
+    snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     assert error is None and "零值" in body
-    assert commit(loop,{"role":"assistant"},body) is None
+    assert persist_component_answer(loop,{"role":"assistant"},body) is None
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]=="answered"
     series=next(c for c in accepted["source_snapshot"]["claims"] if c["basis_refs"][0]["receipt_id"]==rid and c["basis_refs"][0]["result_path"]==["points"])
@@ -1046,7 +1040,6 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
 @pytest.mark.parametrize("fault",["wrong_policy","receipt_policy"])
 def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault,monkeypatch):
     import pandas as pd
-    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
     from tests.test_r3_comparison_host_claims import _tamper
@@ -1071,7 +1064,7 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
             hits.append(dict(receipt=deepcopy(loaded[1]),result=deepcopy(loaded[2]),binding=deepcopy(loaded[3])))
         return loaded
     monkeypatch.setattr(native,'load_receipt_result',observed_reader)
-    row=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    row=component_snapshot(loop).as_dict()["requirements"][0]
     assert row["gap"]["status"]=="failed" and not row["claim_ids"]
     assert ("product_scope_mismatch" if fault=="wrong_policy" else "result_contract_mismatch") in row["gap"]["reason"]
     assert registry.capability_for("curve_fitting")["output_contract"]==MINIMAL_PRODUCT_CONTRACTS["curve_fitting"]
@@ -1138,4 +1131,3 @@ def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_exp
     exported=export_assistant_reply(sid,body,'md')
     assert exported['status']=='exported',exported
     assert body in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-

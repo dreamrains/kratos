@@ -150,16 +150,20 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
 
 
 def test_rootless_projection_cannot_publish_or_commit(engine):
-    from tests.support import publication_runtime as fixture
     from data_agent.agent.publication import runtime
-    from data_agent.agent.publication.contracts import ContractError, PreparedDraft, SCHEMA, encode
-    from data_agent.session.history import load_canonical_history
+    from data_agent.agent.publication.contracts import ContractError, HostSnapshot, PreparedDraft, SCHEMA, encode
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.session.history import load_canonical_history, save_session
 
     loop, _ = engine
-    fixture.request(loop, '请核对这个原请求。')
-    snapshot = fixture.snapshot_for_turn(loop)
-    raw = encode({'schema': SCHEMA, 'sections': []})
+    loop._reset_turn_tracking()
+    loop.messages.append({'role':'user','content':'请核对这个原请求。','request_id':'rootless_original'})
+    save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':SCHEMA},merge_protect=False)
     before = load_canonical_history(loop.session_id)
+    snapshot=HostSnapshot.freeze(session_id=loop.session_id,turn_id='rootless_candidate',
+        history_revision=before.revision,requirement_revision=loop.context.analysis_state.requirement_revision,
+        mode='consultation',requirements=[],claims=[],artifacts=[],data_identities={})
+    raw = encode({'schema': SCHEMA, 'sections': []})
     with pytest.raises(ContractError, match='规范原问'):
         runtime.snapshot_for_turn(loop, _save=False)
     with pytest.raises(ContractError) as refused:
@@ -168,8 +172,12 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
     with pytest.raises(ContractError) as refused:
         runtime.publish(loop, PreparedDraft(raw, snapshot.digest, snapshot=snapshot))
     assert refused.value.code == 'request_origin'
-    body, _ = fixture.publish(loop, raw)
-    assert 'request_origin' in runtime.commit(loop, {'role': 'assistant'}, body)
+    service=PublicationService(snapshot)
+    candidate=service.publish(PreparedDraft(raw,snapshot.digest,snapshot=snapshot,
+        product_admissions={},product_owners={}))
+    loop._publication_service=service
+    loop._accepted_answer=candidate.as_dict()
+    assert 'request_origin' in runtime.commit(loop, {'role': 'assistant'}, loop._accepted_answer['body'])
     assert load_canonical_history(loop.session_id).messages == before.messages
     assert not loop.context.analysis_state.accepted_answers
 

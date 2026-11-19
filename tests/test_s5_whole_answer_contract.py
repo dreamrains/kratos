@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Original diag11 wire envelopes, whole-answer ownership and dependency exits."""
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -144,13 +147,12 @@ def test_interleaved_host_context_cannot_duplicate_a_real_tool_result(engine):
 def test_required_statistics_keep_their_meaning_without_model_restatement(engine):
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop, _ = engine
     frame = _computed(loop)
     draft = prepare_terminal_draft(loop, _submission(frame))
     from tests.test_s5_retained_publication import fixed_review
-    answer = PublicationService(snapshot_for_turn(loop),auditor=fixed_review([])).publish(draft).as_dict()
+    answer = compose_component(PublicationService(component_snapshot(loop),auditor=fixed_review([])), sections=_component_json.loads(draft).get('sections', [])).as_dict()
     from tests.support.rendered_text import has_number
     assert has_number(answer['body'],'记录数',12) and has_number(answer['body'],'amount：sum',120)
     assert '业务实体去重' in answer['body'] and '原始数值求和' in answer['body'] and '单位未知' in answer['body']
@@ -182,7 +184,7 @@ def test_first_request_style_and_rewrite_have_distinct_baseline_requirements(eng
 def test_original_request_coverage_cannot_be_defined_away_by_selected_deliveries():
     from tests.test_trusted_publication_pipeline import claim, requirement, snapshot
     from data_agent.agent.publication.contracts import encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind
     original = '请交付记录数和amount总额。'
     req = {**requirement('original', claims=['rows']), 'source_request':original}
@@ -195,8 +197,8 @@ def test_original_request_coverage_cannot_be_defined_away_by_selected_deliveries
         assert [n['ref'] for n in request['answer_context']['nodes']] == ['rows']
         return bind(request, document(request,[{'part_id':part['part_id'],'disposition':'reject',
             'reason':'独立原请求oracle要求两个值；草案只交付记录数，未交付amount总额。','evidence_refs':['original']}]))
-    answer = PublicationService(host, auditor=review).publish(encode({'schema':CURRENT_ANSWER_SCHEMA,
-        'sections':[{'requirement_ids':['original'],'parts':[{'kind':'claim','ref':'rows'}]}]})).as_dict()
+    answer = compose_component(PublicationService(host, auditor=review), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,
+        'sections':[{'requirement_ids':['original'],'parts':[{'kind':'claim','ref':'rows'}]}]})).get('sections', [])).as_dict()
     assert len(seen)==1 and answer['requirement_outcomes'][0]['status']=='partial'
     assert '12' in answer['body'] and '120' not in answer['body']
 
@@ -303,7 +305,7 @@ def test_diag11_original_complete_main_stream_keeps_proposal_and_part_ownership(
     from data_agent.llm.client import LLMClient,StreamComplete
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from jsonschema import Draft7Validator
     wire=original('0006-request.json'); chunks=original('0006-response.json')
     client=LLMClient(model_id='private/diag11-offline',max_tokens=4096,
@@ -318,7 +320,7 @@ def test_diag11_original_complete_main_stream_keeps_proposal_and_part_ownership(
     assert call.arguments['turn_proposal']['changes'][1]['presentation']['role']=='style'
     host=HostSnapshot(encode(original('answer-2.json')['source_snapshot']))
     sections=[{'requirement_ids':p['goal_refs'],'parts':[{'kind':'text',**{k:p[k] for k in ('purpose','text','claim_refs')}}]} for p in call.arguments['content']]
-    result=PublicationService(host).publish(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).as_dict()
+    result=compose_component(PublicationService(host), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).get('sections', [])).as_dict()
     assert any(i['code']=='unrequested_purpose' for i in result['issues'])
     # The historical knowledge-on-result mistake remains rejected, with no
     # automatic reassignment to style, selector, or another content purpose.
@@ -328,7 +330,7 @@ def test_diag11_original_complete_main_stream_keeps_proposal_and_part_ownership(
 def test_style_whole_answer_review_is_required_without_duplicate_content_refs(style_verdict):
     from tests.test_trusted_publication_pipeline import claim,requirement,snapshot
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind
     source=requirement('source',claims=['fact'])
     style={**requirement('style'),'source_request':'改写给业务负责人，保留数字和限制',
@@ -348,15 +350,15 @@ def test_style_whole_answer_review_is_required_without_duplicate_content_refs(st
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':['source'],
         'parts':[{'kind':'text','purpose':'interpretation','runs':[{'text':'当前快照为'},
             {'ref':ref},{'text':'，单位未知，不推断来源或用途。'}],'claim_refs':['fact']}]}]})
-    service=PublicationService(host,auditor=auditor); answer=service.publish(raw).as_dict()
+    service=PublicationService(host,auditor=auditor); answer=compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()
     outcomes={o['requirement_id']:o['status'] for o in answer['requirement_outcomes']}
     assert outcomes=={'source':'answered','style':'answered' if style_verdict=='accept' else 'failed','extra':'failed'}
     assert '120' in answer['body']
-    assert service.publish(raw).as_dict()==answer and len(seen)==1
+    assert compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()==answer and len(seen)==1
 
 def test_original_misaccepted_sentences_reach_same_audit_with_actual_method_authority():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind
     answer=original('answer-2.json'); host=HostSnapshot(encode(answer['source_snapshot']))
     request=json.loads(original('0007-request.json')['messages'][-1]['content'])
@@ -372,25 +374,36 @@ def test_original_misaccepted_sentences_reach_same_audit_with_actual_method_auth
             'evidence_refs':p['requirement_ids']} for p in actual['parts']]))
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':part['requirement_ids'],
         'parts':[{k:part[k] for k in ('kind','purpose','text','claim_refs')}]}]})
-    result=PublicationService(host,auditor=bounded_reject).publish(raw).as_dict()
+    result=compose_component(PublicationService(host,auditor=bounded_reject), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert len(seen)==1 and '更接近测试或样本数据' not in result['body'] and '可直接作为对账基准数' not in result['body']
     assert any(c['value']==120 for c in result['source_snapshot']['claims'])
 
-def test_style_purposes_are_not_four_independent_content_obligations(engine):
-    from tests.test_s5_typed_terminal import _computed
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
-    loop,_=engine; _computed(loop)
-    claims=snapshot_for_turn(loop).as_dict()['claims']
-    source=deepcopy(loop.context.analysis_state.answer_requirements[0])
-    style={'id':'style','semantic_kind':'presentation','presentation_role':'style','presentation_style':'business',
-        'presentation_scope':'turn','lifecycle_status':'active','source_message_ref':'next','business_scope':{},
-        'purposes':['knowledge','interpretation','limitation','conditional_action'],
-        'context_sources':[{'requirement_id':source['id'],**{k:deepcopy(source.get(k,{})) for k in ('source_message_ref','business_scope','source_data_identities')}}]}
-    bindings=bind_requirements(NS(answer_requirements=[source,style],
-                                 tool_receipts=loop.context.analysis_state.tool_receipts),claims)
-    assert not bindings['style'].get('open_purposes')
-    assert set(bindings['style']['context_claim_ids'])==set(bindings[source['id']]['context_claim_ids'])
+@pytest.mark.parametrize('scope',['turn','session'])
+def test_style_purposes_are_not_four_independent_content_obligations(engine,scope):
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.publication_runtime import NativeRewriteModel
+    from tests.support.review_observation import observed_turn
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,cfg=engine
+    _,_,reference,original,raw=completed_original(loop,cfg)
+    model=NativeRewriteModel(audience='business',scope=scope)
+    loop.client=loop.auxiliary_llm_client=model
+    result=observed_turn(loop,'请用业务负责人表达重述原答。')
+    assert result.content
+    current=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    style,=[r for r in loop.context.analysis_state.answer_requirements
+        if r.get('presentation_role')=='style' and r.get('source_answer_id')==original['answer_id']]
+    assert style['presentation_scope']==scope
+    assert not style.get('necessary_deliveries') and not style.get('purposes')
+    projected=next(r for r in current['source_snapshot']['requirements'] if r['id']==style['id'])
+    assert not projected['open_purposes']
+    assert not any(projected.get(key) for key in ('claim_ids','artifact_ids','effect_ids'))
+    root=next(r for r in current['source_snapshot']['requirements']
+        if r.get('request_root') and r['source_turn']==style['source_message_ref'])
+    assert set(projected['context_claim_ids'])==set(root['context_claim_ids'])
+    assert len(model.authorization_requests)==len(model.audit_requests)==1
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
+
 
 @pytest.mark.parametrize('status',['partial','failed','not_computed','evidence_insufficient','needs_confirmation'])
 def test_driver_preserves_failed_score_without_inventing_a_dependency_stop(status):

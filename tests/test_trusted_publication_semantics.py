@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.audit_return import response as _review_response, bind as _bind_review
 """Expected publication behavior through canonical requests and actual tools."""
@@ -101,7 +103,7 @@ def execute(loop,tool,args,*,allow_error=False):
 def test_actual_describe_and_compare_are_combined_without_builder_precedence(engine):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,_=engine
     describe,_=execute(loop,"describe_dataset",{"name":"orders"})
     comparison,_=execute(loop,"compare_periods",{"name":"orders","date_col":"day","metrics":"amount",
@@ -115,7 +117,7 @@ def test_actual_describe_and_compare_are_combined_without_builder_precedence(eng
         "open_purposes":[],"artifact_ids":[],"gap":None,"withdrawn":False}
     snap=HostSnapshot.freeze(session_id=loop.session_id,turn_id="t1",history_revision=1,requirement_revision=1,mode="analysis",
         requirements=[req],claims=facts,artifacts=[],data_identities={"orders":loop.context.workspace.get_data_identity("orders")})
-    answer=PublicationService(snap).publish('{}').as_dict()
+    answer=compose_component(PublicationService(snap), sections=_component_json.loads('{}').get('sections', [])).as_dict()
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     assert {r["ref"] for r in answer["render_trace"] if r["kind"]=="claim"}=={c["id"] for c in facts}
 
@@ -199,24 +201,27 @@ def test_missing_historical_origin_limits_only_that_requirement():
 
 def test_targets_complete_original_question_without_minting_facts(engine):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.requirements import project_requirements
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     request(loop,"请计算订单金额均值并解释方法",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
     req=state.answer_requirements[0];req["purposes"]=["interpretation"]
     before=deepcopy(req);did=req["necessary_deliveries"][0]["id"]
-    assert bind_requirements(state,[])[req["id"]]["gap"]["status"]=="not_computed"
+    assert project_deliveries(state.answer_requirements,[],state=state)[1][did]['gap']['status']=='not_computed'
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
-    bound=bind_requirements(state,claims)[req["id"]]
+    bound=project_deliveries(state.answer_requirements,claims,state=state)[1][did]
     assert [c["value"] for c in claims if c["id"] in bound["claim_ids"]]==[15]
     assert state.answer_requirements[0]["original_text"]==before["original_text"]
-    assert bound["open_purposes"]==["interpretation"]
+    projected=project_requirements(state,load_canonical_history(loop.session_id),{
+        req['id']:{'claim_ids':bound['claim_ids'],'open_purposes':req['purposes']}})
+    assert projected[0]['open_purposes']==['interpretation']
     changed=deepcopy(claims)
     for c in changed:
         for proof in c["basis_refs"]:proof["data_identities"]["orders"]["version_id"]="another-version"
-    assert bind_requirements(state,changed)[req["id"]]["gap"]
+    assert project_deliveries(state.answer_requirements,changed,state=state)[1][did]['gap']
 
 
 
@@ -309,23 +314,30 @@ def test_request_projection_reuses_verified_archive_and_rejects_duplicate_origin
 
 def test_independent_goals_keep_individual_coverage_without_text_conflict(engine):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.requirements import project_requirements
+    from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.runtime import collect_products
     loop,_=engine;state=loop.context.analysis_state
     for content,q in [("报告金额均值","mean"),("解释金额均值用于评估哪个范围","mean"),("报告最大值","max")]:
         request(loop,content,{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":q}})
     state.answer_requirements[1]["purposes"]=["interpretation"]
     execute(loop,"describe_dataset",{"name":"orders"})
-    claims,_,_,_,_=collect_products(state,loop.session_id);bindings=bind_requirements(state,claims);ids=[r["id"] for r in state.answer_requirements]
-    assert all(bindings[i].get("claim_ids") and not bindings[i].get("gap") for i in ids)
-    assert bindings[ids[0]]["claim_ids"]==bindings[ids[1]]["claim_ids"]!=bindings[ids[2]]["claim_ids"]
-    assert bindings[ids[1]]["open_purposes"]==["interpretation"] and len(ids)==3
+    claims,_,_,_,_=collect_products(state,loop.session_id)
+    projection=project_deliveries(state.answer_requirements,claims,state=state)[1]
+    rows=[projection[r['necessary_deliveries'][0]['id']] for r in state.answer_requirements]
+    assert all(row['claim_ids'] and not row['gap'] for row in rows)
+    assert rows[0]['claim_ids']==rows[1]['claim_ids']!=rows[2]['claim_ids']
+    bindings={r['id']:{'claim_ids':row['claim_ids'],'open_purposes':r.get('purposes',[])}
+              for r,row in zip(state.answer_requirements,rows)}
+    projected=project_requirements(state,load_canonical_history(loop.session_id),bindings)
+    assert projected[1]['open_purposes']==['interpretation'] and len(projected)==3
 
 
 @pytest.mark.parametrize("fault", [None, "changed_statistic", "changed_window", "unrelated_dataset"])
 def test_execution_refines_technical_candidate_without_changing_business_bounds(engine,fault):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -350,7 +362,9 @@ def test_execution_refines_technical_candidate_without_changing_business_bounds(
     assert state.answer_requirements==before
     if fault:return
     assert state.answer_requirements[0]["original_text"]=="比较2026年9月前后两期金额变化"
-    assert not bind_requirements(state,claims)[before[0]["id"]].get("gap")
+    projected=project_deliveries(state.answer_requirements,claims,state=state)[1][before[0]['necessary_deliveries'][0]['id']]
+    assert not projected['gap']
+    assert [c['value'] for c in claims if c['id'] in projected['claim_ids']]==[60]
 
 
 @pytest.mark.parametrize("mode,fault", [(m,f) for m in ["file_new","file_reload","sql_new"] for f in ["raw","analysis","meta","trust","state","bundle","understanding"] if not (m=="sql_new" and f in {"bundle","understanding"})])
@@ -454,7 +468,7 @@ def test_explicit_adoption_cannot_reuse_an_old_write_as_a_new_operation():
 def test_one_native_curve_receipt_across_sections_has_one_complete_visible_product(engine,withdrawn):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.publication_runtime import PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import accept_all
     loop,_=engine
     loop.context.workspace.add("retention",pd.DataFrame({'day':range(1,8),'value':[.55,.42,.31,.24,.18,.13,.10]}))
@@ -470,7 +484,7 @@ def test_one_native_curve_receipt_across_sections_has_one_complete_visible_produ
         requirements=[r1,r2],claims=selected,artifacts=[],data_identities={'retention':loop.context.workspace.get_data_identity('retention')})
     sections=[{'requirement_ids':[r['id']],'parts':[{'kind':'claim','ref':cid} for cid in r['claim_ids']]+(
         [{'kind':'text','purpose':'interpretation','text':'仅说明当前观测；情景未验证。','claim_refs':r['claim_ids']}] if r['id']=='observed' else [])} for r in [r1,r2]]
-    answer=PublicationService(snap,auditor=accept_all).publish(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': sections})).as_dict()
+    answer=compose_component(PublicationService(snap,auditor=accept_all), sections=_component_json.loads(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': sections})).get('sections', [])).as_dict()
     assert answer['body'].count(selected[0]['limitations'][0])==1
     assert answer['body'].split('\n\n').count('实际观测')==1 and answer['body'].split('\n\n').count('拟合模型与误差')==1
     assert ('| 30 |' in answer['body']) is not withdrawn

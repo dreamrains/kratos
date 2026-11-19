@@ -1,0 +1,120 @@
+"""Current publication component inputs; no request or protocol interpreter."""
+from copy import deepcopy
+
+from data_agent.agent.publication.contracts import PreparedDraft, SCHEMA, encode
+
+
+def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_context=None):
+    from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
+    from data_agent.agent.publication.deliveries import formal_product_owners, product_admissions
+    from data_agent.agent.publication.runtime import _product_maps
+
+    host=snapshot.as_dict()
+    requirements={r['id']:r for r in host['requirements']}
+    claims={c['id']:c for c in host['claims']}
+    sections=deepcopy(list(sections))
+    for section in sections:
+        for part in section['parts']:
+            if part.get('kind')=='text':
+                part.setdefault('claim_refs',[])
+            if part.get('kind')=='text' and 'runs' in part:
+                compiled=compile_runs(part.pop('runs'),build_reference_catalog(
+                    [claims[ref] for ref in part.get('claim_refs',()) if ref in claims],
+                    requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
+                    rule_context=rule_context or {}))
+                part.update(text=compiled['text'],host_bindings=compiled['host_bindings'])
+    admissions=product_admissions(host['requirements'],_product_maps(host['claims'],host['artifacts'],host['effects']))
+    return PreparedDraft(encode({'schema':SCHEMA,'sections':sections,'issues':list(issues)}),
+        snapshot.digest,snapshot=snapshot,product_admissions=admissions,
+        product_owners=formal_product_owners(admissions,selected=selected))
+
+
+def compose_component(service, *, sections=(), selected=None, issues=()):
+    return service.publish(component_draft(service.snapshot,sections=sections,selected=selected,
+        issues=issues,rule_context=service.rule_context))
+
+
+def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, _save=True):
+    from data_agent.agent.publication.contracts import HostSnapshot
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.requirements import project_requirements
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.session.history import load_canonical_history
+
+    state=loop.context.analysis_state
+    assert not current_request_root(state,loop.messages), 'Canonical requests use the production snapshot owner.'
+    if _save:loop._auto_save()
+    history=load_canonical_history(loop.session_id)
+    claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id,
+        receipt_ids={r['id'] for r in state.tool_receipts},hypothesis_refs=state.hypothesis_sets)
+    _,projection=project_deliveries(state.answer_requirements,claims,artifacts,
+        effects=effects,product_gaps=gaps,state=state)
+    if bindings is None:
+        bindings={}
+        for record in state.answer_requirements:
+            data={key:list(dict.fromkeys(ref for delivery in record.get('necessary_deliveries',())
+                    for ref in projection.get(delivery['id'],{}).get(key,())))
+                  for key in ('claim_ids','artifact_ids','effect_ids')}
+            data={key:ids for key,ids in data.items() if ids}
+            pending=[]
+            for delivery in record.get('necessary_deliveries',()):
+                result=projection.get(delivery['id'])
+                if result and result['gap']:
+                    scope=delivery['scope']
+                    pending.append({'id':delivery['id'],'kind':delivery['kind'],
+                        'datasets':scope.get('datasets',[]),'metrics':scope.get('metrics',[]),
+                        'quantity':scope.get('quantity'),'status':result['gap']['status'],
+                        'hypothesis_ids':scope.get('hypothesis_ids',[])})
+            if pending:data['pending_deliveries']=pending
+            if record.get('purposes'):data['open_purposes']=list(record['purposes'])
+            bindings[record['id']]=data
+    requirements=project_requirements(state,history,bindings)
+    for requirement in requirements:
+        requirement['verified_limits']=deepcopy((verified_limits or {}).get(requirement['id'],[]))
+    return HostSnapshot.freeze(session_id=loop.session_id,turn_id=loop._publication_turn_id,
+        history_revision=history.revision,requirement_revision=state.requirement_revision,
+        mode=mode,requirements=requirements,claims=claims,artifacts=artifacts,effects=effects,
+        hypotheses=hypotheses,data_identities=loop.context.workspace._publication_source_identities(),
+        plan_id=(state.analysis_plan or {}).get('id',''),uses_result_context=bool(claims or artifacts or effects),
+        confirmation_refs=list(confirmation_refs))
+
+
+def confirmed_component_snapshot(loop):
+    from data_agent.agent.publication.runtime import collect_products, current_confirmation_refs
+    claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
+    used={(c['derivation']['confirmation_id'],c['derivation']['response_id']) for c in claims
+          if c.get('derivation',{}).get('operator')=='confirmed_sum_difference'}
+    refs=[ref for ref in current_confirmation_refs(loop,current_request=False)
+          if (ref['confirmation_id'],ref['response_id']) in used]
+    return component_snapshot(loop,confirmation_refs=refs)
+
+
+def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()):
+    from data_agent.agent.publication.runtime import _review_once
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.session.history import load_canonical_history
+
+    history=load_canonical_history(loop.session_id)
+    service=getattr(loop,'_publication_service',None)
+    if service is None or service.snapshot.digest!=snapshot.digest:
+        service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
+            rule_context=getattr(loop,'_publication_rule_context',{}),
+            model_view_issue=getattr(loop,'_publication_model_view_issue',None))
+    answer=compose_component(service,sections=sections,selected=selected,issues=issues)
+    loop._publication_service=service
+    loop._accepted_answer=answer.as_dict()
+    loop._component_history=history
+    return loop._accepted_answer['body'],None
+
+
+def persist_component_answer(loop, assistant_message, body):
+    from data_agent.session.history import commit_accepted_answer,load_canonical_history
+
+    answer=loop._accepted_answer
+    assert answer['body']==body
+    messages=commit_accepted_answer(loop.session_id,loop.messages,assistant_message,
+        loop.context.analysis_state,answer,loop._component_history,loop._build_session_meta())
+    loop.messages[:]=messages
+    loop._last_jsonl_idx=len(messages)
+    loop._component_history=load_canonical_history(loop.session_id)

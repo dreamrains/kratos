@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Bounded host/observer qualifications, never a real-model semantic PASS.
 
 v6 migration (P4): the v7 curve_quantity professional channel retired -
@@ -63,12 +66,11 @@ def _observers():
 @pytest.mark.parametrize('split',[False,True])
 def test_original_once_review_sees_and_conditions_and_retained_units_do_not_bypass_it(engine,split):
     from data_agent.agent.publication.contracts import encode
-    from tests.support.publication_runtime import PublicationService
-    from tests.support.publication_runtime import snapshot_for_turn
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.audit_return import document,bind
     loop,_=engine;request(loop,'解释我给定的完整AND行动规则。',kind='knowledge')
-    snapshot=snapshot_for_turn(loop);raw=json.loads(draft(snapshot))
+    snapshot=component_snapshot(loop);raw=json.loads(draft(snapshot))
     text='只有净贡献不低于基准且成本每单不高于本期才考虑试验，否则停止。'
     cut=text.index('且');part={'kind':'text','purpose':'conditional_action','text':text}
     if split:part['text_units']=[{'start':0,'end':cut},{'start':cut,'end':len(text)}]
@@ -81,7 +83,7 @@ def test_original_once_review_sees_and_conditions_and_retained_units_do_not_bypa
                 'reason':'Original same-review semantic oracle requires the complete AND premise and stop clause.',
                 'evidence_refs':p.get('support_refs') or p['requirement_ids']+p.get('claim_refs',[])})
         return bind(q,document(q,decisions))
-    a=PublicationService(snapshot,auditor=audit).publish(encode(raw)).as_dict()
+    a=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode(raw)).get('sections', [])).as_dict()
     assert len(calls)==1
     if split:
         assert all(t['disposition']!='accepted' for t in a['render_trace'] if t['kind']=='text')

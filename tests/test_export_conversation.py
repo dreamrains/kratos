@@ -1,3 +1,5 @@
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 from tests.test_trusted_publication_semantics import engine
@@ -156,7 +158,6 @@ def test_chart_exports_keep_values_and_status_without_internal_metadata(tmp_path
         cfg.sessions_dir = old_sessions
 
 
-import json
 from pathlib import Path
 from html.parser import HTMLParser
 import pytest
@@ -194,20 +195,17 @@ def test_s3_html_business_cell_keeps_literal_newline_and_safe_special_characters
 @pytest.mark.parametrize('original',['  保留开头与结尾  \n','原文后有空格   '])
 def test_exact_accepted_answer_export_preserves_whitespace_and_source_binding(engine,original):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import encode
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app
-    loop,cfg=engine;request(loop,'请解释一般分析方法',kind='knowledge');snap=snapshot_for_turn(loop);rid=snap.as_dict()['requirements'][0]['id'];body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'text','purpose':'knowledge','text':original,'claim_refs':[]}]}]}));assert error is None and body==original;assert commit(loop,{'role':'assistant'},body) is None;message=load_session(loop.session_id)['messages'][-1]
+    loop,cfg=engine;request(loop,'请解释一般分析方法',kind='knowledge');snap=component_snapshot(loop);rid=snap.as_dict()['requirements'][0]['id'];body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'text','purpose':'knowledge','text':original,'claim_refs':[]}]}]})).get('sections', []));assert error is None and body==original;assert persist_component_answer(loop,{'role':'assistant'},body) is None;message=load_session(loop.session_id)['messages'][-1]
     direct=export_assistant_reply(loop.session_id,body,'md');assert 'artifact_path' in direct;path=cfg.sessions_resolved.parent/direct['artifact_path'];assert body in path.read_text(encoding='utf-8')
     app=create_app()
     with app.test_client() as http:
         response=http.post('/api/sessions/'+loop.session_id+'/export-reply',json={'reply_id':message['reply_id'],'format':'markdown'});assert response.status_code==200;result=response.get_json();assert body in (cfg.sessions_resolved.parent/result['artifact_path']).read_text(encoding='utf-8')
 
 
-import pytest
 
 @pytest.mark.parametrize("route",["assign","projection"])
 @pytest.mark.parametrize("accepted",[False,True])

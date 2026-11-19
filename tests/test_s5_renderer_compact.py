@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Original diag16 content through the single publisher and renderer boundaries."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -10,7 +13,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import HostSnapshot, encode
 from data_agent.agent.publication.renderer import Renderer, claim_text
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from tests.test_s5_retained_publication import fixed_review
 from tests.test_trusted_publication_semantics import engine
 
@@ -43,7 +46,6 @@ def pair(engine):
     import pandas as pd
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     loop.context.workspace.add('M01-sales', pd.DataFrame({
         'date':pd.date_range('2026-09-01', periods=12), 'amount':[10]*12}))
@@ -52,7 +54,7 @@ def pair(engine):
         {'kind':'measurement','scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}])
     receipt, result = execute(loop, 'describe_dataset', {'name':'M01-sales',
         'record_count':True, 'sum_columns':['amount']})
-    claims = snapshot_for_turn(loop).as_dict()['claims']
+    claims = component_snapshot(loop).as_dict()['claims']
     pair = [next(c for c in claims if c['target'].get('statistic') == kind
                  and (kind=='rows' or c['target'].get('metric')=='amount')) for kind in ('rows','sum')]
     assert [c['value'] for c in pair] == [12,120]
@@ -74,8 +76,8 @@ def test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_
         parts.append({'requirement_ids': t['requirement_ids'], 'parts': [part]})
     seen = []
     host = HostSnapshot(encode(old['source_snapshot']))
-    result = PublicationService(host, auditor=fixed_review(seen)).publish(encode({
-        'schema': CURRENT_ANSWER_SCHEMA, 'sections': parts})).as_dict()
+    result = compose_component(PublicationService(host, auditor=fixed_review(seen)), sections=_component_json.loads(encode({
+        'schema': CURRENT_ANSWER_SCHEMA, 'sections': parts})).get('sections', [])).as_dict()
     assert len(seen) == 1 and all(o['status'] == 'answered' for o in result['requirement_outcomes'])
     claims = [t for t in result['render_trace'] if t['kind'] == 'claim']
     assert len(claims) == 2 and claims[0]['start'] == claims[1]['start']

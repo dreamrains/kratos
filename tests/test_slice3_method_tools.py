@@ -1,6 +1,8 @@
 """Real-data tool oracles and F2 curve, sensitivity, and forecast contracts."""
 
 from __future__ import annotations
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
 import json
 from pathlib import Path
@@ -201,7 +203,6 @@ def test_f2_unknown_population_or_maturity_never_grants_weighted_observation(eng
 @pytest.mark.parametrize("fault", ["weight", "maturity", "receipt_weight", "receipt_maturity"])
 def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation(engine, fault, tmp_path, monkeypatch):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     import hashlib
     from copy import deepcopy
@@ -234,7 +235,7 @@ def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation
         result["parameters"]["weight_col" if fault=="receipt_weight" else "mature_through_col"]="forged"
         _tamper(loop,cfg,rid,result)
     monkeypatch.setattr(native,'load_receipt_result',observed_reader)
-    row=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    row=component_snapshot(loop).as_dict()["requirements"][0]
     assert not row["claim_ids"] and row["gap"]["status"]=="failed"
     assert ("result_contract_mismatch" if fault.startswith("receipt_") else "product_scope_mismatch") in row["gap"]["reason"]
 
@@ -516,8 +517,6 @@ def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(e
     import hashlib,math
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop,cfg=engine;source=Path("reference/test_doc/游戏B留存.xlsx");frame=pd.read_excel(source)
@@ -548,8 +547,8 @@ def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(e
     assert weighted[0]==pytest.approx(.16802567508561983) and weighted[6]==pytest.approx(.050283022493142863)
     max_difference=max(abs(a-b) for a,b in zip(ordinary,weighted))
     assert max_difference==pytest.approx(.00277109910792858,abs=1e-12)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    assert commit(loop,{'role':'assistant'},body) is None
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
     saved=load_session(loop.session_id);answer=read_answer(loop.session_id,saved['messages'][-1]['answer_ref'])
     assert answer['body']==body and answer['requirement_outcomes'][0]['status']=='answered'
     fits=[c['value'] for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['fits']]
@@ -564,8 +563,6 @@ def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(e
 @pytest.mark.parametrize("case", ["known_unit", "sensitivity"])
 def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engine, tmp_path, route, case):
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     loop,_=engine
     if case=="known_unit":
@@ -592,7 +589,7 @@ def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engi
             result=call.data or json.loads(call.summary)
             rid=loop._record_turn_tool_result('curve_fitting',call.summary,values,'f2_original_'+str(weighted),result,execution_binding=binding)
         receipts.append({'id':rid,'result':result})
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();body,error=publish(loop,draft(snapshot))
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/'f2-original-boundary.json').write_text(json.dumps({'case':case,'route':route,'content':content,'receipts':receipts,'snapshot':host,'body':body,'error':error,'Provider':0,'remote_MCP':0,'level':'kernel;not normal app'},ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='known_unit':
         point=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['points',6,'y'])
@@ -643,7 +640,6 @@ def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmatio
 def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(engine, fault, tmp_path, monkeypatch):
     from tests.test_trusted_publication_runtime import request
     from tests.test_r3_comparison_host_claims import _tamper
-    from tests.support.publication_runtime import snapshot_for_turn
     import hashlib
     from copy import deepcopy
     import data_agent.agent.publication.native as native
@@ -677,7 +673,7 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
     if fault=='comparison_parameter':result['parameters']['compare_weights']=False
     _tamper(loop,cfg,rid,result)
     monkeypatch.setattr(native,'load_receipt_result',observed_reader)
-    row=snapshot_for_turn(loop).as_dict()['requirements'][0]
+    row=component_snapshot(loop).as_dict()['requirements'][0]
     assert not row['claim_ids'] and row['gap']['status']=='failed' and 'result_contract_mismatch' in row['gap']['reason']
 
     after_bytes=detail.read_bytes()
@@ -690,7 +686,6 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
 def test_f2_sensitivity_uses_one_filter_and_does_not_repeat_fits(engine,monkeypatch):
     from data_agent.tools import curve_fitting as module
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     loop.context.workspace.add('f2',pd.DataFrame([{'day':i,'retention':.7/i if c==0 else 0.,'population':100 if c==0 else 300,'through':7 if c==0 else 3} for i in range(1,8) for c in [0,1]]))
     params={'zero_values':'keep','curve_weight_col':'population','curve_mature_through_col':'through','curve_compare_weights':True,'curve_output':'sensitivity'}
@@ -704,8 +699,8 @@ def test_f2_sensitivity_uses_one_filter_and_does_not_repeat_fits(engine,monkeypa
     assert [p['weight_sum'] for p in rows]==[400,400,400,100,100,100,100]
     assert [p['ordinary_mean'] for p in rows]==pytest.approx([.7/i/(2 if i<=3 else 1) for i in range(1,8)])
     assert [p['weighted_mean'] for p in rows]==pytest.approx([.7/i/(4 if i<=3 else 1) for i in range(1,8)])
-    assert snapshot_for_turn(loop).as_dict()['requirements'][0]['gap'] is None
-    snapshot_for_turn(loop);assert calls==['power','exponential','logarithmic']
+    assert component_snapshot(loop).as_dict()['requirements'][0]['gap'] is None
+    component_snapshot(loop);assert calls==['power','exponential','logarithmic']
 
 
 @pytest.mark.parametrize('case',['fraction','percentage_points','sensitivity'])
@@ -929,8 +924,6 @@ def _i10_input():
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from data_agent.tools.eda import cohort_analysis
     loop,_=engine;frame,columns,specs=_i10_input();_joint_trust_original(loop,"retention",frame)
     request(loop,"同时拟合聚合留存曲线和计算个人留存；未提供用户ID及事件时间，不能把聚合拟合宣称为个人留存。",specs)
@@ -955,7 +948,7 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
         call=curve_fitting(**args) if route=="direct" else registry.execute("curve_fitting",args);curve=call.data
         loop._record_turn_tool_result("curve_fitting",call.summary,args,"i10_curve",curve,execution_binding=binding)
         cohort=cohort_analysis("retention","user_id","event_time") if route=="direct" else registry.execute("cohort_analysis",{"name":"retention","user_col":"user_id","time_col":"event_time"}).summary
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();body,error=publish(loop,draft(snapshot))
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/"i10-cross.json").write_text(json.dumps({"route":route,"curve":curve,"cohort":cohort,"host":host,"body":body,"error":error,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert [point["y"] for point in curve["points"]]==pytest.approx([.6,.45,.3,.225,.15,.1125,.075])
     req=host["requirements"][0];owned=[c for c in host["claims"] if c["id"] in req["claim_ids"]]

@@ -465,7 +465,7 @@ def test_plan_preserves_consultation_and_style_goal_roles(bound_goal_plan, kind)
 
 
 def test_required_delivery_declaration_cannot_inherit_completion_from_old_selectors(bound_goal_plan):
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.deliveries import project_deliveries, OPEN_KINDS
     state, plan = bound_goal_plan
     result = _validate_bound(state, plan)
     assert result.ok
@@ -475,10 +475,12 @@ def test_required_delivery_declaration_cannot_inherit_completion_from_old_select
     claim = {"id": "current-observation", "value": 12,
         "target": {"dataset": "a", "tool": "describe_dataset"},
         "scope": {"dataset": "a"}, "basis_refs": [{"receipt_id":"unplanned","tool_name":"describe_dataset","result_path":["shape","rows"],"data_identities": {"a": {"version_id": "current"}}}]}
-    binding = bind_requirements(state, [claim])[req["id"]]
-    assert not binding.get("claim_ids")
-    assert binding["gap"]["status"] == "not_computed"
-    assert all(d["label"] in binding["gap"]["reason"] for d in req["necessary_deliveries"] if d["kind"] not in {"knowledge","interpretation","limitation","conditional_action"})
+    projection=project_deliveries(state.answer_requirements,[claim],state=state)[1]
+    for delivery in req['necessary_deliveries']:
+        if delivery['kind'] in OPEN_KINDS:continue
+        row=projection[delivery['id']]
+        assert not row['claim_ids'] and row['gap']['status']=='not_computed'
+        assert delivery['label'] in row['gap']['reason']
 
 
 

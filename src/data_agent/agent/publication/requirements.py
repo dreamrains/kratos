@@ -2651,12 +2651,17 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     day = _INLINE_DAY.match(tail)
     if not day and (parts := re.split(r'\s*(?:和|及|与|以及)\s*', tail)) and len(parts) > 1:
         measures = [_literal_measurement(part) for part in parts]
-        if all(measure and not _restricted(measure) for measure in measures):
+        if all(measures):
             if measurement_text != quote:
                 for measure in measures:
                     measure['measurement_text'] = measurement_text
             return measures
-    measure = _literal_measurement(tail[day.end():] if day else tail)
+        # An unknown member after a recognized measurement is an open list,
+        # not a filter on that first measurement. A conjunction inside a
+        # literal field name still belongs to the complete field expression.
+        measure = None if measures[0] else _literal_measurement(tail)
+    else:
+        measure = _literal_measurement(tail[day.end():] if day else tail)
     if measure is None:
         measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
         if not day and (limit := _SCOPE_CLAUSE.search(tail) or _ATTACHED_MEASUREMENT_LIMIT.search(tail)):

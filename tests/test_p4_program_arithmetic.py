@@ -1,3 +1,6 @@
+from tests.support.component_drafts import component_snapshot
+import json as _component_json
+from tests.support.component_drafts import compose_component
 """Program citations retain actual values and never settle business methods."""
 from copy import deepcopy
 from decimal import Decimal
@@ -8,8 +11,7 @@ import pytest
 from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs,validate_host_bindings
 from data_agent.agent.publication.contracts import ContractError,encode,digest,SCHEMA
 from data_agent.agent.publication.program_arithmetic import INTRO,AUTHORITY
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import PublicationService
+from data_agent.agent.publication.service import PublicationService
 from tests.support.primary_text import exact_ref
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
@@ -25,7 +27,7 @@ def original_program(engine,*,zero=False):
     code="df=get_dataset('program_source');a=float(df['baseline'].iloc[0]);b=float(df['comparison'].iloc[0]);d=b-a;v={'baseline':a,'comparison':b,'difference':d,'points':100*d,'relative':100*d/a if a else 0};result={'published':v,'neighbor':dict(v)}"
     _,result=execute(loop,'run_python',{'code':code,'inputs':['program_source'],
         'outputs':[{'key':key,'kind':'table'} for key in ('published','neighbor')]})
-    host=snapshot_for_turn(loop);claims=host.as_dict()['claims']
+    host=component_snapshot(loop);claims=host.as_dict()['claims']
     by_key={claim['basis_refs'][0]['result_path'][1]:claim for claim in claims}
     assert set(by_key)=={'published','neighbor'}
     assert by_key['published']['value']==by_key['neighbor']['value']==result['result_data']['published']
@@ -57,7 +59,7 @@ def test_program_citation_keeps_independent_arithmetic_actual_origins_and_method
     raw={'schema':SCHEMA,'sections':[{'requirement_ids':[owner],'parts':[
         {'kind':'claim','ref':claim['id']} for claim in claims.values()]+[
         {'kind':'text','purpose':'interpretation','runs':[run],'claim_refs':[claims['published']['id']]}]}]}
-    seen=[];answer=PublicationService(host,auditor=fixed_review(seen,coverage=coverage)).publish(encode(raw)).as_dict()
+    seen=[];answer=compose_component(PublicationService(host,auditor=fixed_review(seen,coverage=coverage)), sections=_component_json.loads(encode(raw)).get('sections', [])).as_dict()
     assert len(seen)==1 and compiled['text'] in answer['body']
     assert answer['requirement_outcomes'][0]['status']=='partial'
     assert answer['source_snapshot']==host.as_dict()
@@ -84,7 +86,7 @@ def test_program_citation_rejects_invalid_calculation_and_preserves_neighbor(eng
     raw={'schema':SCHEMA,'sections':[{'requirement_ids':[owner],'parts':[
         {'kind':'text','purpose':'interpretation','runs':[{'program_arithmetic':value}],'claim_refs':[c['id'] for c in claims.values()]},
         {'kind':'text','purpose':'limitation','text':'独立程序原值保留，业务方法仍未核。','claim_refs':[]}]}]}
-    seen=[];answer=PublicationService(host,auditor=fixed_review(seen,coverage='reject')).publish(encode(raw)).as_dict()
+    seen=[];answer=compose_component(PublicationService(host,auditor=fixed_review(seen,coverage='reject')), sections=_component_json.loads(encode(raw)).get('sections', [])).as_dict()
     assert '独立程序原值保留，业务方法仍未核。' in answer['body']
     assert answer['source_snapshot']==host.as_dict() and answer['requirement_outcomes'][0]['status']=='partial'
     assert any(issue['code'] in {'answer_reference_schema','answer_reference_program_arithmetic'} for issue in answer['issues'])
@@ -110,7 +112,7 @@ def test_non_program_producer_cannot_borrow_program_arithmetic_authority(engine)
     original_program(engine)
     loop,_=engine
     execute(loop,'describe_dataset',{'name':'program_source','record_count':True})
-    host=snapshot_for_turn(loop)
+    host=component_snapshot(loop)
     claim,=[c for c in host.as_dict()['claims'] if c.get('target',{}).get('statistic')=='rows']
     assert claim['value']==1 and claim['target']['tool']=='describe_dataset'
     catalog=build_reference_catalog(host.as_dict()['claims']);ref={'ref':exact_ref(catalog,claim['id'],[])}
@@ -129,11 +131,11 @@ def test_original_unqualified_cp24_sentence_still_fails_forced_accept(engine):
     _,result=execute(loop,'run_python',{'code':code+"\nresult={'calculation':result}",
         'inputs':['numeric_source'],'outputs':[{'key':'calculation','kind':'table'}]})
     assert result['result_data']['calculation']['original_note']==literal
-    host=snapshot_for_turn(loop);owner=host.as_dict()['requirements'][0]['id'];original=texts['ac24'][0]
+    host=component_snapshot(loop);owner=host.as_dict()['requirements'][0]['id'];original=texts['ac24'][0]
     raw={'schema':SCHEMA,'sections':[{'requirement_ids':[owner],'parts':[
         {'kind':'text','purpose':'interpretation','text':original,'claim_refs':[c['id'] for c in host.as_dict()['claims']]},
         {'kind':'text','purpose':'limitation','text':'独立原文件和程序输出保留；方法仍待核。','claim_refs':[]}]}]}
-    seen=[];answer=PublicationService(host,auditor=fixed_review(seen)).publish(encode(raw)).as_dict()
+    seen=[];answer=compose_component(PublicationService(host,auditor=fixed_review(seen)), sections=_component_json.loads(encode(raw)).get('sections', [])).as_dict()
     assert len(seen)==1 and original not in answer['body']
     assert '独立原文件和程序输出保留；方法仍待核。' in answer['body']
     assert any(issue['code']=='audit_numeric_coverage' for issue in answer['issues'])

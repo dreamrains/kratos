@@ -1,6 +1,7 @@
 """Regression coverage for deterministic Web upload-to-session binding."""
 
 from __future__ import annotations
+from data_agent.agent.publication import runtime as _publication_owner
 
 import io
 from pathlib import Path
@@ -558,11 +559,10 @@ def _upload_native_request(loop, user, *, permissions=("tool_search", "load_data
     discover_tools()
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
     from tests.support.execution_authorization import authorize_existing_request
-    from tests.support.publication_runtime import publication_prompt
     prepare_original_request(loop,user)
     authorize_existing_request(loop,permitted=permissions)
     kernel_request_frame(loop,permissions)
-    publication_prompt(loop)
+    _publication_owner.publication_prompt(loop)
     return kernel_request_frame(loop,permissions)
 
 
@@ -936,8 +936,7 @@ def test_s2_new_upload_discovers_prior_objects_after_factual_task_finishes(isola
 
 
 # S3 approved parameter contract and original atomic writer ownership.
-from pathlib import Path
-import json,io,pytest,pandas as pd
+import json, pandas as pd
 from tests.test_trusted_publication_semantics import engine
 from tests.test_trusted_publication_runtime import _NativeProductModel
 import os

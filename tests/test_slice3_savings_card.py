@@ -1,6 +1,8 @@
 """Original savings-card payment, denominator, time-window, and accounting cases."""
 
 from __future__ import annotations
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot
 
 import json
 
@@ -88,8 +90,6 @@ def _f1_specs(mode='buyers',days=30):
 def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_interfaces(engine,tmp_path,route,case):
     from data_agent.tools.sandbox import run_python
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;cards,payments=_f1_frames();loop.context.workspace.add('f1_cards',cards);loop.context.workspace.add('f1_payments',payments)
     mode='renewal' if case=='renewal30' else 'payers' if case=='payers30' else 'buyers';days=7 if case=='buyers7' else 30
@@ -107,7 +107,7 @@ def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_int
         result=json.loads(call) if isinstance(call,str) else call.data or json.loads(call.summary)
         rid=loop._record_turn_tool_result('run_python',call if isinstance(call,str) else call.summary,args,'f1_actual',result,execution_binding=binding)
     if case=='tampered_parameter':result['business_parameters']=_f1_parameters('payers',7);_tamper(loop,cfg,rid,result)
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();body,error=publish(loop,draft(snapshot))
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/'f1-cross-interface.json').write_text(json.dumps({'route':route,'case':case,'arguments':args,'result':result,'host':host,'body':body,'error':error,'Provider':0,'remote_MCP':0,'level':'kernel;not normal AgentLoop'},ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='tampered_parameter':assert not host['requirements'][0]['claim_ids'] and host['requirements'][0]['gap'];return
     data=result['result_data'];metric='到期续购率' if mode=='renewal' else '复购率'
@@ -403,8 +403,6 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
 def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_interfaces(engine,tmp_path,route,cost):
     from data_agent.tools.sandbox import run_python
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;content,names,frames,code,specs=_f1_card_case(cfg,cost)
     for name,frame in zip(names,frames):
@@ -419,7 +417,7 @@ def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_
         binding=loop._capture_tool_execution_binding('run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
         call=run_python(**args) if route=='direct' else registry.execute('run_python',args);result=json.loads(call) if isinstance(call,str) else call.data;rid=loop._record_turn_tool_result('run_python',call if isinstance(call,str) else call.summary,args,'f1_actual_cost',result,execution_binding=binding)
     if cost=='tampered':result['business_parameters']={'filters':{'cost_columns':[]}};_tamper(loop,cfg,rid,result)
-    snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();body,error=publish(loop,draft(snapshot));(tmp_path/'f1-cost-kernel.json').write_text(json.dumps({'route':route,'cost':cost,'arguments':args,'result':result,'snapshot':host,'body':body,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));(tmp_path/'f1-cost-kernel.json').write_text(json.dumps({'route':route,'cost':cost,'arguments':args,'result':result,'snapshot':host,'body':body,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     if cost=='tampered':assert not host['requirements'][0]['claim_ids'] and host['requirements'][0]['gap'];return
     data=result['result_data'];assert data['复购率']==2/3 and data['人均付费金额']==100/3 and data['单次付费金额']==20
     assert set(result['dataset_reads'])==set(names) and data['对照核查']['原表未提供对照分组字段'] is True
@@ -446,8 +444,6 @@ def _joint_python_receipt(loop, route, code, *, inputs, outputs):
 def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,tmp_path,monkeypatch,route):
 
     from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
 
     loop,cfg=engine;_,names,frames,code,specs=_f1_card_case(cfg,"coupon")
     for name,frame in zip(names,frames):
@@ -456,7 +452,7 @@ def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,t
     specs=[d for d in specs if d["scope"]["metrics"] in [["最终收益"],["成本核查"]]]
     for d in specs:d["scope"].pop("parameters",None)
     request(loop,content,specs);code+="\nresult={'最终收益':result['最终收益'],'成本核查':result['成本核查']}\nresult\n"
-    rid,raw=_joint_python_receipt(loop,route,code,inputs=names,outputs=[{'key':'最终收益','kind':'measurement'},{'key':'成本核查','kind':'table'}]);snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();body,error=publish(loop,draft(snapshot))
+    rid,raw=_joint_python_receipt(loop,route,code,inputs=names,outputs=[{'key':'最终收益','kind':'measurement'},{'key':'成本核查','kind':'table'}]);snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/"m03-cross.json").write_text(json.dumps({"route":route,"receipt":rid,"raw":raw,"host":host,"body":body,"error":error,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert raw["result_data"]["最终收益"]==124. and any(r['gap'] is not None for r in host['requirements'] if not r['withdrawn'])
     assert all(d["scope"]["metrics"] in [["最终收益"],["成本核查"]] for d in loop.context.analysis_state.analysis_plan["method_plan"][0]["required_deliveries"])

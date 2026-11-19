@@ -1,4 +1,6 @@
 """Original business-name mapping must bind a real current grouped receipt."""
+import json as _component_json
+from tests.support.component_drafts import component_candidate, component_snapshot
 import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine,execute
@@ -6,8 +8,6 @@ from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
 from data_agent.agent.confirmation.service import ConfirmationService
 from data_agent.session.history import load_canonical_history
-from tests.support.publication_runtime import snapshot_for_turn
-from tests.support.publication_runtime import publish
 from data_agent.agent.publication.native import resolve_native_products
 
 
@@ -40,8 +40,8 @@ def test_current_user_choice_controls_aggregate_business_name(engine,response,co
         assert claim["value"]==[{"channel":"all","amount":20}]
         assert claim["derivation"]["confirmation_id"]==candidate.confirmation_id
         assert claim["basis_refs"][0]["result_path"]==["measurement_records",0,"amount_sum"]
-        snapshot=snapshot_for_turn(loop)
-        body,error=publish(loop,draft(snapshot));assert error is None
+        snapshot=component_snapshot(loop)
+        body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
         assert "销售额" in body and "单位未知" in body
         assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     else:
@@ -51,8 +51,8 @@ def test_current_user_choice_controls_aggregate_business_name(engine,response,co
         summed = next(c for c in facts if c["basis_refs"][0]["result_path"] == ["aggregate_measurements", 0, "value"])
         assert summed["value"] == 20 and summed["unit"] is None
         assert next(c for c in facts if c["basis_refs"][0]["result_path"]==["rows"])["value"]==1
-        snapshot=snapshot_for_turn(loop)
-        body,error=publish(loop,draft(snapshot));assert error is None
+        snapshot=component_snapshot(loop)
+        body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
         assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered"
 
 
@@ -70,7 +70,7 @@ def test_source_version_change_invalidates_prior_business_mapping(engine):
 def test_business_name_snapshot_rejects_forged_confirmation_or_unit(engine,fault):
     from data_agent.agent.publication.contracts import HostSnapshot
     loop,_,_,_=scenario(engine,"raw")
-    original=snapshot_for_turn(loop).as_dict()
+    original=component_snapshot(loop).as_dict()
     claim=next(c for c in original["claims"] if c.get("derivation",{}).get("operator")=="confirmed_business_sum")
     if fault=="missing_choice": original["confirmation_refs"]=[]
     if fault=="foreign_choice": claim["derivation"]["confirmation_id"]="foreign-confirmation"
