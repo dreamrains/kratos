@@ -1,4 +1,5 @@
-from tests.support.review_observation import observe_review, observed_turn, read_selected_answer
+from tests.support.rewrite_author import rewrite_response
+from tests.support.review_observation import observe_review, observed_turn
 """R4 owner handoffs; fixed authors do not qualify natural model semantics."""
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
@@ -126,20 +127,19 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
             return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools) or is_publication_review(system):
+            if is_authorization_request(tools):
+                from tests.support.execution_authorization import authorization_response
+                request=json.loads(messages[-1]['content']);self.authorization_requests.append(deepcopy(request))
+                return authorization_response(request,permitted=(),history_answer_id=self.source_answer_id)
+            if is_publication_review(system):
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             if view.get('reusable_answers'):
                 baseline, = view['reusable_answers']
                 slot,=view['answer_slots']
-                response,old=read_selected_answer(self,messages,view,slot,tools)
-                if response:return response
-                assert old['body']==ORIGINAL
-                checks=[c for t in old['render_trace'] for c in t.get('obligation_checks',[])]
-                assert checks and all(c['kind']=='explanation' for c in checks)
-                return Response(tool_calls=[ToolCall('rewrite','rewrite_answer', {
-                    'source_answer':next(iter(view['answer_slots'])), 'audience':'plain', 'scope':'turn',
-                    'content':[{'purpose':'knowledge','text':REWRITE}]})])
+                if material:=view.get('rewrite_material'):
+                    assert material['body']==ORIGINAL and material['answer_id']==self.source_answer_id
+                return rewrite_response(view, source_answer=next(iter(view['answer_slots'])), audience='plain', scope='turn', content=[{'purpose': 'knowledge', 'text': REWRITE}], call_id='rewrite')
             return Response(tool_calls=[ToolCall('original','submit_answer', {
                 'content':[{'purpose':'knowledge','text':ORIGINAL}]})])
 
@@ -165,6 +165,10 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
     loop.client = loop.auxiliary_llm_client = model
     assert observed_turn(loop,'没有数据任务，请解释回归与因果的区别。').content == ORIGINAL
     original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    model.source_answer_id=original['answer_id']
+    sealed=read_answer(loop.session_id,original)
+    checks=[c for t in sealed['render_trace'] for c in t.get('obligation_checks',[])]
+    assert checks and all(c['kind']=='explanation' for c in checks)
     old_bytes = (cfg.sessions_resolved/loop.session_id/original['path']).read_bytes()
     observed_turn(loop,'把刚才的原答案用大白话改写，保留原结论与边界。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])

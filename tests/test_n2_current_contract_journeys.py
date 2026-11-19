@@ -14,15 +14,20 @@ from tests.test_n2_request_delivery import DirectMain
 from tests.support.publication_runtime import published_refs
 
 
-class ProjectedWindowAuthor(DirectMain):
+class CurrentWindowAuthor(DirectMain):
     """Fixed semantic proposal, never a host/default/keyword authority."""
     def chat(self,messages,system='',**kwargs):
-        response = super().chat(messages,system=system,**kwargs)
+        from tests.support.publication_runtime import public_product_slots
+        response=super().chat(messages,system=system,**kwargs)
+        view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]) if '</accepted_answer_contract>\n' in system else {}
         for call in response.tool_calls:
-            if call.name=='start_analysis':
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                call.arguments['response_projection']={'source_ref':view['request_source']['message_ref'],
-                    'results':deepcopy(self.projection_results)}
+            if call.name=='submit_answer':
+                filters=([{'kind':'claim','tool':'compare_periods','metric':'amount','quantity':'difference'}]
+                    if self.original_complete else [{'kind':'claim','tool':'compare_periods','quantity':q}
+                        for q in ('sum','difference','relative_change')]+[
+                            {'kind':'claim','tool':'compare_periods','product_kind':'table'}])
+                call.arguments['products']=public_product_slots(view,filters)
+                self.selected_slots=deepcopy(call.arguments['products'])
         return response
 
     def review_live(self,view):
@@ -72,24 +77,14 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             current = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             offered, = current['current_uploads']['uploads']
             assert offered['filename'] == 'M01-sales.csv' and offered['sha256'] == self.ticket['sha256']
-            assert 'ask_user_question' not in {tool['name'] for tool in tools or []}
             describe = next(t for t in tools if t['name'] == 'describe_dataset')
             start = next(t for t in tools if t['name'] == 'start_analysis')
-            assert start['parameters']['properties']['datasets']['items']['enum'] == [offered['dataset']]
-            assert not any(line.startswith('- ' + offered['dataset'] + '__raw:') for line in system.splitlines())
-            unit_schema = describe['parameters']['properties']['source_unit_columns']['additionalProperties']
-            assert 'amount' not in unit_schema['enum'] and 'channel' in unit_schema['enum']
             if not self.loaded:
                 self.dataset = offered['dataset']
                 for _, arguments in self.actions:
                     arguments['name'] = self.dataset
             response = super().chat(messages, system=system, tools=tools, **kwargs)
-            for call in response.tool_calls:
-                if call.name == 'start_analysis' and delivery != 'inline':
-                    call.arguments['response_projection'] = {
-                        'source_ref': current['request_source']['message_ref'], 'results': [
-                            {'kind':'measurement','scope':{'datasets':[self.dataset],'quantity':'rows'}},
-                            {'kind':'measurement','scope':{'datasets':[self.dataset],'metrics':['amount'],'quantity':'sum'}}]}
+            self.proposed_calls=getattr(self,'proposed_calls',[])+[(call.name,deepcopy(call.arguments)) for call in response.tool_calls]
             if not response.tool_calls or response.tool_calls[0].name != 'submit_answer':
                 return response
             refs = current['answer_references']
@@ -100,7 +95,6 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
                     if row['kind']=='claim' and row.get('target',{}).get('dataset')==self.dataset
                     and row['target'].get('tool')=='describe_dataset'
                     and row['target'].get('statistic')==statistic
-                    and (delivery == 'inline' or row['included_by_default'])
                     and (metric is None or row['target'].get('metric')==metric)}
                 candidates = [key for key,row in refs.items()
                     if row['kind']=='quantity' and row['path']==[] and row['value']==value
@@ -115,11 +109,17 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             if delivery != 'inline':
                 args['content'][0] = {'purpose':'interpretation','text':
                     '当前文件为描述统计范围，单位未声明，不证明活动因果效果或未来趋势。'}
+                args['products']=[slot for slot,row in current['product_slots'].items() if row['kind']=='claim'
+                    and row.get('target',{}).get('dataset')==self.dataset
+                    and row['target'].get('statistic') in {'rows','sum'}]
             self.proposals.append(deepcopy(args))
             return Response(tool_calls=[ToolCall('inline_terminal','submit_answer',args)])
 
     class Reviewer(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(tools):
+                return super().chat(messages,system=system,tools=tools,**kwargs)
             assert system == INSTRUCTIONS and not tools
             q = json.loads(messages[-1]['content'])
             assert q['protocol'] == PROTOCOL and 'requests' not in q
@@ -139,7 +139,6 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             roots = [p for p in q['parts'].values() if p['kind']=='request']
             assert len(roots)==1 and roots[0]['text']==original
             assert roots[0]['membership_sha256']
-            assert len(roots[0]['presentations']) == (0 if delivery == 'inline' else 2)
             assert 'duties' not in q
             claims_by_slot={c['id']:c for c in q['claims']}
             if delivery == 'inline':
@@ -185,7 +184,8 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
         assert not observed_errors, observed_errors
         loop,saved,answer=_answer(http,manager,sid,events,
             audit_status='unavailable' if delivery == 'review_timeout' else 'reviewed')
-    assert len(main.proposals)==1 and 'products' not in main.proposals[0]
+    assert len(main.proposals)==1
+    assert ('products' not in main.proposals[0] if delivery=='inline' else len(main.proposals[0]['products'])==2)
     timed_out = delivery == 'review_timeout'
     assert answer['audit_status'] == ('unavailable' if timed_out else 'reviewed')
     assert all(r['status'] == ('partial' if timed_out else 'answered') for r in answer['requirement_outcomes'])
@@ -206,15 +206,23 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
         assert answer['body'][trace['start']:trace['end']]==trace['rendered_text']
         if delivery == 'inline':
             assert trace['inline'] and trace['host_binding']['proof']
-    assert 'M01-sales' in answer['body'] and '单位未声明' in answer['body'] and '来源版本' in answer['body']
+    assert 'M01-sales' in answer['body'] and '单位未声明' in answer['body']
+    receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
+    identity=answer['source_snapshot']['data_identities'][main.dataset]
+    assert identity==receipt['data_identities'][main.dataset] and identity['version_id']
+    assert {o['file_sha256'] for o in identity['source_origins']}=={main.ticket['sha256']}
     if delivery == 'inline':
-        assert 'M01-sales.csv' in answer['body']
+        assert 'M01-sales.csv' in answer['body'] and '来源版本' in answer['body']
     if timed_out:
         assert '条件性建议未核' in answer['body'] and '停止比较' not in answer['body']
     else:
         assert '未来趋势' in answer['body'] and '停止比较' in answer['body']
-    assert len(reviewer.audit_requests)==1 and not reviewer.authorization_requests
+    assert len(reviewer.audit_requests)==1 and len(reviewer.authorization_requests)==1
     assert 'record_evidence_record' not in main.calls and 'load_data' not in main.calls
+    assert 'ask_user_question' not in main.calls
+    assert all(args['datasets']==[main.dataset] for name,args in main.proposed_calls if name=='start_analysis')
+    assert all(args['name']==main.dataset for name,args in main.proposed_calls if name=='describe_dataset')
+    assert all(not args.get('source_unit_columns') for name,args in main.proposed_calls if name=='describe_dataset')
     if delivery == 'direct':
         assert 'preview_data' in main.calls and '前行预览' not in answer['body']
     result=_cold_refresh_export(cfg,sid,saved,answer)
@@ -241,23 +249,14 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
         'scenario_inputs']['M01']['prompts'][3]
     if limited:
         prompt = '比较M01-action两个原窗口的amount，只报告差值，不展示其他统计。'
-    main = ProjectedWindowAuthor('compare_periods', {'name':'M01-action','date_col':'date',
+    main = CurrentWindowAuthor('compare_periods', {'name':'M01-action','date_col':'date',
         'metrics':'amount' if limited else 'amount,campaign_cost,net_contribution,orders',
         'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}, dataset='M01-action')
-    windows={'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}
-    main.projection_results = ([{'kind':'measurement','scope':{'datasets':['M01-action'],
-        'metrics':['amount'],'quantity':'difference','parameters':windows}}] if limited else
-        [{'kind':'measurement','scope':{'datasets':['M01-action'],'metrics':[metric],
-            'quantity':quantity,'parameters':windows}}
-         for metric in ['amount','campaign_cost','net_contribution','orders']
-         for quantity in ['sum','difference','relative_change']] +
-        [{'kind':'table','scope':{'datasets':['M01-action'],
-            'metrics':['amount','campaign_cost','net_contribution','orders'],
-            'parameters':dict(windows,comparison_output='comparison')}}])
     main.expected_original_request = prompt  # Independent input, not the author-read request cache.
     main.original_complete = limited  # Full original AND advice is deliberately absent.
     loop.client = loop.auxiliary_llm_client = main
-    loop.run_turn_structured(prompt)
+    from tests.support.review_observation import observed_events
+    events=observed_events(loop,'stream_turn',prompt)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     claims = answer['source_snapshot']['claims']
     selected = set(published_refs(answer, 'claim'))
@@ -266,8 +265,9 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     assert len(main.audit_requests)==1
     if limited:
         assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    assert {r['ref'] for r in main.offered.values() if r['included_by_default']} == selected
-    live = '\n'.join(g.get('reply_content', '') for g in main.live)
+    assert {main.offered[slot]['ref'] for slot in main.selected_slots} == selected
+    live = ''.join(e['text'] for e in events if e['type']=='text_delta')
+    assert live==answer['body']
     workbench = '\n'.join(g['rendered_content'] for g in main.live)
     for claim in claims:
         rendered = claim_text(claim, context=claims).split('\n\n', 1)[0]

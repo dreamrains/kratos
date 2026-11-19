@@ -104,20 +104,35 @@ def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monke
     with pytest.raises(ValueError):native.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
 
 
-def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from tests.test_trusted_publication_runtime import request
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
+def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import _NativeProductModel,NativeRewriteModel,published_refs
+    from tests.support.review_observation import observed_turn
+    from tests.support.slice3_publication import _joint_http_answer
     args={"name":"orders","missing_strategy":"fill_mean"}
-    _s1_register(loop,"均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
-    execute(loop,"clean_data",args);snap=snapshot_for_turn(loop)
-    body,error=publish(loop,encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': []}));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
-    prior=loop._accepted_answer["answer_id"];eid=snap.as_dict()["effects"][0]["id"]
-    request(loop,"展示并解释刚才清洗的新表",kind="presentation",source_answer_id=prior)
-    host=snapshot_for_turn(loop).as_dict();req=next(r for r in host["requirements"] if r["id"]==loop.context.turn_requirement_ids[0])
-    assert req["effect_ids"]==[eid] and req["gap"]["status"]=="evidence_insufficient" and "text" in req["gap"]["reason"]
+    model=_NativeProductModel('加载附件将其命名为orders；对所选全部列按均值清洗并保留新表。',
+        'orders','clean_data',args,[_operation_spec('clean_data',args,['orders'])],expected_root_outcome='unresolved')
+    loop,original=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame({'amount':[1.,None],'text':['a',None]})],'partial_cleaning')
+    _,cfg=engine;ref=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+    eid,=published_refs(original,'effect')
+    effect,=[e for e in original['source_snapshot']['effects'] if e['id']==eid]
+    assert effect['details']['missing_handling']['filled']==1 and effect['details']['missing_handling']['remaining']==1
+    assert effect['completion_gap'] and 'text' in effect['completion_gap']['reason']
+    with use_agent_context(loop.context):
+        created=loop.context.workspace.get(effect['object']['name'])
+        assert created['amount'].tolist()==[1.,1.] and created['text'].isna().tolist()==[False,True]
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    rewrite=NativeRewriteModel();loop.client=loop.auxiliary_llm_client=rewrite
+    result=observed_turn(loop,'展示并解释刚才清洗的新表，保留未完成项。')
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert published_refs(answer,'effect')==[eid],result
+    assert next(e for e in answer['source_snapshot']['effects'] if e['id']==eid)==effect
+    assert 'text' in answer['body'] and '部分完成' in answer['body']
+    assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
+    assert loop.context.analysis_state.tool_receipts==receipts
+    assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
 
 def test_cleaning_nullable_integer_fraction_does_not_round_or_change_strategy(engine):

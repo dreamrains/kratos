@@ -21,13 +21,8 @@ PARTIAL_REQUEST = '同时报告记录数和 amount 合计，两项缺一不可�
 
 def original_completion_slot(view):
     """Finite author selects the original anchor through public identities."""
-    completion = view.get('business_completion')
-    if completion:
-        anchors = {row['answer_id'] for row in completion['inherited_prior']
-                   if row['requirement_id'] == completion['business_requirement_id']}
-    else:
-        anchors = {row['answer_id'] for row in view['reusable_answers']
-                   if row['original_requests'] == ['请报告 orders 的 amount 合计，并保留原来源。']}
+    anchors = {row['answer_id'] for row in view['reusable_answers']
+               if row['original_requests'] == ['请报告 orders 的 amount 合计，并保留原来源。']}
     slots = [slot for slot, aid in view['answer_slots'].items() if aid in anchors]
     assert len(slots) == 1, 'Original completion must have one explicit current public anchor.'
     return slots[0]
@@ -377,17 +372,17 @@ class ExactContinuationRewrite(_NativeProductModel):
             assert not resubmitted, 'the host did not supply rewrite material after the decision'
             return Response(tool_calls=[ToolCall('rewrite_exact_proposal', 'rewrite_answer', {
                 'source_answer': slots[0], 'audience': 'plain', 'scope': 'turn'})])
-        # Read the exact selected presentation through its complete public view;
-        # the host owns its original completion anchor and private proof graph.
-        response, original = read_selected_answer(self, messages, view, slots[0], tools, page_batch=48, source_view=True)
-        if response:
-            return response
-        sum_ids = {row['id'] for row in original['claims']
-                   if row['target'].get('statistic') == 'sum' and row['target'].get('metric') == 'amount'}
+        material = view['rewrite_material']
+        assert material['answer_id'] == self.answer['answer_id']
+        assert material['scope'] == 'turn' and material['audience'] == 'plain'
+        claims = [dict(zip(view['claim_fields'], row)) for row in view['claims']]
+        sum_ids = {row['id'] for row in claims
+                   if view['catalog_context']['targets'][row['target_ref']].get('statistic') == 'sum'
+                   and view['catalog_context']['targets'][row['target_ref']].get('metric') == 'amount'}
         ref, = [key for key, row in view['answer_references'].items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
         assert view['answer_references'][ref]['value'] == 180
-        text = original['body']  # actual complete public source, not the fixture's private body
+        text = material['body']
         assert text.count('180') == 1
         start = text.index('180')
         return Response(tool_calls=[ToolCall('rewrite_exact_continuation','submit_answer',{

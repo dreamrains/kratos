@@ -64,12 +64,11 @@ def scenario(engine, *, fault=None, fragments=False):
         "metric_formulas":{"cost_per_order":{"operator":"ratio_of_sums","numerator":"campaign_cost","denominator":"orders"}}})
     if fragments:
         from data_agent.session.history import load_canonical_history
-        from tests.support.publication_runtime import update_requirements
+        from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
         spans = ["只有下一同口径七日窗口净贡献不低于基准期", "成本每单不高于本期", "否则暂停预算并复核"]
-        update_requirements(loop.context.analysis_state, load_canonical_history(loop.session_id),
-            loop.messages[-1]["request_id"],
-            [change(content,span,"conditional_action",business_scope={'datasets': ['action_sales']}) for span in spans],
-            expected_revision=loop.context.analysis_state.requirement_revision)
+        install_requirement_fixtures(loop.context.analysis_state,[requirement_fixture(loop.session_id,
+            load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],span,source_start=content.index(span),
+            semantic_kind='conditional_action',business_scope={'datasets':['action_sales']}) for span in spans])
     # These explicit column operands are frozen inputs, not inferred prose roles.
     code = """df=get_dataset('action_sales')
 result={'periods':{}, 'future_window_observed':False}

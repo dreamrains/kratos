@@ -9,11 +9,7 @@ import pytest
 
 from data_agent.tools.registry import registry
 
-from tests.support.publication_records import (
-    _answer_targets_invoke,
-    _current_record_author,
-    record_disk_snapshot as _answer_targets_disk,
-)
+from tests.support.publication_records import _current_record_author, record_disk_snapshot as _answer_targets_disk
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine, execute
@@ -25,14 +21,8 @@ _answer_targets_out=Path('tmp/s3-answer-targets-20261013-r1')
 _answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback']
 
 
-def _answer_targets_capture(cfg,n,v):
- folder=_answer_targets_out/'evidence'/cfg.sessions_resolved.parents[1].name;folder.mkdir(parents=True,exist_ok=True);(folder/(n+'.json')).write_text(json.dumps(v,ensure_ascii=False,indent=2),encoding='utf-8');return folder
 
 
-def _answer_targets_setup(engine,tmp_path,monkeypatch):
- from data_agent.agent.publication.runtime import collect_products
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state
- request(loop,'计算amount均值与合计',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':q}} for q in ['mean','sum']]);loop._auto_save();execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']});claims,*_=collect_products(state,loop.session_id);mean=next(c for c in claims if c['target'].get('metric')=='amount' and c['target'].get('statistic')=='mean');total=next(c for c in claims if c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum');deliveries=sorted(state.answer_requirements[0]['necessary_deliveries'],key=lambda d:0 if d['scope']['quantity']=='mean' else 1);p={'requirement_revision':state.requirement_revision,'bindings':[{'delivery_id':deliveries[0]['id'],'catalogue_ids':[mean['id']]}]};return cfg,loop,p,mean,total,deliveries
 
 
 @pytest.mark.parametrize('route',_answer_targets_routes)
@@ -121,61 +111,10 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     }, ensure_ascii=False), encoding='utf8')
 
 
-@pytest.mark.parametrize('route',_answer_targets_routes)
-def test_target_idempotent_does_not_save_or_bump_revision_s3_answer_targets(engine,tmp_path,monkeypatch,route):
- cfg,loop,p,*_=_answer_targets_setup(engine,tmp_path,monkeypatch);first=_answer_targets_invoke(loop,p,route);p['requirement_revision']=loop.context.analysis_state.requirement_revision;before=deepcopy(loop.context.analysis_state.to_dict());root=cfg.sessions_resolved/loop.session_id;before_disk=_answer_targets_disk(root)
- def reject_save():raise AssertionError('idempotent binding unexpectedly saved')
- monkeypatch.setattr(loop.context.analysis_state,'save',reject_save);result=_answer_targets_invoke(loop,p,route);after=deepcopy(loop.context.analysis_state.to_dict());after_disk=_answer_targets_disk(root);_answer_targets_capture(cfg,'idempotent_'+route,{'route':route,'payload':p,'first':first,'result':result,'before_state':before,'after_state':after,'before_disk':before_disk,'after_disk':after_disk,'provider_calls':0});assert result['status']=='host_verified_bindings' and before==after and before_disk==after_disk
 
 
-@pytest.mark.parametrize('route',_answer_targets_routes)
-@pytest.mark.parametrize('case',['revision','boolean_revision','duplicate_delivery','unknown_catalogue','wrong_metric','late_bad','stale_version','origin','foreign_dataset','duplicate_catalogue','extra_value'])
-def test_target_original_guards_preserve_canonical_requirements_s3_answer_targets(engine,tmp_path,monkeypatch,route,case):
- import pandas as pd
- from data_agent.agent.publication.runtime import collect_products
- from data_agent.session.history import save_session
- cfg,loop,p,mean,total,deliveries=_answer_targets_setup(engine,tmp_path,monkeypatch)
- if case=='revision':p['requirement_revision']-=1
- elif case=='boolean_revision':p['requirement_revision']=True
- elif case=='duplicate_delivery':p['bindings'].append(deepcopy(p['bindings'][0]))
- elif case=='unknown_catalogue':p['bindings'][0]['catalogue_ids']=['outside-catalogue']
- elif case=='wrong_metric':p['bindings'][0]['catalogue_ids']=[total['id']]
- elif case=='late_bad':p['bindings'].append({'delivery_id':deliveries[1]['id'],'catalogue_ids':['outside-catalogue']})
- elif case=='stale_version':loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
- elif case=='origin':
-  messages=deepcopy(loop.messages);messages[-1]['content']='被改写的原需求';save_session(messages,loop.session_id,merge_protect=False)
- elif case=='foreign_dataset':
-  loop.context.workspace.add('other',pd.DataFrame({'amount':[10,20,30]}));loop._auto_save();execute(loop,'describe_dataset',{'name':'other'});claims,*_=collect_products(loop.context.analysis_state,loop.session_id);p['bindings'][0]['catalogue_ids']=[next(c['id'] for c in claims if c['scope']['dataset']=='other' and c['target'].get('statistic')=='mean')]
- elif case=='duplicate_catalogue':p['bindings'][0]['catalogue_ids']*=2
- else:p['bindings'][0]['value']=999
- before=deepcopy(loop.context.analysis_state.to_dict());root=cfg.sessions_resolved/loop.session_id;before_disk=_answer_targets_disk(root);result=None;error=None
- try:result=_answer_targets_invoke(loop,p,route)
- except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
- after=deepcopy(loop.context.analysis_state.to_dict());after_disk=_answer_targets_disk(root);_answer_targets_capture(cfg,'guard_'+case+'_'+route,{'case':case,'route':route,'payload':p,'result':result,'exception':error,'before_state':before,'after_state':after,'before_disk':before_disk,'after_disk':after_disk,'provider_calls':0});assert error or result.get('error');assert before==after and before_disk==after_disk
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('product',['file_table','chart','operation'])
-def test_target_original_file_chart_and_operation_catalogue_selection(engine,tmp_path,monkeypatch,route,product):
-    from data_agent.agent.publication.runtime import collect_products
-    from tests.support.publication_runtime import snapshot_for_turn
-    from data_agent.agent.publication.deliveries import catalogue
-    from tests.test_publication_runtime_files import _file_spec
-    loop,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)
-    if product=='file_table':
-        (cfg.project_resolved/'input.txt').write_text('alpha\nbeta\n',encoding='utf-8');tool='read_file';args={'path':'input.txt','limit':1};spec=_file_spec(**args)
-    elif product=='chart':tool='create_chart';args={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','title':'Original target chart'};spec={'kind':'chart','scope':{'datasets':['orders']}}
-    else:tool='write_file';args={'path':'original.txt','content':'original bytes'};spec={'kind':'operation','scope':{'operation':{'action':tool,'arguments':args}}}
-    request(loop,'选择原文件/图表/操作的精确宿主目录ID，不授予数据事实。',spec);execute(loop,tool,args)
-    claims,artifacts,_,_,effects=collect_products(loop.context.analysis_state,loop.session_id);rows=catalogue(claims,artifacts,effects);delivery=loop.context.analysis_state.answer_requirements[0]['necessary_deliveries'][0];choices=[row for row in rows if row['kind']==spec['kind'] and delivery['id'] in row['declared_delivery_ids']];assert len(choices)==1
-    choice=choices[0];payload={'requirement_revision':loop.context.analysis_state.requirement_revision,'bindings':[{'delivery_id':delivery['id'],'catalogue_ids':[choice['id']]}]}
-    result=_answer_targets_invoke(loop,payload,route);snapshot=snapshot_for_turn(loop).as_dict();bound=loop.context.analysis_state.answer_requirements[0]['catalogue_bindings'][delivery['id']]
-    (tmp_path/'target-product-kind.json').write_text(json.dumps(dict(route=route,product=product,payload=payload,result=result,choice=choice,snapshot=snapshot,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert result['status']=='host_verified_bindings' and bound==[choice['id']]
-    target=snapshot['requirements'][0];assert not target['gap']
-    if product=='file_table':assert target['claim_ids']==choice['claim_ids'] and not target['artifact_ids'] and not target.get('effect_ids')
-    elif product=='chart':assert target['artifact_ids']==choice['artifact_ids'] and not target.get('effect_ids')
-    else:assert target['effect_ids']==choice['effect_ids'] and not target['claim_ids'] and not target['artifact_ids']
 
 
 @pytest.mark.parametrize('product',['chart','operation'])
@@ -189,12 +128,16 @@ def test_normal_target_selects_original_artifact_or_effect_save_refresh_export(e
     from data_agent.llm.client import Response,ToolCall
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     loop,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)
-    chart=product=='chart';content='加载附件将其命名为orders；仅生成原图并选择精确产物。' if chart else '仅写原文件并选择精确操作效果。'
-    args={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','title':'Original selected chart'} if chart else {'path':'original.txt','content':'original bytes'}
+    chart=product=='chart';content='加载附件将其命名为orders；比较2026-09-01和2026-09-02的amount，再生成原图并选择精确产物。' if chart else '仅写原文件并选择精确操作效果。'
+    args={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','title':'Original selected chart','purpose':'evidence','scale_mode':'raw'} if chart else {'path':'original.txt','content':'original bytes'}
     spec={'kind':'chart','scope':{'datasets':['orders']}} if chart else {'kind':'operation','scope':{'operation':{'action':'write_file','arguments':args}}}
     model=_NativeProductModel(content,'orders' if chart else None,'create_chart' if chart else 'write_file',args,[spec]);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager
     if chart:
         import pandas as pd
+        import plotly.graph_objects as go
+        monkeypatch.setattr(go.Figure,'to_image',lambda *a,**k:(_ for _ in ()).throw(RuntimeError('no static renderer')))
+        model.actions.insert(-1,('compare_periods',{'name':'orders','date_col':'day','metrics':'amount',
+            'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}))
         from tests.support.slice3_publication import _joint_http_answer
         loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame({'day':['2026-09-01','2026-09-02'],'amount':[10.,20.]})],'target_original_chart')
         assert answer['requirement_outcomes'][0]['status']=='answered' and 'record_answer_targets' not in model.calls
@@ -216,29 +159,116 @@ def test_normal_target_selects_original_artifact_or_effect_save_refresh_export(e
     assert not manager.get(sid).context.analysis_state.analysis_plan and 'start_analysis' not in model.calls
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['comparison_window','correlation_method'])
-def test_native_catalogue_exact_window_and_method_filter_preserves_independent_product(engine,tmp_path,route,case):
-    from tests.support.publication_runtime import draft
-    from data_agent.agent.publication.runtime import collect_products
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
-    from data_agent.agent.publication.deliveries import catalogue
-    loop,cfg=engine
+def test_native_catalogue_exact_window_and_method_filter_preserves_independent_product(engine,tmp_path,case):
+    from tests.support.slice3_publication import _joint_http_answer
+    from data_agent.agent.publication.deliveries import catalogue,matches
+    from tests.support.native_method_cases import _correlation_oracle
+
+    loop,_=engine
+    frame=loop.context.workspace.get('orders').copy()
+    prefix='两个明确窗口或相关方法各自交付，不能用第一项代签未执行的第二项。'
     if case=='comparison_window':
-        good=dict(comparison_date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',comparison_output='comparison');bad=dict(good,period_b='2026-10-01~2026-10-06');tool='compare_periods';args=dict(name='orders',date_col='day',metrics='amount',period_a=good['period_a'],period_b=good['period_b']);metrics=['amount']
+        good=dict(comparison_date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',comparison_output='comparison')
+        bad=dict(good,period_b='2026-10-01~2026-10-06')
+        tool='compare_periods'
+        args=dict(name='orders',date_col='day',metrics=['amount'],period_a=good['period_a'],period_b=good['period_b'])
+        metrics=['amount']
+        quotes=['比较orders在2026-09-01~2026-09-06与2026-09-07~2026-09-12的amount金额变化。',
+                '另比较orders在2026-09-01~2026-09-06与2026-10-01~2026-10-06的amount金额变化。']
     else:
-        frame=loop.context.workspace.get('orders').copy();frame['x']=range(len(frame));loop.context.workspace.add('orders',frame);good=dict(correlation_method='pearson');bad=dict(correlation_method='spearman');tool='correlation_analysis';args=dict(name='orders',columns='amount,x',method='pearson');metrics=['amount','x']
-    specs=[dict(kind='table',scope=dict(datasets=['orders'],metrics=metrics,parameters=p)) for p in [good,bad]];request(loop,'两个明确窗口或相关方法各自交付，不能用第一项代签未执行的第二项。',specs);execute(loop,tool,args);state=loop.context.analysis_state
-    claims,artifacts,_,_,effects=collect_products(state,loop.session_id);rows=catalogue(claims,artifacts,effects);deliveries=state.answer_requirements[0]['necessary_deliveries'];valid=next(d for d in deliveries if d['scope']['parameters']==good);invalid=next(d for d in deliveries if d['scope']['parameters']==bad);choice=next(row for row in rows if row['kind']=='table' and all(row['parameters'].get(k)==v for k,v in good.items()) and set(metrics).issubset(row['metrics']))
-    root=cfg.sessions_resolved/loop.session_id;before_state=deepcopy(state.to_dict());before_disk=_answer_targets_disk(root);error=None;result=None
-    try:result=_answer_targets_invoke(loop,dict(requirement_revision=state.requirement_revision,bindings=[dict(delivery_id=invalid['id'],catalogue_ids=[choice['id']])]),route)
-    except ValueError as exc:error=str(exc)
-    assert error or result.get('error') or result.get('error_type')
-    assert state.to_dict()==before_state and _answer_targets_disk(root)==before_disk
-    result=_answer_targets_invoke(loop,dict(requirement_revision=state.requirement_revision,bindings=[dict(delivery_id=valid['id'],catalogue_ids=[choice['id']])]),route);assert result['status']=='host_verified_bindings'
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer
-    assert error is None and answer['requirement_outcomes'][0]['status']!='answered'
-    assert set(choice['claim_ids']).issubset(set(answer['source_snapshot']['requirements'][0]['claim_ids']))
-    assert all(c['target']['business_product']['parameters'].get(k)==v for c in answer['source_snapshot']['claims'] if c['id'] in choice['claim_ids'] for k,v in good.items())
-    (tmp_path/'native-filter-original.json').write_text(json.dumps(dict(route=route,case=case,good=good,bad=bad,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+        frame['x']=range(len(frame))
+        good=dict(correlation_method='pearson');bad=dict(correlation_method='spearman')
+        tool='correlation_analysis';args=dict(name='orders',columns='amount,x',method='pearson');metrics=['amount','x']
+        quotes=['给出orders的amount与x的pearson相关矩阵。','另给出orders的amount与x的spearman相关矩阵。']
+    content=prefix+'加载附件，将其命名为orders。'+''.join(quotes)
+    specs=[dict(kind='table',scope=dict(datasets=['orders'],metrics=metrics,parameters=p)) for p in [good,bad]]
+    model=_NativeProductModel(content,'orders',tool,args,specs,
+        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[
+            {'dataset':'orders','source_text':q} for q in quotes]})],
+        expected_result_available=False,terminal_content=[],batch_actions=False)
+    sdk=[]
+    loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[frame],'native_filter_'+case,sdk_requests=sdk)
+    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']==tool]
+    assert len(receipts)==1 and receipts[0]['arguments']['name']=='orders'
+    if case=='comparison_window':
+        assert all(receipts[0]['arguments'][k]==good[k] for k in ('period_a','period_b'))
+    else:
+        assert receipts[0]['arguments']['method']=='pearson'
+    accepted={r['ref'] for r in answer['render_trace'] if r['kind']=='claim' and r['disposition']=='accepted'}
+    rows=catalogue(answer['source_snapshot']['claims'],answer['source_snapshot']['artifacts'],answer['source_snapshot']['effects'])
+    identities=answer['source_snapshot']['data_identities']
+    eligible=[r for r in rows if matches(dict(id='good',**specs[0]),r,identities,explicit=True)]
+    assert eligible and any(set(r['claim_ids'])&accepted for r in eligible)
+    assert not any(matches(dict(id='bad',**specs[1]),r,identities,explicit=True) for r in rows)
+    assert not any(o['status']=='answered' for o in answer['requirement_outcomes'])
+    claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
+    if case=='comparison_window':
+        values=[c['value']['amount']['exact_aggregates'] for c in claims
+                if isinstance(c['value'],dict) and 'amount' in c['value'] and 'exact_aggregates' in c['value']['amount']]
+        import pandas as pd
+        a=sum(float(v) for d,v in zip(frame['day'],frame['amount']) if pd.Timestamp('2026-09-01')<=pd.Timestamp(d)<=pd.Timestamp('2026-09-06'))
+        b=sum(float(v) for d,v in zip(frame['day'],frame['amount']) if pd.Timestamp('2026-09-07')<=pd.Timestamp(d)<=pd.Timestamp('2026-09-12'))
+        assert values==[dict(period_a=a,period_b=b,diff=b-a)]
+    else:
+        expected=_correlation_oracle(frame['amount'],frame['x'],'pearson')
+        matrices=[c['value'] for c in claims if c['target'].get('business_product',{}).get('parameters',{}).get('correlation_method')=='pearson']
+        assert any(isinstance(m,dict) and m.get('amount',{}).get('x')==expected for m in matrices)
+    assert any(r['purpose']=='publication_review' for r in sdk)
+    (tmp_path/'native-filter-original.json').write_text(json.dumps(dict(case=case,good=good,bad=bad,original=prefix,
+        request=content,receipts=receipts,answer=answer,sdk=sdk,Provider=0),ensure_ascii=False,indent=2),'utf-8')
+
+
+@pytest.mark.parametrize('punctuation',['，','。'])
+@pytest.mark.parametrize('limit',['只统计2026-09-01','继续剔除退款订单','沿用上轮筛选口径'])
+def test_uploaded_open_method_keeps_original_limit_before_c14(engine,tmp_path,punctuation,limit):
+    from tests.support.slice3_publication import _joint_http_answer
+    loop,_=engine
+    frame=loop.context.workspace.get('orders').copy();frame['x']=range(len(frame))
+    quote='给出orders的amount与x的pearson相关矩阵'
+    content='加载附件，将其命名为orders。'+quote+punctuation+limit+'。'
+    model=_NativeProductModel(content,'orders','correlation_analysis',
+        {'name':'orders','columns':'amount,x','method':'pearson'},[],
+        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[{'dataset':'orders','source_text':quote}]})],
+        expected_result_available=False,batch_actions=False,terminal_content=[])
+    sdk=[]
+    loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[frame],'open_method_date',sdk_requests=sdk)
+    assert not any(r['tool_name']=='correlation_analysis' for r in loop.context.analysis_state.tool_receipts)
+    assert not any(r['purpose']=='execution_authorization' for r in sdk)
+    assert not any(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert any(limit in m.get('restriction','')
+        for r in loop.context.analysis_state.answer_requirements for b in r.get('local_analysis_binding',{}).values()
+        for m in b['measurements'])
+
+
+@pytest.mark.parametrize('suffix',['排除退款订单','并剔除退款订单','不含退款订单'])
+def test_open_method_keeps_unresolved_scope_in_the_actual_c14_request(engine,tmp_path,suffix):
+    from tests.support.slice3_publication import _joint_http_answer
+    from tests.support.execution_authorization import is_authorization_request,authorization_response
+    loop,_=engine
+    frame=loop.context.workspace.get('orders').copy();frame['x']=range(len(frame))
+    quote='给出orders的amount与x的pearson相关矩阵'
+    content='加载附件将其命名为orders。'+quote+'，'+suffix+'。'
+    class ScopeReview(_NativeProductModel):
+        def chat(self,messages,system='',tools=None,**kwargs):
+            if is_authorization_request(tools):
+                request=json.loads(messages[-1]['content']);self.authorization_requests.append(request)
+                assert request['current_request']['text']==content
+                action,=[r for r in request['proposed_actions'].values() if r['name']=='correlation_analysis']
+                assert action['action']['arguments']['name']=='orders'
+                assert action['action']['arguments']['method']=='pearson'
+                # No actual filtered predecessor satisfies the original limit.
+                return authorization_response(request,permitted=())
+            return super().chat(messages,system=system,tools=tools,**kwargs)
+    args={'name':'orders','columns':'amount,x','method':'pearson'}
+    model=_NativeProductModel(content,'orders','correlation_analysis',args,[],
+        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[{'dataset':'orders','source_text':quote}]})],
+        expected_result_available=False,batch_actions=False,terminal_content=[])
+    review=ScopeReview('',None,None,None,[],expected_result_available=False)
+    sdk=[]
+    loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[frame],'open_scope_c14',
+        auxiliary_client=review,sdk_requests=sdk)
+    assert len(review.authorization_requests)==1
+    assert not any(r['tool_name']=='correlation_analysis' for r in loop.context.analysis_state.tool_receipts)
+    assert not any(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert sum(r['purpose']=='execution_authorization' for r in sdk)==1

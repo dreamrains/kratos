@@ -1,26 +1,33 @@
 """Plan fixtures register a real canonical user goal before invoking the tool."""
 from copy import deepcopy
 import uuid
-from tests.support.publication_runtime import update_requirements
+from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
 from data_agent.session.history import push_message, load_canonical_history
 
 
-def declare_original_requirements(loop, request_id, proposals):
-    """Declare a test's explicit original oracle through the canonical owner.
-
-    No intent classifier, inferred span, latest-answer selection, execution or
-    business registration is performed here. Normal user chains use the actual
-    business transactions; isolated contract tests pass exact original spans.
-    """
-    from data_agent.agent.publication.requirements import target_datasets
+def component_record(loop, source_ref, *, source_start, source_end, semantic_kind,
+                     business_scope, attributes=None):
+    """Construct one explicit component input from canonical original bytes."""
+    from data_agent.agent.publication.requirements import _source
+    from tests.support.publication_inputs import requirement_fixture
     loop._auto_save()
+    history=load_canonical_history(loop.session_id)
+    content=_source(history,source_ref)
+    return requirement_fixture(loop.session_id,history,source_ref,content[source_start:source_end],
+        semantic_kind=semantic_kind,business_scope=business_scope,source_start=source_start,
+        attributes=attributes)
+
+
+def declare_component_requirements(loop, records):
+    """Install fixed component inputs, without interpreting request changes."""
+    from data_agent.agent.publication.requirements import target_datasets
+    from tests.support.publication_inputs import install_requirement_fixtures
     state=loop.context.analysis_state
-    ids=update_requirements(state,load_canonical_history(loop.session_id),request_id,
-        deepcopy(proposals),expected_revision=state.requirement_revision)
+    ids=install_requirement_fixtures(state,records)
     for req in state.answer_requirements:
         if req['id'] not in ids:continue
-        identities={n:identity for n in target_datasets(req)
-            if (identity:=loop.context.workspace._publication_data_identity(n))}
+        identities={name:identity for name in target_datasets(req)
+            if (identity:=loop.context.workspace._publication_data_identity(name))}
         if req.get('source_binding',{}).get('status')=='pending':
             req['source_binding']['initial_data_identities']=identities
         else:req.setdefault('source_data_identities',{}).update(identities)
@@ -38,7 +45,8 @@ def bind_plan_fixture(state, plan):
         content = plan["goal"]
         push_message(state.session_id, {"role": "user", "content": content, "request_id": reference})
         history = load_canonical_history(state.session_id)
-        rid = update_requirements(state, history, reference, [{"op": "add", "start": 0, "end": len(content), "kind": "result"}], expected_revision=state.requirement_revision)[0]
+        rid=install_requirement_fixtures(state,[requirement_fixture(state.session_id,history,reference,content,
+            semantic_kind='result',business_scope={})])[0]
     else:
         rid = existing["id"]
     plan["requirement_revision"] = state.requirement_revision

@@ -341,7 +341,7 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from tests.support.m05_transport import M05Transport, _original_prompts
     from tests.test_native_business_contracts import seed

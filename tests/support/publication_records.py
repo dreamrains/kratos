@@ -61,12 +61,6 @@ def _analysis_summary_invoke(route):
  r=registry.execute('get_analysis_summary',{});return r.data or json.loads(r.summary)
 
 
-def _answer_targets_invoke(loop,p,route):
- from tests.support.publication_runtime import record_execution_targets
- from data_agent.session.history import load_canonical_history
- assert route in {'owner','direct','registry'}  # Original producer routes remain distinct.
- assert registry.get('record_answer_targets') is None
- return record_execution_targets(loop.context.analysis_state,load_canonical_history(loop.session_id),loop.context.workspace,p)
 
 
 def record_disk_snapshot(root):

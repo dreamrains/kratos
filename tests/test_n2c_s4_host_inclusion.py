@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from data_agent.agent.publication.accepted_answers import read_answer
 from data_agent.tools.data_io import _record_trust_workflow
@@ -83,3 +84,34 @@ def test_required_difference_is_included_without_model_selection(engine):
     assert [part['text'] for part in view['parts'].values() if part['kind'] == 'request'] == [PROMPT]
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']), \
         answer['requirement_outcomes']
+
+
+@pytest.mark.parametrize('directive,required',[
+    ('不要只报告差值，还要两期金额。',False),
+    ('不要只报告差值，也不要输出差额。',False),
+    ('只报告差值。不要输出差额。',False),
+    ('不要输出差额；现在只报告差值，不展示其他统计。',True),
+    ('只报告差值，不要将差额解释为因果结论。',True),
+    ('只报告差值，差值不能证明因果。',True),
+    ('旧要求是“只报告差值”，本次只报告两期金额。',False),
+    ('只报告差值。不要报告差值和差额。',False),
+    ('只报告差值。不要输出差额及其他统计。',False)])
+def test_sole_difference_defaults_follow_the_effective_affirmative_directive(engine,directive,required):
+    loop,_=engine;seed_m01(loop)
+    main=DirectMain('compare_periods',{'name':'M01-action','date_col':'date','metrics':['amount'],**WINDOWS},dataset='M01-action')
+    quote='比较M01-action两个原窗口的amount'
+    main.actions.insert(0,('start_analysis',{'datasets':['M01-action'],
+        'obligations':[{'dataset':'M01-action','source_text':quote}]}))
+    main.bind_new_business=False
+    loop.client,loop.auxiliary_llm_client=main,RemainingReview()
+    loop.run_turn_structured(quote+'，'+directive)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    defaults=[p for p in main.offered.values() if p['included_by_default']]
+    assert bool(defaults) is required
+    accepted=published_refs(answer,'claim')
+    if required:
+        assert len(defaults)==1 and defaults[0]['target']['business_product']['quantity']=='difference'
+        assert {defaults[0]['ref']}==set(accepted)
+        assert next(c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted)==70
+    else:
+        assert not accepted

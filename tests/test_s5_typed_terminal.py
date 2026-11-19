@@ -242,18 +242,17 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
     assert independent['value']==3
     state=loop.context.analysis_state
     if select:
-        from tests.support.publication_runtime import record_execution_targets
         from data_agent.session.history import load_canonical_history
-        delivery=next(d['id'] for d in state.answer_requirements[0]['necessary_deliveries'] if d['scope'].get('quantity')=='mean')
-        record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,{
-            'requirement_revision':state.requirement_revision,
-            'bindings':[{'delivery_id':delivery,'catalogue_ids':[candidates[1]['id']]}]})
+        before=deepcopy(state.to_dict())
+        rejected=registry.execute('record_answer_targets',{'bindings':[{'catalogue_ids':[candidates[1]['id']]}]})
+        assert json.loads(rejected.summary)['error_type']=='unknown_tool'
+        assert state.to_dict()==before
     from tests.support.publication_runtime import snapshot_for_turn
     host=snapshot_for_turn(loop).as_dict()
     bound=next(r for r in host['requirements'] if r['text']=='计算orders的amount均值及independent的记录数')
     assert independent['id'] in bound['claim_ids']
-    assert set(bound['claim_ids']).intersection(c['id'] for c in candidates)==(
-        {candidates[1]['id']} if select else {c['id'] for c in candidates})
+    selected=set(bound['claim_ids']).intersection(c['id'] for c in candidates)
+    assert len(selected)==1 and {c['value'] for c in candidates if c['id'] in selected}=={15}
     # Distinct execution proofs remain intact, without making a new user
     # obligation to choose between two identical observed means.
     assert {c['id'] for c in candidates}.issubset(c['id'] for c in host['claims'])

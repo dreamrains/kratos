@@ -53,7 +53,7 @@ def test_upload_returns_an_opaque_ticket_without_publishing_a_shared_inbox_file(
 
 def test_pending_upload_can_be_cancelled_without_deleting_claimed_data(isolated_storage):
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session
+    from data_agent.session.uploads import bind_uploads_to_session
 
     app = create_app()
     app.config["TESTING"] = True
@@ -338,7 +338,7 @@ def test_metadata_publication_failure_restores_prior_workspace_metadata(
 
 def test_claimed_upload_cannot_be_rebound_to_another_session(isolated_storage):
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session
+    from data_agent.session.uploads import bind_uploads_to_session
 
     app = create_app()
     app.config["TESTING"] = True
@@ -388,7 +388,7 @@ def test_upload_context_does_not_promote_repeated_ids_or_reclassify_prices(isola
 
 def test_same_filename_uploads_are_isolated_by_ticket_and_session(isolated_storage):
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session
+    from data_agent.session.uploads import bind_uploads_to_session
 
     app = create_app()
     app.config["TESTING"] = True
@@ -413,7 +413,7 @@ def test_same_filename_uploads_are_isolated_by_ticket_and_session(isolated_stora
 
 def test_ticket_binding_rejects_bytes_changed_after_upload(isolated_storage):
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session
+    from data_agent.session.uploads import bind_uploads_to_session
 
     app = create_app()
     app.config["TESTING"] = True
@@ -569,7 +569,7 @@ def _upload_native_request(loop, user, *, permissions=("tool_search", "load_data
 def _upload_native_input(loop, ticket, target, *, replace=False, user=None, select=False):
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
+    from data_agent.session.uploads import build_upload_object_binding_candidate
     from tests.test_upload_object_binding import select_binding
     action="reload_data" if replace else "load_data"
     user=user or ("用本次附件替换 business 原对象。" if replace else "加载为 "+target)
@@ -595,7 +595,7 @@ def test_structured_upload_mapping_uses_exact_user_alias_and_retains_old_version
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
     from data_agent.session.task_manager import task_manager
     from data_agent.session.workspace import workspace
     monkeypatch.setattr(task_manager,"_dir",isolated_storage.workspace_resolved/"tasks")
@@ -632,7 +632,7 @@ def test_upload_mapping_failure_cannot_replace_data_or_ticket(isolated_storage,m
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session,ingest_bound_uploads,build_upload_object_binding_candidate
+    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads,build_upload_object_binding_candidate
     from data_agent.session.task_manager import task_manager
     from data_agent.session.workspace import workspace
     from data_agent.tools.data_io import load_data
@@ -766,7 +766,7 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session,ingest_bound_uploads,build_upload_object_binding_candidate
+    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads,build_upload_object_binding_candidate
     from data_agent.session.task_manager import task_manager
     from data_agent.session.workspace import workspace
     from tests.support.publication_runtime import native_tool_receipt
@@ -864,7 +864,7 @@ def test_s1_upload_alias_contract_requires_exact_current_identity(isolated_stora
         # name, so source-version refusal above and missing-contract refusal
         # below are distinct original-owner witnesses.
         from tests.support.publication_runtime import prepare_original_request
-        from tests.support.plan_inputs import declare_original_requirements
+        from tests.support.plan_inputs import declare_component_requirements, component_record
         uncontracted="actual_uncontracted"
         loop.context.workspace.add(uncontracted,pd.DataFrame({"amount":[99]}))
         identity=deepcopy(loop.context.workspace._publication_data_identity(uncontracted))
@@ -872,9 +872,7 @@ def test_s1_upload_alias_contract_requires_exact_current_identity(isolated_stora
         contracts=deepcopy(loop.context.analysis_state.dataset_contracts)
         content="统计 actual_uncontracted 记录数；没有当前数据合同则拒绝提交计划。"
         root=prepare_original_request(loop,content)
-        rid,=declare_original_requirements(loop,root["source_message_ref"],[{
-            "op":"add","start":0,"end":len(content),"kind":"result",
-            "business_scope":{"datasets":[uncontracted],"quantity":"rows"}}])
+        rid,=declare_component_requirements(loop,[component_record(loop,root['source_message_ref'],source_start=0,source_end=len(content),semantic_kind='result',business_scope={'datasets': [uncontracted], 'quantity': 'rows'},attributes={})])
         req=next(r for r in loop.context.analysis_state.answer_requirements if r["id"]==rid)
         assert req["source_data_identities"][uncontracted]==identity
         missing_plan={"contract_version":"stage3c0b.v2",

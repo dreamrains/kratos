@@ -188,7 +188,7 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
     return ensure_request_root(loop)
 
 
-def request(loop,content,delivery=None,kind="result",purposes=None,source_answer_id=None):
+def request(loop,content,delivery=None,kind="result",purposes=None):
     # Every invocation appends a new canonical user message, hence owns a new
     # turn and one new audit budget. Persisted receipts and goals remain intact.
     loop._reset_turn_tracking()
@@ -200,15 +200,18 @@ def request(loop,content,delivery=None,kind="result",purposes=None,source_answer
     loop.messages.append({"role":"user","content":content,"request_id":"msg_runtime_"+str(len(loop.messages))})
     save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
-    proposed={"op":"add","start":0,"end":len(content),"kind":kind}
+    proposed={}
     if purposes: proposed["purposes"]=purposes
-    if source_answer_id: proposed["source_answer_id"]=source_answer_id
     specs=delivery if isinstance(delivery,list) else [delivery] if delivery else []
     if specs:
         from data_agent.agent.publication.deliveries import validate_business_scope
         for d in specs:validate_business_scope(d["scope"],required=True,operation=d["kind"]=="operation")
         proposed["business_scope"]=deepcopy(specs[0]["scope"]) if len(specs)==1 else {"datasets":sorted({n for d in specs for n in d["scope"].get("datasets",[])})}
-    ids=update_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),loop.messages[-1]["request_id"],[proposed],expected_revision=loop.context.analysis_state.requirement_revision)
+    from tests.support.publication_inputs import requirement_fixture,install_requirement_fixtures
+    attributes={k:proposed[k] for k in ('purposes',) if k in proposed}
+    ids=install_requirement_fixtures(loop.context.analysis_state,[requirement_fixture(loop.session_id,
+        load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],content,
+        semantic_kind=kind,business_scope=proposed.get('business_scope',{}),attributes=attributes)])
     if delivery:
         from tests.support.plan_inputs import declare_goal_deliveries
         declare_goal_deliveries(loop,[(ids[0],d["kind"],d["scope"]) for d in specs])
@@ -523,9 +526,10 @@ class _NativeProductModel:
 
 class NativeRewriteModel(_NativeProductModel):
     """Select an exact offered baseline through the public terminal contract."""
-    def __init__(self, audience='plain'):
+    def __init__(self, audience='plain', *, scope='turn'):
         super().__init__('', None, None, None, [], expected_root_kind='presentation',authorization_permissions='none')
         self.audience = audience
+        self.scope = scope
 
     def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.fixed_compaction import fixed_compaction_response
@@ -545,11 +549,11 @@ class NativeRewriteModel(_NativeProductModel):
         from data_agent.llm.client import Response, ToolCall
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         if view.get('rewrite_material'):
-            return Response(tool_calls=[ToolCall('native_rewrite_submit', 'submit_answer', {'content': []})])
+            return Response(tool_calls=[ToolCall('native_rewrite_submit', 'submit_answer', {'content': deepcopy(self.terminal_content or [])})])
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
         return Response(tool_calls=[ToolCall('native_rewrite', 'rewrite_answer', {
             'source_answer': next(iter(view['answer_slots'])),
-            'audience': self.audience, 'scope': 'turn'})])
+            'audience': self.audience, 'scope': self.scope})])
 
 
 
@@ -752,178 +756,8 @@ def prepare_original_request(loop,content):
         if r.get('request_root') and r.get('source_message_ref')==request_id)
 
 
-def record_execution_targets(state, history, workspace, payload):
-    """Construct an original pre-root catalogue-binding fixture."""
-    from data_agent.agent.publication.deliveries import catalogue, matches
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.contracts import ContractError, fields, text
-    from data_agent.agent.publication.requirements import _source
-    fields(payload,{"requirement_revision","bindings"})
-    if type(payload["requirement_revision"]) is not int or payload["requirement_revision"]!=state.requirement_revision:
-        raise ContractError("requirement_revision","需求版本已变化。")
-    rows=payload["bindings"]
-    if not isinstance(rows,list) or not 1<=len(rows)<=128:
-        raise ContractError("delivery_bindings","绑定数量无效。")
-    claims,artifacts,_,_,effects=collect_products(state,state.session_id)
-    products={r["id"]:r for r in catalogue(claims,artifacts,effects)}
-    staged=deepcopy(state.answer_requirements); seen=set()
-    for index, row in enumerate(rows):
-        fields(row,{"delivery_id","catalogue_ids"})
-        did=text(row["delivery_id"],limit=128)
-        owners=[(req,d) for req in staged if req.get("lifecycle_status")=="active" and not req.get('request_root')
-                for d in req.get("necessary_deliveries",[]) if d["id"]==did]
-        if len(owners)!=1 or did in seen: raise ContractError("delivery_identity","交付未知、重复或已撤回。",path=['bindings',index,'delivery_id'],fault_scope='call',recoverability='correct_proposal')
-        req,delivery=owners[0];seen.add(did)
-        original=_source(history,req["source_message_ref"])
-        if original[req["source_start"]:req["source_end"]]!=req["original_text"]:
-            raise ContractError("requirement_origin","原需求来源已变化。")
-        ids=row["catalogue_ids"]
-        if not isinstance(ids,list) or not 1<=len(ids)<=128 or len(set(encode(i) for i in ids))!=len(ids):
-            raise ContractError("catalogue_ids","引用必须是唯一的有界宿主目录ID。",path=['bindings',index,'catalogue_ids'],fault_scope='call',recoverability='correct_proposal')
-        expected=req.get("source_data_identities",{})
-        if any(not workspace._receipt_identity_matches(n,i) for n,i in expected.items()):
-            raise ContractError("requirement_version","原业务来源版本已变化。")
-        if any(not isinstance(i,str) or i not in products or products[i].get("source_message_ref") not in {None,req["source_message_ref"]} or not matches(delivery,products[i],expected,explicit=True) for i in ids):
-            raise ContractError("delivery_mismatch","目录产品不符合原交付的来源、指标、窗口或类型。",path=['bindings',index,'catalogue_ids'],fault_scope='call',recoverability='correct_proposal')
-        req.setdefault("catalogue_bindings",{})[did]=list(ids)
-    before=deepcopy(vars(state))
-    try:
-        if staged!=state.answer_requirements:
-            import json
-            from data_agent.utils.atomic_files import rollback_atomic_writes
-            with rollback_atomic_writes():
-                state.answer_requirements=staged
-                state.requirement_revision+=1
-                path=state.save()
-                if json.loads(path.read_text(encoding="utf-8"))!=state.to_dict():
-                    raise ContractError("target_persistence", "目标绑定持久化读回不一致。")
-    except BaseException:
-        vars(state).clear()
-        vars(state).update(before)
-        raise
-    return {"requirement_revision":state.requirement_revision,"bound_delivery_ids":sorted(seen),"status":"host_verified_bindings"}
 
 
-def update_requirements(state, snapshot, source_message_ref, changes, *, expected_revision):
-    from data_agent.agent.publication.contracts import ContractError, fields, text, digest
-    from data_agent.agent.publication.requirements import KINDS, ORIGIN, _source
-    import hashlib
-
-    if type(expected_revision) is not int or expected_revision != state.requirement_revision:
-        raise ContractError("requirement_revision", "需求 revision 已变化。")
-    content = _source(snapshot, source_message_ref)
-    if not isinstance(changes, list) or len(changes) > 128:
-        raise ContractError("requirement_changes", "需求变更必须为有界列表。")
-    staged = deepcopy(state.answer_requirements)
-    if any(not isinstance(r, dict) or r.get("origin") != ORIGIN for r in staged):
-        raise ContractError("legacy_requirements", "旧需求协议不能继续运行，请新建会话。")
-    original = encode(staged)
-    ids, touched = [], set()
-    for proposal in changes:
-        fields(proposal, {"op", "start", "end", "kind"}, {"target_id","business_scope","source_answer_id","presentation_style","presentation_role","presentation_scope","purposes","change_axis"})
-        op, start, end, kind = (proposal[k] for k in ("op", "start", "end", "kind"))
-        if op == "replace":
-            axis = proposal.get("change_axis")
-            if axis not in {"goal", "source", "presentation"} or (kind == "presentation") != (axis == "presentation"):
-                raise ContractError("requirement_change_axis", "替换必须明确目标、来源或表达轴，且与目标类型相容。")
-        elif "change_axis" in proposal:
-            raise ContractError("requirement_change_axis", "只有replace可以声明change_axis。")
-        if (not isinstance(op,str) or op not in {"add", "replace", "withdraw", "reuse"}
-                or not isinstance(kind,str) or kind not in KINDS
-                or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(content)):
-            raise ContractError("requirement_change", "需求操作、类型或原文范围无效。")
-        if "source_answer_id" in proposal: text(proposal["source_answer_id"],limit=128)
-        scope_issue=None
-        if "business_scope" in proposal:
-            from data_agent.agent.publication.deliveries import validate_business_scope
-            try: validate_business_scope(proposal["business_scope"])
-            except (ContractError,TypeError) as exc:
-                if op!="add" or any(p.get("op","add")!="add" for p in changes):
-                    raise ContractError("unresolved_business_scope", str(exc)) from exc
-                scope_issue={"code":"unresolved_business_scope","field":"business_scope","reason":str(exc),"proposal":deepcopy(proposal["business_scope"]),"proposal_sha256":digest(encode(proposal["business_scope"]))}
-        if "presentation_style" in proposal and proposal["presentation_style"] not in {"business","analyst","manager","plain","technical"}:
-            raise ContractError("requirement_style", "表达偏好无效。")
-        if "presentation_role" in proposal and (kind!="presentation" or proposal["presentation_role"] not in {"style","delivery","explanation","constraint"}):
-            raise ContractError("requirement_role", "表达需求职责无效。")
-        if proposal.get("presentation_role") == "constraint" and any(k in proposal for k in (
-                "business_scope", "purposes", "source_answer_id", "presentation_style", "presentation_scope")):
-            raise ContractError("constraint_binding", "全篇约束不能引入事实、开放片段或原答案交付绑定。")
-        if "presentation_scope" in proposal and (
-                kind != "presentation" or proposal.get("presentation_role") != "style"
-                or not proposal.get("presentation_style")
-                or not isinstance(proposal["presentation_scope"], str)
-                or proposal["presentation_scope"] not in {"turn", "session"}):
-            raise ContractError("requirement_presentation_scope", "表达偏好生效范围无效。")
-        if "purposes" in proposal:
-            purposes=proposal["purposes"]
-            if not isinstance(purposes,list) or not 1<=len(purposes)<=4 or any(not isinstance(v,str) or v not in {"knowledge","interpretation","limitation","conditional_action"} for v in purposes) or len(set(purposes))!=len(purposes):
-                raise ContractError("requirement_purposes", "交付用途无效。")
-        span = text(content[start:end])
-        source = {"source_message_ref":source_message_ref,"source_start":start,"source_end":end}
-        temporary_override = False
-        if op != "add":
-            target = proposal.get("target_id")
-            found = [r for r in staged if r["id"] == target and r["lifecycle_status"] == "active"]
-            if len(found) != 1 or target in touched:
-                raise ContractError("requirement_target", "需求目标未知、已撤回或在同批重复修改。")
-            touched.add(target)
-            if op == "replace" and kind != found[0]["semantic_kind"]:
-                raise ContractError("requirement_change_axis", "表达替换不能撤回业务目标；替换须保持目标类型。")
-            if op == "reuse":
-                if kind != found[0]["semantic_kind"] or set(proposal) - {"op", "start", "end", "kind", "target_id"}:
-                    raise ContractError("requirement_reuse", "等价复用必须引用同类原目标，不能改变执行范围或身份。")
-                reference = dict(source, original_text=span, source_history_revision=snapshot.revision, source_history_digest=snapshot.sha256)
-                references = found[0].setdefault("continuation_refs", [])
-                if reference not in references:
-                    references.append(reference)
-                ids.append(target)
-                continue
-            temporary_override = (op == "replace" and kind == "presentation"
-                and proposal.get("presentation_role") == "style" and proposal.get("presentation_style")
-                and proposal.get("presentation_scope", "turn") == "turn"
-                and found[0].get("presentation_role") == "style"
-                and found[0].get("presentation_scope", "session") == "session")
-            if not temporary_override:
-                found[0].update(lifecycle_status="withdrawn",retired_by=source)
-        elif "target_id" in proposal:
-            raise ContractError("requirement_target", "新增需求不能携带替换目标。")
-        if op == "withdraw":
-            continue
-        rid = "rq_" + hashlib.sha256(encode([state.session_id,source_message_ref,start,end,kind]).encode()).hexdigest()[:20]
-        existing = [r for r in staged if r["id"] == rid]
-        if existing:
-            if existing[0]["lifecycle_status"] != "active":
-                raise ContractError("requirement_revival", "旧输入不能复活已撤回需求。")
-        else:
-            staged.append(dict(id=rid,original_text=span,semantic_kind=kind,lifecycle_status="active",origin=ORIGIN,
-                               business_scope={},source_history_revision=snapshot.revision,source_history_digest=snapshot.sha256,**source))
-        if "business_scope" in proposal:
-            req=next(r for r in staged if r["id"]==rid)
-            if scope_issue: req["scope_issue"]=scope_issue
-            else: req["business_scope"]=deepcopy(proposal["business_scope"])
-        if "source_answer_id" in proposal: next(r for r in staged if r["id"]==rid)["source_answer_id"]=proposal["source_answer_id"]
-        req=next(r for r in staged if r["id"]==rid)
-        if op=="replace" and proposal["change_axis"]=="source" and not temporary_override:
-            req["source_binding"]={"status":"pending","replaces_requirement_id":target}
-        for key in ("presentation_style","presentation_role","presentation_scope","purposes"):
-            if key in proposal: req[key]=deepcopy(proposal[key])
-        if req.get("presentation_role")=="style" and req.get("presentation_style"):
-            # New unspecified preferences belong only to their source request.
-            # Missing scope in historical records retains its original semantics.
-            req.setdefault("presentation_scope", "turn")
-            for prior in staged:
-                same_scope = (prior.get("presentation_scope", "session") == req["presentation_scope"]
-                    and (req["presentation_scope"] == "session" or prior.get("source_message_ref") == source_message_ref))
-                if prior["id"]!=rid and prior.get("presentation_role")=="style" and prior.get("presentation_style") and prior["lifecycle_status"]=="active" and same_scope:
-                    prior.update(lifecycle_status="withdrawn",retired_by=source)
-
-        ids.append(rid)
-    # History retains retired obligations; the current snapshot and each
-    # change batch have their own bounds. History length is not a turn budget.
-    if encode(staged) != original:
-        state.answer_requirements = staged
-        state.requirement_revision += 1
-    return ids
 
 
 def publish(loop, raw):
@@ -980,7 +814,7 @@ def model_publication_context(snapshot, state, *, budget=None, measure=None, sof
     host_ids = {r['id'] for r in host['requirements']}
     original = [r for r in state.answer_requirements
                 if r['id'] in host_ids and r.get('lifecycle_status') == 'active' and not r.get('request_root')]
-    rows, projection = _project_pre_root(project_deliveries, original, host['claims'], host['artifacts'],
+    rows, projection = project_deliveries(original, host['claims'], host['artifacts'],
         effects=host.get('effects', []))
     reusable, visible = [], set()
     for row in rows:
@@ -1036,7 +870,6 @@ def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), sourc
                                product_gaps=(), catalogue_projection=None, request_id=None,
                                allow_original_duties=True):
     """Evaluate the pre-root shapes used by the original component fixtures."""
-    from data_agent.agent.publication.contracts import rendered_product_refs
     from data_agent.agent.publication.deliveries import OPEN_KINDS, project_deliveries
     from data_agent.agent.publication.requirements import bind_requirements, target_datasets
     if catalogue_projection is None:
@@ -1044,7 +877,6 @@ def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), sourc
             effects=effects, product_gaps=product_gaps, state=state)
     _, projection = catalogue_projection
     source_answers = source_answers or {}
-    rendered = {aid: rendered_product_refs(answer) for aid, answer in source_answers.items()}
     bindings = bind_requirements(state, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=product_gaps, catalogue_projection=catalogue_projection, request_id=request_id,
         allow_original_duties=allow_original_duties)
@@ -1065,21 +897,6 @@ def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), sourc
         if pending.get("status") == "pending" and any(not pending.get("verified_load_receipts", {}).get(n) for n in pending.get("required_load_datasets", [])):
             binding["gap"] = {"status": "evidence_insufficient", "reason": "新版来源尚未成功加载核验；旧版数据与已接受答案保留，不能代替新版目标。"}
             continue
-        if req.get("source_answer_id"):
-            published = rendered.get(req['source_answer_id'])
-            if published is None:
-                binding["gap"]={"status":"evidence_insufficient","reason":"指定原接受答案无法核实，不能猜测最新结果。"};continue
-            prior_ids, prior_artifacts, prior_effects = published.values()
-            binding["claim_ids"]=[c["id"] for c in claims if c["id"] in prior_ids]
-            binding['artifact_ids'] = [a['id'] for a in artifacts if a['id'] in prior_artifacts]
-            if prior_artifacts - set(binding['artifact_ids']):
-                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原答案的精确产物已不可用，不能以其他图表代替。'}
-            binding["effect_ids"]=[e["id"] for e in effects if e["id"] in prior_effects]
-            effect_gaps=[e["completion_gap"] for e in effects if e["id"] in prior_effects and e.get("completion_gap")]
-            if effect_gaps:binding["gap"]={"status":"evidence_insufficient","reason":"；".join(dict.fromkeys(g["reason"] for g in effect_gaps))}
-            if prior_effects-set(binding["effect_ids"]):binding["gap"]={"status":"evidence_insufficient","reason":"原答案的操作对象或效果已变化，不能复用旧完成凭据。"}
-            if prior_ids and not binding["claim_ids"]:
-                binding["gap"]={"status":"evidence_insufficient","reason":"原答案没有同版本当前可核结果。"}
         deliveries=req.get("necessary_deliveries",[])
         owned=[];produced=[];operated=[];missing=[]
         for delivery in deliveries:
@@ -1107,58 +924,21 @@ def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), sourc
             binding['claim_ids']=[]
             binding['artifact_ids']=[]
             binding['effect_ids']=[]
-    # Presentation context follows explicit accepted reuse, not whichever
-    # answer/receipt happens to be newest. Rebuild from current verified source
-    # bindings and the same exact execution proofs; no old prose is inherited.
-    requirements={r['id']:r for r in state.answer_requirements}
-    by_id={c['id']:c for c in claims}
-    for req in state.answer_requirements:
-        sources=req.get('context_sources')
-        if not sources or req.get('lifecycle_status')!='active': continue
-        binding=bindings[req['id']]
-        inherited=[]; has_context=False; matched_sources=set()
-        for relation in sources:
-            source=requirements.get(relation['requirement_id'])
-            if (not source or source.get('lifecycle_status')!='active'
-                    or not (source.get('semantic_kind')=='result' or source.get('request_root'))
-                    or any(source.get(k,{})!=relation.get(k,{}) for k in ('source_message_ref','business_scope','source_data_identities'))):
-                continue
-            origin=bindings.get(source['id'],{})
-            if origin.get('gap') and req.get('source_answer_id') not in source_answers:continue
-            matched_sources.add(source['id'])
-            has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
-                or origin.get('artifact_ids') or origin.get('effect_ids')
-                or origin.get('product_artifact_ids') or origin.get('product_effect_ids'))
-            inherited.extend(cid for cid in origin.get('context_claim_ids', origin.get('claim_ids', []))
-                             if cid in by_id and by_id[cid]['basis_refs'])
-        if req.get('source_answer_id'):
-            # Exact accepted reuse carries only products actually published by
-            # that selected answer. Current business receipts may include later
-            # or unselected facts; they are not a new answer context authority.
-            selected_answer = source_answers.get(req['source_answer_id'])
-            published = rendered.get(req['source_answer_id'], {})
-            claim_refs = published.get('claim', set())
-            inherited = [cid for cid in inherited if cid in claim_refs]
-            # An exact selected accepted body is also presentation context when
-            # it published no products. Existing source/fresh qualification and
-            # the once review still apply; this grants no computational proof.
-            source_ids={r['id'] for r in selected_answer['source_snapshot']['requirements']
-                if not r['withdrawn']} if selected_answer else set()
-            if (selected_answer and selected_answer.get('body') and matched_sources
-                    and matched_sources=={s['requirement_id'] for s in sources}
-                    and matched_sources.issubset(source_ids)
-                    and not any(published.values())):
-                has_context=True
-        allowed=list(dict.fromkeys(inherited))
-        binding['context_claim_ids']=allowed
-        # A prior multi-goal answer cannot import unrelated mandatory facts.
-        binding['claim_ids']=[cid for cid in binding.get('claim_ids',[]) if cid in allowed]
-        if not (allowed or binding.get('artifact_ids') or binding.get('effect_ids') or has_context):
-            binding['gap']={'status':'evidence_insufficient','reason':'明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
     return bindings
 
 
-def snapshot_for_turn(loop, *, _save=True, **kwargs):
+def confirmed_component_snapshot(loop):
+    """Supply actual referenced confirmations as explicit component inputs."""
+    from data_agent.agent.publication.runtime import collect_products, current_confirmation_refs
+    claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
+    used={(c['derivation']['confirmation_id'],c['derivation']['response_id']) for c in claims
+          if c.get('derivation',{}).get('operator')=='confirmed_sum_difference'}
+    refs=[r for r in current_confirmation_refs(loop,current_request=False)
+          if (r['confirmation_id'],r['response_id']) in used]
+    return snapshot_for_turn(loop,_component_confirmation_refs=refs)
+
+
+def snapshot_for_turn(loop, *, _save=True, _component_confirmation_refs=None, **kwargs):
     """Interpret the original pre-root section-author fixture offline."""
     from unittest.mock import patch
     from data_agent.agent.publication import deliveries, runtime
@@ -1198,6 +978,8 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
         return products
 
     def freeze_legacy(**payload):
+        if _component_confirmation_refs is not None:
+            payload['confirmation_refs']=deepcopy(_component_confirmation_refs)
         plan = encode(state.analysis_plan or {})
         pending = _legacy_hypothesis_pending(loop, payload['current_use_requirements'], gaps, history)
         if pending and plan != encode(state.analysis_plan or {}):
@@ -1217,32 +999,10 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
             patch.object(runtime, 'bind_requirements', bind_pre_root_requirements):
         if not legacy:
             return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
-        with patch.object(runtime, 'collect_products', collect), patch.object(HostSnapshot, 'freeze', freeze_legacy), \
-                patch.object(deliveries, 'project_deliveries', lambda *args, **kw: _project_pre_root(project, *args, **kw)):
+        with patch.object(runtime, 'collect_products', collect), patch.object(HostSnapshot, 'freeze', freeze_legacy):
             return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
 
 
-def _project_pre_root(project, requirements, claims, artifacts, *, effects=(), rows=None, **kwargs):
-    """Exercise saved fixture selections using only prequalified test rows."""
-    from data_agent.agent.artifact_refs import trust_delivery_gap
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.deliveries import catalogue, matches
-
-    chosen = [(req, need, req['catalogue_bindings'][need['id']]) for req in requirements
-              if not req.get('request_root') and req.get('catalogue_bindings')
-              for need in req['necessary_deliveries'] if need['id'] in req['catalogue_bindings']]
-    if chosen:
-        if rows is None:
-            rows = catalogue(claims, artifacts, effects)
-        qualified = {} if qualified is None else qualified
-        context = get_current_context()
-        for req, need, refs in chosen:
-            eligible = {row['id'] for row in rows if row['id'] in refs
-                        and row.get('source_message_ref') in {None, req['source_message_ref']}
-                        and matches(need, row, req.get('source_data_identities', {}), explicit=True)}
-            gap = trust_delivery_gap(context.analysis_state, need) if context else None
-            qualified[need['id']] = (eligible, gap, set())
-    return project(requirements, claims, artifacts, effects=effects, rows=rows, **kwargs)
 
 
 def _legacy_hypothesis_pending(loop, requirements, gaps, history):

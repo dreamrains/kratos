@@ -1,6 +1,7 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+from tests.support.rewrite_author import rewrite_response
 
 import json
 from pathlib import Path
@@ -580,72 +581,8 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
     (tmp_path/'p5-normal.json').write_text(json.dumps(dict(case=case,answer=answer,calls=model.calls,drafts=model.drafts,proof_gaps=proof_gaps,exports=exports,original_answers=originals,tool_calls=loop.context.turn_state.tool_calls,max_tool_calls=loop.context.turn_state.budget.max_tool_calls,Provider=0,visual='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize("route", ["requirements", "runtime_registration"])
-@pytest.mark.parametrize("style_op", ["add", "replace"])
-def test_original_a08_temporary_style_preserves_session_preference_after_cold_read(engine, route, style_op):
-    from data_agent.agent.context import use_agent_context
-
-    from tests.support.publication_runtime import update_requirements
-    from tests.support.plan_inputs import declare_original_requirements
-    from data_agent.agent.publication.requirements import current_presentation_style
-    from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.session.history import save_session, load_canonical_history
-    loop, _ = engine
-    persistent_id = None
-    for i, (content, style, scope, expected) in enumerate([
-        ("本会话持续按分析师视角解释", "analyst", "session", "analyst"),
-        ("仅本轮面向管理层解释", "manager", "turn", "manager"),
-        ("继续说明原结果", None, None, "analyst"),
-        ("本会话改用业务人员视角解释", "business", "session", "business"),
-        ("本轮用通俗表达", "plain", None, "plain"),
-        ("继续解释", None, None, "business"),
-    ]):
-        ref = f"a08_{route}_{i}"
-        loop.messages.append(dict(role="user", content=content, request_id=ref))
-        save_session(loop.messages, loop.session_id, extra_meta={"publication_schema": _CURRENT_ANSWER_SCHEMA}, merge_protect=False)
-        loop._last_jsonl_idx = len(loop.messages)
-        item = dict(kind="presentation", exact_span=content, presentation_role="style" if style else "explanation")
-        if style: item["presentation_style"] = style
-        if scope: item["presentation_scope"] = scope
-        if i == 1 and style_op == "replace": item.update(op="replace", target_id=persistent_id, change_axis="presentation")
-        requested_outputs = [item]
-        with use_agent_context(loop.context):
-            if route == "requirements":
-                proposal = {k: v for k, v in item.items() if k not in {"kind", "exact_span", "op"}}
-                update_requirements(loop.context.analysis_state, load_canonical_history(loop.session_id), ref,
-                    [dict(op=item.get("op", "add"), start=0, end=len(content), kind="presentation", **proposal)],
-                    expected_revision=loop.context.analysis_state.requirement_revision)
-                loop.context.analysis_state.save()
-            else:
-                declare_original_requirements(loop,ref,[dict(op=item.get('op','add'),start=0,end=len(content),kind='presentation',**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}})])
-        state = load_analysis_state(loop.session_id)
-        assert current_presentation_style(state.answer_requirements, ref) == expected
-        if i == 0:
-            persistent_id = state.answer_requirements[-1]["id"]
-        if i in {1, 2}:
-            assert next(q for q in state.answer_requirements if q["id"] == persistent_id)["lifecycle_status"] == "active"
-        if i == 3:
-            assert next(q for q in state.answer_requirements if q["id"] == persistent_id)["lifecycle_status"] == "withdrawn"
-        if i == 4:
-            assert state.answer_requirements[-1]["presentation_scope"] == "turn"
-        loop.context.analysis_state = state
 
 
-@pytest.mark.parametrize("scope,role", [("forever", "style"), (None, "style"), ([], "style"), ("session", "delivery"), ("turn", "explanation")])
-def test_original_a08_invalid_preference_scope_is_atomic(scope, role):
-    from copy import deepcopy
-    from data_agent.agent.analysis_state import AnalysisSessionState
-    from tests.support.publication_runtime import update_requirements
-    from data_agent.agent.publication.contracts import ContractError
-    from tests.test_trusted_publication_semantics import history, source_ref, change
-    state = AnalysisSessionState("a08_invalid")
-    content = "本轮换表达"
-    before = deepcopy(state.answer_requirements)
-    with pytest.raises(ContractError, match="表达偏好生效范围"):
-        update_requirements(state, history(content), source_ref(content), [
-            change(content, content, "presentation", presentation_role=role,
-                presentation_style="plain", presentation_scope=scope)], expected_revision=0)
-    assert state.answer_requirements == before and state.requirement_revision == 0
 
 
 
@@ -653,6 +590,7 @@ def test_original_a08_invalid_preference_scope_is_atomic(scope, role):
 
 
 def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_original_facts(engine, tmp_path):
+    from copy import deepcopy
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -685,7 +623,12 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
                 return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
-                self.authorization_permissions='none' if self.current is not None else 'all'
+                if self.current is not None:
+                    from tests.support.execution_authorization import authorization_response
+                    request=json.loads(messages[-1]['content'])
+                    self.authorization_requests.append(deepcopy(request))
+                    return authorization_response(request,permitted=(),history_answer_id=self.original_answer_id)
+                self.authorization_permissions='all'
                 return super().chat(messages,system,tools,**kw)
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content'])
@@ -700,15 +643,14 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
                 assert len(offered)==1
                 self.original_answer_id=offered[0]['answer_id']
             index=next(i for i,row in enumerate(offered) if row['answer_id']==self.original_answer_id)
-            self.policies.append(expected)
+            if not view.get('rewrite_material'):self.policies.append(expected)
             self.style_sources[text]=style or expected
             from data_agent.llm.client import ToolCall
-            return Response(tool_calls=[ToolCall('style_rewrite_'+str(len(self.policies)),'rewrite_answer',
-                {'source_answer':'answer_'+str(index),'audience':style or expected,'scope':scope or 'turn',
-                 'content':[{'purpose':'interpretation','text':script_text[expected]}]})])
+            return rewrite_response(view, source_answer=next(k for k,aid in view['answer_slots'].items() if aid==self.original_answer_id), audience=style or expected, scope=scope or 'turn', content=[{'purpose': 'interpretation', 'text': script_text[expected]}], call_id='style_rewrite_' + str(len(self.policies)))
     model = Model(content, "sales", "describe_dataset", {"name": "sales"}, [
         {"kind": "measurement", "scope": {"datasets": ["sales"], "quantity": "rows"}}])
     loop, original = _joint_http_answer(engine, tmp_path, model, ["sales"], [pd.DataFrame({"身份": ["经理", "经理", "经理"], "amount": [10., 20., 30.]})], "original_a08_normal")
+    model.original_answer_id=original['answer_id']
     sid = loop.session_id
     original_messages = load_session(sid)["messages"]
     original_ref = next(m["answer_ref"] for m in reversed(original_messages) if m.get("answer_ref"))

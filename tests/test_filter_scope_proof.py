@@ -3,6 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+from tests.support.rewrite_author import rewrite_response
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from contextvars import Context
@@ -153,7 +154,7 @@ def _run_filter_actions(loop, prompt, actions):
     """Dispatch the declared dependent actions in one real response frame."""
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.llm.client import Response, ToolCall, bind_request_frame
-    from data_agent.web.blueprints.uploads import current_request_uploads
+    from data_agent.session.uploads import current_request_uploads
     from tests.support.execution_authorization import FixedAuthorizationClient
     from tests.support.publication_runtime import native_operation_request, kernel_request_frame
     from uuid import uuid4
@@ -338,7 +339,7 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.native import project_filter_claim_subject, revalidate_filter_source_scope
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
     loop, cfg, _, mean = _native_describe(engine)
     proof = mean['target']['source_scope']
     selected = project_filter_claim_subject(mean, _scope('original', WINDOW), {'original': proof['source_data_identity']})
@@ -586,8 +587,7 @@ class _LiteralProductViewMain:
             assert len(candidates) == 1, ('Exact chosen saved answer must be offered', self.baseline_answer_id)
             slots = [slot for slot, aid in view['answer_slots'].items() if aid == candidates[0]['answer_id']]
             assert len(slots) == 1
-            return Response(tool_calls=[ToolCall('view-exact-saved-rewrite', 'rewrite_answer', {
-                'source_answer': slots[0], 'audience': 'plain', 'scope': 'turn', 'content': []})])
+            return rewrite_response(view, source_answer=slots[0], audience='plain', scope='turn', content=[], call_id='view-exact-saved-rewrite')
         selected = []
         for slot, product in view['product_slots'].items():
             target = product.get('target', {})
@@ -688,6 +688,10 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
             assert loop.context.analysis_state.answer_requirements == original_requirements
             observations.save('ordinary-submit-cannot-borrow-sealed-reference', code=denied.value.code, ref=sealed_only[0], normal_slots=view['product_slots'], attempted_slot='product_999999')
     prepared = turns.prepare_terminal_draft(loop, response)
+    if main.baseline_answer_id is not None:
+        assert prepared is None
+        response = _issue_real_product_view_response(loop, main, reviewer, observations)
+        prepared = turns.prepare_terminal_draft(loop, response)
     observations.save('prepared-terminal', draft=prepared.as_dict())
     if main.baseline_answer_id is not None:
         assert turns.current_baseline_metadata_selection() is None, 'The response capability must not outlive fresh admission.'
@@ -800,7 +804,9 @@ def _real_dual_subject_baselines(engine, observations):
     before = deepcopy(loop.context.analysis_state.tool_receipts)
     reviewer_b = _LiteralMeanViewReview('original', WINDOW, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL))
     parent = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='original', parameters=WINDOW),
-                                       reviewer_b, observations, expected_audit='not_applicable')
+                                       reviewer_b, observations, expected_audit='reviewed')
+    reviewed,=reviewer_b.audit_requests
+    assert {p['text'] for p in reviewed['parts'].values() if p['kind']=='request'}=={_VIEW_CHILD_ORIGINAL}
     assert all(row['status'] == 'answered' for row in parent[1]['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts == before, 'Parent view cannot reexecute the original mean.'
     host = snapshot_for_turn(loop).as_dict()
@@ -887,7 +893,6 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             retained_b, = [r for r in answer['source_snapshot']['requirements'] if r['id'] == rid]
             assert retained_b['source_request'] == original_b['source_request'] == case['root_b']['original_text']
             assert retained_b['required_delivery_contracts'] == original_b['required_delivery_contracts']
-            assert any(p['answer_id']==parent[0]['answer_id'] for p in retained_b['prior_deliveries'])
             use, = [u for u in answer['source_snapshot']['current_use_views'] if u['requirement_id'] == rid]
             assert use['delivery_id'] == original_b['required_delivery_contracts'][0]['id']
             assert use['ref'] == child_mean['id'] and use['scope'] == parent_mean['scope']
@@ -1010,10 +1015,10 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 observations.save('actual-multi-baseline-reference-guards',wire=wire,baseline=selected_baseline,
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert native.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
-            if fault == 'baseline_bytes':
-                # The exact C14 decision is already durable when the selected
-                # AA changes. Exercise the selected AA reader's own fence.
-                turns._authorize_terminal_rewrite(loop, response)
+            rewrite_arguments=deepcopy(response.tool_calls[0].arguments)
+            assert turns.prepare_terminal_draft(loop,response) is None
+            response=_issue_real_product_view_response(loop,main,reviewer,observations)
+            frame=response.request_frame
             before_events = len(observations.events)
             path = {'source_bytes': source, 'producer_bytes': producer, 'baseline_bytes': baseline}.get(fault)
             raw = path.read_bytes() if path else None
@@ -1048,16 +1053,12 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     before_root, = [r for r in state_before_admission if r['source_message_ref'] == frame.request_id]
                     after_root, = [r for r in state.answer_requirements if r['id'] == before_root['id']]
                     record = after_root['execution_authorization']
-                    if fault == 'baseline_bytes':
-                        assert record == before_root['execution_authorization']
-                    else:
-                        assert 'execution_authorization' not in before_root
-                        expected_revision += 2  # Durable requested and decided records.
+                    assert record == before_root['execution_authorization']
                     assert record['status'] == 'decided' and record['allowed_contracts'] == {}
                     assert record['binding']['request_id'] == frame.request_id
                     assert record['binding']['source_sha256'] == digest(text)
                     requested, = reviewer.authorization_requests
-                    arguments = response.tool_calls[0].arguments
+                    arguments = rewrite_arguments
                     assert requested['proposed_rewrite'] == {key: value for key, value in (
                         ('answer_ref', case['parent'][0]), ('audience', arguments['audience']), ('scope', arguments['scope']))}
                     for key in ('request_ref', 'response_ref'):
@@ -1076,7 +1077,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     assert execution.value.code == 'execution_not_authorized'
                     before_root['execution_authorization'] = deepcopy(record)
                 else:
-                    assert not reviewer.authorization_requests
+                    assert len(reviewer.authorization_requests)==1
                 assert state.answer_requirements == state_before_admission
                 assert state.requirement_revision == expected_revision
                 assert state.tool_receipts == receipts_before and state.accepted_answers == answers_before

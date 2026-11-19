@@ -971,13 +971,15 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     inherited_origins = [origin for origin in origins.values()
                          if origin is not None and origin.request_id in members]
 
-    current_deliveries = {d['id'] for req in scoped.answer_requirements for d in req.get('necessary_deliveries', [])}
+    receipt_requirements = [req for req in scoped.answer_requirements
+        if not selection or req.get('source_message_ref') == last_request or req['id'] in shared_rewrite_needs]
+    current_deliveries = {d['id'] for req in receipt_requirements for d in req.get('necessary_deliveries', [])}
     relevant = set(issued_receipts or ())
     if issued_receipts is None:
         relevant.update(loop.context.turn_receipt_ids)
         for answer in related:
             relevant.update(_snapshot_receipt_ids(answer['source_snapshot']))
-        active_ids = {r['id'] for r in scoped.answer_requirements if r.get('lifecycle_status') == 'active'}
+        active_ids = {r['id'] for r in receipt_requirements if r.get('lifecycle_status') == 'active'}
         relevant.update(r['id'] for r in state.tool_receipts if active_ids.intersection(r.get('requirement_ids', []))
                         or current_deliveries.intersection(r.get('required_delivery_ids', [])))
     from .deliveries import catalogue, formal_product_owners, product_admissions, project_deliveries

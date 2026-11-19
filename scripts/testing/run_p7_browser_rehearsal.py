@@ -771,19 +771,6 @@ class ScriptedClient:
                 if scenario == 'M03' and number == 1:
                     from tests.test_n2_publication_simplification import comparison_registration
                     _, arguments = comparison_registration(new_sources, self._s2_inputs()['M03']['prompts'][0])
-                # Finite author choices from the original scenario, never a
-                # host keyword classifier or a proof/completion declaration.
-                projected = []
-                if scenario == 'M01' and number == 3:
-                    projected = [
-                        {'kind':'measurement','scope':{'datasets':['M01-sales'],'quantity':'rows'}},
-                        {'kind':'measurement','scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}]
-                elif scenario == 'M01' and number == 4:
-                    projected = [{'kind':'table','scope':{'datasets':['M01-action'],
-                        'metrics':['amount','campaign_cost','net_contribution','orders'],
-                        'parameters':{'comparison_output':'comparison'}}}]
-                if projected:
-                    arguments['response_projection'] = {'source_ref':view['request_source']['message_ref'], 'results':projected}
                 actions.insert(index,('start_analysis',arguments))
             queues[key]=actions
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1

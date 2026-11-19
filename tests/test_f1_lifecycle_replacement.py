@@ -4,6 +4,7 @@ The full first answer and exact cold rewrite retain all seven public tables.
 Versioned per-product native consumers carry the changed profile matrix; this
 same-session lifecycle retains income replacement and all historical bytes.
 """
+from tests.support.rewrite_author import rewrite_response
 import json
 import pandas as pd
 import pytest
@@ -17,12 +18,7 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
     return _f1_native_lifecycle(engine,tmp_path,monkeypatch)
 
 
-def test_p4_f1_first_answer_preserves_seven_original_tables_and_proof_challenges(engine,tmp_path,monkeypatch):
-    """Bound the changed author bridge; the full original lifecycle stays above."""
-    return _f1_native_lifecycle(engine,tmp_path,monkeypatch,first_answer_only=True)
-
-
-def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
+def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
     """One original-scenario chain per family; fixed proposals do not sign natural semantics."""
     import io, hashlib, math
     from copy import deepcopy
@@ -39,10 +35,26 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
     _, names, frames, code, specs = _f1_card_case(cfg, 'coupon')
     specs = specs[:len(P4_CARD_METRICS)]
     original = P4_REQUESTS['INTENT-04'][0]
-    content = '加载四张原表，' + '、'.join(('将其命名为' + n for n in names)) + '；' + original + '；本次全期仅限已提供记录，成本明确为coupon_cost。'
+    content = '加载附件，' + '和'.join(('将其命名为' + n for n in names)) + '；' + original + '；本次全期仅限已提供记录，成本明确为coupon_cost。'
     tools = []
     replace_name = 'card_after'
     method_text = P4_REQUESTS['INTENT-04'][2]
+    def method_part():
+        daily='日均付费金额=支付额/最大与最小支付日期相差天数加1（含首尾）'
+        bands='金额区间分布=按[0,20)、[20,40)统计支付记录数'
+        prefix,found,remainder=method_text.partition(daily)
+        middle,found_bands,suffix=remainder.partition(bands)
+        assert found==daily and found_bands==bands
+        return {'purpose':'knowledge','runs':[
+            {'text':prefix},
+            {'example':{'label':'日均付费金额=','constants':{'inclusive':1},'runs':[
+                {'text':'日均付费金额=支付额/最大与最小支付日期相差天数加'},
+                {'constant':'inclusive'},{'text':'（含首尾）'}]}},
+            {'text':middle},
+            {'example':{'label':'金额区间分布=','constants':{'lower':0,'middle':20,'upper':40},'runs':[
+                {'text':'金额区间分布=按['},{'constant':'lower'},{'text':','},{'constant':'middle'},
+                {'text':')、['},{'constant':'middle'},{'text':','},{'constant':'upper'},{'text':')统计支付记录数'}]}},
+            {'text':suffix}]}
     from tests.support.publication_runtime import _NativeProductModel, is_publication_review
 
     class Model:
@@ -157,7 +169,8 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
                 request = json.loads(messages[-1]['content'])
                 assert request['current_request']['text'] == self.content
                 self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
-                return authorization_response(request, permitted='none' if self.phase == 'followup' else 'all')
+                return authorization_response(request, permitted='none' if self.phase == 'followup' else 'all',
+                    history_answer_id=self.original_id if self.phase=='followup' else None)
             if self.phase == 'followup':
                 if is_publication_review(system):
                     self.delegate.expected_root_kind = 'presentation'
@@ -166,14 +179,12 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
                     return response
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 slot = next((k for k, v in view['answer_slots'].items() if v == self.original_id))
-                content = []
-                from tests.support.review_observation import read_selected_answer
-                response,baseline=read_selected_answer(self.delegate,messages,view,slot,kw.get('tools'))
-                if response:return response
                 content = [{'purpose': 'knowledge', 'text': method_text}, {'purpose': 'limitation', 'text': '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。'}]
-                assert all((part['text'] in baseline['body'] for part in content))
-                self.followup_content_witness = dict(source_answer=slot, answer_id=baseline['answer_id'], public_content_sha256=baseline['content_sha256'], selected_content=deepcopy(content))
-                return Response(tool_calls=[ToolCall('p6_exact_rewrite_' + str(len(messages)), 'rewrite_answer', {'source_answer': slot, 'audience': 'analyst', 'scope': 'turn', 'content': content})])
+                if material:=view.get('rewrite_material'):
+                    assert material['answer_id']==self.original_id and all(part['text'] in material['body'] for part in content)
+                    baseline,=[b for b in view['reusable_answers'] if b['answer_id']==material['answer_id']]
+                    self.followup_content_witness = dict(source_answer=slot, answer_id=material['answer_id'], public_content_sha256=baseline['content_sha256'], selected_content=deepcopy(content))
+                return rewrite_response(view, source_answer=slot, audience='analyst', scope='turn', content=[method_part(),content[1]], call_id='p6_exact_rewrite_' + str(len(messages)))
             if self.delegate_phase != self.phase:
                 copies = []
                 calculation_names = list(names)
@@ -190,11 +201,14 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
                 self.products[self.phase] = products
                 self.summaries[self.phase] = summary
                 actions = accounting + profile
-                terminal = [{'purpose': 'knowledge', 'text': method_text}, {'purpose': 'limitation', 'text': '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。'}]
+                terminal = [method_part(), {'purpose': 'limitation', 'text': '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。'}]
                 if self.phase == 'changed':
-                    actions = [('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
+                    current_view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    source=_NativeProductModel.current_upload_source(current_view,self.tickets[replace_name])
+                    actions = [('reload_data',{'source':source,'name':replace_name}),
+                        ('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
                 self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], business_datasets=names, expected_result_available=False, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
-                self.delegate.tickets = dict(self.tickets)
+                self.delegate.tickets = {} if self.phase=='changed' else dict(self.tickets)
                 self.delegate_phase = self.phase
                 self.proposals.append({'phase': self.phase, 'actions': deepcopy(actions), 'original_request': self.content})
             audit_before = len(self.delegate.audit_requests)
@@ -336,14 +350,13 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
             model.tickets[n] = ticket
             input_sha[n] = ticket['sha256']
         first, owner = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=content, uploads=list(model.tickets.values())))), 'initial')
-        if first_answer_only:return
     model.original_id = first['answer_id']
     before_calls = deepcopy(model.calls)
     model.phase = 'followup'
     model.tickets = {}
     model.content = '继续展示原答案' + first['answer_id'] + '的全部原结果、拟合范围与误差及未决缺口；不重新计算，不作因果或未来外推。'
     app.config['agent_manager'] = factory()
-    with app.test_client() as http:
+    with observe_review(model),app.test_client() as http:
         cold = http.get('/api/sessions/' + sid).get_json()
         assert any((m.get('answer_ref') == owner['answer_ref'] for m in cold['messages']))
         follow, _ = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=model.content))), 'followup')
@@ -352,9 +365,9 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
     changed.loc[0, 'amount'] += 10.0
     model.phase = 'changed'
     model.step = 0
-    model.content = '将其命名为' + replace_name + '并明确替换；' + original + '；其余来源不变，口径仍按原明确范围，不承接旧版结果。'
+    model.content = '同一' + replace_name + '业务改用本次附件；' + original + '；其余来源不变，口径仍按原明确范围，不承接旧版结果。'
     app.config['agent_manager'] = factory()
-    with app.test_client() as http:
+    with observe_review(model),app.test_client() as http:
         raw = changed.to_csv(index=False).encode()
         ticket = http.post('/api/upload', data=dict(file=(io.BytesIO(raw), replace_name + '_v2.csv')), content_type='multipart/form-data').get_json()
         assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()

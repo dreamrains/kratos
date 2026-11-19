@@ -1083,7 +1083,7 @@ def test_original_1109_illegal_audit_aggregate_slots_are_not_translated_into_cur
 ])
 def test_saved_proposal_receipt_keeps_exact_identity_without_live_admission(member,receipt_id,tmp_path):
     from data_agent.tools import analysis_flow  # register current live contracts
-    from data_agent.agent.publication.native import historical_receipt_operation_spec,operation_spec
+    from data_agent.agent.publication.native import operation_spec
     from data_agent.agent.publication.contracts import ContractError
     manifest=json.loads((SEALED/'run-members.json').read_text('utf-8'))[member]
     with ZipFile(SEALED/'run-originals.zip') as archive:raw=archive.read(member)
@@ -1091,14 +1091,13 @@ def test_saved_proposal_receipt_keeps_exact_identity_without_live_admission(memb
     (tmp_path/'original-analysis-state.json').write_bytes(raw)
     receipt=next(r for r in json.loads(raw)['tool_receipts'] if r['id']==receipt_id)
     frozen=deepcopy(receipt)
-    assert historical_receipt_operation_spec(receipt)==receipt['operation_binding']['operation']
     with pytest.raises(ContractError) as error:
         operation_spec(receipt['tool_name'],receipt['arguments'])
     assert error.value.code=='operation_arguments'
     invalid=deepcopy(receipt)
     invalid['arguments']['response_projection']['source_ref']=42
-    with pytest.raises(ContractError):historical_receipt_operation_spec(invalid)
+    with pytest.raises(ContractError):operation_spec(invalid['tool_name'],invalid['arguments'])
     invalid=deepcopy(receipt)
     invalid['arguments']['foreign_execution_grant']=True
-    with pytest.raises(ContractError):historical_receipt_operation_spec(invalid)
+    with pytest.raises(ContractError):operation_spec(invalid['tool_name'],invalid['arguments'])
     assert receipt==frozen

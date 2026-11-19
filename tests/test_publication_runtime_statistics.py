@@ -35,14 +35,15 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
 def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_distinct_public_gaps(engine):
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.workbench_view import build_workbench_view
     loop,_=engine
     text="计算所选成本口径下净收益；判断促销增量"
     request(loop,text,{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['net_profit']}})
     state=loop.context.analysis_state
-    update_requirements(state,load_canonical_history(loop.session_id),loop.messages[-1]["request_id"],[{"op":"add","start":text.index("判断"),"end":len(text),"kind":"gap"}],expected_revision=state.requirement_revision)
+    install_requirement_fixtures(state,[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],
+        text[text.index('判断'):],source_start=text.index('判断'),semantic_kind='gap',business_scope={})])
     execute(loop,"describe_dataset",{"name":"orders"})
     snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
     statuses={r["status"] for r in loop._accepted_answer["requirement_outcomes"]}
@@ -167,8 +168,8 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate,build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_runtime import confirmed_component_snapshot as snapshot_for_turn
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     loop,cfg=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
@@ -177,7 +178,9 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
         request(loop,content,{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
         history=load_canonical_history(loop.session_id);source=history.messages[-1]["request_id"]
         if previous:
-            update_requirements(loop.context.analysis_state,history,source,[{"op":"withdraw","start":0,"end":len(content),"kind":"result","target_id":previous}],expected_revision=loop.context.analysis_state.requirement_revision)
+            prior=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==previous)
+            prior.update(lifecycle_status='withdrawn',retired_by={'source_message_ref':source,'source_start':0,'source_end':len(content)})
+            loop.context.analysis_state.requirement_revision+=1
         current=next(r for r in loop.context.analysis_state.answer_requirements if r["source_message_ref"]==source and r["lifecycle_status"]=="active")
         previous=current["id"]
         candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="choice"+str(i),workspace=loop.context.workspace,canonical_history=history,source_message_ref=source,exact_span="账面净收益",dataset="orders",column="amount",cost_scopes=[["coupon"],["coupon","channel"]])
@@ -591,11 +594,11 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     original={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert original and any(c['id'] in original and c['value']==180 for c in snap.as_dict()['claims'])
 
-    from tests.support.plan_inputs import declare_original_requirements
+    from tests.support.plan_inputs import declare_component_requirements, component_record
     text="只保留金额原值重述"
     loop.messages.append({"role":"user","content":text,"request_id":"msg_field_reword"})
     requested_outputs = [{"kind":"presentation","exact_span":text}]
-    declare_original_requirements(loop,'msg_field_reword',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=loop._accepted_answer['answer_id'])])
+    declare_component_requirements(loop,[component_record(loop,'msg_field_reword',source_start=0,source_end=len(text),semantic_kind='presentation',business_scope={},attributes={'source_answer_id': loop._accepted_answer['answer_id']})])
     host=snapshot_for_turn(loop).as_dict()
     assert original.issubset({c["id"] for c in host["claims"]})
     assert set(host["requirements"][-1]["claim_ids"])==original

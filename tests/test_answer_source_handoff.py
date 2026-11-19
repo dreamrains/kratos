@@ -9,6 +9,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_completed_business_continuation import completed_original, ExactContinuationRewrite
 from tests.support.review_observation import observed_turn
+from tests.test_n2_history_context_repair import _ContextAuthor
 
 
 def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_path, monkeypatch):
@@ -86,14 +87,21 @@ def test_view_coverage_does_not_grant_partial_or_mixed_source(fault, monkeypatch
     assert complete_reads(loop, 'request') == set()
 
 
-class InvalidSourceAuthor(ExactContinuationRewrite):
+class InvalidSourceAuthor(_ContextAuthor):
     def __init__(self, answer, fault):
-        super().__init__(answer)
+        super().__init__(answer,'原答来源读取尚未完成，本轮不新增分析。',continued=False)
         self.fault = fault
         self.expected_result_available = False  # independent missing-source coverage oracle
+        self.expected_root_kind='result'
+        self.expected_root_outcome='missing'
         if fault == 'denied': self.authorization_permissions = ()
 
     def chat(self, messages, system='', tools=None, **kwargs):
+        if '</accepted_answer_contract>\n' in system and any(m.get('role')=='tool'
+                and '"error"' in m.get('content','') and 'read_original_' in m.get('tool_call_id','') for m in messages):
+            from data_agent.llm.client import Response,ToolCall
+            return Response(tool_calls=[ToolCall('source_read_refusal','submit_answer',
+                {'content':[{'purpose':'limitation','text':'原答来源读取尚未完成，本轮不新增分析。'}],'products':[]})])
         response = super().chat(messages, system=system, tools=tools, **kwargs)
         for call in response.tool_calls:
             if call.name != 'read_file': continue
@@ -114,6 +122,8 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop, '仅将原答按原口径重新表述，不新增计算。')
     assert loop.context.analysis_state.tool_receipts == before
+    issues=[m['tool_issue'] for m in loop.messages if m.get('name')=='read_file' and m.get('tool_issue')]
+    assert len(issues)==1 and issues[0]['code']==('answer_baseline' if fault=='foreign_slot' else 'answer_source_identity')
     current_ref = loop.context.analysis_state.accepted_answers[-1]
     if current_ref != ref:
         # A local correct_proposal refusal can still close with an honest
@@ -122,10 +132,13 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
         current = read_answer(loop.session_id, current_ref)
         assert any(o['status'] != 'answered' for o in current['requirement_outcomes'])
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
-    root = loop.context.analysis_state.answer_requirements[-1]
-    assert not root.get('source_answer_id') and not root.get('necessary_deliveries')
-    assert not any(r.get('presentation_role') == 'style' for r in loop.context.analysis_state.answer_requirements
-                   if r.get('source_message_ref') == root['source_message_ref'])
+    from data_agent.agent.publication.answer_source import complete_reads
+    root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')
+        and r.get('source_message_ref')==loop._active_request_frame.request_id)
+    assert root.get('source_answer_id') in {None,old['answer_id']} and not root.get('necessary_deliveries')
+    assert complete_reads(loop,root['source_message_ref'])==set()
+    assert all(r.get('source_answer_id')==old['answer_id'] for r in loop.context.analysis_state.answer_requirements
+        if r.get('presentation_role')=='style' and r.get('source_message_ref')==root['source_message_ref'])
 
 
 def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims(engine):
@@ -143,71 +156,67 @@ def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims
     assert all(c['target'].get('tool') != 'read_file' for c in view['claims'])
 
 
-class BatchedSourceAuthor(ExactContinuationRewrite):
-    def __init__(self, answer, *, page_chars=500, read_scope='turn', rewrite_scope='turn'):
-        super().__init__(answer)
-        self.batch_page_counts = []
-        self.page_chars, self.read_scope, self.rewrite_scope = page_chars, read_scope, rewrite_scope
-
-    def chat(self, messages, system='', tools=None, **kwargs):
-        marker = '</accepted_answer_contract>\n'
-        if marker not in system:
-            return super().chat(messages, system=system, tools=tools, **kwargs)
-        from tests.support.review_observation import read_selected_answer
-        from data_agent.llm.client import Response, ToolCall
-        view = json.loads(system.split(marker, 1)[1])
-        slot, = [slot for slot, aid in view['answer_slots'].items() if aid == self.answer['answer_id']]
-        response, original = read_selected_answer(self, messages, view, slot, tools,
-            page_batch=48, page_chars=self.page_chars, source_view=True, scope=self.read_scope)
-        pages = []
-        for message in messages:
-            if message.get('role') != 'tool': continue
-            try: page = json.loads(message.get('content', ''))
-            except (ValueError, TypeError): continue
-            if page.get('schema_version') == 'accepted_answer_source_page.v1': pages.append(page['offset'])
-        self.batch_page_counts.append(len(pages))
-        if response: return response
-        sum_id, = [c['id'] for c in original['claims'] if c['target'].get('statistic') == 'sum'
-                   and c['target'].get('metric') == 'amount']
-        ref, = [key for key, row in view['answer_references'].items()
-                if row.get('claim_id') == sum_id and row.get('path') == []]
-        return Response(tool_calls=[ToolCall('batch_source_rewrite', 'rewrite_answer', {
-            'source_answer': slot, 'scope': self.rewrite_scope, 'audience': 'plain',
-            'content': [{'purpose': 'interpretation', 'text': '原合计为180；保留原来源与口径。',
-                         'literal_references': [{'start': 4, 'end': 7, 'value': {'ref': ref}}]}]})])
-
-
-def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compaction(engine):
+def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compaction(engine,tmp_path,monkeypatch):
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.test_publication_runtime_files import _file_spec
+    from tests.test_n2_multiturn_context import fixed_client
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop, cfg = engine
-    _, _, ref, old, raw = completed_original(loop, cfg)
-    model = BatchedSourceAuthor(old)
-    loop.client = loop.auxiliary_llm_client = model
-    result = observed_turn(loop, '按原口径简述原答，保留原结果与来源，不新增计算。')
-    assert max(model.batch_page_counts) > 8, model.batch_page_counts
+    loop,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project')
+    cfg.project_resolved.mkdir(parents=True,exist_ok=True)
+    text='来源原文。'*2700;raw=text.encode();sha=hashlib.sha256(raw).hexdigest()
+    path=cfg.project_resolved/'large.txt';path.write_bytes(raw)
+    actions=[('read_file',{'path':'large.txt','expected_sha256':sha,'offset':offset,'max_chars':500})
+        for offset in range(0,len(text),500)]
+    class PagedAuthor(_NativeProductModel):
+        def chat(self,messages,system='',**kwargs):
+            if '</accepted_answer_contract>\n' in system:
+                pages=[]
+                for message in messages:
+                    if message.get('role')!='tool':continue
+                    try:page=json.JSONDecoder().raw_decode(message.get('content',''))[0]
+                    except (ValueError,TypeError):continue
+                    if page.get('schema_version')=='file_page.v1' and page.get('sha256')==sha:pages.append(page)
+                self.batch_page_counts.append(len(pages))
+                if len(pages)==27:
+                    ordered=sorted(pages,key=lambda p:p['offset'])
+                    assert [p['offset'] for p in ordered]==list(range(0,len(text),500))
+                    assert ''.join(p['content'] for p in ordered)==text
+            return super().chat(messages,system=system,**kwargs)
+    model=PagedAuthor('',None,'read_file',actions[-1][1],[_file_spec(tool,**args) for tool,args in actions],
+        actions[:-1],authorization_permissions=('read_file','tool_search'))
+    model.batch_page_counts=[];sdk=[]
+    model.bind_new_business=False
+    loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
+    result=observed_turn(loop,'读取large.txt全部原文，保留完整原文及来源。')
+    assert max(model.batch_page_counts)==27, model.batch_page_counts
     latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert latest['answer_id'] != old['answer_id'] and all(o['status'] == 'answered' for o in latest['requirement_outcomes']), result
-    assert len(model.audit_requests) == 1 and '180' in latest['body']
-    assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
-    assert not any(c['target'].get('tool') == 'read_file' for c in latest['source_snapshot']['claims'])
+    assert all(o['status']=='answered' for o in latest['requirement_outcomes']),result
+    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='read_file']
+    assert len(receipts)==27 and len(model.authorization_requests)==1
+    assert path.read_bytes()==raw and sdk
 
 
 @pytest.mark.parametrize('read_scope', ['turn', 'session'])
-def test_terminal_session_scope_requires_its_own_complete_source_read(engine, read_scope):
+def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(engine, read_scope):
+    from tests.support.publication_runtime import NativeRewriteModel
+    from tests.test_n2_multiturn_context import fixed_client
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     _, _, ref, old, raw = completed_original(loop, cfg)
-    model = BatchedSourceAuthor(old, page_chars=2000, read_scope=read_scope, rewrite_scope='session')
-    loop.client = loop.auxiliary_llm_client = model
+    model=NativeRewriteModel(scope=read_scope);sdk=[]
+    loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
     result = observed_turn(loop, '保留原口径与结果，将会话答复改写为简述，不新增计算。')
     latest_ref = loop.context.analysis_state.accepted_answers[-1]
-    if read_scope == 'session':
-        latest = read_answer(loop.session_id, latest_ref)
-        assert latest_ref != ref and all(o['status'] == 'answered' for o in latest['requirement_outcomes']), result
-        assert len(model.audit_requests) == 1
-    else:
-        assert latest_ref == ref, result
-        assert not loop.context.analysis_state.answer_requirements[-1].get('source_answer_id')
+    latest = read_answer(loop.session_id, latest_ref)
+    assert latest_ref != ref and all(o['status'] == 'answered' for o in latest['requirement_outcomes']), result
+    assert any(r.get('answer_style',{}).get('scope')==read_scope for r in latest['source_snapshot']['requirements'])
+    assert sum(r['purpose']=='execution_authorization' for r in sdk)==1
+    assert not any(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
+    views=[json.loads(m['content'].split('</accepted_answer_contract>\n',1)[1]) for r in sdk
+        for m in r.get('messages',[]) if m.get('role')=='system' and '</accepted_answer_contract>\n' in m.get('content','')]
+    material,=[v['rewrite_material'] for v in views if v.get('rewrite_material')]
+    assert material['scope']==read_scope and material['answer_id']==old['answer_id']
+    assert material['audience']=='plain' and material['body']==old['body'] and material['outcomes']==old['requirement_outcomes']
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
 
 
@@ -219,7 +228,7 @@ def test_late_local_refusal_leaves_no_persisted_or_live_rewrite_relationship(eng
     observed = []
     original = turns._request_part_repair
     def refuse(loop, frame, raw, channel, arguments, issues, *, prepared=None):
-        if channel == 'rewrite_answer' and prepared is not None:
+        if channel == 'submit_answer' and prepared is not None and loop._terminal_rewrite_staged:
             disk = json.loads((cfg.sessions_resolved / loop.session_id / 'analysis_state.json').read_text('utf-8'))
             root = next(r for r in disk['answer_requirements'] if r.get('source_message_ref') == frame.request_id)
             assert not root.get('source_answer_id')
@@ -227,7 +236,8 @@ def test_late_local_refusal_leaves_no_persisted_or_live_rewrite_relationship(eng
             raise ContractError('injected_local_refusal', '具名局部准入失败，不能提交暂存关系。')
         return original(loop, frame, raw, channel, arguments, issues, prepared=prepared)
     monkeypatch.setattr(turns, '_request_part_repair', refuse)
-    model = BatchedSourceAuthor(old, page_chars=2000)
+    from tests.support.publication_runtime import NativeRewriteModel
+    model = NativeRewriteModel()
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop, '仅将原答按原口径简述，不新增计算。')
     assert observed == [True]
@@ -254,3 +264,39 @@ def test_host_only_original_product_representation_keeps_the_existing_no_new_pro
     assert all(o['status'] == 'answered' for o in latest['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts == receipts
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
+
+
+def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engine):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_completed_business_continuation import ContentOnlyContinuation, ExactContinuationRewrite
+    from tests.support.publication_runtime import published_refs
+    loop,cfg=engine
+    _,owner,ref,old,raw=completed_original(loop,cfg)
+    original_receipts={b['receipt_id'] for c in old['source_snapshot']['claims'] for b in c['basis_refs']}
+    main=ContentOnlyContinuation('本轮程序结果不写入正式答复。',missing_result=True)
+    main.actions=[('continue_analysis',{}),('run_python',{
+        'code':"result={'mean':float(get_dataset('orders')['amount'].mean())}",
+        'inputs':['orders'],'outputs':[{'key':'mean','kind':'measurement'}]})]
+    main.batch_actions=True
+    main.authorization_permissions=('continue_analysis','run_python','tool_search')
+    loop.client=loop.auxiliary_llm_client=main
+    observed_turn(loop,'继续核对 amount 合计，并执行Python计算mean；程序mean不要写入答复。')
+    produced,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
+    assert produced['id'] not in original_receipts
+    assert owner in produced['requirement_ids']
+    assert loop.context.analysis_state.active_business_requirement_id==owner
+    detail=json.loads((cfg.sessions_resolved/loop.session_id/produced['detail_ref']['path']).read_bytes())
+    assert detail['result_data']=={'mean':15.0}
+    intermediate=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert produced['id'] not in {b['receipt_id'] for c in intermediate['source_snapshot']['claims']
+        if c['id'] in published_refs(intermediate,'claim') for b in c['basis_refs']}
+    before=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='read_file']
+    author=ExactContinuationRewrite(old)
+    loop.client=loop.auxiliary_llm_client=author
+    result=observed_turn(loop,'按原口径简述原答，保留原结果与来源，不新增计算。')
+    latest=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert all(o['status']=='answered' for o in latest['requirement_outcomes']),result
+    assert set(published_refs(latest,'claim'))==set(published_refs(old,'claim'))
+    assert produced['id'] not in {b['receipt_id'] for c in latest['source_snapshot']['claims'] for b in c['basis_refs']}
+    assert [r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='read_file']==before
+    assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw

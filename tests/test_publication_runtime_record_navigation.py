@@ -10,19 +10,7 @@ import pytest
 
 from data_agent.tools.registry import registry
 
-from tests.support.publication_records import (
-    _analysis_summary_invoke,
-    _answer_targets_invoke,
-    _current_record_author,
-    _evidence_record_invoke,
-    _evidence_record_payload,
-    _planning_actions,
-    _planning_args,
-    _planning_invoke,
-    _planning_payload,
-    _record_row,
-    record_disk_snapshot as _analysis_summary_disk,
-)
+from tests.support.publication_records import _analysis_summary_invoke, _current_record_author, _evidence_record_invoke, _evidence_record_payload, _planning_actions, _planning_args, _planning_invoke, _planning_payload, _record_row, record_disk_snapshot as _analysis_summary_disk
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_publication_runtime_extensions import _mcp_config_setup
@@ -132,43 +120,6 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
  assert md['status']=='exported';file=cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1];(folder/('normal_'+case+'.md')).write_bytes(file.read_bytes())
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-def test_six_record_entries_cold_restore_keep_original_objects_and_catalogue(engine,tmp_path,route):
-    from tests.support.publication_runtime import draft
-    from data_agent.agent.loop import AgentLoop
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.session.history import load_session
-    from tests.support.source_units import _ac25_unit_plan
-    from tests.support.slice3_publication import _joint_trust_original
-    loop,cfg=engine;frame=loop.context.workspace.get('orders').copy();_joint_trust_original(loop,'orders',frame)
-    assert loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
-    for action in _planning_actions:assert _planning_invoke(action,_planning_payload(action,'cold_'+action),route).get('saved')
-    request(loop,'登记研究上下文后报告orders真实记录数，冷恢复不把草案或备注当作事实。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));state=loop.context.analysis_state
-    _ac25_unit_plan(loop,route,['orders'],[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']],'six_cold');execute(loop,'describe_dataset',dict(name='orders'))
-    for new in [False,True]:assert _evidence_record_invoke(_evidence_record_payload('upsert',new),route).get('saved')
-    claims,artifacts,_,_,effects=collect_products(state,loop.session_id);rows=catalogue(claims,artifacts,effects);delivery=state.answer_requirements[0]['necessary_deliveries'][0];choice=next(row for row in rows if delivery['id'] in row['declared_delivery_ids'] and row['quantity']=='rows')
-    assert _answer_targets_invoke(loop,dict(requirement_revision=state.requirement_revision,bindings=[dict(delivery_id=delivery['id'],catalogue_ids=[choice['id']])]),route)['status']=='host_verified_bindings'
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None and commit(loop,dict(role='assistant'),body) is None
-    root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};original_state=deepcopy(state.to_dict())
-    def cold_read():
-        restored=AgentLoop(client=object(),session_id=loop.session_id,auxiliary_llm_client=object());restored._restore_workspace()
-        with use_agent_context(restored.context):
-            result=_analysis_summary_invoke(route);cold_claims=collect_products(restored.context.analysis_state,loop.session_id)[0];msg=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,msg['answer_ref'])
-        return result,cold_claims,answer,restored.context.analysis_state.to_dict()
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=1) as worker:result,cold_claims,answer,restored_state=worker.submit(cold_read).result(timeout=20)
-    for field in ['data_requirements','analysis_spec','analysis_plan','evidence_records','tool_receipts','answer_requirements','accepted_answers']:assert restored_state[field]==original_state[field]
-    assert all(p.read_bytes()==raw for p,raw in originals.items()) and result['evidence_count']==1
-    assert answer['body']==body and answer['requirement_outcomes'][0]['status']=='answered'
-    assert len(state.evidence_records)==1 and state.evidence_records[0]['result_summary']=='updated_annotation'
-    assert choice['claim_ids'][0] in {c['id'] for c in cold_claims}
-    assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
-    (tmp_path/'six-entry-cold.json').write_text(json.dumps(dict(route=route,state=original_state,cold=restored_state,summary=result,answer=answer,cold_claims=cold_claims,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine,tmp_path):
@@ -197,42 +148,6 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine
     (tmp_path/'six-record-normal-cold.json').write_text(json.dumps(dict(calls=model.calls,state=state,summary=summary,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-def test_missing_receipt_original_cold_restore_keeps_saved_answer_but_rejects_new_catalogue_grant(engine,tmp_path,route):
-    from tests.support.publication_runtime import draft
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
-    from data_agent.web.agent_manager import AgentManager
-    from concurrent.futures import ThreadPoolExecutor
-    loop,cfg=engine;sid=loop.session_id;root=cfg.sessions_resolved/sid
-    assert loop.context.workspace.persist_dataset(sid,'orders');loop.context.workspace.save_meta(sid)
-    request(loop,'交付原orders的amount合计，原回执缺失时不能借注记或已存答案完成新绑定。',dict(kind='measurement',scope=dict(datasets=['orders'],metrics=['amount'],quantity='sum')));execute(loop,'describe_dataset',dict(name='orders'));state=loop.context.analysis_state
-    assert _evidence_record_invoke(_evidence_record_payload('upsert'),route).get('saved')
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None and commit(loop,dict(role='assistant'),body) is None
-    message=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));first=read_answer(sid,message['answer_ref']);cid=first['source_snapshot']['requirements'][0]['claim_ids'][0];delivery=state.answer_requirements[0]['necessary_deliveries'][0]
-    receipt=next(r for r in state.tool_receipts if r['tool_name']=='describe_dataset');source=root/receipt['detail_ref']['path'];assert source.resolve().is_relative_to(root.resolve());original=source.read_bytes();backup=source.with_suffix('.preserved-original');source.rename(backup)
-    originals={p:p.read_bytes() for p in root.rglob('*') if p.is_file()}
-    def cold_read():
-        manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object());cold=manager.get_or_create(session_id=sid)
-        with use_agent_context(cold.context):
-            products=collect_products(cold.context.analysis_state,sid);before=deepcopy(cold.context.analysis_state.to_dict());error=None;result=None
-            try:result=_answer_targets_invoke(cold,dict(requirement_revision=before['requirement_revision'],bindings=[dict(delivery_id=delivery['id'],catalogue_ids=[cid])]),route)
-            except ValueError as exc:error=str(exc)
-            assert error or result.get('error') or result.get('error_type')
-            assert cold.context.analysis_state.to_dict()==before
-            summary=_analysis_summary_invoke(route);answer=read_answer(sid,message['answer_ref']);assert all(p.read_bytes()==raw for p,raw in originals.items());export=export_assistant_reply(sid,body,'md',reply_id=message['reply_id'])
-        return products,summary,answer,export
-    with ThreadPoolExecutor(max_workers=1) as worker:products,summary,answer,export=worker.submit(cold_read).result(timeout=20)
-    assert not products[0] and any(g.get('receipt_id')==receipt['id'] for g in products[2])
-    assert summary['evidence_count']==1 and answer==first and answer['body']==body and answer['requirement_outcomes'][0]['status']=='answered'
-    assert backup.read_bytes()==original and not source.exists() and all(p.read_bytes()==raw for p,raw in originals.items() if p.name!='artifacts.json')
-    assert export['status']=='exported' and body in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-    (tmp_path/'missing-original-cold.json').write_text(json.dumps(dict(route=route,products=products,summary=summary,answer=answer,export=export,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_normal_missing_receipt_original_keeps_old_answer_and_new_gap_across_cold_export(engine,tmp_path):

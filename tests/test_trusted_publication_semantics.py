@@ -29,15 +29,15 @@ def change(content,span,kind="result",op="add",**extra):
     return dict(op=op,start=start,end=start+len(span),kind=kind,**extra)
 
 
-def test_nine_requirements_are_not_truncated_and_replay_is_idempotent():
+def test_nine_component_requirements_are_not_truncated():
     from data_agent.agent.publication.requirements import project_requirements
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     content="；".join("指标"+str(i) for i in range(9))
     state=AnalysisSessionState("s1")
-    proposals=[change(content,"指标"+str(i)) for i in range(9)]
-    ids=update_requirements(state,history(content),source_ref(content),proposals,expected_revision=0)
+    records=[requirement_fixture('s1',history(content),source_ref(content),'指标'+str(i),
+        source_start=content.index('指标'+str(i)),semantic_kind='result',business_scope={}) for i in range(9)]
+    ids=install_requirement_fixtures(state,records)
     assert len(ids)==9 and state.requirement_revision==1
-    assert update_requirements(state,history(content),source_ref(content),proposals,expected_revision=1)==ids
     assert state.requirement_revision==1
     bindings={rid:{"claim_ids":["c"+str(i)]} for i,rid in enumerate(ids[:8])}
     projected=project_requirements(state,history(content),bindings)
@@ -45,44 +45,8 @@ def test_nine_requirements_are_not_truncated_and_replay_is_idempotent():
     assert all(r["source_turn"]==source_ref(content) for r in projected)
 
 
-@pytest.mark.parametrize("fault",["revision","summary","digest","duplicate_message","assistant","offset","unknown_target","unknown_field"])
-def test_invalid_requirement_change_is_atomic_and_cannot_create_completion(fault):
-    from tests.support.publication_runtime import update_requirements
-    state=AnalysisSessionState("s1")
-    content="计算收入并解释方法"
-    snap=history(content)
-    proposed=change(content,"收入")
-    expected=0
-    if fault=="revision": expected=2
-    if fault=="summary": snap=SimpleNamespace(**vars(snap))
-    if fault=="digest": snap=replace(snap,sha256="bad")
-    if fault=="duplicate_message": snap=history(content,content)
-    if fault=="assistant":
-        messages=[{"role":"assistant","content":content}]
-        snap=CanonicalHistorySnapshot(messages,4,_history_sha256(messages),1)
-    if fault=="offset": proposed["end"]=999
-    if fault=="unknown_target": proposed.update(op="replace",target_id="absent")
-    if fault=="unknown_field": proposed["answered"]=True
-    with pytest.raises(ValueError):
-        update_requirements(state,snap,source_ref(content),[change(content,"方法","knowledge"),proposed],expected_revision=expected)
-    assert state.answer_requirements==[] and state.requirement_revision==0
 
 
-def test_replacement_and_withdrawal_keep_original_sources_without_reviving_old_obligations():
-    from data_agent.agent.publication.requirements import project_requirements
-    from tests.support.publication_runtime import update_requirements
-    state=AnalysisSessionState("s1")
-    first="计算7日收入和复购率"
-    ids=update_requirements(state,history(first),source_ref(first),[change(first,"7日收入"),change(first,"复购率")],expected_revision=0)
-    second="窗口改为30日收入，不再要求复购率"
-    updated=update_requirements(state,history(first,second),source_ref(second),[
-        change(second,"30日收入",op="replace",target_id=ids[0]),
-        change(second,"不再要求复购率",op="withdraw",target_id=ids[1])],expected_revision=1)
-    rows=project_requirements(state,history(first,second),{})
-    assert state.requirement_revision==2 and len(updated)==1
-    assert [r["withdrawn"] for r in rows]==[True,True,False]
-    assert rows[-1]["text"]=="30日收入" and rows[-1]["source_turn"]==source_ref(second)
-    assert state.answer_requirements[0]["retired_by"]["source_message_ref"]==source_ref(second)
 
 
 @pytest.fixture
@@ -215,56 +179,27 @@ def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(e
 
 def test_missing_historical_origin_limits_only_that_requirement():
     from data_agent.agent.publication.requirements import project_requirements
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     state=AnalysisSessionState("s1")
     old,new="计算旧窗口收入","计算当前记录数"
-    old_id=update_requirements(state,history(old),source_ref(old),[change(old,"旧窗口收入")],expected_revision=0)[0]
-    new_id=update_requirements(state,history(old,new),source_ref(new),[change(new,"当前记录数")],expected_revision=1)[0]
+    old_id=install_requirement_fixtures(state,[requirement_fixture('s1',history(old),source_ref(old),'旧窗口收入',
+        source_start=old.index('旧窗口收入'),semantic_kind='result',business_scope={})])[0]
+    new_id=install_requirement_fixtures(state,[requirement_fixture('s1',history(old,new),source_ref(new),'当前记录数',
+        source_start=new.index('当前记录数'),semantic_kind='result',business_scope={})])[0]
     rows=project_requirements(state,history(new),{old_id:{"claim_ids":["old-claim"]},new_id:{"claim_ids":["current-claim"]}})
     assert rows[0]["gap"]["status"]=="evidence_insufficient" and rows[0]["claim_ids"]==[]
     assert rows[0]["artifact_ids"]==[] and rows[0]["open_purposes"]==[]
     assert rows[1]["claim_ids"]==["current-claim"] and rows[1]["gap"] is None
 
 
-def test_withdrawn_requirement_history_does_not_exhaust_current_publication_budget():
-    from tests.support.publication_runtime import update_requirements
-    state=AnalysisSessionState("long_chat")
-    messages=[];previous=None
-    for number in range(130):
-        content="改为第"+str(number)+"个窗口"
-        ref="long_request_"+str(number)
-        messages.append({"role":"user","content":content,"request_id":ref})
-        snapshot=CanonicalHistorySnapshot(list(messages),number+1,_history_sha256(messages),len(messages))
-        proposal={"op":"replace" if previous else "add","start":0,"end":len(content),"kind":"result"}
-        if previous:proposal.update(target_id=previous,change_axis='goal')
-        previous=update_requirements(state,snapshot,ref,[proposal],expected_revision=state.requirement_revision)[0]
-    assert len(state.answer_requirements)==130 and state.requirement_revision==130
-    assert [r["id"] for r in state.answer_requirements if r["lifecycle_status"]=="active"]==[previous]
-    assert all(r.get("retired_by") for r in state.answer_requirements[:-1])
 
 
 
-def test_style_replacement_preserves_unfinished_facts_and_chart_delivery():
-    from tests.support.publication_runtime import update_requirements
-    state=AnalysisSessionState("s1")
-    first="计算收入；展示六图；给分析师说明"
-    ids=update_requirements(state,history(first),source_ref(first),[
-        change(first,"计算收入"),
-        change(first,"展示六图","presentation",presentation_style="analyst",presentation_role="delivery"),
-        change(first,"给分析师说明","presentation",presentation_style="analyst",presentation_role="style",presentation_scope="session")],expected_revision=0)
-    second="改用大白话"
-    update_requirements(state,history(first,second),source_ref(second),[
-        change(second,second,"presentation",presentation_style="plain",presentation_role="style",presentation_scope="session")],expected_revision=1)
-    status={r["id"]:r["lifecycle_status"] for r in state.answer_requirements}
-    assert status[ids[0]]==status[ids[1]]=="active"
-    assert status[ids[2]]=="withdrawn"
-    assert state.answer_requirements[-1]["presentation_style"]=="plain"
 
 
 def test_targets_complete_original_question_without_minting_facts(engine):
     from tests.test_trusted_publication_runtime import request
     from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -276,8 +211,6 @@ def test_targets_complete_original_question_without_minting_facts(engine):
     claims,_,_,_,_=collect_products(state,loop.session_id)
     bound=bind_requirements(state,claims)[req["id"]]
     assert [c["value"] for c in claims if c["id"] in bound["claim_ids"]]==[15]
-    result=record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,{"requirement_revision":state.requirement_revision,"bindings":[{"delivery_id":did,"catalogue_ids":bound["claim_ids"]}]})
-    assert result["status"]=="host_verified_bindings"
     assert state.answer_requirements[0]["original_text"]==before["original_text"]
     assert bound["open_purposes"]==["interpretation"]
     changed=deepcopy(claims)
@@ -286,47 +219,11 @@ def test_targets_complete_original_question_without_minting_facts(engine):
     assert bind_requirements(state,changed)[req["id"]]["gap"]
 
 
-@pytest.mark.parametrize("timing", ["before_plan", "other_delivery"])
-def test_explicit_target_adopts_verified_existing_native_fact_without_reexecuting(engine, timing):
-    from tests.support.publication_runtime import request, draft
-    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
-    from tests.support.publication_runtime import record_execution_targets
-    from tests.support.publication_runtime import model_publication_context
-    from data_agent.agent.publication.runtime import collect_products
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
-    from data_agent.session.history import load_canonical_history
-
-    loop, _ = engine
-    state = loop.context.analysis_state
-    if timing == "other_delivery":
-        request(loop, "先报告均值", {"kind":"measurement", "scope":{"datasets":["orders"], "metrics":["amount"], "quantity":"mean"}})
-    execute(loop, "describe_dataset", {"name":"orders"})
-    request(loop, "报告原金额合计", {"kind":"measurement", "scope":{"datasets":["orders"], "metrics":["amount"], "quantity":"sum"}})
-    req = state.answer_requirements[-1]
-    did = req["necessary_deliveries"][0]["id"]
-    claims, _, _, _, _ = collect_products(state, loop.session_id)
-    claim = next(c for c in claims if c["target"].get("metric") == "amount" and c["target"].get("statistic") == "sum")
-    assert bind_requirements(state, claims)[req["id"]]["gap"]
-    receipts = deepcopy(state.tool_receipts)
-    before = snapshot_for_turn(loop)
-    view = model_publication_context(before, state, budget=10**9, measure=lambda v: 1)
-    assert claim["id"] in {r[0] for r in view["claims"]}
-    assert any(r["id"] == claim["id"] and did in r["delivery_ids"] for r in view["reusable_products"])
-    record_execution_targets(state, load_canonical_history(loop.session_id), loop.context.workspace,
-        {"requirement_revision":state.requirement_revision, "bindings":[{"delivery_id":did, "catalogue_ids":[claim["id"]]}]})
-    snapshot = snapshot_for_turn(loop)
-    body, error = publish(loop, draft(snapshot))
-    assert error is None and "180" in body
-    assert next(r for r in loop._accepted_answer["requirement_outcomes"] if r["requirement_id"] == req["id"])["status"] == "answered"
-    assert state.tool_receipts == receipts
-    assert {c["id"] for c in collect_products(state, loop.session_id)[0]} == {c["id"] for c in claims}
 
 
 @pytest.mark.parametrize("fault", ["version", "dataset", "quantity", "window", "tampered", "python_scope"])
 def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope(engine, fault):
     from tests.support.publication_runtime import request
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.agent.publication.deliveries import catalogue, matches
     from data_agent.session.history import load_canonical_history
@@ -352,63 +249,22 @@ def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope
         from pathlib import Path
         (cfg.sessions_resolved/loop.session_id/state.tool_receipts[0]["detail_ref"]["path"]).write_text("tampered",encoding="utf-8")
     before=deepcopy(state.answer_requirements)
-    with pytest.raises(ValueError):record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,
-        {"requirement_revision":state.requirement_revision,"bindings":[{"delivery_id":did,"catalogue_ids":[claim["id"]]}]})
+    current=collect_products(state,loop.session_id)[0]
+    if fault in {'version','tampered'}:
+        assert claim['id'] not in {c['id'] for c in current}
+    else:
+        row=next(r for r in catalogue(current) if r['id']==claim['id'])
+        assert not matches(req['necessary_deliveries'][0],row,req['source_data_identities'],explicit=True)
     assert state.answer_requirements==before
 
 
-@pytest.mark.parametrize("fault",["revision","boolean_revision","duplicate","unknown","withdrawn","knowledge","tool","dataset","extra_fact","origin","save"])
-def test_target_batch_rejects_atomically_without_changing_canonical_demand(engine,monkeypatch,fault):
-    from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import record_execution_targets
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.session.history import load_canonical_history
-    loop,_=engine;state=loop.context.analysis_state
-    request(loop,"计算均值",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
-    execute(loop,"describe_dataset",{"name":"orders"})
-    claims,_,_,_,_=collect_products(state,loop.session_id)
-    claim=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="mean")
-    did=state.answer_requirements[0]["necessary_deliveries"][0]["id"]
-    rows=[{"delivery_id":did,"catalogue_ids":[claim["id"]]}];revision=state.requirement_revision;snap=load_canonical_history(loop.session_id)
-    if fault=="revision":revision-=1
-    if fault=="boolean_revision":revision=True
-    if fault=="duplicate":rows.append(deepcopy(rows[0]))
-    if fault in {"unknown","knowledge"}:rows[0]["delivery_id"]="foreign-or-knowledge"
-    if fault=="withdrawn":state.answer_requirements[0]["lifecycle_status"]="withdrawn"
-    if fault in {"tool","dataset"}:rows[0]["catalogue_ids"]=["outside-session"]
-    if fault=="extra_fact":rows[0]["value"]=999
-    if fault=="origin":snap=history("tampered")
-    if fault=="save":monkeypatch.setattr(state,"save",lambda: (_ for _ in ()).throw(OSError("cannot persist")))
-    before=deepcopy(state.answer_requirements);oldrev=state.requirement_revision
-    with pytest.raises((ValueError,OSError)):record_execution_targets(state,snap,loop.context.workspace,{"requirement_revision":revision,"bindings":rows})
-    assert state.answer_requirements==before and state.requirement_revision==oldrev
 
 
-def test_target_tool_uses_same_session_history_and_updates_revision(engine):
-    from tests.test_trusted_publication_runtime import request
-    from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import collect_products
-    loop,_=engine;state=loop.context.analysis_state
-    request(loop,"计算订单金额均值",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
-    execute(loop,"describe_dataset",{"name":"orders"})
-    claims,_,_,_,_=collect_products(state,loop.session_id)
-    claim=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="mean")
-    from tests.support.publication_runtime import record_execution_targets
-    from data_agent.session.history import load_canonical_history
-    output=record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,
-        {"requirement_revision":state.requirement_revision,"bindings":[{
-            "delivery_id":state.answer_requirements[0]["necessary_deliveries"][0]["id"],
-            "catalogue_ids":[claim["id"]]}]})
-    assert output["status"]=="host_verified_bindings",output
-    loop.context.requirement_revision=state.requirement_revision
-    assert state.requirement_revision==2 and len(state.tool_receipts)==1
-    assert registry.get("record_answer_targets") is None
 
 
 
 def test_target_completion_cannot_retarget_an_existing_metric(engine):
     from tests.test_trusted_publication_runtime import request
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -417,38 +273,12 @@ def test_target_completion_cannot_retarget_an_existing_metric(engine):
     claims,_,_,_,_=collect_products(state,loop.session_id)
     other=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
     before=deepcopy(state.answer_requirements)
-    with pytest.raises(ValueError):record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,{"requirement_revision":state.requirement_revision,"bindings":[{"delivery_id":before[0]["necessary_deliveries"][0]["id"],"catalogue_ids":[other["id"]]}]})
+    from data_agent.agent.publication.deliveries import catalogue,matches
+    row=next(r for r in catalogue(claims) if r['id']==other['id'])
+    assert not matches(before[0]['necessary_deliveries'][0],row,before[0]['source_data_identities'],explicit=True)
     assert state.answer_requirements==before and state.requirement_revision==1
 
 
-@pytest.mark.parametrize("fault", [None, "unknown", "kind", "changed_scope", "withdrawn"])
-def test_equivalent_continuation_reuses_canonical_business_goal_atomically(fault):
-    from data_agent.agent.publication.requirements import project_requirements
-    from tests.support.publication_runtime import update_requirements
-    material = json.loads(__import__("pathlib").Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m03_delivery_collection"]
-    first, continuation = material["prompts"][0], material["continuation"]["content"]
-    state = AnalysisSessionState("offline_original_m03")
-    scope = {"datasets": ["M03-source-1"]}
-    rid = update_requirements(state, history(first), source_ref(first), [change(first, first, business_scope=scope)], expected_revision=0)[0]
-    proposal = change(continuation, continuation, op="reuse", target_id=rid)
-    if fault == "unknown": proposal["target_id"] = "invented"
-    if fault == "kind": proposal["kind"] = "knowledge"
-    if fault == "changed_scope": proposal["business_scope"] = {"datasets":["foreign"]}
-    if fault == "withdrawn": state.answer_requirements[0]["lifecycle_status"] = "withdrawn"
-    before = deepcopy(state.answer_requirements)
-    if fault:
-        with pytest.raises(ValueError): update_requirements(state, history(first, continuation), source_ref(continuation), [proposal], expected_revision=1)
-        assert state.answer_requirements == before and state.requirement_revision == 1
-        return
-    assert update_requirements(state, history(first, continuation), source_ref(continuation), [proposal], expected_revision=1) == [rid]
-    assert len(state.answer_requirements) == 1
-    req = state.answer_requirements[0]
-    assert req["original_text"] == first and req["business_scope"] == scope
-    assert req["continuation_refs"][0]["original_text"] == continuation
-    assert update_requirements(state, history(first, continuation), source_ref(continuation), [proposal], expected_revision=2) == [rid]
-    assert state.requirement_revision == 2 and len(req["continuation_refs"]) == 1
-    assert project_requirements(state, history(first, continuation), {})[0]["gap"]["status"] == "not_computed"
-    assert project_requirements(state, history(first, "changed"), {})[0]["gap"]["status"] == "evidence_insufficient"
 
 
 def test_request_projection_reuses_verified_archive_and_rejects_duplicate_originals(monkeypatch):
@@ -496,7 +326,6 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
 def test_execution_refines_technical_candidate_without_changing_business_bounds(engine,fault):
     from tests.test_trusted_publication_runtime import request
     from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -508,12 +337,18 @@ def test_execution_refines_technical_candidate_without_changing_business_bounds(
     execute(loop,"compare_periods",args)
     claims,_,_,_,_=collect_products(state,loop.session_id)
     selected=[c["id"] for c in claims if c.get("target",{}).get("metric")=="amount" and c["basis_refs"][0]["result_path"][-1]==("change_pct" if fault=="changed_statistic" else "diff")]
-    payload={"requirement_revision":state.requirement_revision,"bindings":[{"delivery_id":state.answer_requirements[0]["necessary_deliveries"][0]["id"],"catalogue_ids":selected}]}
+    from data_agent.agent.publication.deliveries import catalogue,matches
     before=deepcopy(state.answer_requirements)
-    if fault:
-        with pytest.raises(ValueError):record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,payload)
-        assert state.answer_requirements==before;return
-    record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,payload)
+    rows=[r for r in catalogue(claims) if r['id'] in selected]
+    if fault=='unrelated_dataset':
+        assert not rows and not any(c['scope']['dataset']=='other' for c in claims)
+        assert state.answer_requirements==before
+        return
+    assert rows
+    matching=[r for r in rows if matches(before[0]['necessary_deliveries'][0],r,before[0]['source_data_identities'],explicit=True)]
+    assert bool(matching) is (fault is None)
+    assert state.answer_requirements==before
+    if fault:return
     assert state.answer_requirements[0]["original_text"]=="比较2026年9月前后两期金额变化"
     assert not bind_requirements(state,claims)[before[0]["id"]].get("gap")
 

@@ -1,3 +1,4 @@
+from tests.support.rewrite_author import rewrite_response
 from tests.support.review_observation import observed_turn, observed_events, observe_review
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -432,9 +433,8 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
             baseline=[b for b in view['reusable_answers'] if b['answer_id']==second_ref['answer_id']]
             slots=[slot for slot,answer_id in view['answer_slots'].items() if answer_id==second_ref['answer_id']]
             assert len(baseline)==1 and len(slots)==1
-            self.selected.append(baseline[0]['answer_id'])
-            return Response(tool_calls=[ToolCall('exact_original_rewrite','rewrite_answer',
-                {'source_answer':slots[0],'audience':'analyst','scope':'turn','content':[]})])
+            if not view.get('rewrite_material'):self.selected.append(baseline[0]['answer_id'])
+            return rewrite_response(view, source_answer=slots[0], audience='analyst', scope='turn', content=[], call_id='exact_original_rewrite')
     loop.client=ExactOriginalRewrite();loop.auxiliary_llm_client=loop.client
     events=observed_events(loop,'stream_turn','【INTENT-05-FOLLOW】'+P4_REQUESTS['INTENT-05-FOLLOW'][0])
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
@@ -1025,7 +1025,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
     with app.test_client() as client, observe_review(lambda:loop.auxiliary_llm_client or loop.client):
         for index,(amount,expected) in enumerate([(110,86),(120,96)]):
             if index and ambiguous:
-                from data_agent.web.blueprints.uploads import bind_uploads_to_session,ingest_bound_uploads
+                from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
                 other=client.post("/api/upload",data={"file":(io.BytesIO(b"amount\n9\n"),"other.csv")},content_type="multipart/form-data").get_json()
                 ingest_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[other]))
             filename="M06-promo.csv" if index==0 else "M06-promo-v2.csv" if explicit else "unrelated-file-name.csv"
@@ -1572,7 +1572,6 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
 def test_knowledge_with_registered_data_example_uses_audit_but_cannot_acquire_new_target(engine,new_target):
     from data_agent.agent.publication.runtime import current_request_uses_data
     from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
@@ -1597,7 +1596,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     from io import StringIO
     from pathlib import Path
     import pandas as pd
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history, save_session
     trace=json.loads((Path(__file__).parent/"fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))
@@ -1606,8 +1605,10 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     loop.messages.append({"role":"user","content":trace["user_input"],"request_id":"recorded_m02"})
     save_session(loop.messages,loop.session_id,merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
-    changes=[dict(op="add",start=x["source_start"],end=x["source_end"],kind=x["semantic_kind"],business_scope={"datasets":["M02-retention"],"metrics":["retention"]},purposes=x["purposes"]) for x in trace["requirements"]]
-    ids=update_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),"recorded_m02",changes,expected_revision=0)
+    records=[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),'recorded_m02',
+        trace['user_input'][x['source_start']:x['source_end']],source_start=x['source_start'],semantic_kind=x['semantic_kind'],
+        business_scope={'datasets':['M02-retention'],'metrics':['retention']},attributes={'purposes':x['purposes']}) for x in trace['requirements']]
+    ids=install_requirement_fixtures(loop.context.analysis_state,records)
 
     loop.context.turn_requirement_ids=ids
     loop._publication_turn_id="recorded_m02_local"

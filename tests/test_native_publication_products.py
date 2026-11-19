@@ -349,7 +349,6 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     from data_agent.tools.data_io import load_data
     from data_agent.tools.file_ops import write_file
     from data_agent.agent.publication.native import resolve_native_products
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.session.history import load_canonical_history
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine
@@ -368,16 +367,16 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     request(loop,'合计原上传金额',{'kind': 'measurement', 'scope': {'datasets': ['uploaded'], 'metrics': ['amount'], 'quantity': 'sum'}})
     state=loop.context.analysis_state
     before=encode(state.answer_requirements);revision=state.requirement_revision
-    with pytest.raises(ValueError):
-        record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,
-            {'requirement_revision':revision,'targets':[{'requirement_id':state.answer_requirements[-1]['id'],
-                'deliverables':[{'dataset':'copy','tool':'describe_dataset','metric':'amount','statistic':'sum'}]}]})
     assert encode(state.answer_requirements)==before and state.requirement_revision==revision
     loop.prepare_for_bound_upload()  # Isolated receipt proof only; no business adoption or tool read grant.
     rid,_=execute(loop,'describe_dataset',{'name':'copy'})
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     total=next(c for c in claims if c.get('target',{}).get('statistic')=='sum')
     assert total['value']==30 and any('会话生成文件' in limit for limit in total['limitations'])
+    from data_agent.agent.publication.deliveries import catalogue, matches
+    row=next(r for r in catalogue(claims) if r['id']==total['id'])
+    requirement=state.answer_requirements[-1]
+    assert not matches(requirement['necessary_deliveries'][0],row,requirement['source_data_identities'],explicit=True)
     assert total['basis_refs'][0]['data_identities']['copy']['source_origins']==copied['source_origins']
     loop.context.workspace.save_meta(loop.session_id)
     from data_agent.session.workspace_metadata import workspace_metadata_datasets

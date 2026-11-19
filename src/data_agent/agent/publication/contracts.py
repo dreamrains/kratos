@@ -1089,7 +1089,7 @@ def continuation_requirement_identity(requirement):
     """Original duty identity, separate from offered execution candidates."""
     keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',
         'answer_constraint', 'answer_style', 'necessary_scope',
-        'business_request', 'business_continuation', 'required_business_effects', 'response_projection')
+        'business_request', 'business_continuation', 'required_business_effects')
     identity = {key: deepcopy(requirement[key]) for key in keys if key in requirement}
     # Necessary definitions precede execution. Candidate product IDs change
     # when another legal producer runs and cannot redefine the original duty.

@@ -350,14 +350,15 @@ def local_upload_load_allowed(loop, root, arguments):
     """Loading this request's own named ticket needs no model permission."""
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.data_io import _resolve_source
+    from data_agent.tools.registry import registry
 
     try:
         with use_agent_context(loop.context):
             path = _resolve_source(arguments.get('source')).resolve()
+        alias = registry.get('load_data').effective_arguments(arguments)['name']
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
     dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
-    alias = arguments.get('name')
     if not dataset or not isinstance(alias, str):
         return False
     if not upload_input_requested(root, dataset, 'load_data', alias):
@@ -373,14 +374,15 @@ def recorded_local_input_allowed(loop, root, receipt):
         return False
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.data_io import _resolve_source
+    from data_agent.tools.registry import registry
     arguments = receipt.get('arguments') or {}
     try:
         with use_agent_context(loop.context):
             path = _resolve_source(arguments.get('source')).resolve()
+        alias = registry.get('load_data').effective_arguments(arguments)['name']
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
     dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
-    alias = arguments.get('name')
     binding = receipt.get('operation_binding') or {}
     origins = [origin for origin in root.get('request_upload_sources', {}).get(dataset, {}).get('identity', {}).get('source_origins', ())
                if origin.get('source_id') == digest(str(path))]

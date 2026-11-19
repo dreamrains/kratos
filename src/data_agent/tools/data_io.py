@@ -1215,10 +1215,6 @@ def export_data(name: str, path: str, fmt: str = "csv") -> str:
         "name": {"description": "数据集名称（output_type=data 时使用）"},
         "path": {"description": "输出文件路径（output_type=data 时使用）"},
         "fmt": {"description": "数据格式（output_type=data 时使用）", "enum": ["csv", "excel", "json"]},
-        "title": {"description": "Deprecated; report artifact export is disabled"},
-        "insights": {"description": "Deprecated; report artifact export is disabled"},
-        "summary": {"description": "Deprecated; report artifact export is disabled"},
-        "html_path": {"description": "Deprecated; report artifact export is disabled"},
     },
 )
 def export_output(
@@ -1226,17 +1222,9 @@ def export_output(
     name: str = "",
     path: str = "",
     fmt: str = "csv",
-    title: str = "Data Analysis Report",
-    insights: str = "[]",
-    summary: str = "",
-    html_path: str = "",
 ) -> str:
     if output_type == "data":
         return export_data(name=name, path=path, fmt=fmt)
-    elif output_type == "report_md":
-        return "Error: report_md export is disabled. Ask for chat synthesis or use export_conversation."
-    elif output_type == "report_pdf":
-        return "Error: report_pdf export is disabled. Ask for chat synthesis or use export_conversation."
     else:
         return f"Error: 不支持的 output_type '{output_type}'。可用: data"
 

@@ -6,7 +6,7 @@ from tests.support.audit_return import response as _review_response, bind as _bi
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: modes. Shared fixtures have one owner."""
 from copy import deepcopy
-from data_agent.agent.publication.contracts import encode
+from data_agent.agent.publication.contracts import encode, digest
 from tests.test_trusted_publication_semantics import execute
 from types import SimpleNamespace
 import hashlib
@@ -21,7 +21,6 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     from pathlib import Path
     import pandas as pd
     import plotly.graph_objects as go
-    from tests.support.publication_runtime import record_execution_targets
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     from tests.support.publication_runtime import PublicationService
@@ -42,7 +41,9 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
         if fault=="foreign":items[0]["scope"]["datasets"]=["foreign_session"];items[0].pop("id")
         before=deepcopy(state.answer_requirements)
         if fault=="single_legacy_payload":
-            with pytest.raises(ValueError):record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,{"requirement_revision":state.requirement_revision,"targets":[{"requirement_id":rid,"selector":{"dataset":"M03-source-1","tool":"create_chart"}}]})
+            from data_agent.tools.registry import registry
+            rejected=registry.execute('record_answer_targets',{"requirement_revision":state.requirement_revision,"targets":[{"requirement_id":rid,"selector":{"dataset":"M03-source-1","tool":"create_chart"}}]})
+            assert json.loads(rejected.summary)['error_type']=='unknown_tool'
         else:
             assert not validate_analysis_plan_contract(raw,answer_requirements=state.answer_requirements,requirement_revision=state.requirement_revision).ok
         assert state.answer_requirements==before
@@ -460,25 +461,6 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
     assert len(loop.context.analysis_state.hypothesis_sets)==1
 
 
-def test_original_six_reuse_operations_pass_actual_request_registration(engine):
-    from pathlib import Path
-    from tests.support.plan_inputs import declare_original_requirements
-    from tests.support.publication_runtime import update_requirements
-    from data_agent.session.history import save_session,load_canonical_history
-    archived=json.loads((Path(__file__).parent/"fixtures/p5-reuse-20261009.json").read_text(encoding="utf-8"))
-    parsed=json.loads(archived["visible_json"])
-    loop,_=engine;state=loop.context.analysis_state
-    loop.messages=[{"role":"user","content":"abcdef","request_id":"original"}]
-    loop._auto_save()
-    ids=update_requirements(state,load_canonical_history(loop.session_id),"original",[
-        {"op":"add","start":i,"end":i+1,"kind":row["kind"]} for i,row in enumerate(parsed["requested_outputs"])],expected_revision=0)
-    for req,row in zip(state.answer_requirements,parsed["requested_outputs"]):req["id"]=row["target_id"]
-    loop.messages.extend([{"role":"assistant","content":"history","answer_ref":{"answer_id":"prior"}},{"role":"user","content":archived["input"],"request_id":"continue"}])
-    loop._last_jsonl_idx=0
-    declare_original_requirements(loop,'continue',[dict(op=item.get('op','add'),start=archived["input"].index(item['exact_span']),end=archived["input"].index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in parsed["requested_outputs"]])
-    assert len(loop.context.turn_requirement_ids)==6
-    assert all(len(r["continuation_refs"])==1 for r in state.answer_requirements)
-    assert all("source_answer_id" not in r for r in state.answer_requirements)
 
 
 @pytest.mark.parametrize("fault",["none","missing","conflict","unknown","tampered"])
@@ -524,7 +506,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     from tests.support.publication_runtime import model_publication_context
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.contracts import encode, digest
     loop, cfg = engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True, exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
@@ -731,12 +713,12 @@ def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
 def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
 
     from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.plan_inputs import declare_original_requirements
+    from tests.support.plan_inputs import declare_component_requirements, component_record
     loop,_=engine
     content="计算7日收入，并解释p值"
     loop.messages.append({"role":"user","content":content,"request_id":"scope_local"})
     requested_outputs = [{"kind":"result","exact_span":"7日收入","business_scope":{"datasets":["orders"],"parameters":{"window":7}}},{"kind":"knowledge","exact_span":"解释p值"}]
-    declare_original_requirements(loop,'scope_local',[dict(op=item.get('op','add'),start=content.index(item['exact_span']),end=content.index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in requested_outputs])
+    declare_component_requirements(loop,[component_record(loop,'scope_local',source_start=2,source_end=6,semantic_kind='result',business_scope={},attributes={'scope_issue':{'code':'unresolved_business_scope','field':'business_scope','reason':'The fixed input has an unknown window parameter','proposal':{'datasets':['orders'],'parameters':{'window':7}},'proposal_sha256':digest(encode({'datasets':['orders'],'parameters':{'window':7}}))}}),component_record(loop,'scope_local',source_start=8,source_end=len(content),semantic_kind='knowledge',business_scope={})])
     requirements=loop.context.analysis_state.answer_requirements
     assert requirements[0]["scope_issue"]["code"]=="unresolved_business_scope"
     assert requirements[0]["scope_issue"]["proposal"]["parameters"]=={"window":7}
@@ -910,7 +892,7 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
 def test_s1_explicit_replacement_freezes_only_current_or_verified_loaded_source(engine,mutation):
     import pandas as pd
 
-    from tests.support.plan_inputs import declare_original_requirements
+    from tests.support.plan_inputs import declare_component_requirements, component_record
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     loop,_=engine;state=loop.context.analysis_state
@@ -920,7 +902,10 @@ def test_s1_explicit_replacement_freezes_only_current_or_verified_loaded_source(
     content="替换原目标，统计orders新范围记录数"
     loop.messages.append({"role":"user","content":content,"request_id":"s1_replacement_original"})
     requested_outputs = [{"exact_span":content,"kind":"result","op":"replace","change_axis":"source","target_id":old["id"],"business_scope":{"datasets":["orders"],"quantity":"rows"}}]
-    declare_original_requirements(loop,'s1_replacement_original',[dict(op=item.get('op','add'),start=content.index(item['exact_span']),end=content.index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in requested_outputs])
+    prior=next(r for r in state.answer_requirements if r['id']==old['id'])
+    prior['lifecycle_status']='withdrawn'
+    prior['retired_by']={'source_message_ref':loop.messages[-1]['request_id'],'source_start':0,'source_end':len(content)}
+    declare_component_requirements(loop,[component_record(loop,'s1_replacement_original',source_start=content.index(item['exact_span']),source_end=content.index(item['exact_span']) + len(item['exact_span']),semantic_kind=item['kind'],business_scope=item.get('business_scope',{}),attributes={'source_binding':{'status':'pending','replaces_requirement_id':old['id']}}) for item in requested_outputs])
     new=state.answer_requirements[-1]
     assert new["source_binding"]["status"]=="pending" and not new.get("source_data_identities")
     assert state.answer_requirements[-2]["lifecycle_status"]=="withdrawn"
@@ -952,42 +937,6 @@ def test_s1_explicit_replacement_freezes_only_current_or_verified_loaded_source(
         assert state.answer_requirements[-1]["source_binding"]["status"]=="pending"
 
 
-@pytest.mark.parametrize("explicit_name",[False,True])
-def test_s1_pending_replacement_uses_actual_load_output_even_with_default_name(engine,tmp_path,explicit_name):
-
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.plan_inputs import declare_original_requirements
-    from tests.support.publication_runtime import native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
-    from data_agent.agent.publication.turns import ensure_request_root
-    loop,_=engine;state=loop.context.analysis_state
-    request(loop,"原orders记录数",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}})
-    original=state.answer_requirements[-1]["id"]
-    content="替换原目标，加载新版main后计算记录数"
-    loop.messages.append({"role":"user","content":content,"request_id":"s1_load_original"})
-    requested_outputs = [{"exact_span":content,"kind":"result","op":"replace","change_axis":"source","target_id":original,"business_scope":{"datasets":["main"],"quantity":"rows"}}]
-    declare_original_requirements(loop,'s1_load_original',[dict(op=item.get('op','add'),start=content.index(item['exact_span']),end=content.index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in requested_outputs])
-    source=tmp_path/"new-source.csv";source.write_text("amount\n10\n20\n",encoding="utf-8")
-    args={"source":str(source),**({"name":"main"} if explicit_name else {})}
-    new=state.answer_requirements[-1]
-    ensure_request_root(loop)
-    author=authorize_existing_request(loop,permitted=('tool_search','load_data','start_analysis','describe_dataset'))
-    assert author.requests[0]['current_request']['text']==content
-    receipt,output=native_tool_receipt(loop,'automatic','load_data',args)
-    assert receipt and not output.get('error'),output
-    assert next(r for r in state.tool_receipts if r['id']==receipt)['arguments']==args
-    new=next(r for r in state.answer_requirements if r['id']==new['id'])
-    assert new["source_binding"]["verified_load_receipts"]["main"]==receipt
-    plan={"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":content,"method_plan":[{"goal":"Count new source","expected_output":"Rows","evidence_requirements":["receipt"],"dataset_inputs":["main"],"required_deliveries":[{"requirement_id":new["id"],"kind":"measurement","label":"New rows","scope":{"datasets":["main"],"quantity":"rows"}}]}]}
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    result=commit_analysis_plan(plan)
-    assert "error" not in result,result
-    assert next(r for r in state.answer_requirements if r['id']==new['id'])["source_binding"]["status"]=="frozen"
-    execute(loop,"describe_dataset",{"name":"main"})
-    host=snapshot_for_turn(loop).as_dict()
-    req=next(r for r in host["requirements"] if r["id"]==new["id"])
-    assert req["gap"] is None
-    assert [c["value"] for c in host["claims"] if c["id"] in req["claim_ids"]]==[2]
 
 
 def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(engine):

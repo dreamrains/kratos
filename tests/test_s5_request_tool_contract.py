@@ -14,7 +14,7 @@ def _original_plan(loop):
     from data_agent.agent.publication.turns import admit_native_call
     from data_agent.tools.registry import registry
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
 
     original = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
     asset = Path('tests/fixtures/s5-refactor-diag02/M01-sales.csv')

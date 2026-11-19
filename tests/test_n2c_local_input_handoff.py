@@ -12,6 +12,44 @@ from tests.test_n2_request_delivery import RemainingReview
 from tests.test_trusted_publication_semantics import engine  # noqa: F401
 
 
+@pytest.mark.parametrize('multiple',[False,True])
+@pytest.mark.parametrize('restriction',['','不要加载任何附件。','不要读取或加载所有附件。'])
+def test_explicit_load_consumes_later_attachment_prohibition_before_local_license(engine,multiple,restriction,monkeypatch):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.loop import AgentLoop
+    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='none'
+    app,manager=_app(main,review)
+    sid='load_later_prohibition'
+    before_dispatch=[]
+    invoke=AgentLoop._invoke_tool
+    def observed(loop,call,*args,**kwargs):
+        if loop.session_id==sid and call.name=='load_data':
+            before_dispatch.append({n:loop.context.workspace.get_data_identity(n)
+                                    for n in loop.context.workspace.list_datasets()})
+        return invoke(loop,call,*args,**kwargs)
+    monkeypatch.setattr(AgentLoop,'_invoke_tool',observed)
+    names=['a','b'] if multiple else ['a']
+    original=('加载附件，将其命名为a和将其命名为b。' if multiple else '加载a.csv将其命名为a。')+restriction
+    with app.test_client() as http:
+        tickets=[http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n'),n+'.csv')},
+            content_type='multipart/form-data').get_json() for n in names]
+        main.actions=([('load_data',{'source':'upload:'+ticket['upload_id'],'name':name})
+            for name,ticket in zip(names,tickets)] if restriction else [('start_analysis',{'datasets':names})])
+        events=_events(http.post('/api/chat',json={'session_id':sid,'message':original,'uploads':tickets}))
+    loop=manager.get(sid)
+    loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+    with use_agent_context(loop.context):
+        if restriction:
+            assert not loads and before_dispatch,events
+            assert {n:loop.context.workspace.get_data_identity(n) for n in loop.context.workspace.list_datasets()}==before_dispatch[0]
+            issues=[m['tool_issue'] for m in loop.messages if m.get('name')=='load_data' and m.get('tool_issue')]
+            assert len(issues)==len(names) and all(i['code']=='execution_not_authorized' and i['phase']=='admission' for i in issues)
+        else:
+            assert not loads and not review.authorization_requests,events
+            assert not any(kind=='error' for kind,_ in events),events
+            assert all(loop.context.workspace.get(n)['amount'].tolist()==[10] for n in names)
+
+
 def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write_identity(engine):
     main = _Main([], [])
     reviewer = RemainingReview()
@@ -74,6 +112,66 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     finally:
         loaded['request_requirement_id'] = own_request
     assert len(state.tool_receipts) == before
+
+
+@pytest.mark.parametrize('prefix',['文件','附件','本轮附件'])
+@pytest.mark.parametrize('filename',['a.csv','b.csv'])
+@pytest.mark.parametrize('quote',['','`'])
+def test_later_named_file_prohibition_keeps_the_actual_source_boundary(prefix,filename,quote):
+    from data_agent.agent.publication.requirements import upload_input_requested
+    root={'request_upload_sources':{'a':{'filename':'a.csv'}},
+          'original_text':'加载a.csv将其命名为a。不要加载'+prefix+quote+filename+quote+'。'}
+    assert upload_input_requested(root,'a','load_data','a') is (filename!='a.csv')
+
+
+def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(engine,tmp_path):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_shared_contract_normal_chains import _raw,_answer,_cold_refresh_export
+    _,cfg=engine
+    first=_Main([('start_analysis',{'datasets':['orders']}),
+        ('describe_dataset',{'name':'orders','record_count':True})],[])
+    review=RemainingReview()
+    app,manager=_app(first,review);sid='default_load_source'
+    with app.test_client() as http:
+        original=http.post('/api/upload',data={'file':(io.BytesIO(_raw('orders-v1.csv')),'orders-v1.csv')},
+            content_type='multipart/form-data').get_json()
+        first.tickets={'orders':original}
+        events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[original],
+            'message':'加载附件将其命名为orders；报告orders的记录数。'}))
+        loop,old_message,old=_answer(http,manager,sid,events)
+        old_path=cfg.sessions_resolved/sid/old_message['answer_ref']['path'];old_bytes=old_path.read_bytes()
+        assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in old['source_snapshot']['claims'])
+        uploaded=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),'new-source.csv')},
+            content_type='multipart/form-data').get_json()
+        load={'source':'upload:'+uploaded['upload_id']}
+        main=_Main([('load_data',load),('replace_current_analysis_source',{'data':'orders','replacement':'main'}),
+            ('describe_dataset',{'name':'main','record_count':True})],[
+                {'kind':'claim','tool':'describe_dataset','dataset':'main','statistic':'rows'},
+                {'kind':'effect','action':'load_data'},{'kind':'effect','action':'replace_current_analysis_source'}])
+        main.batch_actions=True
+        main.coalesce_tools={'replace_current_analysis_source','describe_dataset'}
+        next_review=RemainingReview()
+        next_review.authorization_permissions=('load_data','replace_current_analysis_source','describe_dataset','tool_search')
+        loop.client,loop.auxiliary_llm_client=main,next_review
+        events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[uploaded],
+            'message':'把本轮附件加载为main，将orders业务改用main；仍报告记录数，保留原答。'}))
+        loop,message,answer=_answer(http,manager,sid,events)
+    receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data' and r['arguments']==load]
+    assert 'name' not in receipt['arguments']
+    assert receipt['operation_binding']['operation']['arguments']['name']=='main'
+    assert receipt['operation_binding']['input_file']['sha256']==uploaded['sha256']
+    with use_agent_context(loop.context):
+        assert loop.context.workspace.get('main')['amount'].tolist()==[10,20]
+        assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
+        current=loop.context.workspace._publication_data_identity('main')
+        assert receipt['data_identities']['main']==current
+    assert any(c['value']==2 and c['target'].get('dataset')=='main' and c['target'].get('statistic')=='rows'
+               for c in answer['source_snapshot']['claims'])
+    assert all(o['status'] in {'answered','withdrawn'} for o in answer['requirement_outcomes'])
+    assert len(next_review.authorization_requests)==1
+    assert read_answer(sid,old_message['answer_ref'])==old and old_path.read_bytes()==old_bytes
+    assert _cold_refresh_export(cfg,sid,message,answer)['export_sha256']
 
 
 @pytest.mark.parametrize('fault',['current','report_count','explicit_load_list','swapped_ticket','duplicate_position',

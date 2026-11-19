@@ -1,7 +1,8 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
+from tests.support.rewrite_author import rewrite_response
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
-from tests.support.review_observation import observed_turn, read_selected_answer
+from tests.support.review_observation import observed_turn
 import json
 
 import pytest
@@ -86,20 +87,20 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
             return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools) or is_publication_review(system):
+            if is_authorization_request(tools):
+                from tests.support.execution_authorization import authorization_response
+                request=json.loads(messages[-1]['content']);self.authorization_requests.append(deepcopy(request))
+                return authorization_response(request,permitted=(),history_answer_id=self.source_answer_id)
+            if is_publication_review(system):
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             if view.get('reusable_answers'):
                 baseline, = view['reusable_answers']
                 assert 'body' not in baseline
                 slot, = [s for s, aid in view['answer_slots'].items() if aid == baseline['answer_id']]
-                response,original=read_selected_answer(self,messages,view,slot,tools)
-                if response:return response
-                assert original['body']==ORIGINAL
-                assert not any(t['kind'] in {'claim','artifact','effect'} for t in original['render_trace'])
-                return Response(tool_calls=[ToolCall('actual_rewrite', 'rewrite_answer', {
-                    'source_answer': slot, 'audience': 'plain', 'scope': scope,
-                    'content': [{'purpose': 'knowledge', 'text': REWRITE}]})])
+                if material:=view.get('rewrite_material'):
+                    assert material['body']==ORIGINAL and material['answer_id']==self.source_answer_id
+                return rewrite_response(view, source_answer=slot, audience='plain', scope=scope, content=[{'purpose': 'knowledge', 'text': REWRITE}], call_id='actual_rewrite')
             return Response(tool_calls=[ToolCall('consultation', 'submit_answer', {
                 'content': [{'purpose': 'knowledge', 'text': ORIGINAL}]})])
 
@@ -120,11 +121,15 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
     first = observed_turn(loop,'没有数据任务，请解释回归与因果的区别。')
     assert first.content == ORIGINAL
     original_ref, = deepcopy(loop.context.analysis_state.accepted_answers)
+    model.source_answer_id=original_ref['answer_id']
+    original_answer=read_answer(loop.session_id,original_ref)
+    assert not any(t['kind'] in {'claim','artifact','effect'} for t in original_answer['render_trace'])
     original_raw = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
+    first_audits=len(model.audit_requests)
     prompt = ('本轮把刚才的原答案用大白话改写，保留原结论与边界。' if scope == 'turn' else
               '今后本会话都用大白话；先把刚才的原答案改写，保留原结论与边界。')
     second = observed_turn(loop,prompt)
-    assert len(model.audit_requests) == 1, second  # Isolated original consultation has no semantic audit.
+    assert first_audits==1 and len(model.audit_requests)-first_audits==1,second
     q = model.host_review_requests[-1]
     style, = [p for p in q['parts'] if p['kind'] == 'style']
     text, = [p for p in q['parts'] if p['kind'] == 'text' and p['text'] == REWRITE]
@@ -145,8 +150,7 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
         assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
     assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_raw
     assert read_answer(loop.session_id, original_ref)['body'] == ORIGINAL
-    assert loop.context.analysis_state.tool_receipts
-    assert all(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
+    assert not loop.context.analysis_state.tool_receipts
 
 
 def _measured_candidate(loop, tmp_path):

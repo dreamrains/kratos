@@ -17,7 +17,7 @@ from tests.support.publication_runtime import _NativeProductModel, kernel_reques
 def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, build_card=True, filename=None):
     """Real old objects/answers and HTTP-uploaded tickets; no supplied success proof."""
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import (bind_uploads_to_session, build_upload_object_binding_candidate,
+    from data_agent.session.uploads import (bind_uploads_to_session, build_upload_object_binding_candidate,
                                                    ingest_bound_uploads)
     from tests.support.publication_runtime import publication_prompt
     loop, cfg = engine
@@ -94,7 +94,7 @@ def select_binding(loop, candidate, targets):
 def test_object_selection_records_only_and_selected_other_preserves_original_m06_answer(engine, tmp_path):
     from data_agent.agent.publication.runtime import answer_baselines
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+    from data_agent.session.uploads import validate_upload_object_binding_candidate
     loop, _, _, candidate, tickets = binding_case(engine, tmp_path)
     state = loop.context.analysis_state
     original_ref = deepcopy(state.accepted_answers[0])
@@ -118,7 +118,7 @@ def test_object_selection_records_only_and_selected_other_preserves_original_m06
 
 @pytest.mark.parametrize('fault', ['ticket_bytes', 'target_version', 'free_text'])
 def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine, tmp_path, fault):
-    from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate, guard_upload_object_replacement
+    from data_agent.session.uploads import validate_upload_object_binding_candidate, guard_upload_object_replacement
     from data_agent.agent.publication.contracts import ContractError, digest
     loop, _, frame, candidate, tickets = binding_case(engine, tmp_path)
     service = loop._confirmation_runtime()
@@ -162,7 +162,7 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
 
 
 def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(engine, tmp_path):
-    from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+    from data_agent.session.uploads import validate_upload_object_binding_candidate
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2, filename='same-replacement.csv')
     assert len(tickets) == 2 and tickets[0].filename == tickets[1].filename == 'same-replacement.csv'
@@ -213,7 +213,7 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
 
 @pytest.mark.parametrize('boundary', ['pending', 'new_request', 'permission_root', 'denied_action'])
 def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption(engine, tmp_path, monkeypatch, boundary):
-    from data_agent.web.blueprints.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
+    from data_agent.session.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
     from data_agent.agent.publication.contracts import ContractError, digest
     from data_agent.agent.publication.turns import bind_turn_owner
     from tests.support.publication_runtime import publication_prompt
@@ -283,7 +283,7 @@ def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence
     from data_agent.agent.publication.turns import bind_turn_owner
     from data_agent.agent.publication.contracts import digest
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.web.blueprints.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
+    from data_agent.session.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
     import hashlib
     loop, cfg, _, candidate, tickets = binding_case(engine, tmp_path)
     record = select_binding(loop, candidate, ['other'])
@@ -439,7 +439,7 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
 
 def _single_business_upload(loop, amount, filename, *, dated=False):
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
     raw = (f'date,amount\n2026-01-01,{amount // 2}\n2026-01-02,{amount - amount // 2}\n' if dated
            else f'amount\n{amount}\n').encode()
     with create_app().test_client() as http:
@@ -903,7 +903,7 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
             originals[fourth.path] = fourth.path.read_bytes()
             assert json.loads(fourth.record_path.read_text(encoding='utf-8'))['status'] == 'loaded'
             frame = _single_business_probe(cold, fourth)
-            from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
+            from data_agent.session.uploads import build_upload_object_binding_candidate
             from data_agent.agent.publication.contracts import ContractError
             view = json.loads(frame.view_json)
             proposal = {'source_ref': view['request_source']['message_ref'], 'relations': [{
@@ -1099,7 +1099,7 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
 
 def test_single_business_same_value_other_ticket_keeps_full_choice_and_selected_other_preserves_m06(engine, tmp_path, monkeypatch, record_property):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
+    from data_agent.session.uploads import build_upload_object_binding_candidate
     measurements = _measure_single_business_reads(monkeypatch)
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
@@ -1133,7 +1133,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
     from contextvars import Context
     from data_agent.agent.context import use_agent_context
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
+    from data_agent.session.uploads import build_upload_object_binding_candidate
     loop, _ = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
     _single_business_publish(loop, first, 100, initial=True)
@@ -1280,7 +1280,7 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
 def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine, tmp_path, wrong_source):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import ContractError, digest
-    from data_agent.web.blueprints.uploads import guard_upload_object_replacement
+    from data_agent.session.uploads import guard_upload_object_replacement
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2)
     record = select_binding(loop, candidate, ['m06_promo', 'other'])
     state = loop.context.analysis_state
@@ -1319,7 +1319,7 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
     assert read_answer(loop.session_id, original_ref) == original_answer
     assert original_path.read_bytes() == original_bytes
     assert all(p.read_bytes() == b for p, b in confirmation_bytes.items())
-    from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+    from data_agent.session.uploads import validate_upload_object_binding_candidate
     assert validate_upload_object_binding_candidate(loop.context, record)
 
 

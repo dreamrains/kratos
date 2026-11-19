@@ -1,4 +1,6 @@
+from tests.support.publication_runtime import confirmed_component_snapshot
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
+from data_agent.agent.publication.contracts import PreparedDraft
 from tests.support.publication_runtime import audit_reasons
 """Current grouped frames keep source grain, methods and version identity."""
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
@@ -21,12 +23,15 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
     loop,cfg=_actual_comparisons(engine)
+    component_ids=list(loop.context.turn_requirement_ids)
     loop.context.workspace.add("sales",_source())
     request(loop,"保留分组各计数和金额",{'kind':'table','scope':{'datasets':['sales'],'parameters':{
         'transform_operation':'group_aggregate','transform_parameters':{'group_by':['channel'],'agg':{'amount':['sum','count','size'],'order_id':['nunique']}},'transform_output':'measurement_records'}}})
     rid,result=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
+    component_ids.extend(loop.context.turn_requirement_ids)
     request(loop,"辅助 Python 描述",{'kind': 'measurement', 'scope': {'datasets': ['sales'],'quantity':'value','parameters':{'python_output':'rows'}}})
     auxiliary_id,auxiliary=execute(loop,"run_python",{"code":"df=get_dataset('sales'); result={'rows':len(df)}","purpose":"preserve auxiliary result",'inputs':['sales'],'outputs':[{'key':'rows','kind':'measurement'}]})
+    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     first=result["measurement_records"][0]
     assert first=={"channel":"A","amount_sum":20.0,"amount_count":2,"amount_size":3,"order_id_nunique":2}
     host=snapshot_for_turn(loop);body,error=publish(loop,draft(host));assert error is None
@@ -91,27 +96,43 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
     assert "2026-09-01 00:00:00" not in body and "证据不足" in body
 
 
-def test_current_presentation_request_changes_only_the_verified_aggregate_claim(engine):
-    loop,cfg,rid,result=_grouped(engine)
-    from tests.support.publication_runtime import commit
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    assert commit(loop,{'role':'assistant'},body) is None
-    request(loop,"请改成业务负责人表达，保留同一事实。",kind='presentation',purposes=['interpretation'],source_answer_id=loop._accepted_answer['answer_id'])
-    snap=snapshot_for_turn(loop);req=next(r for r in snap.as_dict()["requirements"] if r["text"].startswith("请改成"))
+def test_current_presentation_request_changes_only_the_verified_aggregate_claim(engine,tmp_path):
+    from data_agent.agent.context import use_agent_context
+    from copy import deepcopy
+    from tests.support.publication_runtime import NativeRewriteModel,published_refs
+    from tests.support.review_observation import observed_turn
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    loop,cfg,original,ref,raw=_current_grouped(engine,tmp_path)
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     text="按当前分组说明观测差异；金额与三种计数的口径不同，未来行动阈值仍需另行确定。"
-    body,error=_open(loop,snap,req,text);assert error is None
+    model=NativeRewriteModel('business');model.terminal_content=[{'purpose':'interpretation','text':text}]
+    loop.client=loop.auxiliary_llm_client=model
+    result=observed_turn(loop,"请改成业务负责人表达，保留同一事实。")
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1]);body=answer['body']
     assert text in body and has_number(body, 'amount_sum', 20.0) and "投放" not in body
-    assert next(r for r in loop._accepted_answer["requirement_outcomes"] if r["requirement_id"]==req["id"])["status"]=="answered"
-    assert len(loop.client.calls)==1
-    forged=json.loads(_open_raw(snap,req,text));forged["sections"][0]["requirement_ids"]=["rq_other"]
-    body,error=publish(loop,json.dumps(forged,ensure_ascii=False));assert error is None
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes']),result
+    assert len(model.audit_requests)==1 and loop.context.analysis_state.tool_receipts==receipts
+    old={c['id']:c for c in original['source_snapshot']['claims']}
+    current={c['id']:c for c in answer['source_snapshot']['claims']}
+    assert all(current[cid]==old[cid] for cid in published_refs(original,'claim'))
+    assert set(published_refs(answer,'claim'))==set(published_refs(original,'claim'))
+    assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
+    message=next(m for m in reversed(loop.messages) if m.get('answer_id')==answer['answer_id'])
+    assert _cold_refresh_export(cfg,loop.session_id,message,answer)['export_sha256']
+    forged={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':['rq_other'],'parts':[
+        {'kind':'text','purpose':'interpretation','text':text,'claim_refs':published_refs(original,'claim')}]}]}
+    with use_agent_context(loop.context):
+        body,error=publish(loop,json.dumps(forged,ensure_ascii=False));assert error is None
     assert text not in body and has_number(body, 'amount_sum', 20.0)
-    assert next(r for r in loop._accepted_answer["requirement_outcomes"] if r["requirement_id"]==req["id"])["status"]=="partial"
+    assert any(i['code']=='unknown_requirement_ref' for i in loop._accepted_answer['issues'])
 
 
 def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(engine):
     loop,cfg,rid,result=_grouped(engine)
+    component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"请给出有条件行动建议。",kind="conditional_action")
+    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     snap=snapshot_for_turn(loop);req=next(r for r in snap.as_dict()["requirements"] if r["text"]=="请给出有条件行动建议。")
     # Inspect missing-content handling through an isolated no-auditor service.
     # This is not a first runtime publication: the real loop below still owns
@@ -135,8 +156,10 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
 
 def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(engine):
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both",columns=["order_amount"])
+    component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"判断促销增量是否成立",kind="gap")
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
+    snap=confirmed_component_snapshot(loop);body,error=publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
     assert result["measurement_records"]==[{"channel":"all","order_amount_sum":120}]
     assert has_number(body, 'order_amount_sum', 120) and "账面净收益：未计算" in body and "判断促销增量是否成立：证据不足" in body
     assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snap.as_dict()["claims"])
@@ -173,7 +196,7 @@ def test_partial_scope_requires_resolved_same_session_business_confirmation(engi
     else:
         with pytest.raises(ValueError): resolve_confirmation(current)
         if fault=="corrupt":return
-        owned=[c for c in snapshot_for_turn(loop).as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
+        owned=[c for c in confirmed_component_snapshot(loop).as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
         if fault=="foreign_session":
             assert len(owned)==1 and owned[0]["derivation"]["confirmation_id"]==candidate.confirmation_id
             assert all(p["session_id"]==loop.session_id for p in owned[0]["basis_refs"])
@@ -196,7 +219,7 @@ def test_selected_formula_is_visible_in_the_real_business_choice(engine,fault):
     if fault=="none": assert resolve_confirmation(ConfirmationRequest.from_candidate(candidate))["response"]==option.value
     else:
         with pytest.raises(ValueError): resolve_confirmation(ConfirmationRequest.from_candidate(candidate))
-        assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snapshot_for_turn(loop).as_dict()["claims"])
+        assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in confirmed_component_snapshot(loop).as_dict()["claims"])
 
 
 @pytest.mark.parametrize("choice,expected",[("both",86),("coupon",96),("skipped",None),("unconfirmed",None),("missing_cost",None),("old_version",None)])
@@ -204,7 +227,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both" if choice in {"missing_cost","old_version"} else choice,missing=choice=="missing_cost")
     if choice=="old_version":
         frame=loop.context.workspace.get("promo");frame.loc[0,"order_amount"]+=1;loop.context.workspace.add("promo",frame)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
+    snap=confirmed_component_snapshot(loop);body,error=publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
     owned=[c for c in snap.as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
     if expected is None:
         assert not owned and ("账面净收益：证据不足" if choice=="old_version" else "账面净收益：未计算") in body
@@ -219,41 +242,57 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
         assert "账面净收益："+str(expected) in body and "不授予增量、促销因果" in body and not has_number(body, 'order_amount_sum', 120)
         assert any(c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
         forged=json.loads(draft(snap));forged["sections"][0]["parts"].append({"kind":"claim","ref":"c_forged_net"})
-        body,error=publish(loop,json.dumps(forged));assert error is None
+        body,error=publish(loop,PreparedDraft(json.dumps(forged),snap.digest,snapshot=snap));assert error is None
         assert "c_forged_net" not in [t["ref"] for t in loop._accepted_answer["render_trace"] if t["disposition"]=="accepted"]
         assert "账面净收益："+str(expected) in body
 
 
 @pytest.mark.parametrize("fault",["none","changed_source","missing_answer","plan_changed_during_commit"])
-def test_presentation_continuation_requires_published_same_plan_and_source(engine,fault):
-    from tests.support.publication_runtime import commit
-    from tests.support.plan_inputs import declare_original_requirements
-
+def test_presentation_continuation_requires_published_same_plan_and_source(engine,tmp_path,monkeypatch,fault):
+    from data_agent.agent.context import use_agent_context
+    from copy import deepcopy
+    from tests.support.publication_runtime import NativeRewriteModel,published_refs
+    from tests.support.review_observation import observed_turn
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
-    loop,cfg,rid,result=_grouped(engine)
-    snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
-    original=loop._accepted_answer;ref=loop.messages[-1]["answer_ref"]
-    text="请改成分析师表达，保留同一限制。"
-    loop.messages.append({"role":"user","content":text,"request_id":"msg_group_reword"})
-    requested_outputs = [{"kind":"presentation","exact_span":text}]
-    declare_original_requirements(loop,'msg_group_reword',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=original['answer_id'])])
-    assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
+    loop,cfg,original,ref,raw=_current_grouped(engine,tmp_path)
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     if fault=="changed_source":
-        frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)
+        with use_agent_context(loop.context):
+            frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)
     if fault=="missing_answer": (cfg.sessions_resolved/loop.session_id/ref["path"]).unlink()
-    snap=snapshot_for_turn(loop);req=next(r for r in snap.as_dict()["requirements"] if r["text"]==text)
     if fault in {"changed_source","missing_answer"}:
-        assert not req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
+        with use_agent_context(loop.context),pytest.raises((ContractError,ValueError,OSError)):
+            runtime._baseline_product_views(loop,ref)
+        assert loop.context.analysis_state.tool_receipts==receipts
+        assert len(loop.context.analysis_state.accepted_answers)==1
+        return
+    model=NativeRewriteModel('analyst')
+    model.terminal_content=[{'purpose':'interpretation','text':'金额和记录计数属于不同口径；当前观测仍不能确定未来行动阈值。'}]
+    loop.client=loop.auxiliary_llm_client=model
+    attempted=[];original_commit=runtime._commit
+    if fault=='plan_changed_during_commit':
+        def changed_before_commit(owner,message,body):
+            assert has_number(body,'amount_sum',20.0)
+            before=load_canonical_history(owner.session_id)
+            owner.context.analysis_state.analysis_plan={'id':'changed_plan'}
+            refusal=original_commit(owner,message,body)
+            attempted.append(refusal)
+            assert refusal and load_canonical_history(owner.session_id)==before
+            return refusal
+        monkeypatch.setattr(runtime,'_commit',changed_before_commit)
+    result=observed_turn(loop,'请改成分析师表达，保留同一限制。')
+    assert loop.context.analysis_state.tool_receipts==receipts
+    assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
+    if fault=='plan_changed_during_commit':
+        assert attempted and len(loop.context.analysis_state.accepted_answers)==1,result
     else:
-        assert set(req["claim_ids"])=={t["ref"] for t in original["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
-        body,error=_open(loop,snap,req,"金额和记录计数属于不同口径；当前观测仍不能确定未来行动阈值。")
-        assert error is None and has_number(body, 'amount_sum', 20.0)
-        if fault=="plan_changed_during_commit":
-            loop.context.analysis_state.analysis_plan={"id":"changed_plan"}
-            before=load_canonical_history(loop.session_id)
-            assert commit(loop,{"role":"assistant"},body)
-            assert load_canonical_history(loop.session_id)==before
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert has_number(answer['body'],'amount_sum',20.0) and len(model.audit_requests)==1,result
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+        assert set(published_refs(answer,'claim'))==set(published_refs(original,'claim'))
 
 
 @pytest.mark.parametrize("fault",["changed_derived","changed_source","wrong_result_dataset"])
@@ -291,8 +330,10 @@ def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine
 
 def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     loop,cfg,old_rid,result=_grouped(engine)
+    component_ids=list(loop.context.turn_requirement_ids)
     loop.context.workspace.add("current_sales",_source())
     request(loop,"保留独立当前分组结果",{'kind': 'table', 'scope': {'datasets': ['current_sales']}})
+    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     rid,result=execute(loop,"transform_data",{"name":"current_sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
     frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)
     snap=snapshot_for_turn(loop);claims=snap.as_dict()["claims"]
@@ -344,6 +385,30 @@ from tests.support.publication_runtime import snapshot_for_turn
 from tests.support.publication_runtime import publish
 
 
+def _current_grouped(engine,tmp_path):
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.slice3_publication import _joint_http_answer
+    content='加载附件将其命名为sales；保留分组各计数、原始行数；按channel分组计算amount的sum/count/size和order_id的nunique。'
+    parameters={'group_by':['channel'],'agg':{'amount':['sum','count','size'],'order_id':['nunique']}}
+    specs=[{'kind':'table','scope':{'datasets':['sales'],'parameters':{'transform_operation':'group_aggregate',
+        'transform_parameters':parameters,'transform_output':output}}} for output in ('measurement_records','source_observation')]
+    specs.append({'kind':'measurement','scope':{'datasets':['by_channel'],'quantity':'rows','parameters':{
+        'transform_operation':'group_aggregate','transform_parameters':parameters,'transform_output':'derived_rows'}}})
+    model=_NativeProductModel(content,'sales','transform_data',{'name':'sales','save_as':'by_channel',
+        'operation':'group_aggregate','group_by':['channel'],'aggregations':[
+            {'column':'amount','functions':['sum','count','size']},{'column':'order_id','functions':['nunique']}]},specs)
+    requests=[]
+    loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[_source()],'current_grouped',sdk_requests=requests)
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert has_record(answer['body'],{'channel':'A','amount_sum':20.0,'amount_count':2,'amount_size':3,'order_id_nunique':2})
+    assert has_record(answer['body'],{'channel':'B','amount_sum':0.0,'amount_count':1,'amount_size':1,'order_id_nunique':1})
+    claims=answer['source_snapshot']['claims']
+    assert any(c['value'].get('rows')==4 for c in claims if isinstance(c['value'],dict))
+    assert any(c['value']==2 and c['scope']['dataset']=='by_channel' for c in claims)
+    _,cfg=engine;ref=loop.context.analysis_state.accepted_answers[-1]
+    return loop,cfg,answer,ref,(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+
+
 def _grouped(engine, *, dated=False):
     loop, cfg=engine
     frame=_source()
@@ -371,9 +436,7 @@ def _grouped(engine, *, dated=False):
     })
     # Revalidate the same original declarations and capture the newly created
     # subject through the original fixture owner. No scope is appended here.
-    # Then adopt the byte-verified row through the original catalogue API.
     from tests.support.plan_inputs import declare_goal_deliveries
-    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.session.history import load_canonical_history
     declare_goal_deliveries(loop,[])
@@ -384,9 +447,6 @@ def _grouped(engine, *, dated=False):
     row=next(c for c in claims if c['basis_refs'][0]['result_path']==['rows'])
     assert row['scope']['dataset']=='by_channel' and row['target']['subject_data_identities']=={
         'by_channel':loop.context.workspace._publication_data_identity('by_channel')}
-    record_execution_targets(loop.context.analysis_state,load_canonical_history(loop.session_id),loop.context.workspace,{
-        'requirement_revision':loop.context.analysis_state.requirement_revision,
-        'bindings':[{'delivery_id':delivery['id'],'catalogue_ids':[row['id']]}]})
     return loop,cfg,rid,result
 
 
@@ -410,6 +470,7 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
     if missing: frame["channel_cost"]=float("nan")
     loop.context.workspace.add("promo",frame)
     request(loop,"计算账面净收益",{'kind': 'measurement', 'scope': {'datasets': ['promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
+    component_ids=list(loop.context.turn_requirement_ids)
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="aggregate_turn",workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]["request_id"],exact_span="账面净收益",dataset="promo",column="increment",cost_scopes=[["coupon"],["coupon","channel_cost"]])
     assert candidate is not None
@@ -418,7 +479,9 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
     if choice is not None:
         response=candidate.options[0 if choice=="coupon" else 1].value if choice in {"both","coupon"} else choice
         service.respond(loop.session_id,candidate.confirmation_id,response,record.version,"aggregate_choice")
-    if columns is not None: request(loop,"报告已观测的订单金额原列合计",{'kind':'table','scope':{'datasets':['promo']}})
+    if columns is not None:
+        request(loop,"报告已观测的订单金额原列合计",{'kind':'table','scope':{'datasets':['promo']}})
+        loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     rid,result=execute(loop,"transform_data",{"name":"promo","save_as":"promo_group","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":col,"functions":["sum"]} for col in (columns if columns is not None else ["order_amount","increment","coupon","channel_cost"])]})
     return loop,cfg,candidate,service,rid,result
 

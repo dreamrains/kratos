@@ -750,7 +750,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
     from plotly.graph_objects import Figure
     loop, cfg = engine
     def png_unavailable(*args, **kwargs):

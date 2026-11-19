@@ -441,7 +441,7 @@ def test_aggregate_does_not_promote_text_or_nonfinite_sum_to_completed_numeric_f
 
 @pytest.mark.parametrize("missing", ["dataset", "metric"])
 def test_plan_cannot_define_away_an_explicit_original_source_or_metric(engine, missing):
-    from tests.support.plan_inputs import declare_original_requirements
+    from tests.support.plan_inputs import declare_component_requirements, component_record
     from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
     from data_agent.session.history import load_canonical_history
     loop, _ = engine
@@ -449,7 +449,7 @@ def test_plan_cannot_define_away_an_explicit_original_source_or_metric(engine, m
     content = "Report the totals for every explicitly requested source and metric."
     scope = {"datasets": ["orders", "other"] if missing == "dataset" else ["orders"], "metrics": ["amount", "cost"] if missing == "metric" else ["amount"], "quantity": "sum"}
     loop.messages.append({"role": "user", "content": content, "request_id": "original_complete"})
-    declare_original_requirements(loop,'original_complete',[dict(op='add',start=0,end=len(content),kind='result',business_scope=scope)])
+    declare_component_requirements(loop,[component_record(loop,'original_complete',source_start=0,source_end=len(content),semantic_kind='result',business_scope=scope,attributes={})])
     state = loop.context.analysis_state
     req = state.answer_requirements[0]
     plan = {"contract_version": "stage3c0b.v2", "requirement_revision": state.requirement_revision, "goal": content,

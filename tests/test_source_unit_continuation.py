@@ -30,7 +30,6 @@ def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine
     from pathlib import Path
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
-    from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import save_session,load_canonical_history
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));
     from tests.support.slice3_publication import _joint_trust_original
@@ -45,7 +44,13 @@ def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine
     content='沿用原amount同币总额，保留原单位字段；仅重新安排正式步骤。';msgid='unit_reuse_'+change
     loop._reset_turn_tracking()
     loop.messages.append(dict(role='user',content=content,request_id=msgid));save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v2'},merge_protect=False);loop._last_jsonl_idx=len(loop.messages)
-    state=loop.context.analysis_state;ids=update_requirements(state,load_canonical_history(loop.session_id),msgid,[dict(op='reuse',start=0,end=len(content),kind='result',target_id=rid)],expected_revision=state.requirement_revision);loop.context.turn_requirement_ids=ids
+    state=loop.context.analysis_state
+    history=load_canonical_history(loop.session_id)
+    owner=next(r for r in state.answer_requirements if r['id']==rid)
+    owner.setdefault('continuation_refs',[]).append(dict(source_message_ref=msgid,source_start=0,source_end=len(content),
+        original_text=content,source_history_revision=history.revision,source_history_digest=history.sha256))
+    state.requirement_revision+=1
+    loop.context.turn_requirement_ids=[rid]
     if change in {'unrelated','source_changed'}:
         loop.prepare_for_bound_upload()
         result=loop.context.workspace.add('other',pd.DataFrame(dict(x=[999.]))) if change=='unrelated' else loop.context.workspace.add('sales',frame.assign(currency=['USD','USD']))

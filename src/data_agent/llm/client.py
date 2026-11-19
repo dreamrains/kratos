@@ -295,7 +295,6 @@ def _parse_response(resp: Any) -> Response:
 class LLMClient:
     """One injectable request boundary for sync, streaming and auxiliary work."""
 
-    _MAX_RETRIES = 3  # Compatibility constant; per-instance policy is authoritative.
     _DEFAULT_TIMEOUT = 120
     allow_stream_sync_fallback = False
     manages_request_timeout = True

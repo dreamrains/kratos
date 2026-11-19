@@ -1457,7 +1457,12 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         source_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}
         has_body = (answer.get('body') and not any(published.values()) and len(matched) == len(relations)
                     and all(origin['id'] in source_ids for origin in matched))
-        if not (context or binding.get('artifact_ids') or binding.get('effect_ids') or has_body):
+        root_context = next((bindings[origin['id']] for origin in by_id.values()
+            if req.get('presentation_role') == 'style' and origin.get('source_answer_id') == aid
+            and origin['source_message_ref'] == req['source_message_ref']), {})
+        has_root_product = (not root_context.get('gap')
+                            and (root_context.get('artifact_ids') or root_context.get('effect_ids')))
+        if not (context or binding.get('artifact_ids') or binding.get('effect_ids') or has_body or has_root_product):
             binding['gap'] = {'status': 'evidence_insufficient', 'reason': '明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
     return bindings
 
@@ -1791,6 +1796,8 @@ _INLINE_DAY = re.compile(r'在\s*(\d{4}-\d{2}-\d{2})\s*(?:当天|当日)\s*的\s
 _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
                            r'(?:(?:仅|只)(?:统计|计算|取|保留|纳入|包含)|仅限(?:于)?|(?:统计|计算)范围(?:为|是)|'
                            r'(?:仅|只)\s*(?=\d)|only\s+(?:include|count|sum)\b)[\s\S]+)', re.IGNORECASE)
+_ATTACHED_MEASUREMENT_LIMIT = re.compile(
+    r'(?:^|(?<=[。；;，,]))\s*(?:[。；;，,]\s*)?(?P<scope>(?:(?:只|仅|继续剔除)[^。；;！？!\n]+|沿用[^，,。；;！？!\n]+口径))')
 _MEASUREMENT_EXPLANATION = re.compile(
     r'(?:[，,]\s*(?:并\s*)?|\s*并\s*)(?:解释|说明)'
     r'(?:(?:当前|仍未核验|解释|限制|口径|范围|单位未知|未知单位|及其|和|与|及|的|、)\s*)+[。！？!?]?\s*$')
@@ -2205,14 +2212,14 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
         bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
         if export_span:
             bound['report_export_text'] = export_text
-        if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
+        if not measures:
             continue  # An open method still needs an actual C14 slot.
         for measure in measures:
             measure_text = measure.pop('measurement_text', anchor_clause)
             following = request_text[anchor_end:]
-            if not _restricted(measure) and following:
+            if following and (not _restricted(measure) or not measure['quantity'] and not measure.get('restriction')):
                 # A directly attached limiting clause still modifies this measure.
-                suffix = re.match(r'\s*(?:[。；;，,]\s*)?((?:(?:只|仅|继续剔除)[^。；;！？!\n]+|沿用[^，,。；;！？!\n]+口径))', following)
+                suffix = _ATTACHED_MEASUREMENT_LIMIT.match(following)
                 if suffix:
                     measure['restriction'] = suffix[1].strip()
                     _record_day(measure, _DAY_SCOPE.fullmatch(measure['restriction']))
@@ -2220,6 +2227,8 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
             measure.update(original_text=measure_text, source_start=anchor_offset)
             if measure['quantity']:
                 _bind_measurement_columns(measure, workspace._native_input_schema(name) or {})
+        if all(not measure['quantity'] and not measure.get('restriction') for measure in measures):
+            continue  # Open methods use C14; they do not gain a local measurement license.
         for measure in measures:
             if measure not in bound['measurements']:
                 bound['measurements'].append(measure)
@@ -2553,6 +2562,16 @@ def upload_input_requested(root, name, action, target=None):
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action == 'load_data':
+        from ..request_language import affirmative_directive
+        input_action = r'(?:读取|加载|载入|导入)'
+        input_operand = (r'(?:' + _attachment_operand(_source_operand(filename),implicit=True)
+                         + r'|(?:任何|所有|全部)?\s*(?:附件|文件)(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+)|'
+                         + _source_operand(target or name) + r'|(?:文件|附件)\s*' + _source_operand(filename) + ')')
+        denied = re.compile(input_action + r'(?:\s*(?:或|和|及|与)\s*' + input_action + r')*\s*' + input_operand)
+        if any(not affirmative_directive(clause[0][:action.start()])
+               for clause in _DIRECTIVE_CLAUSES.finditer(original)
+               for action in denied.finditer(clause[0])):
+            return False
         # An explicit same-name list binds each current ticket independently.
         # It cannot assign a different alias or select a subset of the uploads.
         if len(uploads) > 1 and target == name:
@@ -2567,16 +2586,6 @@ def upload_input_requested(root, name, action, target=None):
         # request. It cannot skip, reorder or reuse a ticket.
         binding = _positional_alias_binding(original, uploads)
         if target and binding is not None and binding.get(target) == name:
-            from ..request_language import affirmative_directive
-
-            input_action = r'(?:读取|加载|载入|导入)'
-            input_operand = (rf'(?:(?:任何|所有|全部)?\s*(?:附件|文件)|'
-                             + _source_operand(target) + '|' + _source_operand(filename) + ')')
-            denied = re.compile(input_action + r'(?:\s*(?:或|和|及|与)\s*' + input_action + r')*\s*' + input_operand)
-            if any(not affirmative_directive(clause[0][:action.start()])
-                   for clause in _DIRECTIVE_CLAUSES.finditer(original)
-                   for action in denied.finditer(clause[0])):
-                return False
             if _positional_alias_binding(original, uploads, input_only=True) is None:
                 # Ordinal assignment is metadata. This bounded input form
                 # also needs the complete affirmative use of that object set.
@@ -2650,7 +2659,7 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     measure = _literal_measurement(tail[day.end():] if day else tail)
     if measure is None:
         measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
-        if not day and (limit := _SCOPE_CLAUSE.search(tail)):
+        if not day and (limit := _SCOPE_CLAUSE.search(tail) or _ATTACHED_MEASUREMENT_LIMIT.search(tail)):
             measure['restriction'] = limit['scope']
             _record_day(measure, _DAY_SCOPE.fullmatch(limit['scope']))
     if day:

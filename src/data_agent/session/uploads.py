@@ -1292,7 +1292,7 @@ def _object_actual_input(context, replacement, request_id, root_id):
     found = []
     for receipt in context.analysis_state.tool_receipts:
         if (receipt.get("tool_name") not in {"load_data", "reload_data"}
-                or receipt.get("arguments", {}).get("name") != replacement
+                or receipt.get('operation_binding', {}).get('operation', {}).get('arguments', {}).get('name') != replacement
                 or receipt.get("request_requirement_id") != root_id
                 or root_id not in receipt.get("requirement_ids", [])):
             continue

@@ -11,10 +11,20 @@ _SOLE_DIFFERENCE = re.compile(r'(?:只|仅|只需|只要|仅需)\s*(?:报告|给
 
 def _sole_difference_scope(root, receipts):
     """The request asks only for the difference and one compare receipt proves it."""
-    from .requirements import _without_upload_footer, analysis_obligation_sources
+    from .requirements import _without_upload_footer, analysis_obligation_sources, _DIRECTIVE_CLAUSES, _REQUEST
+    from ..request_language import affirmative_directive
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
-    if not original or not _SOLE_DIFFERENCE.search(original):
+    clauses=[clause[0] for clause in _DIRECTIVE_CLAUSES.finditer(original)]
+    directives=[(index,match) for index,clause in enumerate(clauses)
+                for match in _SOLE_DIFFERENCE.finditer(clause)]
+    if not directives:
+        return None
+    index,match=directives[-1]
+    if (not re.fullmatch(_REQUEST+r'(?:现在\s*)?'+_SOLE_DIFFERENCE.pattern,clauses[index].strip())
+            or any(re.search(r'(?:报告|输出|展示|给出)\s*(?:差值|差额)',clause)
+                   and not affirmative_directive(clause)
+                   for clause in clauses[index+1:])):
         return None
     sources = analysis_obligation_sources(root)
     if len(sources) != 1:
@@ -32,19 +42,6 @@ def _sole_difference_scope(root, receipts):
 
 
 
-def historical_response_projection_schema():
-    """Validate stored historical bytes only; no live tool accepts this input."""
-    from .deliveries import business_scope_schema
-    from .native import MINIMAL_PRODUCT_CONTRACTS
-    kinds = {'chart'} | {kind for contract in MINIMAL_PRODUCT_CONTRACTS.values() for kind in contract['kinds']}
-    return {'type': 'object', 'additionalProperties': False,
-        'required': ['source_ref', 'results'], 'properties': {
-            'source_ref': {'type': 'string', 'minLength': 1},
-            'results': {'type': 'array', 'minItems': 1, 'maxItems': 64,
-                'items': {'type': 'object', 'additionalProperties': False,
-                    'required': ['kind', 'scope'], 'properties': {
-                        'kind': {'enum': sorted(kinds)},
-                        'scope': business_scope_schema()}}}}}
 
 
 def row_quantity(row):
@@ -52,11 +49,10 @@ def row_quantity(row):
 
 
 def presentation_products(root, rows, receipts, *, business=None, receipt_owners=None, request_id=None):
-    """One projection for live, author, final and cold readers.
+    """Project verified request and confirmed scopes for every current consumer.
 
-    Unconfirmed descriptions, including saved historical response_projection,
-    cannot filter receipt identities or select defaults. Only confirmed closed
-    scope can supply defaults; the main author selects other actual products.
+    Bound measurements supply required products; other actual products remain
+    author-selected. Receipt identities and original scopes remain unchanged.
     """
     if not root:
         return [], []

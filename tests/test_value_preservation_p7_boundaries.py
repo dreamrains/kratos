@@ -31,7 +31,7 @@ def _p7_actual(loop,include_b):
         specs.append({'kind':'series','scope':{'datasets':['channel_B'],'metrics':['retention']}})
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
     from data_agent.session.history import save_session
-    from tests.support.plan_inputs import declare_original_requirements,declare_goal_deliveries
+    from tests.support.plan_inputs import declare_component_requirements, component_record,declare_goal_deliveries
     loop._reset_turn_tracking()
     loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
     clauses=['解释渠道 A 的留存边界']+(['解释渠道 B 的留存'] if include_b else [])
@@ -39,8 +39,7 @@ def _p7_actual(loop,include_b):
     loop.messages.append({'role':'user','content':content,'request_id':request_id})
     save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
-    ids=declare_original_requirements(loop,request_id,[dict(op='add',start=content.index(text),end=content.index(text)+len(text),
-        kind='result',purposes=['interpretation'],business_scope=spec['scope']) for text,spec in zip(clauses,specs)])
+    ids=declare_component_requirements(loop,[component_record(loop,request_id,source_start=content.index(text),source_end=content.index(text) + len(text),semantic_kind='result',business_scope=spec['scope'],attributes={'purposes': ['interpretation']}) for text, spec in zip(clauses, specs)])
     declare_goal_deliveries(loop,[(rid,spec['kind'],spec['scope']) for rid,spec in zip(ids,specs)])
     loop._publication_turn_id='runtime_turn'
     execute(loop,"curve_fitting",{"name":"channel_A","x_col":"day","y_col":"retention"})

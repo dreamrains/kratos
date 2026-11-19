@@ -228,31 +228,6 @@ def operation_spec(action,arguments):
     result={"action":action,"arguments":args};encode(result);return result
 
 
-def historical_receipt_operation_spec(receipt):
-    """Decode a saved operation identity; never admit old arguments to execution.
-
-    The receipt reader verifies the original result bytes before this decoder,
-    and compares the decoded identity with its original pre-dispatch binding.
-    Retired proposal bytes remain identity provenance only, with no selection
-    or completion authority. Live operation_spec and tool dispatch stay strict.
-    """
-    action, arguments = receipt['tool_name'], deepcopy(receipt['arguments'])
-    if action not in {'start_analysis', 'continue_analysis'} or 'response_projection' not in arguments:
-        return operation_spec(action, arguments)
-    from jsonschema import Draft7Validator
-    from .presentation_scope import historical_response_projection_schema
-    proposal = arguments.pop('response_projection')
-    if proposal is None:
-        # The retired nullable branch normalized exactly like omission. This
-        # receipt-only decoder never restores that argument to live admission.
-        return operation_spec(action, arguments)
-    errors = list(Draft7Validator(historical_response_projection_schema()).iter_errors(proposal))
-    if errors:
-        raise ContractError('operation_arguments', errors[0].message)
-    spec = operation_spec(action, arguments)
-    spec['arguments']['response_projection'] = proposal
-    encode(spec)
-    return spec
 
 
 def operation_sources(action,arguments):
@@ -562,7 +537,7 @@ def historical_source_operation(context, receipt, raw):
     if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
             or structured_result_digest(result) != receipt.get('structured_result_sha256')):
         raise ContractError('archive_receipt', '原换版工具结果不可核。')
-    spec = historical_receipt_operation_spec(receipt)
+    spec = operation_spec(receipt['tool_name'], receipt['arguments'])
     return result, _operation_origin(context, receipt, spec), spec
 
 

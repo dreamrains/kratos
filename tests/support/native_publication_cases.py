@@ -16,7 +16,7 @@ def _save_native_case_observation(tmp_path,loop,name,**observations):
 def _s1_register(loop, content, specs, *, dependencies=False):
     # Unit plan/algorithm setup, not a model/public-entry acceptance fixture.
     from data_agent.session.history import save_session,load_canonical_history
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     state=loop.context.analysis_state
@@ -26,7 +26,8 @@ def _s1_register(loop, content, specs, *, dependencies=False):
     loop._last_jsonl_idx=len(loop.messages)
     datasets=sorted({n for s in specs for n in s.get("scope",{}).get("datasets",[])})
     purposes=list(dict.fromkeys(s['kind'] for s in specs if s['kind'] in {'knowledge','interpretation','limitation','conditional_action'}))
-    ids=update_requirements(state,load_canonical_history(loop.session_id),request_id,[{"op":"add","start":0,"end":len(content),"kind":"result",**({'purposes':purposes} if purposes else {}),"business_scope":({"datasets":datasets} if datasets else {})}],expected_revision=state.requirement_revision)
+    ids=install_requirement_fixtures(state,[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),request_id,content,
+        semantic_kind='result',business_scope={'datasets':datasets} if datasets else {},attributes={'purposes':purposes} if purposes else {})])
     for dataset in datasets:
         _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
     declarations=[dict(s,requirement_id=ids[0],label="Required product "+str(i)) for i,s in enumerate(specs) if s["kind"] not in {"knowledge","interpretation","limitation","conditional_action"}]

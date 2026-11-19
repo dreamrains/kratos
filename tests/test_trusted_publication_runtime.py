@@ -289,7 +289,7 @@ def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
 def test_different_result_goals_cannot_share_one_identical_candidate_mapping(engine):
     from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from data_agent.agent.publication.requirements import project_requirements
-    from tests.support.publication_runtime import update_requirements
+    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     from tests.test_trusted_publication_semantics import history,source_ref,change
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
@@ -298,7 +298,9 @@ def test_different_result_goals_cannot_share_one_identical_candidate_mapping(eng
     content="金额均值和最大值"
     scope={"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}
     state=loop.context.analysis_state
-    update_requirements(state,history(content),source_ref(content),[change(content,"金额均值",business_scope=scope),change(content,"最大值",business_scope=dict(scope,quantity="max"))],expected_revision=0)
+    install_requirement_fixtures(state,[requirement_fixture(loop.session_id,history(content),source_ref(content),text,
+        source_start=content.index(text),semantic_kind='result',business_scope=value)
+        for text,value in [('金额均值',scope),('最大值',dict(scope,quantity='max'))]])
     from tests.support.plan_inputs import declare_goal_deliveries
     declare_goal_deliveries(loop,[(r["id"],"measurement",r["business_scope"]) for r in state.answer_requirements])
     rid,_=execute(loop,"describe_dataset",{"name":"orders"})

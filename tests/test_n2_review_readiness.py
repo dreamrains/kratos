@@ -49,20 +49,18 @@ def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeyp
 
 @pytest.mark.parametrize('action,args',[('start_analysis',{'datasets':['orders']}),
                                       ('continue_analysis',{'task_id':None})])
-def test_historical_null_proposal_keeps_old_normalized_identity_but_never_live_admission(action,args):
+def test_retired_null_proposal_is_rejected_without_mutating_original_arguments(action,args):
     from data_agent.tools import analysis_flow
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.native import operation_spec,historical_receipt_operation_spec
+    from data_agent.agent.publication.native import operation_spec
     from data_agent.agent.publication.contracts import ContractError
     receipt={'tool_name':action,'arguments':dict(args,response_projection=None)}
     before=deepcopy(receipt)
-    assert historical_receipt_operation_spec(receipt)==operation_spec(action,args)
-    assert 'response_projection' not in historical_receipt_operation_spec(receipt)['arguments']
     assert registry.get(action).argument_errors(receipt['arguments'])
     with pytest.raises(ContractError):operation_spec(action,receipt['arguments'])
     for invalid in (dict(receipt,arguments=dict(args,response_projection=17)),
                     dict(receipt,arguments=dict(args,response_projection=None,foreign_grant=True))):
-        with pytest.raises(ContractError):historical_receipt_operation_spec(invalid)
+        with pytest.raises(ContractError):operation_spec(invalid['tool_name'],invalid['arguments'])
     assert receipt==before
 
 

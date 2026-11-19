@@ -346,12 +346,15 @@ def _actual_comparisons(engine,frames=None):
     import pandas as pd
     loop,cfg=engine
     loop.context.workspace.add("F-SALES",pd.DataFrame({"date":pd.date_range("2026-09-01",periods=12),"amount":[10]*12}))
+    component_ids=[]
     for n in (1,2):
         name="src_"+str(n)
         loop.context.workspace.add(name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*n,3*n,5*n,2*n,3*n,5*n,n]}))
         if frames and n in frames: loop.context.workspace.add(name,frames[n])
         _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
+        component_ids.extend(loop.context.turn_requirement_ids)
         _,result=_v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
         if not frames or n not in frames: assert result["period_a"]["rows"]==3 and result["period_b"]["rows"]==4
         else: assert result["period_a"]["rows"]+result["period_b"]["rows"]==len(frames[n])
+    loop.context.turn_requirement_ids=component_ids
     return loop,cfg

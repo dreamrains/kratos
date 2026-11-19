@@ -103,7 +103,7 @@ def _create_execution_authorization_owner():
                                  '仅选择能独立确定的对象，单一候选也不能默认授予改写。依据不足留空。')
             else:
                 instructions += '改写须同时给准确 history_answer_id。仅选择能独立确定的对象，依据不足留空。'
-        if request.get('prior_reference_incomplete') or request.get('history_candidates_incomplete'):
+        if request.get('history_candidates_incomplete'):
             instructions += ' 字面匹配的业务依据超限或不全，不能凭剩余历史确定该指代；需依赖该指代的许可保持未确定。'
         if request.get('cross_round_proposals'):
             instructions += (' proposed_actions 的 provenance 标明每项提出轮次、归属帧与时间。'
@@ -114,15 +114,14 @@ def _create_execution_authorization_owner():
 
     def _reason_schema(request):
         schema = {'type':'string','minLength':1,'maxLength':500}
-        if 'reason_sources' in request:
-            binding = request['binding']
-            expected = {'current_request': {'source_message_ref':binding['request_id'],
-                        'source_sha256':binding['source_sha256']}}
-            if request['reason_sources'] != expected:
-                raise ContractError('execution_authorization_origin','短依据引用没有绑定本次完整规范原问。')
-            # Narrow the same required bounded field. Never truncate an SDK
-            # response, accept partial decisions, or infer permission from it.
-            schema['enum'] = list(expected)
+        binding = request['binding']
+        expected = {'current_request': {'source_message_ref':binding['request_id'],
+                    'source_sha256':binding['source_sha256']}}
+        if request.get('reason_sources') != expected:
+            raise ContractError('execution_authorization_origin','短依据引用没有绑定本次完整规范原问。')
+        # Narrow the same required bounded field. Never truncate an SDK
+        # response, accept partial decisions, or infer permission from it.
+        schema['enum'] = list(expected)
         return schema
 
 
@@ -796,9 +795,7 @@ def _create_execution_authorization_owner():
         if record['status'] == 'decided':
             response = _read_original(loop, record.get('response_ref'))
             decisions = _parse_decisions(request, response)
-            # Old originals sealed a request-wide denial. Verify that decision
-            # as recorded without allowing the old marker to grant new actions.
-            allowed = {} if request.get('prior_reference_incomplete') else _allowed(request, catalog, decisions)
+            allowed = _allowed(request, catalog, decisions)
             if allowed != record.get('allowed_contracts'):
                 raise ContractError('execution_authorization_original', '许可集合与原SDK裁决不一致。')
             selected = _selected_budget(request, decisions)
@@ -830,8 +827,7 @@ def _create_execution_authorization_owner():
                 raise ContractError('execution_authorization_unclosed',
                     '本请求的前置调用未取得可用闭合响应；停止本轮，保留原请求及失败原件。')
         checked = {**record, 'request_original': original,
-                'prior_reference_incomplete': bool(request.get('prior_reference_incomplete')
-                    or request.get('history_candidates_incomplete')),
+                'history_candidates_incomplete': bool(request.get('history_candidates_incomplete')),
                 'historical_bindings': original.get('historical_bindings', {}),
                 'history_business_id': decisions.get('history_business_id'),
                 'history_answer_id': decisions.get('history_answer_id'),
@@ -1979,7 +1975,7 @@ def _create_execution_authorization_owner():
         if not record or confirmed:
             return
         selected = record.get('history_business_id')
-        if record['prior_reference_incomplete'] or selected not in (None, business_id):
+        if record['history_candidates_incomplete'] or selected not in (None, business_id):
             raise ContractError('execution_reference_unresolved', '本动作未绑定本次原问的明确历史业务。',
                                 fault_scope='call', recoverability='correct_proposal')
 

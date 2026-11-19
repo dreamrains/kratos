@@ -1,4 +1,5 @@
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
+from tests.support.rewrite_author import rewrite_response
 
 import json
 
@@ -246,8 +247,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
             slots=view.get('answer_slots',{})
             if not slots:
                 return Response(tool_calls=[ToolCall('stale_unit_baseline','submit_answer',{'content':[{'purpose':'limitation','text':'原接受答案来源版本已变化，不能复用原事实。'}]})])
-            return Response(tool_calls=[ToolCall('exact_unit_rewrite','rewrite_answer',{'source_answer':next(k for k,v in slots.items() if v==original['answer_id']),
-                'audience':'plain','scope':'turn','content':[{'purpose':'interpretation','text':'订单合计180块钱。'}]})])
+            return rewrite_response(view, source_answer=next((k for k, v in slots.items() if v == original['answer_id'])), audience='plain', scope='turn', content=[{'purpose': 'interpretation', 'text': '订单合计180块钱。'}], call_id='exact_unit_rewrite')
     loop.client=FollowClient();loop.auxiliary_llm_client=loop.client
     body=loop.run_turn_structured(text).content
     assert "180块钱" not in body and has_number(body, 'amount：sum', 180)

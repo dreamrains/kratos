@@ -1,6 +1,7 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+from tests.support.rewrite_author import rewrite_response
 
 import json
 from pathlib import Path
@@ -101,7 +102,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
             if not self.attempted:
                 from data_agent.llm.client import ToolCall
                 self.attempted=True
-                response=Response(tool_calls=[ToolCall('foreign_answer_probe','rewrite_answer',{'source_answer':foreign_id,'audience':'analyst','scope':'turn','content':[]})])
+                response=Response(tool_calls=[ToolCall('foreign_answer_probe','rewrite_answer',{'source_answer': foreign_id, 'audience': 'analyst', 'scope': 'turn'})])
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 call=response.tool_calls[0]
                 self.probe_observation={'request_source':deepcopy(view['request_source']),
@@ -122,7 +123,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
     actual=next(r for r in manager.get('original_ac03_a').context.analysis_state.answer_requirements if r['id']==req['id']);assert not actual.get('source_answer_id')
     probe=model.probe_observation
     assert probe['returned_probe']=={'id':'foreign_answer_probe','name':'rewrite_answer',
-        'arguments':{'source_answer':foreign_id,'audience':'analyst','scope':'turn','content':[]},'raw_arguments':None}
+        'arguments':{'source_answer':foreign_id,'audience':'analyst','scope':'turn'},'raw_arguments':None}
     assert probe['answer_slots']=={'answer_'+str(i):b['answer_id'] for i,b in enumerate(probe['reusable_answers'])}
     assert foreign_id not in probe['answer_slots'].values() and all(b['answer_id']!=foreign_id for b in probe['reusable_answers'])
     original_spans=[s for s in probe['request_source']['spans'] if s['ref']==probe['request_source']['message_ref']]
@@ -503,7 +504,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
                 self.expected_root_kind='presentation'
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slot=next(k for k,v in view['answer_slots'].items() if v==self.original_id)
-                return Response(tool_calls=[ToolCall('six_source_rewrite_'+str(len(messages)),'rewrite_answer',{'source_answer':slot,'audience':'analyst','scope':'turn','content':[]})])
+                return rewrite_response(view, source_answer=slot, audience='analyst', scope='turn', content=[], call_id='six_source_rewrite_' + str(len(messages)))
             return super().chat(messages,tools=tools,system=system,**kw)
     model=Model(RunTrace(tmp_path));factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager;sid='original_b03_compact';captures=[]
     def turn(http,text):
@@ -748,7 +749,7 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 slot = next((k for k, v in view['answer_slots'].items() if v == self.original_id))
                 content = []
-                return Response(tool_calls=[ToolCall('p6_exact_rewrite_' + str(len(messages)), 'rewrite_answer', {'source_answer': slot, 'audience': 'analyst', 'scope': 'turn', 'content': content})])
+                return rewrite_response(view, source_answer=slot, audience='analyst', scope='turn', content=content, call_id='p6_exact_rewrite_' + str(len(messages)))
             if self.delegate_phase != self.phase:
                 copies = []
                 actions = list(tools)

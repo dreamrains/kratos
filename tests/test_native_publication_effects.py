@@ -172,21 +172,34 @@ def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
 
 @pytest.mark.parametrize("changed",[False,True])
 def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_file(engine,changed):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from tests.test_trusted_publication_runtime import request
+    from copy import deepcopy
+    from tests.support.publication_runtime import _NativeProductModel,NativeRewriteModel,published_refs
+    from tests.support.review_observation import observed_turn
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;args={"path":"note.txt","content":"original"}
-    native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
-    first=snapshot_for_turn(loop);root=first.as_dict()["requirements"][0];effect=first.as_dict()["effects"][0]
-    body,error=publish(loop,encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [dict(requirement_ids=[root["id"]],parts=[dict(kind="effect",ref=effect["id"])])]}));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
-    answer_id=loop._accepted_answer["answer_id"];effect_id=first.as_dict()["effects"][0]["id"]
+    model=_NativeProductModel('',None,'write_file',args,[_operation_spec('write_file',args)])
+    loop.client=loop.auxiliary_llm_client=model
+    observed_turn(loop,'创建note.txt文件，内容为original。')
+    ref=loop.context.analysis_state.accepted_answers[-1];original=read_answer(loop.session_id,ref)
+    raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+    effect_id,=published_refs(original,'effect')
+    effect,=[e for e in original['source_snapshot']['effects'] if e['id']==effect_id]
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     if changed:(cfg.sessions_resolved/loop.session_id/"output/note.txt").write_text("changed",encoding="utf-8")
-    request(loop,"展示并解释刚才创建的文件",kind="presentation",source_answer_id=answer_id)
-    host=snapshot_for_turn(loop).as_dict();req=next(r for r in host["requirements"] if r["id"]==loop.context.turn_requirement_ids[0])
-    assert not req["claim_ids"]
-    if changed:assert not req["effect_ids"] and req["gap"]["status"]=="evidence_insufficient"
-    else:assert req["effect_ids"]==[effect_id] and any(e["id"]==effect_id for e in host["effects"])
+    if changed:
+        with pytest.raises(ValueError):runtime._baseline_product_views(loop,ref)
+        assert len(loop.context.analysis_state.accepted_answers)==1
+    else:
+        rewrite=NativeRewriteModel();rewrite.terminal_content=[{'purpose':'interpretation','text':'文件保留刚才写入的原内容和来源，操作效果没有变化。'}]
+        loop.client=loop.auxiliary_llm_client=rewrite
+        result=observed_turn(loop,'展示并解释刚才创建的文件，保留同一效果。')
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert published_refs(answer,'effect')==[effect_id] and not published_refs(answer,'claim'),result
+        assert next(e for e in answer['source_snapshot']['effects'] if e['id']==effect_id)==effect
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert loop.context.analysis_state.tool_receipts==receipts
+    assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
 
 def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
