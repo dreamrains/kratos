@@ -24,8 +24,7 @@ def authorization_response(request, *, permitted, budget_profile=None, history_a
     else:
         raise ValueError('An explicit fixed permission oracle is required')
     payload={'allowed_slots':[slot for slot,row in request['tool_catalog'].items() if row['name'] in allowed],
-             'reason':('current_request' if 'reason_sources' in request else
-                       'Frozen original-input permission oracle; natural authorization quality remains unassessed.')}
+             'reason':'current_request'}
     if history_answer_id is not None:
         payload['history_answer_id'] = history_answer_id
     if history_business_id is not None:

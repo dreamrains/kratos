@@ -10,12 +10,10 @@ def _s3_original_authorization(model,messages,tools,*,permitted):
     """A named original-input oracle on the real independent typed call."""
     assert is_authorization_request(tools)
     value=json.loads(messages[-1]['content'])
-    if value['schema']=='request_execution_authorization.v3':
-        assert value['proposed_actions'].keys()==value['tool_catalog'].keys()
-        assert all(item['name']==value['tool_catalog'][slot]['name']
-                   for slot,item in value['proposed_actions'].items())
-    else:
-        assert value['schema']=='request_execution_authorization.v2'
+    assert value['schema']=='request_execution_authorization.v3'
+    assert value['proposed_actions'].keys()==value['tool_catalog'].keys()
+    assert all(item['name']==value['tool_catalog'][slot]['name']
+               for slot,item in value['proposed_actions'].items())
     model.authorization_requests.append(deepcopy(value))
     return authorization_response(value,permitted=permitted)
 

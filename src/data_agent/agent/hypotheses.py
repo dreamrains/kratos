@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import hashlib
 import math
-import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -19,7 +18,6 @@ from data_agent.config import get_config
 _RELATION_TYPES = ("supports", "refutes")
 _OBSERVED_DIRECTIONS = ("increased", "decreased", "flat")
 _CAUSAL_METHODS = {"causal", "ab_test", "experiment", "did", "difference_in_differences"}
-_TAG_CLAIM_TYPES = {"primary": "descriptive", "alternative": "causal", "baseline": "statistical"}
 _DECIDED_STATUSES = {"supported", "refuted", "contested"}
 
 
@@ -675,24 +673,6 @@ def _evidence_in_scope(record: dict[str, Any], set_plan: str, set_dataset: str) 
     return True
 
 
-def _evidence_relates_to_claim(claim: Any, evidence: dict[str, Any]) -> bool:
-    """Candidate association signal only; never a support verdict."""
-    claim_text = _text(claim).lower()
-    evidence_text = " ".join([
-        _text(evidence.get("claim")),
-        _text(evidence.get("summary")),
-        _text(evidence.get("result_summary")),
-    ]).lower()
-    if not claim_text or not evidence_text:
-        return False
-    if claim_text in evidence_text:
-        return True
-    claim_tokens = _tokens(claim_text)
-    evidence_tokens = _tokens(evidence_text)
-    if not claim_tokens:
-        return False
-    overlap = len(claim_tokens & evidence_tokens) / len(claim_tokens)
-    return overlap >= 0.75
 
 
 
@@ -732,7 +712,3 @@ def _text(value: Any) -> str:
     if isinstance(value, (int, float, bool)):
         return str(value)
     return ""
-
-
-def _tokens(value: str) -> set[str]:
-    return {token for token in re.findall(r"[a-z0-9_]+", value.lower()) if len(token) > 2}

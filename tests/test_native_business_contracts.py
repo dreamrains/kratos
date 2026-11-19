@@ -689,6 +689,24 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             loop = manager.get(session_id)
             answers.append(read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]))
             answer = answers[-1]
+            if bad_replacement is False:
+                from tests.test_native_source_catalog import _assert_review_wire_matches_answer
+                reviews=[json.loads(line)['request'] for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()
+                         if json.loads(line)['event']=='scripted_semantic_audit']
+                assert len(reviews)==index
+                exploratory={r['id'] for r in loop.context.analysis_state.tool_receipts if r.get('exploration_only')}
+                _assert_review_wire_matches_answer(answer,reviews[-1],exploratory)
+                for fault in ('source_versions','range','range_counts','math_member'):
+                    damaged=deepcopy(reviews[-1])
+                    if fault in {'source_versions','range'}:
+                        for claim in damaged['claims']:claim.pop(fault,None)
+                    elif fault=='range_counts':
+                        next(c for c in damaged['claims'] if c['label']=='时段比较原日期范围审计')['value']={}
+                    else:
+                        value=next(c for c in damaged['claims'] if c['label']=='完整时段比较（含真实有效范围）')['value']
+                        value['amount'].pop('exact_aggregates')
+                    with pytest.raises(AssertionError):
+                        _assert_review_wire_matches_answer(answer,damaged,exploratory)
             dataset = f'M04-hyp-v{index}'
             preview, = [r for r in loop.context.analysis_state.tool_receipts
                         if r['tool_name'] == 'preview_data' and r['arguments']['name'] == dataset]
