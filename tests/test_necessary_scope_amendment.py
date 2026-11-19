@@ -254,10 +254,12 @@ def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_
         if json.loads(plan_raw)==original_execution_plan:originals.append((deepcopy(registered),path,plan_raw))
     assert len(originals)==1
     registered_plan,plan_path,registered_raw=originals[0]
-    native_operation_request(loop,'只撤回已选9月7日至12日均值；保留前6天均值及原解释义务。',
+    native_operation_request(loop,'只撤回orders的amount均值（2026-09-07至2026-09-12）；保留orders的amount均值（2026-09-01至2026-09-06）及原解释义务。',
         ['withdraw_current_analysis'])
     rid,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{'scope':deepcopy(_AFTER)})
     assert rid and result['status']=='withdrawn',result
+    from data_agent.agent.publication.turns import current_request_root
+    assert current_request_root(loop.context.analysis_state,loop.messages)['execution_authorization']['allowed_contracts']
     history=load_canonical_history(loop.session_id)
     projected=effective(loop)
     entry=next(e for r in projected for e in r.get('recorded_scope_amendments',[])

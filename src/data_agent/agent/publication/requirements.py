@@ -1808,14 +1808,19 @@ def _literal_measurement(text):
     # nouns. A comma, date, filter or another action after it cannot match;
     # those bytes must remain an unresolved measurement restriction.
     text = _MEASUREMENT_EXPLANATION.sub('', text)
+    # A quoted field ends at its matching quote, before any aggregation word.
+    column = r'[^\s`“”"，,。；;]+'
+    operand = (rf'(?:`(?P<backtick>{column})`|“(?P<chinese>{column})”|'
+               rf'"(?P<double>{column})"|(?P<bare>{column}?))')
     match = re.fullmatch(r'(?:(?:(?:当前\s*)?(?:记录数|行数)|row count|record count)|'
                          r'(?:(?:新版|新版本|当前版|原始|原)\s*)?'
-                         r'[`“"]?([^\s`“”"，,。；;]+?)[`”"]?(?:\s+列|(?<=[`”"])列)?'
+                        + operand + r'(?:\s+列|(?<=[`”"])列)?'
                          r'\s*(?:的\s*)?(?:原(?:始)?)?(?:合计|总额|求和|(?P<mean>均值|平均值)))'
                          r'(?P<scope>[\s\S]*)', text, re.IGNORECASE)
     if not match:
         return None
-    metric = match[1]
+    metric = next((match[key] for key in ('backtick', 'chinese', 'double', 'bare')
+                   if match[key] is not None), None)
     quantity = 'mean' if match['mean'] else 'sum' if metric else 'rows'
     measure = {'quantity':quantity, 'metrics':[metric] if metric else []}
     suffix = match['scope'].strip()
@@ -2648,10 +2653,25 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     measurement_text = _MEASUREMENT_PRESENTATION.sub('', quote)
     tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', measurement_text[prefix.end():])
     tail = tail.strip().rstrip('。！？!?；;，,').strip()
+    tail = _MEASUREMENT_EXPLANATION.sub('', tail).strip()
     day = _INLINE_DAY.match(tail)
-    if not day and (parts := re.split(r'\s*(?:和|及|与|以及)\s*', tail)) and len(parts) > 1:
+    shared_limit = _SCOPE_CLAUSE.search(tail) or _ATTACHED_MEASUREMENT_LIMIT.search(tail)
+    members = tail[:shared_limit.start()] if shared_limit else tail
+    parts = ['']
+    for index, span in enumerate(re.split(r'(`[^`]*(?:`|$)|“[^”]*(?:”|$)|"[^"]*(?:"|$))', members)):
+        if index % 2:
+            parts[-1] += span
+        else:
+            terms = re.split(r'\s*(?:以及|和|及|与)\s*', span)
+            parts[-1] += terms[0]
+            parts.extend(terms[1:])
+    if not day and len(parts) > 1:
         measures = [_literal_measurement(part) for part in parts]
-        if all(measures):
+        if all(measure and not _restricted(measure) for measure in measures):
+            if shared_limit:
+                for measure in measures:
+                    measure['restriction'] = shared_limit['scope']
+                    _record_day(measure, _DAY_SCOPE.fullmatch(shared_limit['scope']))
             if measurement_text != quote:
                 for measure in measures:
                     measure['measurement_text'] = measurement_text
