@@ -585,7 +585,7 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
 
 
 @pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict', 'preview-boundaries', 'split-study'])
-def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement):
+def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement,monkeypatch):
     import io
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
     from scripts.testing.run_p08_real_matrix import _write_fixtures
@@ -653,7 +653,9 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     model=MatrixAuthor(RunTrace(tmp_path))
     app = create_app()
-    client = LLMClient(model_id='private/m04-local', max_tokens=4096, transport=_sdk_transport(model),
+    from tests.support.sdk_roundtrip import observe_roundtrips, assert_valid_roundtrips
+    transport,sdk_rows=observe_roundtrips(monkeypatch,_sdk_transport(model))
+    client = LLMClient(model_id='private/m04-local', max_tokens=4096, transport=transport,
                        request_policy=ONE_SHOT)
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
     app.config['agent_manager'] = manager
@@ -800,6 +802,9 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
     original_claims={t['ref'] for t in answers[0]['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     assert not original_claims&{c['id'] for c in workbench['verified_conclusions']},workbench
     assert original_claims<={c['id'] for c in workbench['pending_findings'] if c['status']=='stale'}
+    if bad_replacement is False:
+        assert_valid_roundtrips(sdk_rows)
+        (tmp_path/'actual-sdk-roundtrips.json').write_text(json.dumps(sdk_rows,ensure_ascii=False,default=str),'utf-8')
 
 
 def test_same_response_native_chain_uses_real_outputs_and_one_original_owner(engine):

@@ -112,7 +112,9 @@ OPTIONAL_REJECTED_TEXT = (
 
 
 class M05Transport:
-    def __init__(self, before_final=None, fault=None, trace=None, original_calculation=None):
+    def __init__(self, before_final=None, fault=None, trace=None, *, original_calculation):
+        if type(original_calculation) is not str or not original_calculation.strip():
+            raise ValueError('M05 author requires its exact nonempty original calculation')
         self.calls = []
         self.before_final = before_final
         self.fault = fault
@@ -121,12 +123,13 @@ class M05Transport:
         self.main_views = []
         self.authorization_requests = []
         self.rewrite_arguments = []
+        self.terminal_arguments = []
         self.rewrite_replacement = None
         self.rewrite_repairs = 0
         self._proposal_faulted = False
         self.displayed_values = set()
         self.original_answer_id = None
-        self.original_calculation = original_calculation or _original_prompts()[0]
+        self.original_calculation = original_calculation
 
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
@@ -214,7 +217,27 @@ class M05Transport:
             if not context.get('reusable_answers'):
                 self.displayed_values = {c['value'] for c in context.get('claims', [])
                     if c['id'] in displayed and type(c['value']) in (int, float)}
-            if repair is not None and self.rewrite_replacement is not None:
+            if repair is not None and self.fault in {'retained_optional','unsupported_open'}:
+                self.rewrite_repairs += 1
+                if self.fault=='unsupported_open':
+                    replacement={'purpose':'interpretation','text':'开放结论仍未核实，当前只保留可核事实。'}
+                    part='content:0'
+                else:
+                    import re
+                    from tests.support.publication_runtime import expand_answer_references
+                    refs=expand_answer_references(context)
+                    chosen={}
+                    for statistic,value in [('rows',12),('sum',120)]:
+                        claim=next(c['id'] for c in context['claims']
+                                   if c.get('target',{}).get('statistic')==statistic and c['value']==value)
+                        chosen[value]=next(slot for slot,row in refs.items()
+                                           if row.get('claim_id')==claim and row.get('value')==value and row.get('kind')=='quantity')
+                    replacement={'purpose':'conditional_action','text':OPTIONAL_REJECTED_TEXT,
+                        'literal_references':[{'start':m.start(),'end':m.end(),'value':{'ref':chosen[int(m[0])]}}
+                            for m in re.finditer(r'(?<!\d)(?:120|12)(?!\d)',OPTIONAL_REJECTED_TEXT)]}
+                    part='content:3'
+                calls=[('m05_repair','submit_answer',{'repair_of':repair,'replacements':[{'part_id':part,'content':replacement}]})]
+            elif repair is not None and self.rewrite_replacement is not None:
                 self.rewrite_repairs += 1
                 calls = [('m05_repair', 'submit_answer', {'repair_of': repair, 'replacements': [
                     {'part_id': 'content:0', 'content': self.rewrite_replacement},
@@ -291,6 +314,8 @@ class M05Transport:
         raw_calls = [NS(id=cid, function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False))) for cid, name, args in calls]
         self.rewrite_arguments.extend(call.function.arguments for call in raw_calls
                                       if call.function.name == 'rewrite_answer')
+        self.terminal_arguments.extend(call.function.arguments for call in raw_calls
+                                       if call.function.name == 'submit_answer')
         if not kwargs.get("stream"):
             return NS(choices=[NS(message=NS(content=text, tool_calls=raw_calls), finish_reason="tool_calls" if calls else "stop")])
         def stream():

@@ -23,7 +23,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, _original_prompts
 
     _, cfg = engine
     from data_agent.agent.publication.service import PublicationService
@@ -50,9 +50,11 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
                 view = http.get('/api/sessions/m05_current/trust').get_json()
                 early.append(view)
         Context().run(independent_get)
-    replay = M05Transport(before_final=observe, fault=proposal_fault)
+    replay = M05Transport(before_final=observe, fault=proposal_fault, original_calculation=_original_prompts()[0])
+    from tests.support.sdk_roundtrip import observe_roundtrips, assert_valid_roundtrips
+    transport, sdk_rows = observe_roundtrips(monkeypatch, replay)
     main = LLMClient(model_id="openai/glm-5.3" if actual_capacity else "private/m05-offline",
-        max_tokens=65536 if actual_capacity else 4096, transport=replay, request_policy=ONE_SHOT)
+        max_tokens=65536 if actual_capacity else 4096, transport=transport, request_policy=ONE_SHOT)
     app.config['agent_manager'] = AgentManager(client_factory=lambda **_: main, auxiliary_client_factory=lambda: main.for_purpose())
     from pathlib import Path
     contract = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(encoding='utf-8-sig'))
@@ -74,6 +76,9 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         original_path = cfg.sessions_resolved / sid / original_ref['path']
         original_answer_bytes = original_path.read_bytes()
         answer1 = read_answer(sid, original_ref)
+        from tests.test_s5_renderer_compact import assert_complete_current_presentation
+        from tests.support.m05_transport import FIRST_CONTENT, BUSINESS_CONTENT
+        assert_complete_current_presentation(answer1, FIRST_CONTENT)
         delivered = answer1['source_snapshot']['claims']
         assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in delivered)
         assert any(c['value'] == 120 and c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum' for c in delivered)
@@ -91,6 +96,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         saved2 = load_session(sid)
         answer2 = read_answer(sid, next(m['answer_ref'] for m in reversed(saved2['messages']) if m.get('answer_ref')))
         assert '业务判断' in answer2['body'] and answer2['body'] != answer1['body']
+        assert_complete_current_presentation(answer2, BUSINESS_CONTENT)
         published = [t for t in answer2['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
         assert len(published) == 2 and published[0]['start'] == published[1]['start']
         assert 'M01-sales' in published[0]['rendered_text']
@@ -136,14 +142,27 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
             refreshed = http.get(f'/api/sessions/{sid}').get_json()
             replies = {m['answer_id']: m['content'] for m in refreshed['messages'] if m.get('answer_id')}
             assert replies == {a['answer_id']: a['body'] for a in (answer1, answer2)}
-        assert_formal_replies()
+        from data_agent.agent.publication.renderer import Renderer
+        def forbidden_render(*args, **kwargs):
+            raise AssertionError('Stored formal answer must never be regenerated')
+        with monkeypatch.context() as patch:
+            patch.setattr(Renderer, 'add_claim', forbidden_render)
+            patch.setattr(Renderer, 'add', forbidden_render)
+            assert read_answer(sid, original_ref) == answer1
+            assert_formal_replies()
         cold = AgentManager(client_factory=lambda **_: pytest.fail('cold GET dispatched a model'),
                             auxiliary_client_factory=lambda: pytest.fail('cold GET dispatched a model'))
         warm_manager = app.config['agent_manager']
         monkeypatch.setitem(app.config, 'agent_manager', cold)
         assert cold.get(sid) is None
-        assert_formal_replies()
+        with monkeypatch.context() as patch:
+            patch.setattr(Renderer, 'add_claim', forbidden_render)
+            patch.setattr(Renderer, 'add', forbidden_render)
+            assert read_answer(sid, original_ref) == answer1
+            assert_formal_replies()
         assert original_path.read_bytes() == original_answer_bytes
+        from tests.test_s5_renderer_compact import assert_current_stored_read_controls
+        assert_current_stored_read_controls(sid, original_ref, original_answer_bytes, cfg.sessions_resolved)
         from data_agent.agent.publication import native
         def forbidden_reexecution(**_):
             raise AssertionError('GET must not recompute a verified product')
@@ -202,6 +221,8 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert [[p['kind'] for p in r['parts'].values()].count('text') for r in replay.audit_requests] == [3, 3]
     assert list(replay.audit_requests[-1]['parts'].values())[-1]['kind']=='style'
     assert all('answer_context' not in r for r in replay.audit_requests)
+    assert_valid_roundtrips(sdk_rows)
+    (tmp_path/'actual-sdk-roundtrips.json').write_text(json.dumps(sdk_rows,ensure_ascii=False,default=str), 'utf-8')
 
 
 @pytest.mark.parametrize('capacity_refusal', [False, True], ids=['repair', 'capacity'])
@@ -215,7 +236,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from scripts.testing.run_p08_real_matrix import _write_fixtures
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, _original_prompts
     from tests.test_shared_contract_normal_chains import _cold_refresh_export
 
     _, cfg = engine
@@ -223,7 +244,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     assets = tmp_path / 'original-inputs'
     assets.mkdir()
     _write_fixtures(assets)
-    author = M05Transport(fault='rewrite_repair')
+    author = M05Transport(fault='rewrite_repair', original_calculation=_original_prompts()[0])
     client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     app = create_app()
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
@@ -408,7 +429,7 @@ def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, st
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, _original_prompts
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
@@ -417,7 +438,7 @@ def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, st
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='orders',
         df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
-    transport = M05Transport()
+    transport = M05Transport(original_calculation='明确计算订单记录数与amount总额')
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=transport, request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     if streaming:

@@ -1,7 +1,7 @@
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
-"""diag20 originals and business completion across SDK, publisher and App.
+"""Current business completion across SDK, Publisher and App.
 
 Fixed review decisions test ownership and admission, never natural semantics.
 """
@@ -10,9 +10,6 @@ from copy import deepcopy
 import hashlib
 import io
 import json
-from pathlib import Path
-from types import SimpleNamespace
-import zipfile
 
 import pytest
 
@@ -21,53 +18,10 @@ from tests.test_trusted_publication_pipeline import claim, requirement, snapshot
 from tests.support.audit_return import bind
 from tests.test_publication_audit_view import host_reviews
 
-ART=Path('artifacts/s5-native-diagnostic20-r1')
 
-def original(name):
-    manifest=json.loads((ART/'closed-run-manifest.json').read_text('utf-8'))
-    with zipfile.ZipFile(ART/'closed-run-originals.zip') as z:raw=z.read(name)
-    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==manifest['files'][name]['sha256']
-    return raw
 
-def sdk_response(number):
-    from data_agent.llm.client import LLMClient, _parse_response
-    from data_agent.llm.request_policy import ONE_SHOT
-    q=json.loads(original(f'provider-requests/{number:04}-request.json'))
-    raw=json.loads(original(f'provider-requests/{number:04}-response.json'))
-    def obj(v):
-        if isinstance(v,dict):return SimpleNamespace(**{k:obj(x) for k,x in v.items()})
-        return [obj(x) for x in v] if isinstance(v,list) else v
-    if number in (6,12):return _parse_response(obj(raw))
-    client=LLMClient(model_id='private/diag20-original',max_tokens=65536,
-        transport=lambda **_:iter(obj(raw)),request_policy=ONE_SHOT)
-    return list(client.stream_chat_structured(q['messages'][1:],system=q['messages'][0]['content'],
-        tools=[t['function'] for t in q['tools']]))[-1].response
 
-@pytest.mark.parametrize('number',range(1,13))
-def test_complete_diag20_sdk_originals_replay(number):
-    from jsonschema import Draft7Validator
-    q=json.loads(original(f'provider-requests/{number:04}-request.json'))
-    response=sdk_response(number)
-    definitions={t['function']['name']:t['function']['parameters'] for t in q['tools']}
-    for call in response.tool_calls:Draft7Validator(definitions[call.name]).validate(call.arguments)
-    if number in (6,12):assert response.tool_calls[0].name=='submit_review'
-    else:assert 'replace_current_analysis_source' not in [c.name for c in response.tool_calls]
 
-def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract():
-    from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from data_agent.agent.publication.service import PublicationService
-    old=json.loads(original('sessions/fc66f78b490c/analyses/answer_4941a05c3f47a205f2868fb5.json'))
-    review=json.loads(json.loads(original('provider-requests/0012-request.json'))['messages'][-1]['content'])
-    sections=[]
-    for node in review['answer_context']['nodes']:
-        sections.append({'requirement_ids':node['requirement_ids'],
-            'parts':[{k:v for k,v in node.items() if k not in ('part_id','requirement_ids')}]})
-    response=sdk_response(12)
-    def original_review(request):
-        from tests.support.audit_return import admit_review
-        return admit_review(request,response)
-    answer=compose_component(PublicationService(freeze_host_snapshot(**{key: value for key, value in old['source_snapshot'].items() if key != 'schema'}),auditor=original_review), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).get('sections', [])).as_dict()
-    assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
 
 def replacement_review(request):
     rows=[]
@@ -125,6 +79,42 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
     else:
         with pytest.raises(ContractError,match='本轮同业务') as exc:require_business_effects(requirement,effects)
         assert exc.value.code=='business_effect_missing'
+    # Independently accepting prose cannot bypass the actual typed obligation
+    # in Publisher either. Reuse the genuine producer snapshot, not old diag20.
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.service import PublicationService
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    document=deepcopy(answer['source_snapshot'])
+    root=next(r for r in document['requirements'] if r.get('required_business_effects'))
+    root['required_business_effects']=deepcopy(requirement['required_business_effects'])
+    document['effects']=[e for e in document['effects'] if e['action']!='replace_current_analysis_source']+deepcopy(effects)
+    available={e['id'] for e in document['effects']}
+    for record in document['requirements']:
+        for key in ('effect_ids','product_effect_ids'):
+            if key in record:record[key]=[ref for ref in record[key] if ref in available]
+    # A separate legitimate current measurement is still useful if the original
+    # operation is missing. It does not inherit the original business duty.
+    selected=[t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
+    child=deepcopy(root)
+    for key in ('required_business_effects','business_context','business_request','product_claim_ids','product_effect_ids','display_product_refs'):child.pop(key,None)
+    child.update(id='independent_actual_measurement',request_root=False,open_purposes=[],effect_ids=[],claim_ids=selected)
+    document['requirements'].append(child)
+    assert any(c['id'] in selected and c['value']==30 for c in document['claims'])
+    sections=[{'requirement_ids':[root['id'],child['id']],'parts':[
+        *[{'kind':'claim','ref':ref} for ref in selected],
+        {'kind':'text','purpose':'interpretation','text':'当前新表结果已核，业务操作仍须独立结算。','claim_refs':selected}]}]
+    if fault is None:
+        sections.append({'requirement_ids':[root['id']],'parts':[{'kind':'effect','ref':e['id']} for e in document['effects']]})
+    host=freeze_host_snapshot(**document)
+    selections={('claim',ref):[root['id'],child['id']] for ref in selected}
+    selections.update({('effect',e['id']):[root['id']] for e in document['effects']})
+    composed=compose_component(PublicationService(host,auditor=replacement_review),sections=sections,selected=selections).as_dict()
+    if fault is None:assert outcomes(composed)[root['id']]['status']=='answered', outcomes(composed)[root['id']]
+    else:
+        assert outcomes(composed)[root['id']]['status']=='partial'
+        assert any(i['code']=='business_effect_missing' for i in composed['issues'])
+    assert outcomes(composed)[child['id']]['status']=='answered'
+    assert '30' in composed['body']
 
 
 def test_read_new_source_then_replace_keeps_original_current_business(engine):
@@ -172,45 +162,133 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     with pytest.raises(BudgetExceeded,match='Low-value duplicate'):
         loop.context.turn_state.ensure_can_call('preview_data',duplicate,source_version=loop._tool_source_version('preview_data',duplicate))
 
-def test_actual_m04_original_two_turns_cannot_be_all_answered(engine,tmp_path):
-    from data_agent.llm.client import StreamComplete
-    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient, RunTrace
+
+
+def test_current_original_m04_missing_source_transition_is_independently_refused(engine,tmp_path,monkeypatch,host_reviews):
+    """Original questions/CSV, current SDK; omit only the same-business transition."""
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from tests.test_unknown_first_answer_review import _sdk_transport
+    from tests.test_s5_main_turn import _events
+    from tests.support.execution_authorization import is_authorization_request,authorization_response
+    from tests.support.sdk_roundtrip import observe_roundtrips,assert_valid_roundtrips
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.accepted_answers import read_answer
-    class Replay(ScriptedClient):
-        mains=iter([1,2,3,4,5,7,8,9,10,11]);reviews=iter([6,12])
-        def stream_chat_structured(self,messages,tools=None,system=None):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                yield StreamComplete(response=self.chat(messages,tools=tools,system=system));return
-            yield StreamComplete(response=sdk_response(next(self.mains)))
-        def chat(self,messages,tools=None,system=None):
-            from tests.support.execution_authorization import is_authorization_request,authorization_response
+
+    class MissingTransition(ScriptedClient):
+        authorizations=[]
+        reviews=[]
+        omissions=[]
+        def chat(self,messages,system='',tools=None,**kwargs):
             if is_authorization_request(tools):
                 request=json.loads(messages[-1]['content'])
                 assert request['current_request']['text'] in spec['prompts']
-                from copy import deepcopy
-                self.authorization_requests=getattr(self,'authorization_requests',[])+[deepcopy(request)]
-                return authorization_response(request,permitted='all')
-            return sdk_response(next(self.reviews))
-    model=Replay(RunTrace(tmp_path));app=create_app()
-    app.config['agent_manager']=AgentManager(client_factory=lambda **_:model,auxiliary_client_factory=lambda:model)
-    f=json.loads(original('freeze.json'));spec=f['scenario_inputs']['M04'];sid='diag20_original_full'
+                self.authorizations.append(deepcopy(request))
+                return authorization_response(request,permitted=(
+                    'start_analysis','load_data','reload_data','preview_data','propose_hypotheses',
+                    'compare_periods','replace_current_analysis_source','tool_search'))
+            if '</accepted_answer_contract>\n' in system:
+                key=self._s2_key(next(m['content'] for m in reversed(messages) if m['role']=='user'))
+                response=self._s2_next(key,messages,system,tools)
+                for call in response.tool_calls:
+                    if call.name=='replace_current_analysis_source':self.omissions.append(deepcopy(call.arguments))
+                response.tool_calls=[c for c in response.tool_calls if c.name!='replace_current_analysis_source']
+                return response
+            return super().chat(messages,system=system,tools=tools,**kwargs)
+        def _audit_response(self,request):
+            second=any(p['kind']=='request' and p['text']==spec['prompts'][1] for p in request['parts'].values())
+            if second:
+                # Current admission has refused dependent analysis before its
+                # producer; do not invent a v2 comparison to reach this vote.
+                response=self._response(text='')
+                verdict={'command':'submit_review','decisions':{slot:{'disposition':'gap',
+                    'reason':'原问要求同业务换源；缺该操作及获准的新版本分析。'} for slot in request['parts']}}
+            else:
+                response=super()._audit_response(request)
+                verdict=json.loads(response.text)
+            for slot,part in request['parts'].items():
+                if part['kind']=='request' and part['text']==spec['prompts'][1]:
+                    assert self.omissions==[{'data':'M04-hyp-v1','replacement':'M04-hyp-v2'}]
+                    verdict['decisions'][slot]={'disposition':'gap','reason':'独立原问判据：新表正确数值不证明同一业务已换源；必要业务替换未执行。'}
+            self.reviews.append(deepcopy(request))
+            response.text=json.dumps(verdict,ensure_ascii=False)
+            return response
+    model=MissingTransition(RunTrace(tmp_path))
+    spec=model._s2_inputs()['M04']
+    fixtures=tmp_path/'original-inputs';fixtures.mkdir();_write_fixtures(fixtures)
+    transport,rows=observe_roundtrips(monkeypatch,_sdk_transport(model))
+    client=LLMClient(model_id='private/m04-missing-transition',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
+    manager=AgentManager(client_factory=lambda **_:client,auxiliary_client_factory=client.for_purpose)
+    app=create_app();app.config['agent_manager']=manager
+    sid='current_m04_missing_transition';answers=[]
     with app.test_client() as http:
         for n,(filename,prompt) in enumerate(zip(spec['fixtures'],spec['prompts']),1):
-            raw=original('fixtures/'+filename)
+            raw=(fixtures/filename).read_bytes()
+            assert hashlib.sha256(raw).hexdigest()=={
+                'M04-hyp-v1.csv':'f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4',
+                'M04-hyp-v2.csv':'397e67926b263a70188e4730208575a1e6c4567f5e93a2cb084c8e9da17dfea0'}[filename]
             ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),filename)},content_type='multipart/form-data').get_json()
-            result=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]})
-            text=result.get_data(as_text=True);(tmp_path/f'original-turn-{n}.sse').write_text(text,'utf-8')
-            assert 'event: turn_end' in text,text[-1500:]
-        state=load_analysis_state(sid)
-        assert state.accepted_answers
-        assert len(model.authorization_requests)==2
-        assert not state.active_business_requirement_id
-        assert not any(r.get('business_requirement_id') for r in state.answer_requirements)
-        for reference in state.accepted_answers:
-            answer=read_answer(sid,reference)
-            assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
-            assert not any(r.get('business_context') for r in answer['source_snapshot']['requirements'])
+            events=_events(http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]}))
+            (tmp_path/f'missing-transition-{n}.json').write_text(json.dumps(events,ensure_ascii=False),'utf-8')
+            loop=manager.get(sid);state=loop.context.analysis_state
+            assert len(state.accepted_answers)==n,events[-5:]
+            answers.append(read_answer(sid,state.accepted_answers[-1]))
+            if n==1:
+                assert all(o['status']=='answered' for o in answers[0]['requirement_outcomes'])
+                oldref=deepcopy(state.accepted_answers[0])
+                oldraw=(engine[1].sessions_resolved/sid/oldref['path']).read_bytes()
+                old_owner=state.active_business_requirement_id
+                old_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
+    assert len(model.authorizations)<=2 and len(model.reviews)==2
+    assert model.omissions==[{'data':'M04-hyp-v1','replacement':'M04-hyp-v2'}]
+    assert not any(r['tool_name']=='replace_current_analysis_source' for r in state.tool_receipts)
+    assert any(o['status']!='answered' for o in answers[1]['requirement_outcomes'])
+    assert [p['text'] for p in model.reviews[-1]['parts'].values() if p['kind']=='request']==spec['prompts'][1:]
+    refusal=[value for kind,value in events if kind=='tool_issue']
+    assert refusal and refusal[0]['code']=='execution_not_authorized' and refusal[0]['name']=='propose_hypotheses'
+    assert not any(r['tool_name'] in {'compare_periods','propose_hypotheses'} and r['arguments'].get('name')=='M04-hyp-v2' for r in state.tool_receipts)
+    # No previous business was admitted after the missing native transition.
+    # This is first-refusal evidence, not proof of old-business audit coverage.
+    assert host_reviews[-1]['requirements']
+    assert (engine[1].sessions_resolved/sid/oldref['path']).read_bytes()==oldraw
+    assert read_answer(sid,oldref)==answers[0]
+    assert state.active_business_requirement_id==old_owner
+    assert next(r for r in state.answer_requirements if r['id']==old_owner)==old_business
+    assert_valid_roundtrips(rows)
+    (tmp_path/'actual-sdk-roundtrips.json').write_text(json.dumps(rows,ensure_ascii=False,default=str),'utf-8')
+
+
+def test_explicit_independent_new_business_total30_keeps_old_business_and_answer(engine):
+    import pandas as pd
+    from tests.test_native_business_contracts import run,seed
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.web.agent_manager import AgentManager
+    from contextvars import Context
+    loop,cfg=engine;seed(loop)
+    run(loop,'独立业务A：计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+    state=loop.context.analysis_state
+    old_owner=state.active_business_requirement_id
+    old_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
+    old_ref=deepcopy(state.accepted_answers[-1]);old=read_answer(loop.session_id,old_ref)
+    old_path=cfg.sessions_resolved/loop.session_id/old_ref['path'];old_raw=old_path.read_bytes()
+    path=cfg.workspace_resolved/'independent30.csv';path.parent.mkdir(parents=True,exist_ok=True)
+    pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),'amount':[10,10,10]}).to_csv(path,index=False)
+    model,result=run(loop,'另建独立业务B：加载新文件并计算新表amount总额；保留业务A与旧答。',[
+        ('load_data',{'source':str(path),'name':'independent30'}),
+        ('start_analysis',{'datasets':['independent30']}),
+        ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})])
+    assert len(state.accepted_answers)==2,result
+    fresh=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert all(o['status']=='answered' for o in fresh['requirement_outcomes'])
+    assert state.active_business_requirement_id!=old_owner
+    assert next(r for r in state.answer_requirements if r['id']==old_owner)==old_business
+    assert any(c['value']==30 and c['target'].get('dataset')=='independent30' for c in fresh['source_snapshot']['claims'])
+    assert not any(r['tool_name']=='replace_current_analysis_source' for r in state.tool_receipts)
+    assert old_path.read_bytes()==old_raw and read_answer(loop.session_id,old_ref)==old
+    manager=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=object)
+    cold=Context().run(manager.get_or_create,session_id=loop.session_id)
+    assert read_answer(loop.session_id,cold.context.analysis_state.accepted_answers[0])==old
+    assert read_answer(loop.session_id,cold.context.analysis_state.accepted_answers[-1])==fresh

@@ -12,6 +12,71 @@ from tests.test_n2_request_delivery import RemainingReview
 from tests.test_trusted_publication_semantics import engine  # noqa: F401
 
 
+@pytest.mark.parametrize('fault',['current','ascii','named_file','wrong_alias','multiple','duplicate_filename',
+                                'wrong_file','occupied_alias','deny_source','deny_alias','deny_load','deny_statistics',
+                                'only_deny_statistics','generic_standby','longer_alias','quoted_longer_alias','possessive',
+                                'standby','negative'])
+def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohibitions(fault):
+    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+    original='分析上传文件，将其命名为原始金额；计算amount均值。'
+    uploads={'amount':{'filename':'amount.csv'}};target='原始金额'
+    if fault=='ascii':original=original.replace('原始金额','original_amount');target='original_amount'
+    if fault=='named_file':original=original.replace('上传文件','amount.csv')
+    if fault=='wrong_alias':target='另一个金额'
+    if fault=='multiple':uploads['backup']={'filename':'backup.csv'}
+    if fault=='duplicate_filename':uploads['another_amount']={'filename':'amount.csv'}
+    if fault=='wrong_file':original=original.replace('上传文件','wrong.csv')
+    if fault=='occupied_alias':uploads['原始金额']={'filename':'backup.csv'}
+    if fault=='deny_source':original+='不要读取amount.csv。'
+    if fault=='deny_alias':original+='不要读取原始金额。'
+    if fault=='deny_load':original+='不要加载原始金额。'
+    if fault=='deny_statistics':original+='不要统计原始金额。'
+    if fault=='only_deny_statistics':original=original.replace('计算amount均值。','不要统计原始金额。')
+    if fault=='generic_standby':original+='上传文件仅供备用。'
+    if fault=='longer_alias':original+='不要读取原始金额备份。'
+    if fault=='quoted_longer_alias':original+='不要读取“原始金额备份”。'
+    if fault=='possessive':original+='不要读取原始金额的数据。'
+    if fault=='standby':original=original.replace('分析上传文件','上传文件仅供备用')
+    if fault=='negative':original='不要'+original
+    root={'original_text':original,'request_upload_sources':uploads}
+    current=fault in {'current','ascii','named_file','longer_alias','quoted_longer_alias'}
+    assert upload_input_requested(root,'amount','load_data',target) is (current or fault in {'deny_statistics','only_deny_statistics'})
+    assert bool(original_analysis_clauses(root,target)) is (current or fault=='deny_load')
+
+
+@pytest.mark.parametrize('fault',['current','wrong_alias','multiple','deny_alias','deny_statistics','only_deny_statistics',
+                                'generic_standby','longer_alias','quoted_longer_alias','possessive'])
+def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(engine,fault):
+    from data_agent.agent.context import use_agent_context
+    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='none'
+    app,manager=_app(main,review);sid='alias_'+fault
+    original='分析上传文件，将其命名为原始金额；计算amount均值。'
+    if fault=='deny_alias':original+='不要读取原始金额。'
+    if fault=='deny_statistics':original+='不要统计原始金额。'
+    if fault=='only_deny_statistics':original=original.replace('计算amount均值。','不要统计原始金额。')
+    if fault=='generic_standby':original+='上传文件仅供备用。'
+    if fault=='longer_alias':original+='不要读取原始金额备份。'
+    if fault=='quoted_longer_alias':original+='不要读取“原始金额备份”。'
+    if fault=='possessive':original+='不要读取原始金额的数据。'
+    target='另一个金额' if fault=='wrong_alias' else '原始金额'
+    with app.test_client() as http:
+        tickets=[http.post('/api/upload',data={'file':(io.BytesIO(raw),filename)},content_type='multipart/form-data').get_json()
+                 for raw,filename in [(b'amount\n10\n20\n','amount.csv')]+([(b'amount\n999\n','backup.csv')] if fault=='multiple' else [])]
+        main.actions=[('load_data',{'source':'upload:'+tickets[0]['upload_id'],'name':target})]
+        events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':original}))
+    loop=manager.get(sid)
+    loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+    if fault in {'current','deny_statistics','only_deny_statistics','longer_alias','quoted_longer_alias'}:
+        assert len(loads)==1,events
+        assert loads[0]['arguments']=={'source':'upload:'+tickets[0]['upload_id'],'name':target}
+        assert loads[0]['operation_binding']['input_file']['sha256']==tickets[0]['sha256']
+        with use_agent_context(loop.context):assert loop.context.workspace.get(target)['amount'].tolist()==[10,20]
+        assert not review.authorization_requests
+    else:
+        assert not loads
+        assert any(k=='tool_issue' and v['code']=='execution_not_authorized' for k,v in events)
+
+
 @pytest.mark.parametrize('multiple',[False,True])
 @pytest.mark.parametrize('restriction',['','不要加载任何附件。','不要读取或加载所有附件。'])
 def test_explicit_load_consumes_later_attachment_prohibition_before_local_license(engine,multiple,restriction,monkeypatch):

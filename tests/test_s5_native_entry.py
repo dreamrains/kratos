@@ -1,11 +1,68 @@
 """Native business admission across the actual model, domain and receipt boundary."""
 import json
-import zipfile
-from pathlib import Path
 
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+
+
+@pytest.mark.parametrize('fault',['extra_top','extra_row','missing_row','missing_field','wrong_disposition','wrong_bool','duplicate_key','malformed_json'])
+def test_sdk_review_observer_refuses_independent_contract_faults(fault):
+    import json
+    from tests.support.sdk_roundtrip import validate_review_wire
+    view={'response_contract':{'command':'submit_review','keys':['command','decisions'],'decision_slots':['part_0']},
+        'parts':{'part_0':{'return_contract':{'accept':{'required':['disposition'],'optional':['reason','segment_sources_only']}}}}}
+    good={'command':'submit_review','decisions':{'part_0':{'disposition':'accept','reason':'独立正常正控'}}}
+    assert validate_review_wire(view,json.dumps(good,ensure_ascii=False))==good
+    bad=json.loads(json.dumps(good))
+    if fault=='extra_top':bad['extra']=True
+    if fault=='extra_row':bad['decisions']['part_0']['extra']=True
+    if fault=='missing_row':bad['decisions']={}
+    if fault=='missing_field':bad['decisions']['part_0'].pop('disposition')
+    if fault=='wrong_disposition':bad['decisions']['part_0']['disposition']='trust_me'
+    if fault=='wrong_bool':bad['decisions']['part_0']['segment_sources_only']=1
+    raw=json.dumps(bad)
+    if fault=='duplicate_key':raw=raw.replace('"disposition": "accept"','"disposition": "accept", "disposition": "accept"')
+    if fault=='malformed_json':raw=raw[:-2]
+    with pytest.raises((AssertionError,json.JSONDecodeError)):validate_review_wire(view,raw)
+
+
+@pytest.mark.parametrize('original',['',' ',None,False,12])
+def test_finite_m05_author_requires_explicit_nonempty_original(original):
+    from tests.support.m05_transport import M05Transport
+    with pytest.raises(TypeError):M05Transport()
+    with pytest.raises(ValueError):M05Transport(original_calculation=original)
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+def test_wrong_m05_original_cannot_authorize_a_second_answer(engine,streaming):
+    import pandas as pd
+    from tests.support.m05_transport import M05Transport,_original_prompts
+    from data_agent.tools.data_io import _record_trust_workflow
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,cfg=engine
+    loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
+    loop.context.workspace.save_meta(loop.session_id)
+    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
+        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    # Wrong history selector is the only changed author input. The permission
+    # oracle still sees and authorizes the unchanged actual first question.
+    replay=M05Transport(original_calculation=_original_prompts()[0])
+    loop.client=LLMClient(model_id='private/wrong-original-negative',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    def run(text):return list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
+    run('请先计算当前记录数和amount总额，说明证据限制。')
+    state=loop.context.analysis_state
+    assert len(state.accepted_answers)==1
+    ref=state.accepted_answers[0];old=read_answer(loop.session_id,ref)
+    path=cfg.sessions_resolved/loop.session_id/ref['path'];raw=path.read_bytes()
+    run('请面向业务负责人改写，保留数字和限制。')
+    assert len(state.accepted_answers)==1
+    assert len(replay.authorization_requests)==2 and len(replay.audit_requests)==1
+    assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==1
+    assert read_answer(loop.session_id,ref)==old and path.read_bytes()==raw
 
 
 def test_native_contract_removes_model_registration_and_repeated_parameters(engine):
@@ -15,13 +72,19 @@ def test_native_contract_removes_model_registration_and_repeated_parameters(engi
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','content':'请描述当前orders数据。','request_id':'native-contract-view'})
     loop._prepare_analysis_turn('请描述当前orders数据。')
+    loop._auto_save()
+    from data_agent.agent.request_context import ensure_request_root
+    ensure_request_root(loop)
+    before={t['name'] for t in loop._tools_for_current_round()}
+    assert 'rewrite_answer' in before
     from data_agent.agent.execution_authorization import authorize_once
     from tests.support.execution_authorization import FixedAuthorizationClient
     front=FixedAuthorizationClient(permitted=('describe_dataset',))
     previous_auxiliary=loop.auxiliary_llm_client
     try:
         loop.auxiliary_llm_client=front
-        authorize_once(loop)
+        from data_agent.llm.client import ToolCall
+        authorize_once(loop,proposed=[ToolCall('actual_proposal','describe_dataset',{'name':'orders','record_count':True})])
     finally:
         loop.auxiliary_llm_client=previous_auxiliary
     assert len(front.requests)==1
@@ -29,33 +92,69 @@ def test_native_contract_removes_model_registration_and_repeated_parameters(engi
     assert front.requests[0]['binding']['request_id']=='native-contract-view'
     tools = {t['name']: t for t in loop._tools_for_current_round()}
     assert 'record_analysis_plan' not in registry.tool_names
-    assert {'describe_dataset', 'submit_answer', 'rewrite_answer'} <= tools.keys()
+    assert {'describe_dataset', 'submit_answer'} <= tools.keys()
+    assert 'rewrite_answer' not in tools  # The execution round cannot combine a pure rewrite.
     params = tools['describe_dataset']['parameters']['properties']
     assert {'name', 'record_count', 'sum_columns'} <= params.keys()
     assert not {'source_ref', 'plan_json', 'business_spec', 'delivery_refs'} & params.keys()
     assert 'turn_proposal' not in tools['submit_answer']['parameters']['properties']
 
 
-def test_complete_diag13_originals_remain_invalid_not_repaired(engine):
-    from data_agent.llm.client import LLMClient
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+def test_synthetic_retired_registration_crosses_current_sdk_without_regaining_authority(engine,streaming):
+    """New current-contract witness; not recovered diag13 responses or schema."""
+    from copy import deepcopy
+    from data_agent.llm.client import LLMClient,_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.test_s5_whole_answer_contract import NS
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_unknown_first_answer_review import _ordinary_sdk_response
     from jsonschema import Draft7Validator
-    root = Path('artifacts/s5-refactor-diagnostic13-r2/raw-run.zip')
-    with zipfile.ZipFile(root) as z:
-        for number in range(1, 5):
-            request = json.loads(z.read(f'provider-requests/{number:04}-request.json'))
-            chunks = json.loads(z.read(f'provider-requests/{number:04}-response.json'))
-            def obj(v):
-                return NS(**{k:obj(w) for k,w in v.items()}) if isinstance(v,dict) else [obj(w) for w in v] if isinstance(v,list) else v
-            client = LLMClient(model_id='private/replay', max_tokens=65536,
-                               transport=lambda **_: iter(obj(chunks)), request_policy=ONE_SHOT)
-            response = list(client.stream_chat_structured(messages=request['messages'][1:], system=request['messages'][0]['content'],
-                         tools=[t['function'] for t in request['tools']]))[-1].response
-            call = next(c for c in response.tool_calls if c.name == 'record_analysis_plan')
-            schema = next(t['function']['parameters'] for t in request['tools'] if t['function']['name'] == call.name)
-            assert list(Draft7Validator(schema).iter_errors(call.arguments))
-            assert 'turn_proposal' in call.arguments['plan_json']['plan']
+    from types import SimpleNamespace as NS
+    loop,_=engine
+    original='计算当前orders记录数及amount合计。'
+    submitted={'plan_json':{'plan':{'turn_proposal':{'synthetic':'retired authority negative'}}}}
+    untouched=deepcopy(submitted);requests=[];main_count=0
+    def transport(**kwargs):
+        nonlocal main_count
+        purpose=_request_purpose.get();requests.append({'purpose':purpose,'request':{k:deepcopy(v) for k,v in kwargs.items() if k not in {'api_key','api_base'}}})
+        assert kwargs['num_retries']==0
+        if purpose=='execution_authorization':pytest.fail('Retired unoffered registration cannot create a C14 proposal')
+        if purpose=='publication_review':
+            view=json.loads(kwargs['messages'][-1]['content'])
+            wire={'command':'submit_review','decisions':{slot:{'disposition':'gap','reason':'旧登记未执行统计，原问结果仍缺。'} for slot in view['parts']}}
+            return NS(choices=[NS(message=NS(content=json.dumps(wire,ensure_ascii=False),tool_calls=[]),finish_reason='stop')])
+        offered={t['function']['name']:t['function']['parameters'] for t in kwargs['tools']}
+        assert 'record_analysis_plan' not in offered
+        assert list(Draft7Validator(offered['submit_answer']).iter_errors({'content':[],'turn_proposal':{}}))
+        main_count+=1
+        if main_count==1:return _ordinary_sdk_response('record_analysis_plan',submitted,stream=kwargs.get('stream',False))
+        assert main_count==2
+        return _ordinary_sdk_response('submit_answer',{'content':[{'purpose':'limitation','text':'旧登记工具不可用，尚未执行当前统计。'}]},stream=kwargs.get('stream',False))
+    loop.client=LLMClient(model_id='private/retired-registration-negative',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    if streaming:list(loop.stream_turn(original))
+    else:loop.run_turn_structured(original)
+    state=loop.context.analysis_state
+    assert submitted==untouched and 'record_analysis_plan' not in registry.tool_names
+    assert not state.analysis_plan and not state.tool_receipts
+    assert not state.active_business_requirement_id
+    refused=[m for m in loop.messages if m.get('name')=='record_analysis_plan']
+    assert len(refused)==1 and 'tool_not_offered' in refused[0]['content']
+    raw=next(c['function']['arguments'] for m in loop.messages for c in m.get('tool_calls',[])
+             if c['function']['name']=='record_analysis_plan')
+    assert json.loads(raw)==submitted
+    assert all(r['purpose']!='execution_authorization' for r in requests)
+    assert main_count==2 and sum(r['purpose']=='publication_review' for r in requests)==1
+    assert len(state.accepted_answers)==1
+    for ref in state.accepted_answers:
+        answer=read_answer(loop.session_id,ref)
+        assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
+        assert not answer['source_snapshot']['claims']
+    root,=state.answer_requirements
+    assert root['request_root'] and root['original_text']==original
 
 
 def test_original_request_exists_before_any_model_selected_business_child(engine):
@@ -84,7 +183,9 @@ def test_bad_native_arguments_leave_no_executable_half_plan(engine, args):
     loop, _ = engine
     loop.messages = [{'role':'user','content':'计算记录数及amount合计','request_id':'original'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
-    loop._publication_request_source = __import__('data_agent.agent.publication.turns',fromlist=['request_source_view']).request_source_view(loop)
+    from data_agent.agent.request_context import request_source_view
+    loop._publication_request_source = request_source_view(loop)
+    loop._get_system_prompt()
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     with pytest.raises(ValueError):
         admit_native_call(loop, frame, SimpleNamespace(id='bad',name='describe_dataset'), registry.get('describe_dataset'), args)
@@ -169,6 +270,7 @@ def test_frame_change_cannot_create_native_step_or_execute(engine, fault):
     loop.messages = [{'role':'user','content':'计算记录数及amount合计','request_id':'original'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     loop._publication_request_source = request_source_view(loop)
+    loop._get_system_prompt()
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
     if fault == 'source': loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
@@ -195,11 +297,13 @@ def test_native_domain_transaction_rolls_back_after_artifact_failure(engine, mon
     loop.messages = [{'role':'user','content':'计算记录数及amount合计','request_id':'original'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     loop._publication_request_source = request_source_view(loop)
+    loop._get_system_prompt()
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     from data_agent.agent.publication.turns import bind_turn_owner
     from data_agent.tools.analysis_flow import start_analysis
     loop._active_request_frame=frame
     with bind_turn_owner(loop,frame):start_analysis(['orders'])
+    loop._get_system_prompt()
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
     before = deepcopy(loop.context.analysis_state.__dict__)

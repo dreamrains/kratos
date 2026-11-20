@@ -352,7 +352,7 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     assets.mkdir()
     _write_fixtures(assets)
     filename = 'M01-sales.csv'
-    author = M05Transport()
+    author = M05Transport(original_calculation=_original_prompts()[0])
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     first, rewrite, *_ = _original_prompts()

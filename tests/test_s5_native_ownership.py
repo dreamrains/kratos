@@ -1,7 +1,5 @@
 """Host answer ownership across actual SDK input, tool execution and publication."""
 import json
-import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -9,36 +7,6 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_publication_audit_view import host_reviews
 
 
-def test_diag14_original_parent_child_selection_is_not_repaired_into_native_input(engine):
-    from jsonschema import Draft7Validator
-    from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.turns import terminal_tool_definition
-    from tests.test_s5_whole_answer_contract import NS
-
-    with zipfile.ZipFile('artifacts/s5-native-diagnostic14-r2/closed-run.zip') as archive:
-        request = json.loads(archive.read('provider-requests/0002-request.json'))
-        chunks = json.loads(archive.read('provider-requests/0002-response.json'))
-    def obj(v):
-        return NS(**{k:obj(w) for k,w in v.items()}) if isinstance(v,dict) else [obj(w) for w in v] if isinstance(v,list) else v
-    client = LLMClient(model_id='private/diag14-original-replay', max_tokens=65536,
-        transport=lambda **_:iter(obj(chunks)), request_policy=ONE_SHOT)
-    response = list(client.stream_chat_structured(messages=request['messages'][1:],
-        system=request['messages'][0]['content'],tools=[t['function'] for t in request['tools']]))[-1].response
-    call, = response.tool_calls
-    old = next(t['function']['parameters'] for t in request['tools'] if t['function']['name']==call.name)
-    Draft7Validator(old).validate(call.arguments)
-    system = request['messages'][0]['content']
-    view = json.JSONDecoder().raw_decode(system[system.index('{"artifacts":'):])[0]
-    offered = {r['id'] for r in view['execution_targets']}
-    assert len(offered)==2
-    assert len(call.arguments['content'])==3
-    assert all(set(part['goal_refs'])==offered for part in call.arguments['content'])
-    # Internal target selection is retired, rather than widening/repairing it.
-    native = terminal_tool_definition(engine[0])['parameters']
-    assert 'goal_refs' not in native['properties']['content']['items']['properties']
-    assert list(Draft7Validator(native).iter_errors(call.arguments))
-    assert all('goal_refs' in p for p in call.arguments['content'])  # original untouched
 
 
 @pytest.mark.parametrize('streaming',[False,True])
@@ -110,40 +78,77 @@ def test_answer_owner_cannot_be_guessed_from_children_or_another_request(engine,
     with pytest.raises(ValueError):answer_owner(roots,'current')
 
 
-def test_original_diag14_binding_is_rejected_before_review_without_reference_repair(engine):
-    from types import SimpleNamespace as NS
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production(engine, monkeypatch, streaming):
+    """New synthetic input, not recovered diag14 natural prose or old UUIDs."""
+    from copy import deepcopy
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.data_io import _record_trust_workflow
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, FIRST_CONTENT
+    from tests.test_unknown_first_answer_review import _ordinary_sdk_response
+    from tests.support.sdk_roundtrip import observe_roundtrips
 
-    with zipfile.ZipFile('artifacts/s5-native-diagnostic14-r2/closed-run.zip') as archive:
-        original = json.loads(archive.read('sessions/82700a40e2f4/analyses/answer_e9edfd3f17b294b34b2ed413.json'))
-    submitted = json.loads(original['submission_trace']['raw_arguments'])
-    loop, _ = engine
+    original='计算当前记录数与amount总额并说明限制。'
+    submitted={'content':[dict(p,goal_refs=['synthetic_old_parent','synthetic_old_child']) for p in FIRST_CONTENT]}
+    untouched=deepcopy(submitted['content'])
+    loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    replay = M05Transport()
-    def transport(**kwargs):
-        response = replay(**kwargs)
-        calls = response.choices[0].message.tool_calls
-        if calls and calls[0].function.name=='submit_answer':
-            return NS(choices=[NS(message=NS(content='',tool_calls=[NS(id='original-diag14',function=NS(
-                name='submit_answer',arguments=json.dumps(submitted,ensure_ascii=False)))]),finish_reason='tool_calls')])
-        return response
-    loop.client = LLMClient(model_id='private/unchanged-original',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
-    loop.auxiliary_llm_client = loop.client.for_purpose()
-    loop.run_turn_structured('计算当前记录数与amount总额并说明限制。')
-    state = loop.context.analysis_state
-    answer = read_answer(loop.session_id,state.accepted_answers[-1])
+    replay=M05Transport(original_calculation=original)
+    repair_requests=[]
+    def author(**kwargs):
+        definition=next((t['function']['parameters'] for t in kwargs.get('tools',[])
+                         if 'repair_of' in t['function']['parameters'].get('properties',{})),None)
+        if definition:
+            repair_requests.append(json.loads(kwargs['messages'][-1]['content']))
+            # Current envelope, deliberately duplicated part selection: the
+            # original three rejects must survive the one exhausted B.
+            args={'repair_of':definition['properties']['repair_of']['const'],'replacements':[
+                {'part_id':'content:0','content':{'purpose':'limitation','text':'合成负例保留未修复状态。'}} for _ in range(3)]}
+            return _ordinary_sdk_response('submit_answer',args,stream=kwargs.get('stream',False))
+        raw=replay(**kwargs)
+        if replay.calls[-1]['role']=='main' and replay.calls[-1]['tools']==['submit_answer']:
+            submitted['products']=[slot for slot,row in replay.main_views[-1]['product_slots'].items()
+                if row.get('target',{}).get('statistic') in {'rows','sum'}]
+            assert len(submitted['products'])==2
+            return _ordinary_sdk_response('submit_answer',submitted,stream=kwargs.get('stream',False))
+        return raw
+    transport,rows=observe_roundtrips(monkeypatch,author)
+    loop.client=LLMClient(model_id='private/synthetic-legacy-field-negative',max_tokens=65536,
+                          transport=transport,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    if streaming:list(loop.stream_turn(original))
+    else:loop.run_turn_structured(original)
+    state=loop.context.analysis_state
+    assert state.accepted_answers, loop.messages[-1].get('content')
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert submitted['content']==untouched
+    assert len(state.accepted_answers)==len(replay.authorization_requests)==len(replay.audit_requests)==1
+    assert len(repair_requests)==1
+    assert [p['submitted_part'] for p in repair_requests[0]['repair']['parts']]==submitted['content']
     assert len(answer['issues'])==3
     assert [i['submitted_part'] for i in answer['issues']]==submitted['content']
     assert all(i['code']=='typed_terminal_schema' for i in answer['issues'])
-    assert not any(p['kind']=='text' for p in replay.audit_requests[0]['parts'])
+    assert not any(p['kind']=='text' for p in replay.audit_requests[0]['parts'].values())
+    assert all(p['text'] not in answer['body'] for p in submitted['content'])
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
+    assert '12 条' in answer['body'] and '120（单位未知）' in answer['body']
     assert len(state.answer_requirements)==1 and state.answer_requirements[0]['request_root']
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==1
+    assert all(row['decoded'] for row in rows)
+    refused=[row for row in rows if row['schema_errors']]
+    assert len(refused)==1
+    assert json.loads(next(iter(refused[0]['wire_calls'].values()))['arguments'])==submitted
+    for row in rows:
+        for tool in row['request'].get('tools',[]):
+            if tool['function']['name']=='submit_answer':
+                assert 'goal_refs' not in json.dumps(tool['function']['parameters'])
+    assert all(not {'execution_targets','prior_goals','requirements','open_content'} & view.keys()
+               for view in replay.main_views)

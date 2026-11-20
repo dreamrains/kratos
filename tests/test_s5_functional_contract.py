@@ -83,12 +83,16 @@ def test_located_tool_issue_keeps_public_results_and_global_fault_still_stops(or
         raise ContractError('delivery_mismatch','private internal scope',path=['bindings',1],fault_scope='delivery',recoverability='continue')
     monkeypatch.setattr(tool,'func',failed)
     from tests.support.execution_authorization import authorize_existing_request
-    permission=authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'))
+    permission=authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'),proposed=[
+        ToolCall('actual-start','start_analysis',{'datasets':['M01-sales']}),
+        ToolCall('actual-describe','describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})])
     assert permission.requests[0]['current_request']['text']==json.loads(Path('tests/fixtures/s5-refactor-diag08/original-request.json').read_text('utf-8'))['content']
+    loop._get_system_prompt()
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     assert frame.request_id==original_frame.request_id
     started=loop._invoke_tool(ToolCall('fault-business','start_analysis',{'datasets':['M01-sales']}),0,frame)
     assert not any(e['type']=='error' for e in started),started
+    loop._get_system_prompt()
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     events=loop._invoke_tool(ToolCall('single-fault','describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}),1,frame)
     assert len(faults)==1,events
@@ -124,10 +128,11 @@ def test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registrat
     from data_agent.llm.client import ToolCall
     loop,frame,_=original_request
     original_request_id=frame.request_id
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.agent.publication.turns import RequestFrame
-    permission=authorize_existing_request(loop,permitted=('tool_search',))
-    assert permission.requests[0]['current_request']['text']==json.loads(Path('tests/fixtures/s5-refactor-diag08/original-request.json').read_text('utf-8'))['content']
+    # Discovery and a retired unoffered name do not constitute an executable
+    # proposal. Neither can consume or manufacture the once C14.
+    from data_agent.agent.request_context import current_request_root
+    assert not current_request_root(loop.context.analysis_state,loop.messages).get('execution_authorization')
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     assert frame.request_id==original_request_id
     original=json.loads(Path('tests/fixtures/s5-refactor-diag08/original-batch-01.json').read_text('utf-8'))
@@ -137,8 +142,6 @@ def test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registrat
     events=list(loop._process_tool_calls(SimpleNamespace(tool_calls=calls,request_frame=frame),1))
     assert any(e['type']=='tool_result' and e['name']=='tool_search' for e in events)
     issue=next(e['issue'] for e in events if e['type']=='tool_issue')
-    # The retired registration has no authorization slot. Its current first
-    # rejection is the independent permission gate; direct registry retirement
-    # remains covered above by unknown_tool and zero state change.
-    assert issue['code']=='execution_not_authorized' and issue['recoverability']=='correct_proposal'
+    assert issue['code']=='tool_not_offered' and issue['recoverability']=='correct_proposal'
     assert not loop.context.analysis_state.analysis_plan
+    assert not current_request_root(loop.context.analysis_state,loop.messages).get('execution_authorization')

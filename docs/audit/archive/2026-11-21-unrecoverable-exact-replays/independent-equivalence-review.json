@@ -1,0 +1,996 @@
+{
+  "schema": "n2c.independent_alternative_equivalence_review.v2",
+  "created_at_utc": "2026-11-20T22:44:37.415661+00:00",
+  "scope": "Independent read-only review of parent-declared stable development sources and19 missing-original technical alternatives. Not a frozen full-package acceptance.",
+  "identity_record": {
+    "path": "artifacts\\n2c-refactor-20261120\\alternative-review\\stable-equivalence-review-v2.json",
+    "sha256": "ab9021f156f72f5cbdf9338d9b2af88fc6b0114aedf9a444b2c59e06e74097cc"
+  },
+  "end_identity": {
+    "at_utc": "2026-11-20T22:44:37.104623+00:00",
+    "head": "4a4f315edca7c0581eac55efea57e48506a7cd29",
+    "branch": "claude/n2-protocol-20261106",
+    "index_sha256": "4f18e71a0c389221c0c61a9902b03f88d871931b45686b34e13d43027be7422e",
+    "file_count": 724,
+    "file_drift": [],
+    "private_configuration_matches": true,
+    "dependency_count": 138,
+    "dependencies_equal": true
+  },
+  "result": {
+    "path": "tmp\\eqi2\\result.json",
+    "sha256": "db1352522d3bae7bc965e81db590aec0000f2f4c022379753b06d76719f99354",
+    "passed": 95,
+    "failed": 0,
+    "skipped": 0,
+    "elapsed_seconds": 117.19679660000111
+  },
+  "findings": [],
+  "three_prior_counters": "Closed on current f3b7b260c6bc2b1e63b31486f78775357da102144dcf9f32b74dcfc0de0bae24 source by6 independent pure probes and actual HTTP/load positive-negative witnesses in the95-node run.",
+  "raw_input_and_sdk_phase_evidence": [
+    {
+      "fault": "malformed_arguments",
+      "state_path": "tmp\\eqi2\\e0ba5089\\test_main_raw_transport_normal0\\sessions\\raw_app_malformed_arguments\\analysis_state.json",
+      "state_sha256": "5cd41d80c7cbe69ffa5e49abecbbfe0eda60ed3bc3e7441d78a2d0737dc9f384",
+      "evidence_path": "tmp\\eqi2\\e0ba5089\\test_main_raw_transport_normal0\\raw-app-evidence.json",
+      "evidence_sha256": "89b406ec192dc08ababa24c73f987c9fcaff1f14085e7044a7ac03ce5b336ee0",
+      "status": "failed",
+      "call_counts": {
+        "main": 3,
+        "execution_authorization": 0,
+        "publication_review": 0
+      },
+      "receipt_id": "tr_c5950077821f",
+      "file_sha256": "sha256:d712dcf035d86ea73476f7955105ebcf17ff1e23a42d2f5600e36f64b23b2332",
+      "exact_input_source_id_and_identity_match": true,
+      "distribution_receipts": 0,
+      "accepted_answer_count": 0,
+      "provider_calls": 0,
+      "remote_mcp_calls": 0
+    },
+    {
+      "fault": "missing_terminal",
+      "state_path": "tmp\\eqi2\\e0ba5089\\test_main_raw_transport_normal1\\sessions\\raw_app_missing_terminal\\analysis_state.json",
+      "state_sha256": "ea9dd4bbe80e744eb7d813247538c496ff9942e32e1d5719c2f6b617ade941ca",
+      "evidence_path": "tmp\\eqi2\\e0ba5089\\test_main_raw_transport_normal1\\raw-app-evidence.json",
+      "evidence_sha256": "b2b1e9e7a1439ec66ee9c0a7ae9b52f71db17f65c6fd6ef38071895a3b92da40",
+      "status": "failed",
+      "call_counts": {
+        "main": 3,
+        "execution_authorization": 0,
+        "publication_review": 0
+      },
+      "receipt_id": "tr_6afcd6d031a7",
+      "file_sha256": "sha256:d712dcf035d86ea73476f7955105ebcf17ff1e23a42d2f5600e36f64b23b2332",
+      "exact_input_source_id_and_identity_match": true,
+      "distribution_receipts": 0,
+      "accepted_answer_count": 0,
+      "provider_calls": 0,
+      "remote_mcp_calls": 0
+    },
+    {
+      "fault": "none",
+      "state_path": "tmp\\eqi2\\e0ba5089\\test_main_raw_transport_normal2\\sessions\\raw_app_none\\analysis_state.json",
+      "state_sha256": "e00c8294a2c698d27f767c4078f94f8b99beabda033fabb33bc020cfb3ce72a7",
+      "evidence_path": "tmp\\eqi2\\e0ba5089\\test_main_raw_transport_normal2\\raw-app-evidence.json",
+      "evidence_sha256": "8586c988621283f4859065273a6cfa6360d974ef11a39b7add6512e9102e7438",
+      "status": "completed",
+      "call_counts": {
+        "main": 4,
+        "execution_authorization": 1,
+        "publication_review": 1
+      },
+      "receipt_id": "tr_a0d5f3c2eaae",
+      "file_sha256": "sha256:d712dcf035d86ea73476f7955105ebcf17ff1e23a42d2f5600e36f64b23b2332",
+      "exact_input_source_id_and_identity_match": true,
+      "distribution_receipts": 1,
+      "accepted_answer_count": 1,
+      "provider_calls": 0,
+      "remote_mcp_calls": 0
+    }
+  ],
+  "observer_noninterference_actual_stale_conflict": {
+    "source": "tmp\\eqi2\\e0ba5089\\test_original_m04_two_prompts_2\\stale-conflict-review.json",
+    "source_sha256": "7d0195f7cf7ab5d03b391cd0609947cbb12ae71336902a574aa32045a21bbf5f",
+    "answer": "tmp\\eqi2\\e0ba5089\\test_original_m04_two_prompts_2\\sessions\\native_contract_m04\\analyses\\answer_494bb8ad070176fac9a333c2.json",
+    "answer_sha256": "c3c7a011d2475b79b707b8f867f9527efb7b10cf94c4f2520f704ca6407577a1",
+    "actual_production_invalid_fields": true
+  },
+  "families": {
+    "N_SDK": {
+      "selectors": [
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]"
+      ],
+      "oracle": "Actual LLMClient main streaming and synchronous review JSON; independent raw-vs-decoded IDs/names/argument bytes, actual offered Draft7 schema and exact per-slot JSON response_contract. Deliberate invalid review recorded without preempting production invalid_fields. Invalid JSON and missing terminal are separately reached after a genuine local input receipt.",
+      "passed_count": 20
+    },
+    "N_M04_MISSING": {
+      "selectors": [
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer"
+      ],
+      "oracle": "Original M04 two prompts/real input negative reaches precise admission refusal; old business/AA retained. Separate actual source/effect Publisher component negatives preserve original root denominator. Legitimate replacement and truly independent business30 positive with real cold AgentManager are distinct witnesses.",
+      "unreached": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction.",
+      "passed_count": 13
+    },
+    "N_RENDER": {
+      "selectors": [
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[same]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[session]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[receipt]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[result]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[version]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[dataset]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[window]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[grain]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[limits]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[owner]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[unit_proof]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[intervening]",
+        "tests/test_s5_renderer_compact.py::test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero[values0-units0]",
+        "tests/test_s5_renderer_compact.py::test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero[values1-units1]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[known]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[null]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[empty]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[extra]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[extra_column_field]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[unknown_kind]",
+        "tests/test_s5_renderer_compact.py::test_observed_date_labels_escape_source_text_without_changing_source"
+      ],
+      "oracle": "Both current AAs conjunctively retain actual12/120, full date precision09-01..12, unique shared source/limitations, all independently declared accepted text and exact spans. Second exact rewrite leaves original AA bytes and describe count fixed; identity/unit/unknown/date/escape negatives remain.",
+      "passed_count": 25
+    },
+    "N_READ": {
+      "selectors": [
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]"
+      ],
+      "oracle": "Actual current stored AA original reference and raw bytes are read unchanged warm and cold, while Renderer.add/add_claim and cold model dispatch are forbidden; six actual-AA-copy tamper controls independently reject. No lost historical AA is synthesized.",
+      "passed_count": 4
+    },
+    "N_DIAG14": {
+      "selectors": [
+        "tests/test_s5_native_ownership.py::test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production[False]",
+        "tests/test_s5_native_ownership.py::test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production[True]",
+        "tests/test_s5_native_ownership.py::test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite[False]",
+        "tests/test_s5_native_ownership.py::test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite[True]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[missing]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[ambiguous]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[withdrawn]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[foreign]",
+        "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes[False]",
+        "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes[True]"
+      ],
+      "oracle": "Current actual offer/SDK produces real12/120; explicitly synthetic three old goal_refs parts refused separately with raw part contents preserved in issues/repair and excluded from original once-review; saved original root partial and one B boundary. Both streaming modes, current single-owner positive, ambiguous/foreign/withdrawn/missing negatives and optional/required outcomes remain.",
+      "passed_count": 10
+    }
+  },
+  "historical_rows": [
+    {
+      "id": "D20-SDK-01",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[1]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-02",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[2]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-03",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[3]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-04",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[4]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-05",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[5]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-06",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[6]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "nonstream _parse_response; first tool submit_review"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-07",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[7]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-08",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[8]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-09",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[9]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-10",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[10]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-11",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[11]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-SDK-12",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[12]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "nonstream _parse_response; first tool submit_review"
+      ],
+      "replacement_families": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[malformed_arguments]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[missing_terminal]",
+        "tests/test_llm_app_transport.py::test_main_raw_transport_normal_app_receipts_and_fail_closed[none]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[duplicate_key]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[extra_top]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[malformed_json]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_field]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[missing_row]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_bool]",
+        "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults[wrong_disposition]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-PUBLISHER",
+      "original_node": "tests/test_native_business_completion.py::test_exact_diag20_publisher_original_cannot_sign_missing_business_contract",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Whole exact old snapshot/nodes and unchanged review12 must not become all answered merely because new-source numeric prose was accepted."
+      ],
+      "replacement_families": [
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D20-CHAIN",
+      "original_node": "tests/test_native_business_completion.py::test_actual_m04_original_two_turns_cannot_be_all_answered",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Original two prompts/CSV via normal upload/chat, one authorization each, second version missing actual business relationship must not sign complete; historical SDK IDs mismatch is not a sufficient replacement oracle."
+      ],
+      "replacement_families": [
+        "N_M04_MISSING"
+      ],
+      "replacement_nodes": [
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[owner]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[parameters]",
+        "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[request]",
+        "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+        "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+        "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[False]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[True]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[preview-boundaries]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[split-study]",
+        "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source[stale-conflict]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail.",
+      "independent_semantic_limit": "The omitted-replace normal path has no authorized v2 calculation30 or complete selected-prior-business semantic review context; component and paired paths do not prove the historical natural semantic conjunction."
+    },
+    {
+      "id": "D16-PUBLISH-1",
+      "original_node": "tests/test_s5_renderer_compact.py::test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_text[1]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "First publication: real12/120, exact original full scope/date01–12/limitations once, all accepted original text, shared claim trace, every span exact; old object bytes remain untouched."
+      ],
+      "replacement_families": [
+        "N_RENDER",
+        "N_READ"
+      ],
+      "replacement_nodes": [
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[empty]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[extra]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[extra_column_field]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[known]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[null]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[unknown_kind]",
+        "tests/test_s5_renderer_compact.py::test_observed_date_labels_escape_source_text_without_changing_source",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[dataset]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[grain]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[intervening]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[limits]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[owner]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[receipt]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[result]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[same]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[session]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[unit_proof]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[version]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[window]",
+        "tests/test_s5_renderer_compact.py::test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero[values0-units0]",
+        "tests/test_s5_renderer_compact.py::test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero[values1-units1]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail."
+    },
+    {
+      "id": "D16-PUBLISH-2",
+      "original_node": "tests/test_s5_renderer_compact.py::test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_text[2]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Second exact-source rewrite: same first scalar/source/date complete invariant, full new accepted text, one review, old first AA raw bytes intact, no recomputation."
+      ],
+      "replacement_families": [
+        "N_RENDER",
+        "N_READ"
+      ],
+      "replacement_nodes": [
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[empty]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[extra]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[extra_column_field]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[known]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[null]",
+        "tests/test_s5_renderer_compact.py::test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields[unknown_kind]",
+        "tests/test_s5_renderer_compact.py::test_observed_date_labels_escape_source_text_without_changing_source",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[dataset]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[grain]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[intervening]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[limits]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[owner]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[receipt]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[result]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[same]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[session]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[unit_proof]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[version]",
+        "tests/test_s5_renderer_compact.py::test_shared_presentation_requires_full_identity_and_preserves_body_ownership[window]",
+        "tests/test_s5_renderer_compact.py::test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero[values0-units0]",
+        "tests/test_s5_renderer_compact.py::test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero[values1-units1]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail."
+    },
+    {
+      "id": "D16-READ",
+      "original_node": "tests/test_s5_renderer_compact.py::test_historical_answer_read_is_exact_and_does_not_call_the_new_renderer",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Original serialized AA raw SHA exact; read returns same object and bytes while new Renderer.add_claim is forbidden."
+      ],
+      "replacement_families": [
+        "N_READ"
+      ],
+      "replacement_nodes": [
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-True]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-False]",
+        "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[producer_scope_once-True]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail."
+    },
+    {
+      "id": "D14-OFFER",
+      "original_node": "tests/test_s5_native_ownership.py::test_diag14_original_parent_child_selection_is_not_repaired_into_native_input",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Historical actual offer allowed all3 parts to cite2 offered parent/child IDs, then host inconsistency; current contract eliminates internal owner selection rather than repairs/widens references; input raw unchanged."
+      ],
+      "replacement_families": [
+        "N_DIAG14"
+      ],
+      "replacement_nodes": [
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[ambiguous]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[foreign]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[missing]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[withdrawn]",
+        "tests/test_s5_native_ownership.py::test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite[False]",
+        "tests/test_s5_native_ownership.py::test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite[True]",
+        "tests/test_s5_native_ownership.py::test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production[False]",
+        "tests/test_s5_native_ownership.py::test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production[True]",
+        "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes[False]",
+        "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes[True]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail."
+    },
+    {
+      "id": "D14-REFUSAL",
+      "original_node": "tests/test_s5_native_ownership.py::test_original_diag14_binding_is_rejected_before_review_without_reference_repair",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Actual normal12/120 then three exact original invalid submissions excluded, issues preserve each raw part, none enters original review, original partial and one root."
+      ],
+      "replacement_families": [
+        "N_DIAG14"
+      ],
+      "replacement_nodes": [
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[ambiguous]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[foreign]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[missing]",
+        "tests/test_s5_native_ownership.py::test_answer_owner_cannot_be_guessed_from_children_or_another_request[withdrawn]",
+        "tests/test_s5_native_ownership.py::test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite[False]",
+        "tests/test_s5_native_ownership.py::test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite[True]",
+        "tests/test_s5_native_ownership.py::test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production[False]",
+        "tests/test_s5_native_ownership.py::test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_production[True]",
+        "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes[False]",
+        "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes[True]"
+      ],
+      "current_local_structural_criteria": "passed_on_stable_development_bytes",
+      "exact_historical_replay": "unrecoverable_not_passed",
+      "retirement_recommendation": "Support migration of the lost exact-replay implementation to named non-executable historical audit. Final replacement/package qualification remains pending a new frozen joint run; do not mark the historical replay passed/skipped/xfail."
+    }
+  ],
+  "recommendation": "The current technical replacement criteria for all19 are locally demonstrated on unchanged stable source bytes. Support implementing named non-executable historical retirement while preserving the19 unrecoverable records and original180/77 behavior/method/mode/permission obligations. Do not sign replacement/package qualification before the new frozen normal joint exit.",
+  "limits": [
+    "No historical original response/chunk/UUID/AA bytes were recovered or reconstructed; all19 exact replays remain unrecoverable.",
+    "No real Provider, remote MCP, browser, deployment or natural/open-semantic acceptance is established by this review.",
+    "M04 omission first refusal and the full Publisher mechanical counterfixture/positive cases are distinct; no claim of reaching the historical full natural semantic conjunction.",
+    "Parent separately reports eq9 expanded native_entry258P10F, including9 test consumers and a new diag13 missing-original node. Those were not selected here and are not qualified by95/95 or by the19-row recommendation.",
+    "Current stable development hold is not a final whole-package freeze. A new frozen candidate and full authorized exit remain necessary.",
+    "No source/test/driver/plan/index was changed by the reviewer; only audit artifacts were written."
+  ],
+  "m05_author_contract": "Required keyword-only nonempty original_calculation and explicit custom/canonical call sites retain exact original requests. Original legacy diag14 test source must be archived from its genuine Git/audit preimage with hash, never described as recovered runtime output."
+}

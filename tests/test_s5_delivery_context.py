@@ -171,7 +171,7 @@ def test_nonempty_main_content_cannot_bypass_original_once_audit(engine):
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    replay=M05Transport(fault='unsupported_open')
+    replay=M05Transport(fault='unsupported_open', original_calculation='计算记录数与amount总额，解释限制并给建议。')
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('计算记录数与amount总额，解释限制并给建议。')

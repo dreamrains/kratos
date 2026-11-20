@@ -1,46 +1,69 @@
-from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
-import json as _component_json
-from tests.support.component_drafts import compose_component
-"""Original diag16 content through the single publisher and renderer boundaries."""
-from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
+"""Current presentation and identity boundaries; lost originals archived."""
 from copy import deepcopy
 import hashlib
 import json
-from pathlib import Path
-import zipfile
 
 import pytest
 
-from data_agent.agent.publication.contracts import HostSnapshot, encode
+from data_agent.agent.publication.contracts import encode
 from data_agent.agent.publication.renderer import Renderer, claim_text
-from data_agent.agent.publication.service import PublicationService
-from tests.test_s5_retained_publication import fixed_review
 from tests.test_trusted_publication_semantics import engine
 
 
-def original16(turn=1):
-    directory = Path('artifacts/s5-native-diagnostic16-r1')
-    manifest = json.loads((directory / 'closed-run-manifest.json').read_text('utf-8'))
-    expected = (directory / f'answer-{turn}.json').read_bytes()
-    with zipfile.ZipFile(directory / 'closed-run-originals.zip') as archive:
-        matches = [n for n in archive.namelist() if '/analyses/answer_' in n and archive.read(n) == expected]
-        assert len(matches) == 1
-        raw = archive.read(matches[0])
-        assert 'sha256:' + hashlib.sha256(raw).hexdigest() == manifest['files'][matches[0]]['sha256']
-        chunks = json.loads(archive.read(f'provider-requests/{2 if turn == 1 else 4:04}-response.json'))
-    answer = json.loads(raw)
-    wire = ''.join(t.get('function', {}).get('arguments') or ''
-        for c in chunks for choice in c.get('choices', [])
-        for t in choice.get('delta', {}).get('tool_calls') or [])
-    assert json.loads(wire) == json.loads(answer['submission_trace']['raw_arguments'])
-    return answer, raw
+
+
+def assert_complete_current_presentation(answer, content):
+    """Independent new text/12/120 oracle; never reconstruct lost diag16 prose."""
+    claims = [t for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
+    assert len(claims)==2 and claims[0]['start']==claims[1]['start']
+    originals = {c['id']:c for c in answer['source_snapshot']['claims']}
+    facts = [originals[t['ref']] for t in claims]
+    assert {c['value'] for c in facts}=={12,120}
+    identity=lambda c:[{k:b[k] for k in ('session_id','receipt_id','result_sha256','data_identities')} for b in c['basis_refs']]
+    assert all(identity(c)==identity(facts[0]) and c['scope']==facts[0]['scope']
+               and c['limitations']==facts[0]['limitations'] for c in facts)
+    shared=claims[0]['rendered_text']
+    for value in ('12 条','120（单位未知）','2026-09-01 00:00:00','2026-09-12 00:00:00'):
+        assert value in shared
+    assert answer['body'].count('来源与口径：')==1
+    assert 'collection\\_cutoff' not in answer['body'] and 'observed\\_date\\_columns' not in answer['body']
+    assert all(shared.count(limit)==answer['body'].count(limit)==1 for limit in facts[0]['limitations'])
+    accepted=[t['rendered_text'] for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
+    assert accepted==[p['text'] for p in content]
+    assert all(answer['body'].count(p['text'])==1 for p in content)
+    assert all(answer['body'][t['start']:t['end']]==t['rendered_text']
+               for t in answer['render_trace'] if t.get('rendered_text') is not None)
+
+
+def assert_current_stored_read_controls(sid, reference, raw, sessions):
+    """Tamper controls copied from a real new AA; no fabricated historical format."""
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import ContractError
+    original=json.loads(raw)
+    path=sessions/sid/'analyses/synthetic-read-tamper.json'
+    for fault,code in [('hash','answer_digest'),('body','answer_body'),('identity','answer_identity'),
+                       ('session','answer_identity'),('schema','answer_identity'),('path','answer_path')]:
+        answer=deepcopy(original); ref=deepcopy(reference)
+        ref['path']='analyses/synthetic-read-tamper.json'
+        if fault=='body':answer['body']+='tamper'
+        if fault=='identity':answer['answer_id']='synthetic-wrong-answer'
+        if fault=='session':answer['session_id']='synthetic-wrong-session'
+        if fault=='schema':answer['schema']='synthetic-retired-schema'
+        data=json.dumps(answer,ensure_ascii=False).encode()
+        path.write_bytes(data)
+        ref['sha256']='sha256:'+hashlib.sha256(data).hexdigest()
+        if fault=='hash':ref['sha256']='sha256:'+'0'*64
+        if fault=='path':ref['path']='../outside.json'
+        with pytest.raises(ContractError) as exc:read_answer(sid,ref)
+        assert exc.value.code==code
+    assert (sessions/sid/reference['path']).read_bytes()==raw
 
 
 def pair(engine):
     """Current renderer inputs from real receipts; never counterfeit diag16.
 
-    The historical replay/read tests above/below still require original16.
+    Historical exact replay source is non-executable audit data.
     These independent presentation oracles require 12/120 and their exact
     shared source identity, which the current producer can prove directly.
     """
@@ -63,38 +86,6 @@ def pair(engine):
     return pair
 
 
-@pytest.mark.parametrize('turn', [1, 2])
-def test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_text(turn):
-    old, raw = original16(turn)
-    parts = []
-    for t in old['render_trace']:
-        if t['kind'] == 'claim':
-            part = {'kind': 'claim', 'ref': t['ref']}
-        elif t['kind'] == 'text':
-            part = {'kind': 'text', 'purpose': t['purpose'], 'claim_refs': t['claim_refs'], 'text': t['rendered_text']}
-        else:
-            continue
-        parts.append({'requirement_ids': t['requirement_ids'], 'parts': [part]})
-    seen = []
-    host = freeze_host_snapshot(**{key: value for key, value in old['source_snapshot'].items() if key != 'schema'})
-    result = compose_component(PublicationService(host, auditor=fixed_review(seen)), sections=_component_json.loads(encode({
-        'schema': CURRENT_ANSWER_SCHEMA, 'sections': parts})).get('sections', [])).as_dict()
-    assert len(seen) == 1 and all(o['status'] == 'answered' for o in result['requirement_outcomes'])
-    claims = [t for t in result['render_trace'] if t['kind'] == 'claim']
-    assert len(claims) == 2 and claims[0]['start'] == claims[1]['start']
-    assert {t['ref'] for t in claims} == {t['ref'] for t in old['render_trace'] if t['kind'] == 'claim'}
-    assert result['body'].count('来源与口径：') == 1
-    assert 'collection\\_cutoff' not in result['body'] and 'observed\\_date\\_columns' not in result['body']
-    shared = claims[0]['rendered_text']
-    for value in ('12 条', '120（单位未知）', '2026-09-01 00:00:00', '2026-09-12 00:00:00'):
-        assert value in shared
-    for limitation in old['source_snapshot']['claims'][0]['limitations']:
-        assert shared.count(limitation) == 1
-    assert all(t['rendered_text'] in result['body'] for t in old['render_trace'] if t['kind'] == 'text')
-    assert all(result['body'][t['start']:t['end']] == t['rendered_text']
-               for t in result['render_trace'] if t.get('rendered_text') is not None)
-    assert old['body'].count('来源与口径：') == 2  # Historical original is not regenerated.
-    assert json.loads(raw) == old
 
 
 @pytest.mark.parametrize('difference', [
@@ -165,20 +156,6 @@ def test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields(va
         assert ('must survive' if variant != 'unknown_kind' else 'future\\_scope\\_kind') in shown
 
 
-def test_historical_answer_read_is_exact_and_does_not_call_the_new_renderer(engine, monkeypatch):
-    from data_agent.agent.publication.accepted_answers import read_answer
-    old, raw = original16()
-    _, cfg = engine
-    root = cfg.sessions_resolved / old['session_id'] / 'analyses'
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / 'historical.json'
-    path.write_bytes(raw)
-    reference = {'path': 'analyses/historical.json', 'answer_id': old['answer_id'],
-        'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest(), 'content_sha256': old['content_sha256']}
-    def forbidden(*args, **kwargs): raise AssertionError('Stored answer must not be regenerated')
-    monkeypatch.setattr(Renderer, 'add_claim', forbidden)
-    assert read_answer(old['session_id'], reference) == old
-    assert path.read_bytes() == raw
 
 
 def test_observed_date_labels_escape_source_text_without_changing_source(engine):

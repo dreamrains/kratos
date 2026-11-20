@@ -1970,7 +1970,13 @@ def _uncovered_measurement_spans(root, measures):
     return uncovered
 
 def _source_operand(name):
-    return r'[`“「"]?' + re.escape(name) + r'[`”」"]?(?![A-Za-z0-9_.-])'
+    literal=re.escape(name)
+    # Quotes delimit the complete name; an optional closing quote would let a
+    # longer Chinese object name masquerade as this object's prefix.
+    quoted=r'(?:`'+literal+r'`|“'+literal+r'”|「'+literal+r'」|"'+literal+r'")'
+    boundary=(r'(?=$|[^\w.-]|的)' if any('\u4e00'<=c<='\u9fff' for c in name)
+              else r'(?![A-Za-z0-9_.-])')
+    return r'(?:'+quoted+r'|(?<![`“「"])'+literal+boundary+r')'
 
 def _attachment_operand(subject, *, implicit=False):
     named = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + subject
@@ -2031,16 +2037,17 @@ def _positive_source_clause(clause, name, attachment):
                 for match in re.finditer(r'(?:和|及|与|、)\s*'+named,operands,re.IGNORECASE)))
 
 def _named_upload_alias_clauses(original,uploads):
-    """Exact file-to-alias declarations with their own literal measurement."""
+    """Exact input aliases; analysis duties remain in the full original."""
     from .request_language import affirmative_directive
     rows=[]
+    alias_name=r'(?P<alias>[^\W\d][\w-]*)'
     for part in _CLAUSES.finditer(original):
         clause=part[0].strip()
         matches=[]
         for source,upload in uploads.items():
             match=re.fullmatch(r'(?:问题\s*[1-9]\d*\s*[:：]\s*)?'+_REQUEST+
                 r'(?:把|将)\s*'+_source_operand(upload['filename'])+
-                r'\s*命名为\s*(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s*[，,]\s*(?P<use>.+)',clause)
+                r'\s*命名为\s*'+alias_name+r'\s*[，,]\s*(?P<use>.+)',clause)
             if match is None or not affirmative_directive(clause):continue
             head=_IMPLICIT_ACTION.match(match['use'])
             measure=_literal_measurement(match['use'][head.end():].rstrip('。；;！？!?').strip()) if head else None
@@ -2050,6 +2057,21 @@ def _named_upload_alias_clauses(original,uploads):
             source,alias,_=matches[0]
             if alias not in uploads or alias==source:rows.extend(matches)
         # Equal filenames cannot choose a ticket, even via the proposed alias.
+    # An explicit analysis directive can name its one current attachment and
+    # exact alias before further analysis constraints. The attachment is
+    # implicit only for one actual ticket; names, versions and hashes stay exact.
+    for source,upload in uploads.items():
+        operand=_attachment_operand(_source_operand(upload['filename']),implicit=len(uploads)==1)
+        if len(uploads)==1:operand=r'(?:'+operand+r'|(?:上传)?(?:附件|文件))'
+        pattern=(r'(?:^|(?<=[。；;！？!\n]))\s*(?P<directive>'+_REQUEST+r'分析\s*'+operand+
+            r'\s*[，,]\s*(?:把|将)其命名为\s*'+alias_name+
+            r')(?:\s*[；;]\s*(?P<use>[^。；;！？!\n]+))?[。；;！？!]?')
+        for match in re.finditer(pattern,original):
+            if sum(other['filename']==upload['filename'] for other in uploads.values())!=1:continue
+            alias=match['alias']
+            if (affirmative_directive(match['directive'])
+                    and (alias not in uploads or alias==source)):
+                rows.append((source,alias,match[0].strip()))
     return [row for row in rows if sum(other[1]==row[1] for other in rows)==1]
 
 def _declared_upload_set(original, uploads):
@@ -2122,6 +2144,11 @@ def _analysis_source_excluded(original, name, intake, aliases, *, identity=None,
         *[intake[source]['filename'] for source in sources]}
     operand=r'(?:'+'|'.join(_source_operand(value) for value in
         sorted(linked))+')'
+    if len(intake)==1 and sources:
+        # A sole actual attachment's generic reference has the same exclusion
+        # authority as its exact filename/alias, never a different named file.
+        generic=r'(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件)(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+)'
+        operand=r'(?:'+operand+'|'+generic+')'
     verbs = r'读取|读|使用|用|加载|载入|导入' if input_only else r'读取|读|使用|用|计算|统计|分析'
     standby=re.compile(operand+r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',re.IGNORECASE)
     only_verbs = verbs if input_only else verbs + r'|报告'
@@ -2236,7 +2263,7 @@ def upload_input_requested(root, name, action, target=None):
                for action in denied.finditer(clause[0])):
             return False
         if any(source==name and alias==target for source,alias,_ in _named_upload_alias_clauses(original,uploads)):
-            return bool(original_analysis_clauses(root,target))
+            return True  # Exact alias input; analysis prohibitions own only analysis.
         if (len(uploads)==1 and target and re.fullmatch(_REQUEST
                 +r'(?:加载|载入|导入)(?:为|到|至|成)\s*'+_source_operand(target)+r'[。！？!?]?\s*',original)):
             return True  # The sole current ticket supplies the omitted input operand.

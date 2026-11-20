@@ -109,14 +109,14 @@ def test_legal_review_contract_reaches_a_formal_answer(engine):
 def test_review_contract_is_sent_and_enforced_at_the_sdk(engine, tmp_path, case, status):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, _original_prompts
     from tests.support.publication_runtime import is_publication_review, published_refs
     from tests.test_shared_contract_normal_chains import _answer, _events
     from tests.test_unified_source_admission import _upload, M05_PROMPT
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
 
-    replay = M05Transport()
+    replay = M05Transport(original_calculation=_original_prompts()[0])
     seen = []
 
     def transport(**kwargs):

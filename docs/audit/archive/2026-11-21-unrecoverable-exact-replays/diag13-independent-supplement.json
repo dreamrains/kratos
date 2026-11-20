@@ -1,0 +1,157 @@
+{
+  "schema": "n2c.independent_alternative_addendum20.v1",
+  "created_at_utc": "2026-11-20T22:51:39.184879+00:00",
+  "scope": "Read-only review of two stable test consumer files and the20th unrecoverable historical replay. Supplements, never rewrites the95/19 sealed review.",
+  "identity_record": {
+    "path": "artifacts\\n2c-refactor-20261120\\alternative-review\\diag13-addendum20-identity-v1.json",
+    "sha256": "34695ec0f49c602404fa2c75d4543334549d87409e7fa8ff0397d513098dedb3"
+  },
+  "head": "4a4f315edca7c0581eac55efea57e48506a7cd29",
+  "index_sha256": "4f18e71a0c389221c0c61a9902b03f88d871931b45686b34e13d43027be7422e",
+  "file_count": 724,
+  "changed_since_previous95": [
+    "tests/test_s5_functional_contract.py",
+    "tests/test_s5_native_entry.py"
+  ],
+  "two_file_hashes": {
+    "tests/test_s5_functional_contract.py": "e5b51c2685030200142520eb4fb88e43cb729af9b31427f0aec785b6ffed25c5",
+    "tests/test_s5_native_entry.py": "bce80852394934043d4b94b816f2646b3773a9f0ca2c2280c0f13942cb1e09bc"
+  },
+  "result": {
+    "path": "tmp/eqi3/result.json",
+    "sha256": "f7fe0327570a012c234f648f56528aee477d07e0f145c5f147cab6549f40d92c",
+    "passed": 17,
+    "failed": 0,
+    "skipped": 0,
+    "elapsed_seconds": 10.959721200000786,
+    "node_outcomes": {
+      "tests/test_s5_native_entry.py::test_native_contract_removes_model_registration_and_repeated_parameters": "passed",
+      "tests/test_s5_native_entry.py::test_bad_native_arguments_leave_no_executable_half_plan[args0]": "passed",
+      "tests/test_s5_native_entry.py::test_bad_native_arguments_leave_no_executable_half_plan[args1]": "passed",
+      "tests/test_s5_native_entry.py::test_bad_native_arguments_leave_no_executable_half_plan[args2]": "passed",
+      "tests/test_s5_native_entry.py::test_frame_change_cannot_create_native_step_or_execute[source]": "passed",
+      "tests/test_s5_native_entry.py::test_frame_change_cannot_create_native_step_or_execute[cancel]": "passed",
+      "tests/test_s5_native_entry.py::test_frame_change_cannot_create_native_step_or_execute[owner]": "passed",
+      "tests/test_s5_native_entry.py::test_native_domain_transaction_rolls_back_after_artifact_failure[artifact]": "passed",
+      "tests/test_s5_native_entry.py::test_native_domain_transaction_rolls_back_after_artifact_failure[activation]": "passed",
+      "tests/test_s5_functional_contract.py::test_diag08_original_accepted_proposal_is_rejected_before_any_state_change": "passed",
+      "tests/test_s5_functional_contract.py::test_host_reminder_is_neither_current_request_nor_compaction_boundary": "passed",
+      "tests/test_s5_functional_contract.py::test_located_tool_issue_keeps_public_results_and_global_fault_still_stops[False]": "passed",
+      "tests/test_s5_functional_contract.py::test_located_tool_issue_keeps_public_results_and_global_fault_still_stops[True]": "passed",
+      "tests/test_s5_functional_contract.py::test_timeout_and_legacy_json_share_one_typed_result_and_do_not_acquire_success": "passed",
+      "tests/test_s5_functional_contract.py::test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registration": "passed",
+      "tests/test_s5_native_entry.py::test_synthetic_retired_registration_crosses_current_sdk_without_regaining_authority[False]": "passed",
+      "tests/test_s5_native_entry.py::test_synthetic_retired_registration_crosses_current_sdk_without_regaining_authority[True]": "passed"
+    }
+  },
+  "finding": [],
+  "consumer_migration_assessment": [
+    "Canonical persisted request_root and actual describe proposal precede C14. The pure rewrite offer remains available before execution and is intentionally absent during authorized execution; this does not restore combined rewrite/calculation policy.",
+    "request_source_view now consumed at request_context; actual _get_system_prompt supplies current v3 evidence/frame state before capture and recapture. Bad argument, source/cancel/owner refusal assertions retained.",
+    "Artifact and task activation OSError injection is reached exactly once; original requirements/revision/plan/artifact catalog and all task JSON raw bytes are unchanged after rollback. This is native registration transaction evidence, not the distinct unobserved source-replacement persistent hypothesis-save path.",
+    "Located vs fatal tool issue cases use actual start+describe proposals and recapture actual SDKv3 state; private details remain absent from public messages/web results while internal error remains readable.",
+    "Discovery plus retired unoffered registration is not a parseable execution proposal and cannot consume a C14. Genuine available diag08 mixed discovery remains useful while registration first fails tool_not_offered."
+  ],
+  "historical_row": {
+    "id": "D13-SDK-FOUR",
+    "original_node": "tests/test_s5_native_entry.py::test_complete_diag13_originals_remain_invalid_not_repaired",
+    "original_status": "unrecoverable",
+    "missing_original": "artifacts/s5-refactor-diagnostic13-r2/raw-run.zip",
+    "original_function_lines": [
+      105,
+      124
+    ],
+    "original_function_source_sha256": "a1cec19b0c429bae7c3a4343b21fa421e9fb468491c6e3f3b6deb6084fa24a68",
+    "unique_assertions": [
+      "Four complete historical main streamed responses pass actual LLMClient decoding with their own actual offered SDK schema.",
+      "Each raw record_analysis_plan has misplaced plan_json.plan.turn_proposal and is independently schema-invalid; no field moving or repair may reclassify it as valid."
+    ],
+    "historical_report": {
+      "path": "docs/audit/2026-10-21-m05-thirteenth-diagnostic-review.md",
+      "sha256": "8472115c9c7943fcfb0fd7022d4333929c1b2281100bba1e2d5f802b320efd35"
+    },
+    "current_replacements": {
+      "synthetic_sdk_nodes": [
+        "tests/test_s5_native_entry.py::test_synthetic_retired_registration_crosses_current_sdk_without_regaining_authority[False]",
+        "tests/test_s5_native_entry.py::test_synthetic_retired_registration_crosses_current_sdk_without_regaining_authority[True]"
+      ],
+      "available_genuine_pair_nodes": [
+        "tests/test_s5_functional_contract.py::test_diag08_original_accepted_proposal_is_rejected_before_any_state_change",
+        "tests/test_s5_functional_contract.py::test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registration"
+      ],
+      "current_native_contract_node": [
+        "tests/test_s5_native_entry.py::test_native_contract_removes_model_registration_and_repeated_parameters"
+      ]
+    },
+    "current_independent_oracles": [
+      "Current actual offer and registry exclude record_analysis_plan.",
+      "Actual current LLMClient sync/stream consumes unchanged explicitly synthetic legacy name and nested arguments; first normal host refusal tool_not_offered; original serialized parameter preserved.",
+      "Current submit_answer actual offered schema rejects top-level turn_proposal with additionalProperties=false; no historical schema compatibility is restored.",
+      "No C14, plan, business owner, effects/receipts or claims are created by the retired proposal.",
+      "A subsequent legal terminal uses exactly one original review; observed single original requirement outcome failed, not answered; actual AA reviewed.",
+      "Available genuine diag08 proposal/batch bytes reject retired registry call with zero state change and preserve independently valid discovery with no fabricated C14."
+    ],
+    "recommendation": "Support implementing named non-executable historical retirement of this20th lost replay, preserving its exact-source preimage/hash and unrecoverable provenance. The current functional no-repair/retired-authority criteria are locally demonstrated; final alternative/package qualification requires the new frozen joint exit.",
+    "unreached": [
+      "The four historical response bytes, exact original chunk boundaries/tool IDs/old offered schemas cannot be recovered or declared replayed.",
+      "Current synthetic refusal does not reproduce the old four-repeat guard or historical model intent, latency, second-prompt dependency, browser/export or any natural semantic acceptance."
+    ]
+  },
+  "available_fixture_hashes": [
+    {
+      "path": "tests\\fixtures\\s5-refactor-diag08\\original-batch-01.json",
+      "sha256": "0fa7215ac0eaed7b65ab99ad23087ed0c5a9a6a31f869008fa70482c9f86d07b",
+      "equals_frozen7_git_blob": true
+    },
+    {
+      "path": "tests\\fixtures\\s5-refactor-diag08\\original-plan-03.json",
+      "sha256": "586304b7203bc6074bd7718f0fdc79e73dc313754a396094a4c9169c0fe70525",
+      "equals_frozen7_git_blob": true
+    },
+    {
+      "path": "tests\\fixtures\\s5-refactor-diag08\\original-request.json",
+      "sha256": "ec23695427b8638e24d8288d6350b7f8425529a53ddf7699bc5cfca736178ca2",
+      "equals_frozen7_git_blob": true
+    }
+  ],
+  "observed_synthetic_answers": [
+    {
+      "path": "tmp\\eqi3\\e4276566\\test_synthetic_retired_registr0\\sessions\\native_contract\\analyses\\answer_0e49e4b9864d2ee581a71aa2.json",
+      "sha256": "850b9c98bd19cba20cd71d1127bbfb586e8d33b319f51a7da7e9f3d0c49da218",
+      "audit_status": "reviewed",
+      "requirement_outcomes": [
+        {
+          "reason": "旧登记未执行统计，原问结果仍缺。",
+          "requirement_id": "rq_263b7f2f8183408879e3",
+          "source_turn": "msg_3d9fd7cba2f9452c87190c559cbe137d",
+          "status": "failed"
+        }
+      ],
+      "tool_receipt_count": 0,
+      "plan_present": false,
+      "claim_count": 0
+    },
+    {
+      "path": "tmp\\eqi3\\e4276566\\test_synthetic_retired_registr1\\sessions\\native_contract\\analyses\\answer_6f0cf28baa980772f875150c.json",
+      "sha256": "48762bfe7bf78f8021bbac9740c9d628e02894953eb108c06cb9b5807fc49592",
+      "audit_status": "reviewed",
+      "requirement_outcomes": [
+        {
+          "reason": "旧登记未执行统计，原问结果仍缺。",
+          "requirement_id": "rq_6b6358bebc445b3a45fa",
+          "source_turn": "msg_4f4371c1a16f46548974058814489136",
+          "status": "failed"
+        }
+      ],
+      "tool_receipt_count": 0,
+      "plan_present": false,
+      "claim_count": 0
+    }
+  ],
+  "limits": [
+    "Only these17 nodes and the20th structural replacement criteria are newly observed; the preceding95-node/19-row report stays sealed at its own byte identity.",
+    "The current stable development run is not final whole-package frozen acceptance; no true Provider, remote MCP, browser, deployment or N2/N3/N4/open semantic acceptance is asserted.",
+    "There are20 named unrecoverable historical replay nodes after adding diag13; no skip/xfail/pass rewrite, fabricated recovery or reduction of original180/77 behavior/method/mode/value/permission obligations.",
+    "Synthetic AA original outcome is failed in both modes, not partial; general any!=answered is reported only as non-completion."
+  ]
+}

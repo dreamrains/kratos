@@ -1,0 +1,486 @@
+{
+  "schema": "unrecoverable_exact_replays_archival.v1",
+  "original_test_head": "4a4f315edca7c0581eac55efea57e48506a7cd29",
+  "source_preimages": {
+    "tests/test_native_business_completion.py": {
+      "archive": "test_native_business_completion.py.txt",
+      "sha256": "8dedd3076e20013c8ef0be6a1cb829e07d5694588a376eaa207cd9fe4d9c490b",
+      "git_blob": "7a61b70cd8947d211054dbd089ff54011e74eba2",
+      "removed_active_symbols": [
+        "original",
+        "sdk_response",
+        "test_actual_m04_original_two_turns_cannot_be_all_answered",
+        "test_complete_diag20_sdk_originals_replay",
+        "test_exact_diag20_publisher_original_cannot_sign_missing_business_contract"
+      ],
+      "active_after_sha256": "edca94ba7b3b56e5685239176f01ca0dc9f2fcfaa98af327d8e4aa792cbbbead"
+    },
+    "tests/test_s5_renderer_compact.py": {
+      "archive": "test_s5_renderer_compact.py.txt",
+      "sha256": "5be5c7175db69bd9eb21d01a79ec201ce6f0a87d8f0c02123a4a818c75efa84f",
+      "git_blob": "645de250b76bd4ffb73bdc7c761f4b9f874d30c6",
+      "removed_active_symbols": [
+        "original16",
+        "test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_text",
+        "test_historical_answer_read_is_exact_and_does_not_call_the_new_renderer"
+      ],
+      "active_after_sha256": "78750e789d6df5bd56ded0cdb8dc570b9b60b16eaa8fd4efc55deb1313d5b3c0"
+    },
+    "tests/test_s5_native_ownership.py": {
+      "archive": "test_s5_native_ownership.py.txt",
+      "sha256": "8a94855dff0967afd8ce02af69b4c17f4f1c814bc04f20054edae16dcd741274",
+      "git_blob": "66f9f39a286aed2d9d8da7fcc277b518c97735fd",
+      "removed_active_symbols": [
+        "test_diag14_original_parent_child_selection_is_not_repaired_into_native_input",
+        "test_original_diag14_binding_is_rejected_before_review_without_reference_repair"
+      ],
+      "active_after_sha256": "41e09bc6711ac93d3f2c73ba5662c3cfc106b09bbb22d924d522a9dd58a5fe5b"
+    },
+    "tests/test_s5_native_entry.py": {
+      "archive": "test_s5_native_entry.py.txt",
+      "sha256": "9e67cfc29b63fb8040bc805fbb1112d5e0939d647eb282dc6ff101e24c38b7e2",
+      "git_blob": "d4fba739411eaad51c892279805314156c8131d9",
+      "removed_active_symbols": [
+        "test_complete_diag13_originals_remain_invalid_not_repaired"
+      ],
+      "active_after_sha256": "0b75ac334af83d416eaa64b9fdad881cad21d56f6cca1c7bb7c0d0bd28de1333"
+    }
+  },
+  "historical_rows": [
+    {
+      "id": "D20-SDK-01",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[1]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-02",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[2]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-03",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[3]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-04",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[4]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-05",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[5]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-06",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[6]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "nonstream _parse_response; first tool submit_review"
+      ],
+      "original_transport": "nonstream review",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "REVIEW_JSON",
+        "REVIEW_DOMAIN"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-07",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[7]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-08",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[8]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-09",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[9]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-10",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[10]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-11",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[11]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "full streamed response through actual LLMClient; each call matches its own old offered schema; no replacement call in that old failed response"
+      ],
+      "original_transport": "stream main",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "SDK_M05",
+        "SDK_RAW",
+        "M04_POSITIVE",
+        "M04_PENDING"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-SDK-12",
+      "original_node": "tests/test_native_business_completion.py::test_complete_diag20_sdk_originals_replay[12]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Exact original request/response SHA and SDK decoding",
+        "nonstream _parse_response; first tool submit_review"
+      ],
+      "original_transport": "nonstream review",
+      "unknown_lost_detail": "The exact original per-call tool arguments, text, chunk boundaries and schema are not reconstructed from reports.",
+      "existing_support": [
+        "REVIEW_JSON",
+        "REVIEW_DOMAIN"
+      ],
+      "required_new": [
+        "N_SDK",
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Historical exact replay may retire to named non-executable read-only audit after mapped current transport/contract AND separate missing-transition/semantic obligations pass on one frozen candidate; historical result remains unrecoverable."
+    },
+    {
+      "id": "D20-PUBLISHER",
+      "original_node": "tests/test_native_business_completion.py::test_exact_diag20_publisher_original_cannot_sign_missing_business_contract",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Whole exact old snapshot/nodes and unchanged review12 must not become all answered merely because new-source numeric prose was accepted."
+      ],
+      "existing_support": [
+        "EFFECT_MECHANICAL",
+        "EFFECT_IDENTITY"
+      ],
+      "required_new": [
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Only with separate Publisher missing-business/effect negative and normal open-omission negative; current M04 positive is insufficient."
+    },
+    {
+      "id": "D20-CHAIN",
+      "original_node": "tests/test_native_business_completion.py::test_actual_m04_original_two_turns_cannot_be_all_answered",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Original two prompts/CSV via normal upload/chat, one authorization each, second version missing actual business relationship must not sign complete; historical SDK IDs mismatch is not a sufficient replacement oracle."
+      ],
+      "existing_support": [
+        "M04_POSITIVE",
+        "M04_PENDING",
+        "EFFECT_IDENTITY"
+      ],
+      "required_new": [
+        "N_M04_MISSING"
+      ],
+      "retirement_eligibility": "Only after real original-input negative + paired legitimate replacement/independent business/current-history/cold assertions. Do not preserve historical no-business-owner state as desired current architecture."
+    },
+    {
+      "id": "D16-PUBLISH-1",
+      "original_node": "tests/test_s5_renderer_compact.py::test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_text[1]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "First publication: real12/120, exact original full scope/date01–12/limitations once, all accepted original text, shared claim trace, every span exact; old object bytes remain untouched."
+      ],
+      "existing_support": [
+        "M05_RENDER_NORMAL",
+        "RENDER_IDENTITY",
+        "RENDER_UNKNOWN",
+        "RENDER_DATE",
+        "RENDER_ESCAPE"
+      ],
+      "required_new": [
+        "N_RENDER",
+        "N_READ"
+      ],
+      "retirement_eligibility": "After normal first-turn conjunction of renderer/text/source/span/byte oracles; component grouping alone insufficient. Lost natural prose remains unverified."
+    },
+    {
+      "id": "D16-PUBLISH-2",
+      "original_node": "tests/test_s5_renderer_compact.py::test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_text[2]",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Second exact-source rewrite: same first scalar/source/date complete invariant, full new accepted text, one review, old first AA raw bytes intact, no recomputation."
+      ],
+      "existing_support": [
+        "M05_RENDER_NORMAL",
+        "SDK_M05",
+        "EXACT_REWRITE",
+        "RENDER_IDENTITY"
+      ],
+      "required_new": [
+        "N_RENDER",
+        "N_READ"
+      ],
+      "retirement_eligibility": "After normal second-turn exact baseline conjunction and old first AA byte oracle; first-turn render positive insufficient."
+    },
+    {
+      "id": "D16-READ",
+      "original_node": "tests/test_s5_renderer_compact.py::test_historical_answer_read_is_exact_and_does_not_call_the_new_renderer",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Original serialized AA raw SHA exact; read returns same object and bytes while new Renderer.add_claim is forbidden."
+      ],
+      "existing_support": [
+        "M05_RENDER_NORMAL",
+        "EXACT_REWRITE"
+      ],
+      "required_new": [
+        "N_READ"
+      ],
+      "retirement_eligibility": "Need actual stored AA+forbidden-renderer read witness; ordinary byte comparison or rewrite positive alone insufficient; lost old-format bytes remain unrecoverable."
+    },
+    {
+      "id": "D14-OFFER",
+      "original_node": "tests/test_s5_native_ownership.py::test_diag14_original_parent_child_selection_is_not_repaired_into_native_input",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Historical actual offer allowed all3 parts to cite2 offered parent/child IDs, then host inconsistency; current contract eliminates internal owner selection rather than repairs/widens references; input raw unchanged."
+      ],
+      "existing_support": [
+        "SDK_M05",
+        "OWNER_NEGATIVE",
+        "LEGACY_LOCAL",
+        "LEGACY_ORIGINAL"
+      ],
+      "required_new": [
+        "N_DIAG14"
+      ],
+      "retirement_eligibility": "Keep actual current offer/accept positive + normal per-part legacy-field rejection; never reinstate old goal_refs compatibility or claim current IDs reproduce original offer."
+    },
+    {
+      "id": "D14-REFUSAL",
+      "original_node": "tests/test_s5_native_ownership.py::test_original_diag14_binding_is_rejected_before_review_without_reference_repair",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Actual normal12/120 then three exact original invalid submissions excluded, issues preserve each raw part, none enters original review, original partial and one root."
+      ],
+      "existing_support": [
+        "SDK_M05",
+        "LEGACY_LOCAL",
+        "OWNER_NEGATIVE"
+      ],
+      "required_new": [
+        "N_DIAG14"
+      ],
+      "retirement_eligibility": "Need full actual SDK→terminal→one review→saved partial negative, with independent current facts retained. Strict-schema unit negative alone insufficient."
+    },
+    {
+      "id": "D13-REGISTRATION",
+      "original_node": "tests/test_s5_native_entry.py::test_complete_diag13_originals_remain_invalid_not_repaired",
+      "original_status": "unrecoverable",
+      "original_unique_assertions": [
+        "Four exact streamed original responses; old offered record_analysis_plan schema rejects original plan_json.plan.turn_proposal"
+      ],
+      "unknown_lost_detail": "Exact old questions, schemas, responses and chunks unavailable; no backup; never reconstructed from reports.",
+      "required_new": [
+        "N_RETIRED_SCHEMA"
+      ]
+    }
+  ],
+  "current_functional_witnesses": {
+    "N_SDK": [
+      "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export",
+      "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source",
+      "tests/test_llm_app_transport.py",
+      "tests/test_s5_native_entry.py::test_sdk_review_observer_refuses_independent_contract_faults",
+      "tests/test_review_return_contract.py"
+    ],
+    "N_M04_MISSING": [
+      "tests/test_native_business_completion.py::test_current_original_m04_missing_source_transition_is_independently_refused",
+      "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect",
+      "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition",
+      "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer",
+      "tests/test_native_business_contracts.py::test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source"
+    ],
+    "N_RENDER": [
+      "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export",
+      "tests/test_s5_retained_publication.py::test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes",
+      "tests/test_s5_renderer_compact.py"
+    ],
+    "N_READ": [
+      "tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export"
+    ],
+    "N_DIAG14": [
+      "tests/test_s5_native_ownership.py"
+    ],
+    "N_RETIRED_SCHEMA": [
+      "tests/test_s5_native_entry.py::test_synthetic_retired_registration_crosses_current_sdk_without_regaining_authority",
+      "tests/test_s5_native_entry.py::test_native_contract_removes_model_registration_and_repeated_parameters",
+      "tests/test_s5_native_entry.py::test_bad_native_arguments_leave_no_executable_half_plan",
+      "tests/test_s5_functional_contract.py"
+    ]
+  },
+  "independent_review_sha256": "0dc913524826c585af1f57bd55b16ba0d4d16fb1207969ecead3eee2dcecc0a2",
+  "supplement_sha256": "36a3527ee8403a325a00d3d6bcdb006dc52b9b663a8e57c6b85c0ca86a4c358f",
+  "archived_code_executable": false,
+  "historical_originals": "unrecoverable; no backup; no reconstructed Provider responses, old prose, SHA or stream chunks",
+  "semantic_boundary": "Natural missing-replacement quality remains independently unassessed. Normal first-refusal, actual-effect Publisher and legitimate replacement/independent-business positives are distinct.",
+  "denominators": "Original 180 behaviors / 77 capabilities / all declared modes unchanged; current status and next exit only sole plan section 7.",
+  "final_joint_qualification": "New same-candidate joint qualification remains required; this archive is evidence of historical retirement, not stage acceptance."
+}

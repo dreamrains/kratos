@@ -1975,8 +1975,8 @@ def main() -> None:
             author.prefix_used = True
             transport = _sdk_transport(author)
         elif args.matrix_scenario == 'M05':
-            from tests.support.m05_transport import M05Transport
-            transport = M05Transport(trace=trace)
+            from tests.support.m05_transport import M05Transport, _original_prompts
+            transport = M05Transport(trace=trace, original_calculation=_original_prompts()[0])
         else:
             from tests.support.n2_browser_author import M06MatrixAuthor
             transport = _sdk_transport(M06MatrixAuthor(trace))
@@ -2008,7 +2008,7 @@ def main() -> None:
     elif args.model_replay == "m05-prefix":
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-        from tests.support.m05_transport import M05Transport
+        from tests.support.m05_transport import M05Transport, _original_prompts
         from data_agent.llm.client import LLMClient
         from data_agent.llm.request_policy import ONE_SHOT
         preview_observed = threading.Event()
@@ -2017,7 +2017,7 @@ def main() -> None:
             # Controlled local test barrier, excluded from performance claims.
             if not preview_observed.wait(120):
                 raise RuntimeError("Browser preview checkpoint was not released")
-        replay = M05Transport(before_final=before_final, trace=trace)
+        replay = M05Transport(before_final=before_final, trace=trace, original_calculation=_original_prompts()[0])
         client = LLMClient(model_id="private/m05-offline", max_tokens=4096,
                            transport=replay, request_policy=ONE_SHOT)
         app.config["agent_manager"] = AgentManager(client_factory=lambda **_: client,

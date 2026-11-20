@@ -86,7 +86,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     with use_agent_context(loop.context):
         _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='orders',
             df=df, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
-    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=M05Transport(), request_policy=ONE_SHOT)
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=M05Transport(original_calculation='计算当前记录数和amount总额'), request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     loop.run_turn_structured('计算当前记录数和amount总额')
     loop._reset_turn_tracking()

@@ -393,7 +393,7 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
     from data_agent.web.agent_manager import AgentManager
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, _original_prompts
     from types import SimpleNamespace as NS
     driver=_driver();_,cfg=engine
     run=cfg.sessions_resolved.parent
@@ -405,7 +405,7 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
         "scenario_inputs":{name:{**copy.deepcopy(contract["scenario_inputs"][name]),"prompts":[contract["scenario_inputs"][name]["prompts"][0]],"actions":[]}
                            for name in ("M01","M05")}}
     freeze["scenario_inputs"]["M01"].update(fixtures=[],upload_stages=[])
-    replay=M05Transport()
+    replay=M05Transport(original_calculation=_original_prompts()[0])
     from tests.support.m05_transport import ExplicitAuthorizationTransport
     from tests.support.execution_authorization import is_authorization_request
     m01_authorization=ExplicitAuthorizationTransport(None,permitted='none')

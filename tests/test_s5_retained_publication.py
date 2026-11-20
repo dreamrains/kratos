@@ -150,10 +150,11 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    replay=M05Transport(fault='unsupported_open' if required_missing else 'retained_optional')
+    replay=M05Transport(fault='unsupported_open' if required_missing else 'retained_optional', original_calculation='请计算记录数与amount总额并解释证据限制。')
     loop.client=LLMClient(model_id='private/retained-loop',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('请计算记录数与amount总额并解释证据限制。')
+    assert loop.context.analysis_state.accepted_answers, loop.messages[-1].get('content')
     first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     first = read_answer(loop.session_id, first_ref)
     if required_missing:
@@ -164,10 +165,19 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         first_bytes = first_path.read_bytes()
         loop.run_turn_structured('请改成业务负责人表达，强调可行动含义，保持数字、范围和证据等级。')
         second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-        raw_rewrite, = replay.rewrite_arguments
-        assert second['submission_trace']['raw_arguments'] == raw_rewrite
+        assert len(loop.context.analysis_state.accepted_answers)==2, loop.messages[-1].get('content')
+        assert len(replay.authorization_requests)==len(replay.audit_requests)==len(host_reviews)==2
+        proposal, = replay.rewrite_arguments
+        assert set(json.loads(proposal))=={'source_answer','audience','scope'}
+        raw_rewrite=second['submission_trace']['initial_raw_arguments']
+        assert raw_rewrite==replay.terminal_arguments[-2]
         rewritten = json.loads(raw_rewrite)
         assert rewritten['content'] == [*BUSINESS_CONTENT, {'purpose':'conditional_action', 'text':OPTIONAL_REJECTED_TEXT}]
+        assert replay.rewrite_repairs==1
+        assert second['submission_trace']['raw_arguments']==replay.terminal_arguments[-1]
+        repaired=json.loads(replay.terminal_arguments[-1])['replacements']
+        assert len(repaired)==1 and repaired[0]['part_id']=='content:3'
+        assert repaired[0]['content']['text']==OPTIONAL_REJECTED_TEXT
         assert all(o['status']=='answered' for a in (first,second) for o in a['requirement_outcomes'])
         assert all(a['audit_status'] == 'reviewed' for a in (first, second))
         assert OPTIONAL_REJECTED_TEXT not in second['body']

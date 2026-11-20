@@ -22,16 +22,6 @@ class RawTransport:
         messages = list(kwargs['messages'])
         system = messages.pop(0)['content'] if messages and messages[0]['role'] == 'system' else ''
         response = self.model.chat(messages, system=system, tools=kwargs.get('tools'))
-        if self.fault == 'malformed_arguments' and is_publication_review(system):
-            # Fixed external review of this injected failure. A successful
-            # upload effect does not fulfill the original request for a mean.
-            request = json.loads(messages[-1]['content'])
-            kinds = {p['part_id']: p['kind'] for p in request['parts']}
-            document = json.loads(response.text)
-            for decision in document['coverage'].values():
-                decision.update(disposition='reject', reason='The required mean has not been computed; the input operation alone is insufficient.')
-            from data_agent.llm.client import Response
-            response = Response(text=json.dumps(document, ensure_ascii=False))
         from tests.support.execution_authorization import is_authorization_request
         purpose=('execution_authorization' if is_authorization_request(kwargs.get('tools')) else
                  'publication_review' if is_publication_review(system) else 'main')
@@ -101,39 +91,45 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
         front=[c for c in raw.calls if c['purpose']=='execution_authorization']
         main_calls=[c for c in raw.calls if c['purpose']=='main']
         reviews=[c for c in raw.calls if c['purpose']=='publication_review']
-        assert len(front)==1 and not front[0]['stream']
+        # The real local ticket load precedes C14. An undecodable calculation
+        # proposal never grants a C14 or reaches semantic publication.
+        assert len(front)==(1 if fault=='none' else 0)
+        assert all(not call['stream'] for call in front)
         assert any('distribution_analysis' in call['tools'] for call in main_calls), 'The original raw calculation response must actually be reached'
         assert raw.fault_emitted is (fault!='none'), 'A preliminary permission or discovery failure cannot stand in for the raw SDK fault'
         assert len(raw.calls)==len(front)+len(main_calls)+len(reviews)
-        if fault=='missing_terminal':
-            # The original main stream still stops before publication/review.
-            # C14's independent preceding sync call is recorded separately.
+        if fault!='none':
             assert main_calls and all(c['stream'] for c in main_calls)
             assert reviews==[]
         else:
             assert len(reviews)==1 and not reviews[0]['stream']
         assert all(c['num_retries'] == 0 for c in raw.calls)
-        if fault == 'missing_terminal':
+        if fault != 'none':
             assert ends[0]['status'] == 'failed'
         else:
             assert ends[0]['status'] == 'completed'
         saved = load_session(sid)
         answers = [m for m in saved['messages'] if m.get('answer_ref')]
-        if fault == 'missing_terminal':
+        if fault != 'none':
             assert not answers
+            from data_agent.agent.analysis_state import load_analysis_state
+            state=load_analysis_state(sid)
+            loads=[r for r in state.tool_receipts if r['tool_name']=='load_data']
+            assert len(loads)==1 and loads[0]['arguments']['name']=='原始金额'
+            assert loads[0]['arguments']['source']=='upload:'+ticket['upload_id']
+            assert loads[0]['operation_binding']['input_file']['sha256']==ticket['sha256']
+            assert not any(r['tool_name']=='distribution_analysis' for r in state.tool_receipts)
+            errors=[m['execution_error'] for m in saved['messages'] if m.get('execution_error')]
+            assert len(errors)==1
+            detail=str(errors[0])
+            assert ('invalid_json' in detail) if fault=='malformed_arguments' else ('finish_reason' in detail)
         else:
             answer = read_answer(sid, answers[-1]['answer_ref'])
             body = ''.join(d['text'] for e, d in events if e == 'text_delta')
             assert body == answer['body'] == ends[0]['reply_content'] == answers[-1]['content']
             claims = answer['source_snapshot']['claims']
             means = [c for c in claims if c.get('target', {}).get('tool') == 'distribution_analysis']
-            if fault == 'malformed_arguments':
-                assert not means
-                state = __import__('data_agent.agent.analysis_state', fromlist=['load_analysis_state']).load_analysis_state(sid)
-                root_ids = {r['id'] for r in state.answer_requirements if r.get('request_root')}
-                assert all(o['status'] != 'answered' for o in answer['requirement_outcomes'] if o['requirement_id'] in root_ids)
-                assert any(e['action']=='load_data' for e in answer['source_snapshot']['effects'])
-            else:
+            if fault=='none':
                 assert any(c['value'] == 15.5 for c in means)
                 assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
                 exported = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': ends[0]['reply_id'], 'format': 'markdown'}).get_json()

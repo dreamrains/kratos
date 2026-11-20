@@ -833,7 +833,7 @@ def _observe_original_m05_terminal(monkeypatch, observe):
     from data_agent.agent.publication import turns
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.support.m05_transport import M05Transport
+    from tests.support.m05_transport import M05Transport, _original_prompts
     from tests.test_shared_contract_normal_chains import _app, _events, _answer
 
     original_terminal = turns.prepare_terminal_draft
@@ -848,7 +848,7 @@ def _observe_original_m05_terminal(monkeypatch, observe):
         return original_terminal(loop, response)
 
     monkeypatch.setattr(turns, 'prepare_terminal_draft', terminal)
-    transport = M05Transport()
+    transport = M05Transport(original_calculation=_original_prompts()[0])
     client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
                        transport=transport, request_policy=ONE_SHOT)
     app, manager = _app(client, client.for_purpose())
