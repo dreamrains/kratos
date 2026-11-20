@@ -1,6 +1,7 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
@@ -186,7 +187,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
     # at the real tool boundary above; the next real primary view must carry
     # both original products, without an invented middle main request.
     (tmp_path/'actual-primary-views.json').write_text(json.dumps(dict(views=model.primary_views,preview=preview,late=late),ensure_ascii=False),encoding='utf-8')
-    final_view=next(v for v in model.primary_views if any(r.get('claim_id')==preview['id'] and r.get('path')==[] and r.get('value')==4 for r in v['answer_references'].values()) and any(p['ref']==late['id'] for p in v['product_slots'].values()))
+    final_view=next(v for v in model.primary_views if any(r.get('claim_id')==preview['id'] and r.get('path')==[] and r.get('value')==4 for r in _current_answer_references(v).values()) and any(p['ref']==late['id'] for p in v['product_slots'].values()))
     assert any(p.get('target',{}).get('tool')=='preview_data' for p in final_view['product_slots'].values())
     assert late['basis_refs'][0]['result_path']==['field_statistics',0,'stats','sum']
     assert len(model.audit_requests)==1

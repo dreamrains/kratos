@@ -526,3 +526,118 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
         assert author.repairs == (fault == 'two_parts')
         assert author.terminals == (2 if fault == 'shell_then_parts' else 1)
         assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']) == (fault == 'two_parts')
+
+
+def _shared_reference_fixture():
+    from data_agent.agent.publication.answer_references import compact_reference_tables
+    values=[{'segment':f'segment_{i}','zero':0,'signed':-i,'unknown':None} for i in range(150)]
+    references={f'opaque-{name}-{i}':{'kind':'quantity','claim_id':'c-actual-table',
+        'path':[i,name],'value':row[name],'unit':None,'role_ref':0}
+        for i,row in enumerate(values) for name in ('zero','signed')}
+    view={'claim_fields':['id','value'],'claims':[['c-actual-table',values]],
+        'reference_roles':[{'kind':'observed_value','producer':'exact test producer'}],
+        'answer_references':deepcopy(references)}
+    compact_reference_tables(view)
+    return view,references
+
+
+def test_shared_reference_table_preserves_all_opaque_cells_and_independent_decoder():
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    from tests.support.publication_runtime import expand_answer_references
+    from data_agent.agent.publication.contracts import encode
+    view,original=_shared_reference_fixture()
+    assert len(view['answer_reference_tables'])==1 and not view['answer_references']
+    assert encode(expand_reference_tables(view))==encode(original)
+    independent=expand_answer_references(view)
+    assert len(independent)==300 and independent['opaque-signed-149']['value']==-149
+    assert all(row['path'][1]!='unknown' for row in independent.values())
+    assert all(row['producer_role']==view['reference_roles'][0] for row in independent.values())
+    assert len(encode(view)) < len(encode({'answer_references':original}))
+
+
+@pytest.mark.parametrize('fault',['boolean_slot','duplicate_slot','foreign_claim','boolean_field',
+    'duplicate_field','row_width','duplicate_column','boolean_value','unknown_value','infinite_value',
+    'boolean_role','negative_role','string_role','both_roles'])
+def test_shared_reference_table_strict_contract_rejects_forged_cells(fault):
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    from data_agent.agent.publication.contracts import ContractError
+    view,_=_shared_reference_fixture()
+    family=view['answer_reference_tables'][0]
+    columns=family['columns']
+    if fault=='boolean_slot':family['row_slots'][0][0]=True
+    elif fault=='duplicate_slot':family['row_slots'][1][0]=family['row_slots'][0][0]
+    elif fault=='foreign_claim':family['claim_id']='c-foreign'
+    elif fault=='boolean_field':view['claim_fields'][0]=True
+    elif fault=='duplicate_field':view['claim_fields'][1]='id'
+    elif fault=='row_width':family['row_slots'][0].pop()
+    elif fault=='duplicate_column':columns[1]['key']=columns[0]['key']
+    elif fault in {'boolean_value','unknown_value','infinite_value'}:
+        view['claims'][0][1][0][columns[0]['key']]={'boolean_value':True,'unknown_value':None,'infinite_value':float('inf')}[fault]
+    elif fault=='both_roles':columns[0]['reference']['producer_role']={'kind':'producer_value'}
+    else:columns[0]['reference']['role_ref']={'boolean_role':True,'negative_role':-1,'string_role':'0'}[fault]
+    with pytest.raises(ContractError):expand_reference_tables(view)
+
+
+@pytest.mark.parametrize('fault',[None,'receipt','sha','identities','path','value'])
+def test_effect_shares_only_the_same_receipt_output_without_mutating_host(fault):
+    from data_agent.agent.publication.contracts import public_effect
+    raw=[{'segment':f'segment_{i}','count':0,'revenue':-i} for i in range(150)]
+    effect={'id':'effect-exact','action':'run_python','receipt_id':'receipt-exact',
+        'result_sha256':'sha256:'+'a'*64,'data_identities':{'sales':{'version_id':'v-exact'}},
+        'details':{'outputs':{'groups':deepcopy(raw)},'status':'complete'}}
+    claim={'id':'claim-exact','value':deepcopy(raw),'basis_refs':[{
+        'tool_name':'run_python','receipt_id':effect['receipt_id'],
+        'result_sha256':effect['result_sha256'],'data_identities':deepcopy(effect['data_identities']),
+        'result_path':['result_data','groups']}]}
+    if fault=='value':claim['value'][0]['count']=1
+    elif fault=='receipt':claim['basis_refs'][0]['receipt_id']='foreign'
+    elif fault=='sha':claim['basis_refs'][0]['result_sha256']='sha256:'+'b'*64
+    elif fault=='identities':claim['basis_refs'][0]['data_identities']['sales']['version_id']='v-other'
+    elif fault=='path':claim['basis_refs'][0]['result_path']=['result','groups']
+    frozen=deepcopy(effect)
+    view=public_effect(effect,[claim])
+    assert effect==frozen
+    if fault is None:
+        assert view['details']['outputs']=={}
+        assert view['details_claim_refs']==[{'path':['outputs','groups'],'claim_id':claim['id']}]
+        restored=deepcopy(view);link,=restored.pop('details_claim_refs')
+        restored['details'][link['path'][0]][link['path'][1]]=claim['value']
+        assert restored==effect
+    else:assert view==effect
+
+
+def test_capacity_fallback_keeps_actual_effect_values_when_claim_sharing_is_unavailable(engine,monkeypatch):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request,kernel_request_frame,native_tool_receipt
+    from data_agent.agent.publication.runtime import publication_prompt
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    loop,cfg=engine
+    frame=pd.DataFrame({'segment':[f'segment_{i}' for i in range(150)],'amount':range(150)})
+    loop.context.workspace.add('orders',frame)
+    loop.context.workspace.persist_dataset(loop.session_id,'orders')
+    seed(loop)
+    args={'code':"result={'groups':get_dataset('orders').to_dict('records')}",
+          'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]}
+    start={'datasets':['orders']}
+    native_operation_request(loop,'交付orders全部原记录；用Python读取完整表格，不推断其他总体。',
+        ['start_analysis','run_python'],proposed=[ToolCall('start','start_analysis',start),ToolCall('table','run_python',args)])
+    rid,result=native_tool_receipt(loop,'automatic','start_analysis',start)
+    assert rid and result['status']=='started'
+    kernel_request_frame(loop,['run_python'],proposed=[ToolCall('ready-table','run_python',args)])
+    rid,result=native_tool_receipt(loop,'automatic','run_python',args)
+    assert rid and result['result_data']['groups']==frame.to_dict('records'),result
+    publication_prompt(loop)
+    view=deepcopy(loop._publication_request_view)
+    shared=[effect for effect in view['effects'] if effect.get('details_claim_refs')]
+    assert shared
+    expected=snapshot_for_turn(loop).as_dict()
+    monkeypatch.setattr(cfg,'model_max_input_tokens',1)
+    publication_prompt(loop)
+    fallback=loop._publication_request_view
+    assert fallback['model_view_issue']['code']=='publication_context_size' and fallback['claims']==[]
+    assert all(not effect.get('details_claim_refs') for effect in fallback['effects'])
+    restored,=[effect for effect in fallback['effects'] if effect['receipt_id']==rid]
+    assert restored['details']['outputs']['groups']==frame.to_dict('records')
+    assert restored==next(effect for effect in expected['effects'] if effect['receipt_id']==rid)
+    assert snapshot_for_turn(loop).as_dict()==expected

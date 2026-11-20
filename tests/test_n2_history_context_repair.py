@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import compose_component
 """Real original negative cases. Fixed gap is a stimulus, not a semantic pass oracle."""
@@ -183,7 +184,7 @@ def _check_context_view(follow, old):
     assert source['answer_id'] == old['answer_id']
     published = {row['ref'] for row in old['render_trace'] if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
     assert len(published) == 6 and {row[0] for row in last['claims']} == published
-    assert {r['claim_id'] for r in last['answer_references'].values() if r.get('claim_id')} == published
+    assert {r['claim_id'] for r in _current_answer_references(last).values() if r.get('claim_id')} == published
 
 
 @pytest.mark.parametrize('history_part',['s18p0','s19p0'])

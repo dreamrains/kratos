@@ -1338,3 +1338,96 @@ def test_pending_replacement_never_normalizes_an_invalid_chart_source_scalar(eng
     assert type(supplied) is type(invalid_data) and supplied==invalid_data
     assert any(m.get('tool_call_id')==calls[0]['id'] and 'invalid_tool_arguments' in str(m.get('content',''))
                for m in loop.messages if m.get('role')=='tool')
+
+
+@pytest.mark.parametrize('original,quote',[
+    ('backup仅备用，不读取backup','读取backup'),
+    ('backup仅备用，不读backup','读backup'),
+    ('backup仅备用，别读取backup','读取backup'),
+    ('backup仅备用，别读backup','读backup'),
+    ('仅报告orders，不读取backup','读取backup'),
+    ('仅报告orders，不要读取backup','读取backup')])
+def test_open_source_quote_cannot_strip_its_complete_prohibition(engine,original,quote):
+    import pandas as pd
+    from tests.support.publication_runtime import native_operation_request
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
+    from data_agent.agent.publication.contracts import ContractError
+    loop,_=engine
+    loop.context.workspace.add('backup',pd.DataFrame({'amount':[999]}))
+    root=native_operation_request(loop,original,['start_analysis'])
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    with pytest.raises(ContractError):
+        bind_proposed_analysis_obligations(loop,root,{'datasets':['backup'],
+            'obligations':[{'dataset':'backup','source_text':quote}]})
+    assert loop.context.analysis_state.tool_receipts==before
+    assert not root.get('local_analysis_sources') and not root.get('business_request')
+
+
+@pytest.mark.parametrize('registered,closed',[ (False,False),(True,False),(False,True) ])
+def test_source_binding_correction_grows_only_before_business_and_once_permission(engine,registered,closed):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request,kernel_request_frame,native_tool_receipt
+    from data_agent.agent.publication.turns import bind_start_obligations
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,_=engine
+    loop.context.workspace.add('other',pd.DataFrame({'amount':[100]}))
+    text='报告orders实际观测；同时尝试依赖orders和other的合并金额。'
+    first={'datasets':['orders'],'obligations':[{'dataset':'orders','source_text':'报告orders实际观测'}]}
+    root=native_operation_request(loop,text,['start_analysis','run_python'],proposed=[ToolCall('first','start_analysis',first)])
+    assert set(root['local_analysis_sources'])=={'orders'}
+    if registered:
+        receipt,result=native_tool_receipt(loop,'automatic','start_analysis',first)
+        assert receipt and result['status']=='started'
+    if closed:
+        authorize_existing_request(loop,permitted=('run_python',),proposed=[ToolCall('owned','run_python',{
+            'code':"result={'rows':len(get_dataset('orders'))}",'inputs':['orders'],
+            'outputs':[{'key':'rows','kind':'measurement'}]})])
+    corrected={'datasets':['orders','other'],'obligations':[
+        {'dataset':'orders','source_text':'报告orders实际观测'},
+        {'dataset':'other','source_text':'同时尝试依赖orders和other的合并金额'}]}
+    frame=kernel_request_frame(loop,['start_analysis'])
+    before=deepcopy(root)
+    if registered or closed:
+        with pytest.raises(ContractError,match='原问已登记的义务'):
+            bind_start_obligations(loop,frame,corrected)
+        assert root==before
+    else:
+        bind_start_obligations(loop,frame,corrected)
+        assert set(root['local_analysis_sources'])=={'orders','other'}
+        assert root['local_analysis_binding']['orders']==before['local_analysis_binding']['orders']
+        assert not root.get('execution_authorization') and not root.get('business_request')
+
+
+@pytest.mark.parametrize('footer',[False,True])
+@pytest.mark.parametrize('original',[
+    '交付各表全部实际观测；B仅备用，不读取B。',
+    '仅报告A，不读取B；交付各表全部实际观测。',
+    '加载附件，将其命名为A、将其命名为B；交付各表全部实际观测；仅A不要B。',
+    '加载附件，将其命名为A、将其命名为B；交付各表全部实际观测；仅报告A，不要B。',
+    '加载附件，将其命名为A、将其命名为B；交付各表全部实际观测；只用A，B仅备用。',
+    '交付A和B实际结果；仅A不要B。',
+    '同时尝试依赖A和B的合并金额；不读取B。',
+    '报告A和B实际结果；B仅备用。'])
+def test_collective_source_annotation_never_overrides_explicit_exclusion(original,footer):
+    from data_agent.agent.request_requirements import original_analysis_clauses
+    # Parser-only DTOs confer no upload, version, read or execution authority;
+    # actual declared-set positive witnesses use the normal HTTP upload path.
+    if footer:original+='\n分析文件: a.csv\n分析文件: b.csv'
+    root={'original_text':original,'request_upload_sources':{
+        'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
+    assert original_analysis_clauses(root,'B')==[]
+
+
+@pytest.mark.parametrize('text,names,expected',[
+    ('报告sales结果和other仅作参考',['sales','other'],{'sales'}),
+    ('同时尝试依赖sales和other的合并金额',['sales','other'],{'sales','other'}),
+    ('交付experiment的实际DID p值和orders记录数',['experiment','orders'],{'experiment','orders'}),
+    ('仅报告A，不读取B',['A','B'],{'A'}),
+    ('不要交付A',['A'],set()),('别读取A',['A'],set()),
+    ('交付A_backup实际观测',['A','A_backup'],{'A_backup'}),
+    ('交付A和A_backup记录数',['A','A_backup'],{'A','A_backup'})])
+def test_coordinated_source_operand_keeps_reference_exclusion_and_alias_boundary(text,names,expected):
+    from data_agent.agent.request_requirements import _positive_source_clause
+    assert {name for name in names if _positive_source_clause(text,name,False)}==expected

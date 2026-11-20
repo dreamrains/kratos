@@ -1341,6 +1341,9 @@ _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
 _ATTACHED_MEASUREMENT_LIMIT = re.compile(
     r'(?:^|(?<=[。；;，,]))\s*(?:[。；;，,]\s*)?(?P<scope>(?:(?:只|仅|继续剔除)[^。；;！？!\n]+|沿用[^，,。；;！？!\n]+口径))')
 
+_WHOLE_SOURCE_PRESENTATION = re.compile(
+    r'(?:只|仅)交付当前(?:原)?记录内的实际值(?:[，,]\s*不推断总体)?')
+
 _MEASUREMENT_EXPLANATION = re.compile(
     r'(?:[，,]\s*(?:并\s*)?|\s*并\s*)(?:解释|说明)'
     r'(?:(?:当前|仍未核验|解释|限制|口径|范围|单位未知|未知单位|及其|和|与|及|的|、)\s*)+[。！？!?]?\s*$')
@@ -1385,7 +1388,7 @@ def _record_day(measure, day):
 
 _IMPLICIT_ACTION = re.compile(
     _REQUEST + r'[^，,。；;\s不无仅只]{0,8}?(?:计算|统计|分析|评估|读取|查看|' + _REPORT +
-    r'|对比|比较|汇总|解释|判断|给出|提出|拟合)')
+    r'|对比|比较|汇总|解释|说明|交付|判断|给出|提出|拟合|尝试依赖|calculate|compute|analyze)',re.IGNORECASE)
 
 _IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件|'
     r'(?<![A-Za-z0-9_.-])[\w.-]+(?:' + '|'.join(map(re.escape, sorted(SUPPORTED_DATA_EXTENSIONS)))
@@ -1710,7 +1713,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             # source binding merely because the proposal quotes it exactly.
             named_source = re.search(r'(?<![A-Za-z0-9_./\\-])' + _source_operand(name), quote, re.IGNORECASE) or (
                 upload and re.search(r'(?<![A-Za-z0-9_./\\-])' + _source_operand(filename), quote, re.IGNORECASE))
-            if (named_source and _IMPLICIT_ACTION.match(quote.lstrip())
+            if (named_source and _positive_source_clause(quote,name,False)
                     and _affirmative_clause_span(request_text, quote.rstrip('。！？!?；;')) is not None
                     and not any(other != name and _attributed_clause(rows, clause_spans, offset)
                                 for other, rows in clauses_by_name.items())):
@@ -1746,8 +1749,10 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
                 # A directly attached limiting clause still modifies this measure.
                 suffix = _ATTACHED_MEASUREMENT_LIMIT.match(following)
                 if suffix:
-                    measure['restriction'] = suffix[1].strip()
-                    _record_day(measure, _DAY_SCOPE.fullmatch(measure['restriction']))
+                    restriction=suffix[1].strip()
+                    if not _WHOLE_SOURCE_PRESENTATION.fullmatch(restriction):
+                        measure['restriction'] = restriction
+                        _record_day(measure, _DAY_SCOPE.fullmatch(restriction))
                     measure_text = anchor_clause + following[:suffix.end()]
             measure.update(original_text=measure_text, source_start=anchor_offset)
             if measure['quantity']:
@@ -1995,15 +2000,35 @@ def _positional_alias_binding(original, uploads, *, input_only=False):
 
 def _positive_source_clause(clause, name, attachment):
     named = _attachment_operand(_source_operand(name), implicit=attachment)
-    return bool(re.match(_REQUEST + rf'(?:计算|统计|分析|读取|查看|{_REPORT}|对比|比较|汇总|calculate|compute|analyze)\s*'
-                         r'(?:(?:现有|当前|已加载的)\s*)?' + named, clause.strip(), re.IGNORECASE))
+    head=_IMPLICIT_ACTION.match(clause.strip())
+    if head is None:return False
+    # Only the same affirmative directive's named operands can share a verb.
+    # A later comma/prohibition cannot lend its names to this source set.
+    operands=re.split(r'[，,。；;！？!?\n]',clause.strip()[head.end():],maxsplit=1)[0].lstrip()
+    operands=re.sub(r'^(?:现有|当前|已加载的)\s*','',operands)
+    from .request_language import affirmative_directive
+    if not affirmative_directive(head[0]):return False
+    return bool(re.match(named,operands,re.IGNORECASE) or affirmative_directive(operands)
+        and any(not re.match(r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',operands[match.end():])
+                for match in re.finditer(r'(?:和|及|与|、)\s*'+named,operands,re.IGNORECASE)))
 
 def original_analysis_clauses(root, name, *, request_text=None):
     """Positive original actions whose grammatical operand is this object."""
     intake = root.get('request_upload_sources', {})
     upload = intake.get(name)
     original = request_text if request_text is not None else _owned_request_context._without_upload_footer(root['original_text'], intake)
-    from data_agent.agent.request_language import literal_business_title
+    from data_agent.agent.request_language import literal_business_title,affirmative_directive
+    operand=r'(?:'+'|'.join(_source_operand(value) for value in
+        dict.fromkeys([name,*([upload['filename']] if upload else [])]))+')'
+    denied=re.compile(r'(?:不要|不得|禁止|别|不)(?:(?:读取|读|使用|用|计算|统计|分析)\s*)?'+operand,
+                      re.IGNORECASE)
+    standby=re.compile(operand+r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',re.IGNORECASE)
+    only_other=any(re.match(_REQUEST+r'(?:仅|只)(?:报告|读取|读|使用|用|采用|分析|统计|计算)?\s*'
+        +_source_operand(other),part[0],re.IGNORECASE)
+        and not re.search(r'(?:和|及|与|、)\s*'+operand,part[0],re.IGNORECASE)
+        for part in _DIRECTIVE_CLAUSES.finditer(original) for other in intake if other!=name)
+    if denied.search(original) or standby.search(original) or only_other:
+        return []  # Neither a coordinated clause nor annotation erases exclusions.
 
     def matches(clause):
         return (_positive_source_clause(clause, name, False)
@@ -2038,8 +2063,11 @@ def original_analysis_clauses(root, name, *, request_text=None):
     if count == 2:
         counts.append('两')
     current_set = r'(?:当前|本轮)\s*(?:上传的|(?:' + '|'.join(counts) + r')个来源)'
-    all_sources = re.compile(_REQUEST + r'(?:分别)?(?:分析|对比|比较)\s*' + current_set + r'(?P<detail>[^，,。；;\n]*)')
-    if not _owned_request_context._upload_reference_lines(intake) <= set(root['original_text'].splitlines()):
+    all_sources = re.compile(_REQUEST + r'(?:分别)?(?:(?:分析|对比|比较)\s*' + current_set
+        + r'|(?:交付|给出|报告|展示)\s*(?:各表|每表|所有表|全部表))(?P<detail>[^，,。；;\n]*)')
+    declared_set=bool(intake) and all(upload_input_requested(root,source,'load_data',source) for source in intake)
+    if (not declared_set
+            and not _owned_request_context._upload_reference_lines(intake) <= set(root['original_text'].splitlines())):
         return []
     if any(re.search(_source_operand(upload['filename']), clause, re.IGNORECASE) for clause in clauses):
         return []  # A separate file mention must be resolved by its own clause.

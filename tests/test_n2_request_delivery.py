@@ -2,6 +2,7 @@
 
 Fixed authors establish host boundaries; natural semantic acceptance is separate.
 """
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 import json
 
@@ -342,7 +343,7 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
             for call in response.tool_calls:
                 if call.name != 'submit_answer': continue
                 view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                refs = view['answer_references']
+                refs = _current_answer_references(view)
                 version = next(k for k,r in refs.items() if r['kind']=='identifier' and r.get('text','').startswith('dv_'))
                 date = next(k for k,r in refs.items() if r['kind']=='date')
                 value = next(k for k,r in refs.items() if r['kind']=='quantity' and r.get('path')==[])

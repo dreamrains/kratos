@@ -1,4 +1,5 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -712,12 +713,12 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]); self.views.append(view)
             for call in response.tool_calls:
                 if call.name=='submit_answer' and not complete:
-                    assert unoffered not in view['answer_references']
+                    assert unoffered not in _current_answer_references(view)
                     call.arguments = {'content':[{'purpose':'interpretation','runs':[{'ref':unoffered}]}]}
                 if call.name=='submit_answer' and complete:
                     ids={p['ref'] for p in view['product_slots'].values() if p['kind']=='claim'
                          and p.get('target',{}).get('statistic')=='sum' and p['target'].get('metric')=='amount'}
-                    references=[ref for ref,row in view['answer_references'].items() if row.get('claim_id') in ids
+                    references=[ref for ref,row in _current_answer_references(view).items() if row.get('claim_id') in ids
                                 and row.get('path')==[] and row.get('value')==180]
                     assert len(references)==1
                     call.arguments={'content':[{'purpose':'interpretation','runs':[
@@ -948,7 +949,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 assert not any(row.get('text', '').endswith('.csv')
-                               for row in view['answer_references'].values())
+                               for row in _current_answer_references(view).values())
             response=super().chat(messages, system=system, **kwargs)
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             if system==INSTRUCTIONS and chart_purpose=='exploratory':

@@ -11,7 +11,7 @@ import re
 _NEGATION = re.compile(
     r"不要|不得|不做|不作|不能(?!排除|否认)|不应|不支持|不输出|不解释|不把|"
     r"不需要|无需|无须|避免|禁止|并非|不是|"
-    r"不算|不计算|不分析|不统计|不预测|不估算|"
+    r"不读|不读取|别读|别读取|不算|不计算|不分析|不统计|不预测|不估算|"
     r"\b(?:do not|don't|must not|should not|cannot|without|avoid|no|not)\b",
     re.IGNORECASE,
 )

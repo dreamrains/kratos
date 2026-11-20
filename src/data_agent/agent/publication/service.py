@@ -44,12 +44,15 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None, retained_text=()):
+                 prior_context=None, retained_text=(), current_request_id=None):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
         self.snapshot = snapshot
+        if current_request_id is not None and (not isinstance(current_request_id,str) or not current_request_id):
+            raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
+        self.current_request_id = current_request_id
         self.auditor = auditor
         self.prior_context = prior_context or {}
         from .review_rules import validate_rule_context
@@ -459,6 +462,7 @@ class PublicationService:
                                               "nodes":selected}}
                 request['prior_context'] = self.prior_context
                 request['_result_context'] = numeric_context['_result_context']
+                request['_request_id'] = self.current_request_id
                 request['_text_evidence'] = text_proofs
                 decisions, audit_status = self._evaluate_review(request)
             else:
@@ -665,6 +669,11 @@ class PublicationService:
                         coverage_gaps[rid].append('宿主已核产品未实际进入正式正文。')
         outcomes = []
         public_gaps = []
+        from .continuation_view import exact_rewrite_scope
+        rewrite_scopes=[scope for req in active.values()
+            if req.get('request_root') and req['source_turn']==self.current_request_id
+            and (scope:=exact_rewrite_scope(list(active.values()),req))]
+        preserved_outcomes={rid:outcome for scope in rewrite_scopes for rid,outcome in scope[2].items()}
         for rid,req in requirements.items():
             if req.get('answer_style') and not req['withdrawn']:
                 continue  # Whole-answer fulfilment follows the source outcomes.
@@ -730,6 +739,11 @@ class PublicationService:
                                      undelivered_claims=[claims[ref] for ref in sorted(missing_claims)])
                     public_gaps.append((displayed,status,missing_purposes | unreviewed_purposes[rid],
                                         coverage_gaps[rid],reason))
+            if rid in preserved_outcomes:
+                status,reason=(preserved_outcomes[rid][key] for key in ('status','reason'))
+                public_gaps=[(shown,status,missing,unreviewed,reason) if shown['id']==rid
+                    else (shown,old_status,missing,unreviewed,old_reason)
+                    for shown,old_status,missing,unreviewed,old_reason in public_gaps]
             outcomes.append({"requirement_id":rid,"source_turn":req["source_turn"],"status":status,"reason":reason})
         by_id={o['requirement_id']:o for o in outcomes}
         for rid,req in active.items():

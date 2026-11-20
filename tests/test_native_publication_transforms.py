@@ -14,6 +14,7 @@ from copy import deepcopy
 
 import pandas as pd
 import pytest
+from data_agent.llm.client import ToolCall
 
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
 
@@ -73,10 +74,16 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     args={"name":"orders","missing_strategy":"fill_mean"}
     _s1_register(loop,"对所选全部列按均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
     rid,result=execute(loop,"clean_data",args)
+    loop.prepare_for_bound_upload()
+    assert loop.context.workspace.get(result['dataset'])['text'].isna().sum()==1
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
-    assert req["effect_ids"] and not req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
+    assert req["effect_ids"] and not req["claim_ids"]
+    assert any(p['kind']=='operation' and p['status']=='evidence_insufficient'
+               for p in req['pending_deliveries'])
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
+    assert effect['completion_gap']['status']=='evidence_insufficient'
+    assert effect['details']['missing_handling']['remaining']==1
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
@@ -97,7 +104,7 @@ def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monke
         outcome=loop.context.workspace.add(result["dataset"],child)
         assert not str(outcome).startswith("Error:")
         assert loop.context.workspace.get(result["dataset"])["text"].notna().all()
-    original=native.load_receipt_result
+    original=_owner_data_agent_agent_operation_effects.load_receipt_result
     def changed(**kw):
         context,receipt,result,binding=original(**kw);result=deepcopy(result)
         if fault=="filled":result["missing_handling"]["filled"]=2
@@ -106,7 +113,7 @@ def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monke
         elif fault=="scope":result["missing_handling"]["columns"].pop()
         elif fault=="before":result["missing_handling"]["columns"][0]["missing_before"]+=1
         return context,receipt,result,binding
-    monkeypatch.setattr(native,"load_receipt_result",changed)
+    monkeypatch.setattr(_owner_data_agent_agent_operation_effects,"load_receipt_result",changed)
     with pytest.raises(ValueError):_owner_data_agent_agent_operation_effects.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
 
 
@@ -248,7 +255,7 @@ def test_type_conversion_effect_rejects_audit_not_matching_actual_object(engine,
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":["1","bad",None]}))
     args={"name":"orders","column":"amount","target_type":"numeric"}
     _s1_register(loop,"转换数值并保留真实新表",[_operation_spec("apply_type_conversion",args,["orders"])])
-    rid,_=execute(loop,"apply_type_conversion",args);original=native.load_receipt_result
+    rid,_=execute(loop,"apply_type_conversion",args);original=_owner_data_agent_agent_operation_effects.load_receipt_result
     def changed(**kw):
         context,receipt,result,binding=original(**kw);result=deepcopy(result)
         if fault=="counts":result["conversion_audit"][0]["converted_values"]=2
@@ -256,7 +263,7 @@ def test_type_conversion_effect_rejects_audit_not_matching_actual_object(engine,
         elif fault=="status":result["status"]="complete"
         else:result["conversion_audit"][0]["new_missing"]=0
         return context,receipt,result,binding
-    monkeypatch.setattr(native,"load_receipt_result",changed)
+    monkeypatch.setattr(_owner_data_agent_agent_operation_effects,"load_receipt_result",changed)
     with pytest.raises(ValueError):_owner_data_agent_agent_operation_effects.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
 
 
@@ -367,6 +374,7 @@ def test_transform_facts_and_effect_use_same_closed_source_and_parameter_validat
         else:binding["data_identities"][result["dataset"]]["parent_version_ids"]=["wrong"]
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
+    monkeypatch.setattr(_owner_data_agent_agent_operation_effects,"load_receipt_result",changed)
     for resolver in [native.resolve_native_products,_owner_data_agent_agent_operation_effects.resolve_operation_effect]:
         with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
 
@@ -422,10 +430,12 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     loop.context.workspace.add('orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
     loop.context.workspace.persist_dataset(loop.session_id,'orders');seed(loop)
     original='按日重采样并交付原范围结果'
-    root=native_operation_request(loop,original,['start_analysis','transform_data'])
+    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
+    root=native_operation_request(loop,original,['start_analysis','transform_data'],proposed=[
+        ToolCall('partial-start','start_analysis',{'datasets':['orders']}),
+        ToolCall('partial-resample','transform_data',args)])
     started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
     assert started and selection.get('status')=='started',selection
-    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
     rid,result=native_tool_receipt(loop,'automatic','transform_data',args)
     state=loop.context.analysis_state;scope=loop.context.workspace_scope
     _save_native_case_observation(tmp_path,loop,'resample-dispatch',original=original,root=root,
@@ -472,7 +482,12 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     audits=[]
     def review(request):
         audits.append(request)
-        pytest.fail('The live host must refuse incomplete method support before dispatch.')
+        from tests.support.audit_return import bind
+        # An erroneous whole-request accept cannot make this incomplete
+        # method a proof of the excluded original rows.
+        return bind(request,document(request,[{'part_id':part['part_id'],'disposition':'accept',
+            'reason':'Adversarial whole-range acceptance without complete product support.'}
+            for part in request['parts']]))
     # The original source/method assertions now run on the actual host
     # products, rather than living in an unreachable old coverage callback.
     tables=[c for c in host.as_dict()['claims'] if c['target'].get('tool')=='transform_data'
@@ -489,9 +504,13 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     parts=[{'kind':'claim','ref':table['id']}]
     if delivery=='operation':parts.insert(0,{'kind':'effect','ref':effect['id']})
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})
-    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(proposal).get('sections', [])).as_dict()
+    selected={('claim',table['id']):[root['id']]}
+    if delivery=='operation':selected[('effect',effect['id'])]=[root['id']]
+    answer=compose_component(PublicationService(host,auditor=review),
+        sections=_component_json.loads(proposal).get('sections', []),selected=selected).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
-    assert audits==[] and not answer['issues'] and answer['audit_status']=='incomplete'
+    assert len(audits)==1 and answer['audit_status']=='incomplete'
+    assert any(issue['code']=='audit_obligation_missing' for issue in answer['issues'])
     assert {o['status'] for o in answer['requirement_outcomes']}=={'partial'}
     assert next(c for c in answer['source_snapshot']['claims'] if c['id']==table['id'])['value']==table['value']
     assert any(t['kind']=='claim' and t.get('ref')==table['id'] and t['disposition']=='accepted' for t in answer['render_trace'])
@@ -561,6 +580,7 @@ def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(eng
         else:result["status"]="partial"
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
+    monkeypatch.setattr(_owner_data_agent_agent_operation_effects,"load_receipt_result",changed)
     for resolver in [native.resolve_native_products,_owner_data_agent_agent_operation_effects.resolve_operation_effect]:
         with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
 
@@ -586,30 +606,52 @@ def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_ident
 class _PartialResampleViewReview:
     """Frozen public table/None/gap oracle, separate from the typed main."""
 
-    def __init__(self, original, current):
+    def __init__(self, original, current, *, answer_id=None):
         self.original, self.current = original, current
+        self.answer_id=answer_id
         self.audit_requests, self.authorization_requests = [], []
+
+    def verify_saved_product(self, answer):
+        retained={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+        table,=[c for c in answer['source_snapshot']['claims'] if c['id'] in retained
+            and c['target'].get('business_product',{}).get('parameters',{}).get('transform_output')=='measurement_records']
+        assert [row['amount'] for row in table['value']]==[1.,None,None]
+        assert [row['day'][:10] for row in table['value']]==['2026-10-01','2026-10-02','2026-10-03']
+        assert table['target']['completion_gap']['status']=='evidence_insufficient'
 
     def _decisions(self, request):
         assert 'current_use_views' not in json.dumps(request, ensure_ascii=False)
-        tables = [c for c in request['claims'] if c['target'].get('tool') == 'transform_data'
-                  and c['target'].get('business_product', {}).get('parameters', {}).get('transform_output') == 'measurement_records']
+        tables = [c for c in request['claims'] if c['dataset']=='orders'
+                  and c['label']=='transform_data：measurement_records']
         assert len(tables) == 1
         table = tables[0]
         assert [r['amount'] for r in table['value']] == [1., None, None]
         assert [r['day'][:10] for r in table['value']] == ['2026-10-01', '2026-10-02', '2026-10-03']
-        assert table['target']['completion_gap']['status'] == 'evidence_insufficient'
+        assert table['range']['parameters']=={'agg':{'amount':'sum'},'date_col':'day','freq':'D'}
+        assert len(set(table['source_versions']))==2
+        assert any('1 条日期缺失或无法解析的记录已排除，原请求范围未完整覆盖' in text
+                   for text in table['limitations'])
+        if self.current==self.original:
+            audit,=[c for c in request['claims'] if c['dataset']=='orders' and c['label']=='transform_data：resample_audit']
+            assert audit['value']=={'source_rows':3,'effective_rows':2,'excluded_rows':1,
+                                  'invalid_date_rows':1,'missing_date_rows':0}
         decisions = []
-        for part in request['parts']:
-            assert table['id'] in part['support_refs'], part
+        for slot,part in request['parts'].items():
             if part['kind'] == 'style':
                 assert part['style']['style'] == 'plain' and part['style']['scope'] == 'turn'
-                decisions.append({'part_id': part['part_id'], 'disposition': 'accept',
+                decisions.append({'part_id': slot, 'disposition': 'accept',
                     'reason': 'The public original table and missing cells remain; only plain presentation changes.',
                     'evidence_refs': [table['id']]})
                 continue
-            assert part.get('request_root') and part['text'] in {self.original, self.current}, part
+            assert part['kind']=='request' and part['text'] in {self.original,self.current}, part
+            selected={request['products'][key]['source'] for key in part['products']
+                if request['products'][key]['kind']=='claim'}
             text = part['text']
+            if 'orders的amount合计' in text:
+                assert not selected and part['scope']['necessary_scope']['results'][0]['scope']=={
+                    'datasets':['orders'],'metrics':['amount'],'quantity':'sum'},part
+            else:
+                assert table['id'] in selected, part
             if text == self.original:
                 checks = [{'source': {'start': 0, 'end': len(text)}, 'kind': 'result', 'outcome': 'missing',
                     'support_refs': [table['id']],
@@ -626,7 +668,7 @@ class _PartialResampleViewReview:
                 checks = [{'source': {'start': 0, 'end': len(text)}, 'kind': 'presentation', 'outcome': 'satisfied',
                     'support_refs': [table['id']], 'reason': 'Exact original values, None and incomplete scope remain in the public baseline.'}]
             missing = any(c['outcome'] == 'missing' for c in checks)
-            decisions.append({'part_id': part['part_id'], 'disposition': 'reject' if missing else 'accept',
+            decisions.append({'part_id': slot, 'disposition': 'reject' if missing else 'accept',
                 'reason': ('Original three-row scope excludes one invalid date; known values remain partial, never complete.'
                            if missing else 'The selected presentation preserves original values and limitations.'),
                 'evidence_refs': [table['id']], 'obligation_checks': checks})
@@ -641,7 +683,9 @@ class _PartialResampleViewReview:
         request = decode_review_request(messages)
         if is_authorization_request(tools):
             self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request, permitted=())
+            if self.answer_id is not None:
+                assert request['proposed_rewrite']['answer_ref']['answer_id']==self.answer_id
+            return authorization_response(request, permitted=(),history_answer_id=self.answer_id)
         assert is_publication_review(system)
         self.audit_requests.append(deepcopy(request))
         return response(document(request, self._decisions(request)))
@@ -668,11 +712,13 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
                                                         'amount': [1., None, 100.]}))
         loop.context.workspace.persist_dataset(loop.session_id, 'orders')
         seed(loop)
-        root = native_operation_request(loop, original, ['start_analysis', 'transform_data'])
+        args = {'name': 'orders', 'operation': 'resample', 'date_col': 'day', 'freq': 'D', 'resample_agg': {'amount': 'sum'}}
+        root = native_operation_request(loop, original, ['start_analysis', 'transform_data'],proposed=[
+            ToolCall('partial-start','start_analysis',{'datasets':['orders']}),
+            ToolCall('partial-resample','transform_data',args)])
         started, result = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['orders']})
         observations.save('partial-real-business', receipt_id=started, result=result, root=root)
         assert started and result['status'] == 'started'
-        args = {'name': 'orders', 'operation': 'resample', 'date_col': 'day', 'freq': 'D', 'resample_agg': {'amount': 'sum'}}
         receipt_id, result = native_tool_receipt(loop, 'automatic', 'transform_data', args)
         state = loop.context.analysis_state
         scope = loop.context.workspace_scope
@@ -712,10 +758,10 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         bad_requests = []
         for fault in ('zero_for_none', 'missing_row', 'removed_gap'):
             actual = deepcopy(reviewer.audit_requests[0])
-            actual_table = next(c for c in actual['claims'] if c['id'] == table['id'])
+            actual_table = next(c for c in actual['claims'] if c['label']=='transform_data：measurement_records')
             if fault == 'zero_for_none': actual_table['value'][1]['amount'] = 0.
             elif fault == 'missing_row': actual_table['value'].pop()
-            else: actual_table['target'].pop('completion_gap')
+            else: actual_table['limitations']=[text for text in actual_table['limitations'] if '原请求范围未完整覆盖' not in text]
             with pytest.raises((AssertionError, KeyError)) as refused:
                 reviewer._decisions(actual)
             bad_requests.append({'fault': fault, 'refusal': str(refused.value)})
@@ -724,9 +770,12 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
 
         text = '仅用简明表达改写原重采样结果，保留原缺口和未知。'
         native_operation_request(loop, text, [])
+        # Runtime turn and canonical message identities are separate in normal
+        # entry. The kernel must not accidentally make them interchangeable.
+        loop._publication_turn_id='turn_'+__import__('uuid').uuid4().hex
         before_receipts = deepcopy(state.tool_receipts)
         main = _LiteralProductViewMain(baseline_answer_id=original_ref['answer_id'])
-        reviewer = _PartialResampleViewReview(original, text)
+        reviewer = _PartialResampleViewReview(original, text,answer_id=original_ref['answer_id'])
         selector_marker = len(observations.events)
         _, second, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
         from tests.test_filter_scope_proof import _assert_selected_metadata_cleanup
@@ -745,15 +794,36 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
 
         text = '简明改写原重采样结果；另需orders的amount合计，本轮仍未计算。'
         current_root = native_operation_request(loop, text, ['continue_analysis', 'ask_user_question'])
+        from tests.support.publication_runtime import kernel_request_frame
+        original_source=loop._publication_request_source['message_ref']
+        sum_scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
+        proposal={'results':[{'source_ref':original_source,'meaning':'本原请求明确要求的原范围结果','scope':sum_scope}],
+                  'explicit_limit_refs':[original_source]}
+        read_args={'path':original_ref['path'],'expected_sha256':original_ref['sha256'].removeprefix('sha256:'),
+                   'offset':0,'max_chars':2000}
+        kernel_request_frame(loop,['continue_analysis','ask_user_question','read_file'],proposed=[
+            ToolCall('partial-continue','continue_analysis',{}),
+            ToolCall('partial-new-sum-scope','ask_user_question',{'necessary_scope':json.dumps(proposal,ensure_ascii=False)}),
+            *[ToolCall('partial-original-read-'+str(offset),'read_file',{**read_args,'offset':offset})
+              for offset in range(0,len(first_raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')),2000)]])
         continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
         assert continued and result['status'] == 'continued'
         assert current_root['business_requirement_id'] == root['id'] and current_root['id'] != root['id']
         selected = _confirm_real_product_scope(loop, {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}, observations)
         need, = selected['necessary_deliveries']
         assert selected['source_data_identities']['orders'] == receipt['operation_binding']['source_data_identities']['orders']
+        pages=[]
+        while True:
+            read_id,page=native_tool_receipt(loop,'automatic','read_file',read_args)
+            assert read_id and page['schema_version']=='file_page.v1',page
+            pages.append(page)
+            if page['next_offset'] is None:break
+            read_args={**read_args,'offset':page['next_offset']}
+        assert json.loads(''.join(page['content'] for page in pages))==first
+        observations.save('actual-complete-original-read-for-normal-B',pages=pages)
         traces = {'projection': [], 'binding': [], 'trust': [], 'uses': []}
         actual_projection = deliveries.project_deliveries
-        actual_binding = runtime.bind_requirements
+        actual_binding = _owner_data_agent_agent_publication_snapshots.bind_requirements
         actual_trust = _owner_data_agent_agent_publication_source_archives.trust_delivery_gap
         actual_uses = requirements.project_current_uses
 
@@ -790,11 +860,11 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
 
         monkeypatch.setattr(deliveries, 'project_deliveries', project_actual)
         monkeypatch.setattr(requirements, 'bind_requirements', bind_actual)
-        monkeypatch.setattr(runtime, 'bind_requirements', bind_actual)
+        monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'bind_requirements', bind_actual)
         monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'trust_delivery_gap', trust_actual)
         monkeypatch.setattr(requirements, 'project_current_uses', uses_actual)
         before_receipts = deepcopy(state.tool_receipts)
-        main = _LiteralProductViewMain(baseline_answer_id=original_ref['answer_id'])
+        main = _LiteralProductViewMain(table=True)
         reviewer = _PartialResampleViewReview(original, text)
         _, third, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
         observations.save('actual-uncovered-need-final', answer=third, need=need, selected_owner=selected,
@@ -808,8 +878,11 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
             assert raw['lifecycle_status'] == 'active' and not raw.get('retired_by')
             pytest.fail('BLOCKED: the changed new-need coverage branch was not reached through original scope.')
         assert traces['trust'] and all(t['gap'] is None for t in traces['trust']), 'Unrelated source refusal cannot qualify missing sum.'
+        source_claim=next(c for c in first['source_snapshot']['claims'] if c['id']==table['id'])
+        assert any(source['answer_ref']==original_ref for source in loop._publication_runtime.read_sources)
         arrived = [t for t in traces['binding'] if current_root['id'] in {r['id'] for r in t['requirements']}
-                   and original_ref['answer_id'] in t['source_answer_ids']]
+                   and any(c['id']==source_claim['id'] and c['basis_refs']==source_claim['basis_refs']
+                           and c['value']==source_claim['value'] for c in t['claims'])]
         assert arrived, 'The real baseline/current-need binding owner must receive N and exact source A.'
         projected = [t['result'][1][need['id']] for t in traces['projection'] if need['id'] in t['result'][1]]
         assert projected and all(p['claim_ids'] == [] and p['gap']['status'] == 'not_computed' for p in projected)

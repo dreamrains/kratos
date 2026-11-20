@@ -461,7 +461,16 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
                 raise ContractError('audit_unit_composition', '宿主准入改变了审核预期保留的正文，原问尚未闭合。')
             supports = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
                         and not verdicts[ref].get('coverage_excluded')]
-            supports += [ref for ref in part.get('support_refs', ()) if ref in products]
+            retained_presentation = set()
+            from .continuation_view import exact_rewrite_scope
+            owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
+            rewrite = (exact_rewrite_scope(request['requirements'], owners[0]) if len(owners)==1
+                and request.get('_request_id') is not None
+                and owners[0].get('source_turn')==request['_request_id'] else None)
+            if (rewrite and verdicts.get('style:'+rewrite[0]['id'], {}).get('disposition')=='accept'
+                    and not any(duty.get('kind') in {'result','operation'} for duty in _obligations(request,part))):
+                retained_presentation = set().union(*rewrite[3].values()) & actual
+            supports += [ref for ref in part.get('support_refs', ()) if ref in products | retained_presentation]
             supports = list(dict.fromkeys(supports))
             accepted = row['disposition'] == 'accept'
             row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),

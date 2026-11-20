@@ -77,7 +77,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     # This is explicitly a kernel frame, not an SDK witness. Supply the same
     # complete public source DTO without refreshing guarded task/data scope.
     loop._publication_request_view = {**getattr(loop, '_publication_request_view', {}),
-        'model_view_schema': 'publication_model_view.v2',
+        'model_view_schema': 'publication_model_view.v3',
         'request_source': public_request_source(loop._publication_request_source)}
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
@@ -823,10 +823,27 @@ def candidate_products(requirements, available, *, admissions=None):
 
 
 def expand_answer_references(context):
-    """Test decoder for the production reference-role compaction round trip."""
+    """Independent finite-author decoder; preserve every offered opaque slot."""
     from data_agent.agent.publication.answer_references import _fail
+    references=deepcopy(context.get('answer_references', {}))
+    families=context.get('answer_reference_tables', [])
+    if families:
+        fields=context['claim_fields']
+        claims={row[fields.index('id')]:row[fields.index('value')] for row in context['claims']}
+        for family in families:
+            value=claims[family['claim_id']]
+            assert len(value)==len(family['row_slots'])
+            for index,slots in enumerate(family['row_slots']):
+                assert len(slots)==len(family['columns'])
+                for column,slot in zip(family['columns'],slots):
+                    if slot is None:continue
+                    assert isinstance(slot,str) and slot not in references
+                    cell=value[index][column['key']]
+                    assert type(cell) in (int,float)
+                    references[slot]={**deepcopy(column['reference']),
+                        'claim_id':family['claim_id'],'path':[index,column['key']],'value':deepcopy(cell)}
     roles, result = context.get('reference_roles', []), {}
-    for slot, original in context.get('answer_references', {}).items():
+    for slot, original in references.items():
         row = deepcopy(original)
         if 'role_ref' in row:
             index = row.pop('role_ref')

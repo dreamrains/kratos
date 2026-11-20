@@ -291,6 +291,37 @@ def public_claim_target(target):
     return value
 
 
+EFFECT_VALUE_GUIDANCE = ('effects.details_claim_refs的path精确定位从details取出的重复值，'
+    '其完整值为同claim_id的claims原值；仅共享已由同一原回执证明的产出，不授予新来源或业务结论。')
+
+
+def public_effect(effect, claims):
+    """Share a declared program output already present as a verified claim."""
+    value = deepcopy(effect)
+    outputs = value.get('details', {}).get('outputs')
+    if value.get('action') != 'run_python' or not isinstance(outputs, dict):
+        return value
+    references = []
+    for claim in claims:
+        bases = claim.get('basis_refs', [])
+        if len(bases) != 1 or not isinstance(claim.get('value'), (dict, list)):
+            continue
+        proof = bases[0]
+        path = proof.get('result_path', [])
+        if (len(path) != 2 or path[0] != 'result_data' or not isinstance(path[1], str)
+                or path[1] not in outputs or proof.get('tool_name') != 'run_python'
+                or proof.get('receipt_id') != value.get('receipt_id')
+                or proof.get('result_sha256') != value.get('result_sha256')
+                or encode(proof.get('data_identities')) != encode(value.get('data_identities'))
+                or encode(outputs[path[1]]) != encode(claim['value'])):
+            continue
+        references.append({'path': ['outputs', path[1]], 'claim_id': claim['id']})
+        del outputs[path[1]]
+    if references:
+        value['details_claim_refs'] = references
+    return value if references and len(encode(value))+len(EFFECT_VALUE_GUIDANCE)<len(encode(effect)) else deepcopy(effect)
+
+
 def continuation_requirement_identity(requirement):
     """Original duty identity, separate from offered execution candidates."""
     keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',

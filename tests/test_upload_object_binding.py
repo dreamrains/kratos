@@ -458,6 +458,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     if initial:
         actions.append(('start_analysis', {'datasets': [alias]}))
     else:
+        actions.insert(0,('continue_analysis',{}))
         actions.append(('replace_current_analysis_source', {'data': previous_alias, 'replacement': alias}))
     # The shared prerequisite question asks for the amount total only. An
     # explicit row count here is an unrequested measurement and under the
@@ -468,6 +469,12 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and self.actions and not self.authorization_requests:
                 batch, self.actions = self.actions, []
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                if not initial:
+                    business,=[task for task in view['business_tasks']['tasks']
+                        if set(task['source_data_identities'])=={previous_alias}]
+                    batch=[(name,{'task_id':business['id']} if name=='continue_analysis' else args)
+                           for name,args in batch]
                 offered = {(tool.get('function', tool))['name'] for tool in tools}
                 assert {name for name, _ in batch} <= offered
                 return Response(tool_calls=[ToolCall('business_' + str(i), name, args)

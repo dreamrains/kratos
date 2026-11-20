@@ -158,7 +158,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
                 detail_handles[receipt['id']]={'receipt_id':receipt['id'],'result_ref':ref['path'],
                     'file_sha256':ref['sha256'].removeprefix('sha256:')}
     context['product_details']=list(detail_handles.values())
-    from data_agent.agent.publication.answer_references import build_reference_catalog, compact_reference_roles, reference_slots, terminal_reference_catalog
+    from data_agent.agent.publication.answer_references import build_reference_catalog, compact_reference_roles, compact_reference_tables, expand_reference_tables, reference_slots, terminal_reference_catalog
     reference_claim_ids = set(context['answer_request']['claim_refs'])
     reference_claim_ids.intersection_update(row[0] for row in context['claims'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
@@ -200,23 +200,30 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target仍供直接识别方法和指标。')
     from data_agent.agent.request_context import compact_request_context
     compact_reference_roles(context)
+    compact_reference_tables(context)
     compact_request_context(context, source)
     context['model_view_instruction'] += (
         ' request_source仅完整message_ref的span有text，其余span按start/end从完整原问精确取原文；全部ref仍可用。'
         'answer_request.source_ref及原问字段中的{source_ref:...}均指该完整原问，不缩小回答分母。'
         'answer_references的role_ref为reference_roles零基索引，精确代替producer_role；路径、原值、单位和方法能力未删。')
+    if context.get('answer_reference_tables'):
+        context['model_view_instruction'] += ('answer_reference_tables按claim_id共享claims原值；columns列出键及共同引用属性，'
+            'row_slots的行号与原表行号相同、列按columns排列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if measure(context) > policy.input_allowance:
         context['model_view_issue']={'code':'publication_context_size',
             'reason':'必要交付及上下文超过当前模型完整请求的token容量预算；原件与产品保留，开放解释未核。'}
     if context.get('model_view_issue'):
+        original_effects={effect['id']:effect for effect in host['effects']}
+        context['effects']=[deepcopy(original_effects[effect['id']]) for effect in context['effects']]
         context['answer_request']={'text':owner['source_request'],
             'claim_refs':[ref for ref in owner.get('context_claim_ids',owner['claim_ids'])
                           if ref in {p['ref'] for p in full_product_slots.values() if p['kind'] == 'claim'}]}
         context['claims']=[]
         context['product_slots']=full_product_slots
         context['answer_references']={}
+        context.pop('answer_reference_tables', None)
         context.pop('reference_roles', None)
         context.pop('catalog_context',None)
         context.pop('rewrite_material', None)
@@ -224,11 +231,12 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         compact_request_context(context, source)
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
+    offered_references = expand_reference_tables(context)
     loop._publication_terminal_products = {**available, 'baseline_views': baseline_views,
         'read_sources': deepcopy(read.read_sources),
         'terminal_references': {slot: {'ref': ref, 'operand': reference_catalog[ref]}
                                 for slot, ref in operand_slots.items()
-                                if slot in context['answer_references']}}
+                                if slot in offered_references}}
     return instruction+encode(context)
 
 
@@ -304,7 +312,7 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
                           catalogue_by_claim.get(c["id"],{}).get("declared_delivery_ids",[])]
                          for c in host["claims"] if c["id"] in visible]
     context["catalog_context"] = tables
-    context["model_view_schema"] = "publication_model_view.v2"
+    context["model_view_schema"] = "publication_model_view.v3"
     context["model_view_instruction"] = "claims每行按claim_fields命名；delivery_kind非空的claim ID同时是宿主目录ID；scope_ref/limitations_ref/target_ref为catalog_context数组精确索引；target及其business_product的parameters_ref精确引用catalog_context.parameters，参数没有省略或改变。完整证明只在宿主，引用原ID，不补值或猜路径。"
     receipts = {r["id"]:r for r in state.tool_receipts}
     deferred_details = {}
@@ -322,6 +330,11 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
     # The soft target never truncates a required value or excludes a source.
     # Expand to the actual whole-request allowance; split only at its hard bound.
     context["model_view_instruction"] += " 开放计算须执行前声明业务参数并符合current_step_id范围，不可事后补写。execution_steps列出原步骤及允许交付参数；仅在当前工具无法完成原请求所需计算时搜索其他工具。工具参数使用当前实际提供的合同，selected_method_contracts描述产出。未请求且非解释所需的结果仅列于deferred_details；原件可用read_file及expected_sha256=file_sha256读取，不得把未读详情编成结论。预算按完整请求token核算，软目标不改变必答分母。"
+    from data_agent.agent.publication.contracts import public_effect, EFFECT_VALUE_GUIDANCE
+    context['effects'] = [public_effect(effect, [c for c in host['claims'] if c['id'] in visible])
+                          for effect in context.get('effects', [])]
+    if any(effect.get('details_claim_refs') for effect in context['effects']):
+        context['model_view_instruction'] += EFFECT_VALUE_GUIDANCE
     return context
 
 
@@ -406,6 +419,7 @@ def _publication_service_for(loop, raw):
         used=getattr(loop,"_publication_audit_used",False)
         read = loop._publication_runtime
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
+            current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
             rule_context=getattr(loop,"_publication_rule_context",{}),
             prior_context=read.review_context)
         loop._publication_service=cache
@@ -556,6 +570,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
     retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
+                                 current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text)
     composed = service.publish(draft)
     retained = composed.as_dict()

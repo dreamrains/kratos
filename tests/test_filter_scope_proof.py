@@ -603,6 +603,12 @@ class _ProductViewEvidence:
             monkeypatch.setattr(module, name, observed)
 
 
+def _contains_projection_key(value):
+    if isinstance(value,dict):
+        return 'current_use_views' in value or any(_contains_projection_key(child) for child in value.values())
+    return isinstance(value,list) and any(_contains_projection_key(child) for child in value)
+
+
 class _LiteralProductViewMain:
     """One typed response using only the actual public slots and descriptors."""
 
@@ -619,7 +625,7 @@ class _LiteralProductViewMain:
         assert not is_publication_review(system), 'The main author cannot review itself.'
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         self.public_views.append(deepcopy(view))
-        assert 'current_use_views' not in json.dumps(view, ensure_ascii=False)
+        assert not _contains_projection_key(view)
         if self.baseline_answer_id is not None:
             # The fixture's explicit prior-answer choice must still be offered
             # by this actual response; identity knowledge supplies no product.
@@ -670,7 +676,7 @@ class _LiteralMeanViewReview:
             return authorization_response(request, permitted=(), history_answer_id=self.answer_id)
         assert is_publication_review(system)
         self.audit_requests.append(deepcopy(request))
-        assert 'current_use_views' not in json.dumps(request, ensure_ascii=False)
+        assert not _contains_projection_key(request)
         by_id = {claim['id']: claim for claim in request['claims']}
         decisions = {}
         for slot, part in request['parts'].items():
@@ -745,12 +751,15 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
     assert error is None and body == answer['body']
     assert answer['audit_status'] == expected_audit
     assert len(reviewer.audit_requests) == (1 if expected_audit == 'reviewed' else 0)
-    mean = _retained_mean(answer)
-    assert mean['target']['dataset'] == reviewer.dataset and mean['value'] == 30
-    assert mean['target']['business_product']['parameters'] == reviewer.parameters
-    source = mean['target']['source_scope']
-    assert source['source_dataset'] == 'original' and source['child_dataset'] == 'native_child'
-    assert source['parameters'] == WINDOW and source['inclusive_lower'] and source['inclusive_upper']
+    if validator := getattr(reviewer,'verify_saved_product',None):
+        validator(answer)
+    else:
+        mean = _retained_mean(answer)
+        assert mean['target']['dataset'] == reviewer.dataset and mean['value'] == 30
+        assert mean['target']['business_product']['parameters'] == reviewer.parameters
+        source = mean['target']['source_scope']
+        assert source['source_dataset'] == 'original' and source['child_dataset'] == 'native_child'
+        assert source['parameters'] == WINDOW and source['inclusive_lower'] and source['inclusive_upper']
     if not commit_now:
         return answer, prepared
     from uuid import uuid4

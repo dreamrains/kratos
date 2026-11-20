@@ -73,7 +73,8 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     draft=prepare_terminal_draft(loop,_submission(frame,{'content':[],'products':chosen})).as_dict()
     assert draft['schema']==CURRENT_ANSWER_SCHEMA
     # Independent original oracle; no model repeats any claim or requirement ID.
-    claims={c['id']:c for c in component_snapshot(loop).as_dict()['claims']}
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    claims={c['id']:c for c in snapshot_for_turn(loop).as_dict()['claims']}
     selected=[claims[p['ref']] for s in draft['sections'] for p in s['parts'] if p['kind']=='claim']
     assert len(selected)==2
     assert any(c['value']==12 and c['target']['statistic']=='rows' for c in selected)
@@ -206,9 +207,16 @@ def test_terminal_json_duplicate_keys_are_rejected_in_actual_sdk_adapter(engine,
         return iter([NS(choices=[NS(delta=NS(content=None,tool_calls=[NS(index=0,id=call.id,function=call.function)]),finish_reason=None)]),
                      NS(choices=[NS(delta=NS(content=None,tool_calls=None),finish_reason='tool_calls')])])
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
-    response=next(e['response'] for e in loop._model_round(1,streaming=streaming) if e['type']=='_response')
-    with pytest.raises(ContractError) as error: prepare_terminal_draft(loop,response)
-    assert error.value.code=='duplicate_json_key'
+    events=list(loop._model_round(1,streaming=streaming))
+    if streaming:
+        failures=[e for e in events if e['type']=='_round_failure']
+        assert len(failures)==1 and 'DuplicateToolArgumentKey' in failures[0]['detail']
+        assert not any(e['type']=='_response' for e in events)
+    else:
+        response,=[e['response'] for e in events if e['type']=='_response']
+        with pytest.raises(ContractError) as error: prepare_terminal_draft(loop,response)
+        assert error.value.code=='duplicate_json_key'
+    assert not loop.context.analysis_state.accepted_answers
 
 
 @pytest.mark.parametrize('select', [False, True])

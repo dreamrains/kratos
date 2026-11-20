@@ -1,6 +1,7 @@
 """Original numeric effects, exact grouping, and stdout and tool receipt recovery."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 from tests.support.component_drafts import component_draft
@@ -352,7 +353,7 @@ def _cp_terminal_content(view):
         and row.get('target',{}).get('tool')=='run_python'
         and row['target'].get('business_product',{}).get('parameters',{}).get('python_output')=='calculation']
     texts=_original_cp_numeric_input()[3]
-    return [dict(purpose='interpretation',runs=_cp_primary_runs(view['answer_references'],product['ref'],case))
+    return [dict(purpose='interpretation',runs=_cp_primary_runs(_current_answer_references(view),product['ref'],case))
         for case in texts]+[dict(purpose='interpretation',text=texts[case][1]) for case in texts]
 
 

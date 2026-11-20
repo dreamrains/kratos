@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -54,9 +55,21 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
         ref["artifact_path"]=str(Path(ref["artifact_path"]).with_name("missing-original.json"))
     elif form=="changed_version":loop.context.workspace.add("other",pd.DataFrame({"amount":[1.,2.]}))
     text="报告sales销售额；同时尝试依赖sales和other的合并金额，坏表及其原证据缺口不得被当前sales掩盖。"
-    kernel_request_frame(loop,['start_analysis','run_python'],text)
-    _,started=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['sales','other']})
+    from data_agent.llm.client import ToolCall
+    own_args={'code':"result={'销售额':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'销售额','kind':'measurement'}]}
+    dependent_args={'code':"result={'合并金额':float(get_dataset('sales')['amount'].sum()+get_dataset('other')['amount'].sum())}",'inputs':['sales','other'],'outputs':[{'key':'合并金额','kind':'measurement'}]}
+    start_args={'datasets':['sales','other'],'obligations':[
+        {'dataset':'sales','source_text':'报告sales销售额'},
+        {'dataset':'other','source_text':'同时尝试依赖sales和other的合并金额'}]}
+    kernel_request_frame(loop,['start_analysis','run_python'],text,proposed=[
+        ToolCall('original-quality-start','start_analysis',start_args),
+        ToolCall('original-quality-own','run_python',own_args),
+        ToolCall('original-quality-dependent','run_python',dependent_args)])
+    _,started=native_tool_receipt(loop,'automatic','start_analysis',start_args)
     assert not started.get('error'),started
+    kernel_request_frame(loop,['run_python'],proposed=[
+        ToolCall('original-quality-own-ready','run_python',own_args),
+        ToolCall('original-quality-dependent-ready','run_python',dependent_args)])
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
     before=deepcopy([(getattr(state,n)) for n in ("dataset_contracts","cleaning_logs","route_proposals")])
     own=native_tool_receipt(loop,route,'run_python',{'code':"result={'销售额':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'销售额','kind':'measurement'}]})
@@ -65,8 +78,8 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     # thresholds do not independently establish method-invalid inputs.
     from data_agent.agent import artifact_refs as trust_owner
     original_gap=_owner_data_agent_agent_publication_source_archives.trust_delivery_gap;trust_checks=[]
-    def observe_gap(actual_state,delivery,*,read_proof=None):
-        gap=original_gap(actual_state,delivery,read_proof=read_proof)
+    def observe_gap(actual_state,delivery,*,read_proof=None,metadata_selection=None):
+        gap=original_gap(actual_state,delivery,read_proof=read_proof,metadata_selection=metadata_selection)
         trust_checks.append({'scope':deepcopy(delivery['scope']),'gap':deepcopy(gap)})
         return gap
     monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives,'trust_delivery_gap',observe_gap)
@@ -77,7 +90,9 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     if diagnostic_names:
         limitation+='原通用质量诊断标记'+ '、'.join(diagnostic_names)+'为blocked；该诊断不代替具体方法前提，Python输出不升级为专业业务证明。'
     parts.append({'kind':'text','purpose':'limitation','text':limitation,'claim_refs':[]})
-    body,error=_publication_owner.publish(loop,component_draft(snap,sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in host['requirements']],'parts':parts}]})).get('sections', [])))
+    selected={('claim',c['id']):[r['id'] for r in host['requirements']
+        if c['id'] in r.get('product_claim_ids',[])] for c in host['claims']}
+    body,error=_publication_owner.publish(loop,component_draft(snap,selected=selected,sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in host['requirements']],'parts':parts}]})).get('sections', [])))
     (tmp_path/"joint-dependency.json").write_text(json.dumps({"route":route,"form":form,"own":own,"dependent":dependent,"host":host,"body":body,"error":error,"trust_checks":trust_checks,"Provider":0,"remote_MCP":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert own[0] and own[1]['result_data']['销售额']==60. and own[1]['dataset_reads']==['sales']
     expected=63. if form=='changed_version' else 660.
@@ -743,8 +758,8 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
                     and row['target'].get('statistic')=='rows' and row['target'].get('dataset')=='sales'}
-                ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in ids and row.get('path')==[]]
-                assert view['answer_references'][ref]['value']==2
+                ref,=[key for key,row in _current_answer_references(view).items() if row.get('claim_id') in ids and row.get('path')==[]]
+                assert _current_answer_references(view)[ref]['value']==2
                 call.arguments['content']=[{'purpose':'interpretation','runs':[{'text':'当前'},{'ref':ref},
                     {'text':'条仅描述当前原文件，不代表外部总体。'}]}]
                 call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
@@ -941,8 +956,9 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         if message.get('role')=='tool' and message.get('name')=='tool_search':
             actual=json.JSONDecoder().raw_decode(message['content'])[0]
             discoveries.append(actual)
-    assert len(discoveries)==1
-    discovered=discoveries[0]
+    assert len(discoveries)==3
+    assert [row['keyword'] for row in discoveries[:2]]==['run_python','top_n']
+    discovered,=[row for row in discoveries if row['keyword']==discovery_query]
     assert discovered['keyword']==discovery_query
     assert discovered['matches']==discovered['returned']==len(discovered['tools'])==2
     assert {tool['name'] for tool in discovered['tools']}=={'run_python','top_n'}
@@ -962,6 +978,56 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
     assert audit_text in answer['body'] and answer['requirement_outcomes'][0]['status']=='answered'
     assert receipt['detail_ref']['sha256']=='sha256:'+hashlib.sha256(physical).hexdigest()
     if size=='large':assert 'segment_149' in physical.decode('utf-8')
+
+    if size=='large':
+        from tests.support.rewrite_author import rewrite_response
+        from tests.support.review_observation import observed_turn
+        from tests.support.execution_authorization import authorization_response,is_authorization_request
+        from data_agent.agent.publication.accepted_answers import read_answer
+        from copy import deepcopy
+        original_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+        original_bytes=(cfg.sessions_resolved/loop.session_id/original_ref['path']).read_bytes()
+        prior_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+        rewrite_frames=[]
+        class RewriteMain:
+            def chat(self,messages,system='',tools=None,**kwargs):
+                assert not is_authorization_request(tools) and not is_publication_review(system)
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                rewrite_frames.append({'system':system,'messages':deepcopy(messages),'tools':deepcopy(tools)})
+                slot,=[key for key,aid in view['answer_slots'].items() if aid==original_ref['answer_id']]
+                return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
+                    content=[{'purpose':'interpretation','text':'完整分组原值及原文件描述范围已保留。'}],call_id='large-exact-rewrite')
+        class RewriteReview:
+            def __init__(self):self.audit_requests=[];self.authorization_requests=[]
+            def chat_once(self,messages,system='',response_format=None,**kwargs):
+                assert response_format=={'type':'json_object'}
+                return self.chat(messages,system=system,**kwargs)
+            def chat(self,messages,system='',tools=None,**kwargs):
+                request=json.loads(messages[-1]['content'])
+                if is_authorization_request(tools):
+                    self.authorization_requests.append(deepcopy(request))
+                    assert request['current_request']['text']=='仅把刚才完整分组结果改为简明表达，保留全部分组、原值和原文件范围。'
+                    return authorization_response(request,permitted=(),history_answer_id=original_ref['answer_id'])
+                assert is_publication_review(system)
+                self.audit_requests.append(deepcopy(request))
+                values=[claim['value'] for claim in request['claims'] if isinstance(claim.get('value'),list)]
+                assert expected_rows in values
+                assert all(has_record(request['rendered_candidate'],row) for row in expected_rows)
+                assert 'segment_149' in visible_text(request['rendered_candidate'])
+                return _n_audit_response(request,{'完整分组原值及原文件描述范围已保留。':'accept'},coverage_outcome='satisfied')
+        reviewer=RewriteReview()
+        loop.client,loop.auxiliary_llm_client=RewriteMain(),reviewer
+        changed=observed_turn(loop,'仅把刚才完整分组结果改为简明表达，保留全部分组、原值和原文件范围。')
+        new=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        (tmp_path/'ac38-large-exact-rewrite.json').write_text(json.dumps({'frames':rewrite_frames,
+            'authorization':reviewer.authorization_requests,'audit':reviewer.audit_requests,'answer':new},
+            ensure_ascii=False,indent=2),encoding='utf-8')
+        assert len(rewrite_frames)==2 and all(len(item['system'])<=manifest['prompt_max_chars'] for item in rewrite_frames)
+        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
+        assert changed.content==new['body'] and all(row['status']=='answered' for row in new['requirement_outcomes'])
+        assert all(has_record(changed.content,row) for row in expected_rows)
+        assert loop.context.analysis_state.tool_receipts==prior_receipts
+        assert (cfg.sessions_resolved/loop.session_id/original_ref['path']).read_bytes()==original_bytes
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

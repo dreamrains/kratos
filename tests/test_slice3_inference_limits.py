@@ -1,6 +1,7 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
@@ -180,22 +181,41 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
                     for part in call.arguments['content']:
                         text=part.get('text','')
                         original=next((row for row in texts if row[1]==text),None)
-                        if original is None or original[2]!='accept':continue
+                        if original is None:continue
+                        if original[2]=='reject' and '5%' in text:
+                            # The arithmetic is valid; assigning that difference
+                            # to unobserved D30 remains an independent semantic
+                            # error for the original once-only review to refuse.
+                            ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                                and row['target'].get('dataset')=='ret_a'
+                                and row['target'].get('business_product',{}).get('kind')=='series'}
+                            refs=_current_answer_references(view)
+                            inputs=[]
+                            for index in (4,5):
+                                ref,=[key for key,row in refs.items() if row.get('claim_id') in ids
+                                    and row.get('path')==[index,'y'] and row['kind']=='quantity']
+                                inputs.append({'ref':ref})
+                            before,after=part.pop('text').split('5%')
+                            part['runs']=[{'text':before},{'expression':{'op':'percentage_display','inputs':[
+                                {'op':'difference','inputs':inputs}]},
+                                'display':{'style':'percent','decimals':0}},{'text':after}]
+                            continue
+                        if original[2]!='accept':continue
                         if '10%' in text or '8%' in text:
                             name=original[3];day=7 if name=='ret_a' else 30;literal='10%' if day==7 else '8%'
                             ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
                                 and row['target'].get('dataset')==name and row['target'].get('tool')=='curve_fitting'
                                 and row['target'].get('business_product',{}).get('kind')=='series'}
-                            ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in ids
+                            ref,=[key for key,row in _current_answer_references(view).items() if row.get('claim_id') in ids
                                   and row['kind']=='quantity' and row.get('path')==[day-1,'y']
                                   and row.get('producer_role',{}).get('kind')=='observed_curve_value']
-                            assert view['answer_references'][ref]['value']==original[4]
+                            assert _current_answer_references(view)[ref]['value']==original[4]
                             before,after=text.split(literal)
                             part.pop('text');part['runs']=[{'text':before},{'ref':ref,'display':{'style':'percent','decimals':0}},{'text':after}]
                         elif text==_N_PARTS['collection'][1]:
                             _,original=public_request_original(view)
                             assert content in original
-                            literals=[(key,row) for key,row in view['answer_references'].items() if row['kind']=='request_literal']
+                            literals=[(key,row) for key,row in _current_answer_references(view).items() if row['kind']=='request_literal']
                             assert len({(row['requirement_id'],row['source_turn']) for key,row in literals})==1
                             refs=[key for key,row in literals if row['text']=='30'
                                 and original[row['source']['start']:row['source']['end']]=='30'
@@ -212,6 +232,9 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
         def review_live(self,view):
             self.audits.append(deepcopy(view))
             return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied')
+    quote=('交付experiment的实际DID p值和orders记录数' if case=='method_mixed' else '交付各表全部实际观测')
+    prep=[('start_analysis',{'datasets':names,'obligations':[
+        {'dataset':name,'source_text':quote} for name in names]}),*prep]
     model=Model(content,names[0],tool,args,specs,prep,business_datasets=names,
         terminal_content=[{'purpose':purpose,'text':text} for purpose,text,decision,name,value in texts])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case)
@@ -246,8 +269,14 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
     assert not loop._turn_finalization_recovery_used and not loop.context.analysis_state.accepted_answers
     final=draft(component_snapshot(loop)) if last=='valid' else '' if last=='empty' else 'invalid candidate'
     if last=='valid':
-        body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(final).get('sections', []));assert error is None and body and '12' in body and 'invalid candidate' not in body
-        answer=loop._accepted_answer;assert answer['draft_digest']==digest(final)
+        snapshot=component_snapshot(loop)
+        sections=_component_json.loads(final).get('sections', [])
+        submitted=component_draft(snapshot,sections=sections)
+        body,error=component_candidate(loop,snapshot=snapshot,sections=sections);assert error is None and body and '12' in body and 'invalid candidate' not in body
+        answer=loop._accepted_answer
+        # Prepared component documents include host-bound current fields;
+        # verify the exact submitted document, not its precompilation JSON.
+        assert answer['draft_digest']==digest(submitted.encoded)
         assert persist_component_answer(loop,{'role':'assistant'},body) is None
         saved=load_session(loop.session_id);msg=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
         assert read_answer(loop.session_id,msg['answer_ref'])==answer
@@ -301,7 +330,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
                 self.candidates_seen.append(value)
                 return response if value=='valid' else Response(text=value)
             return response
-    model=Model(content,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},[spec])
+    model=Model(content,'orders','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']},[spec])
     loop.client=loop.auxiliary_llm_client=model
     if streaming:
         events=list(loop.stream_turn(content));body=''.join(e['text'] for e in events if e['type']=='text_delta')

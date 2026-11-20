@@ -3,6 +3,7 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
@@ -89,8 +90,8 @@ class ContentOnlyContinuation(_NativeProductModel):
                     view=self.main_views[-1]
                     ids={row['id'] for row in self.read_original['claims']
                         if row.get('target',{}).get('statistic')=='sum' and row['target'].get('metric')=='amount'}
-                    ref,=[ref for ref,row in view['answer_references'].items() if row.get('claim_id') in ids and row.get('path')==[]]
-                    assert view['answer_references'][ref]['value']==180
+                    ref,=[ref for ref,row in _current_answer_references(view).items() if row.get('claim_id') in ids and row.get('path')==[]]
+                    assert _current_answer_references(view)[ref]['value']==180
                     before,after=prose.split('180')
                     runs=[{'text':before},{'ref':ref},{'text':after}]
                     if self.deliver_median:
@@ -98,8 +99,8 @@ class ContentOnlyContinuation(_NativeProductModel):
                         # from same-valued mean and every optional statistic.
                         median_ids={row['id'] for row in self.read_original['claims']
                             if row.get('target',{}).get('statistic')=='50%' and row['target'].get('metric')=='amount'}
-                        median_ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in median_ids and row.get('path')==[]]
-                        assert view['answer_references'][median_ref]['value']==15
+                        median_ref,=[key for key,row in _current_answer_references(view).items() if row.get('claim_id') in median_ids and row.get('path')==[]]
+                        assert _current_answer_references(view)[median_ref]['value']==15
                         prefix,suffix=after.split('15')
                         runs=[{'text':before},{'ref':ref},{'text':prefix},{'ref':median_ref,'display':{'style':'raw','decimals':0}},{'text':suffix}]
                     content=[{'purpose':'interpretation','runs':runs}, *extra]
@@ -140,7 +141,7 @@ class ContentOnlyContinuation(_NativeProductModel):
 
 def latest_prose(submission,view):
     return ''.join(part['text'] if 'text' in part else ''.join(
-        run['text'] if 'text' in run else str(int(view['answer_references'][run['ref']]['value']))
+        run['text'] if 'text' in run else str(int(_current_answer_references(view)[run['ref']]['value']))
         for run in part['runs']) for part in submission['content'])
 
 
@@ -383,9 +384,9 @@ class ExactContinuationRewrite(_NativeProductModel):
         sum_ids = {row['id'] for row in claims
                    if view['catalog_context']['targets'][row['target_ref']].get('statistic') == 'sum'
                    and view['catalog_context']['targets'][row['target_ref']].get('metric') == 'amount'}
-        ref, = [key for key, row in view['answer_references'].items()
+        ref, = [key for key, row in _current_answer_references(view).items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
-        assert view['answer_references'][ref]['value'] == 180
+        assert _current_answer_references(view)[ref]['value'] == 180
         from tests.support.rendered_text import visible_text
         assert visible_text(material['body']).count('180') == 1
         # Submit the actual open paragraph; the existing host owns historical

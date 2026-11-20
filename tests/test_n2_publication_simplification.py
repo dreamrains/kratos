@@ -3,6 +3,7 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from copy import deepcopy
@@ -941,7 +942,7 @@ def test_unavailable_review_preserves_explicit_inline_product_without_open_text(
                 if call.name=='submit_answer':
                     view=self.views[-1]
                     product, = [p for p in view['product_slots'].values() if p.get('target',{}).get('statistic')=='rows']
-                    ref, = [key for key,row in view['answer_references'].items()
+                    ref, = [key for key,row in _current_answer_references(view).items()
                             if row.get('claim_id')==product['ref'] and row.get('path')==[] and row['kind']=='quantity']
                     call.arguments['content']=[{'purpose':'interpretation','runs':[{'text':'当前记录数为'}, {'ref':ref},
                         {'text':'；其业务含义仍应结合当前范围理解。'}]}]

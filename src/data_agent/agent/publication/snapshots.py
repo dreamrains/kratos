@@ -1329,8 +1329,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         rows, delivery_projection, gaps, canonical)
     for requirement in projected:
         requirement.update(continued.get(requirement['id'], {}))
-    from .continuation_view import preserve_rewrite_gaps
-    preserve_rewrite_gaps(projected, last_request)
     if missing_readback:
         # No structured readback means no old member is read.  Keep a named
         # gap with the legal shape instead of expanding the full prior

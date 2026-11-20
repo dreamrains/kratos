@@ -1,4 +1,5 @@
 """Source roles remain separate from product selection and completion."""
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 
 import pytest
@@ -64,7 +65,7 @@ def _review_current_scope(engine, tmp_path, *, cite):
                     self.source_rows = {row['target']['dataset']: row['ref'] for row in view['product_slots'].values()
                                         if row.get('target', {}).get('statistic') == 'rows'}
                     assert set(self.source_rows) == {'current', 'other'}
-                    literal, = [key for key, row in view['answer_references'].items()
+                    literal, = [key for key, row in _current_answer_references(view).items()
                                 if row.get('claim_id') == self.source_rows['current'] and row['path'] == []]
                     call.arguments['content'] = [{'purpose': 'interpretation', 'runs': [
                         {'text': '原值'}, {'ref': literal}, {'text': '。'}]}]

@@ -187,6 +187,7 @@ def terminal_submission_record(response):
 
 
 def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepared):
+    from .answer_references import expand_reference_tables
     if not issues or getattr(loop, '_turn_finalization_recovery_used', False):
         return
     turn = getattr(loop.context, 'turn_state', None)
@@ -216,7 +217,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
                     for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
         'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。',
         'available_products': list(__import__('json').loads(frame.view_json).get('product_slots', {})),
-        'available_references': list(__import__('json').loads(frame.view_json).get('answer_references', {}))}
+        'available_references': list(expand_reference_tables(__import__('json').loads(frame.view_json)))}
     raise exc
 
 
@@ -293,7 +294,7 @@ class RequestFrame:
         source = _owned_request_context.request_source_view(loop, history)
         if tools is not None and source != getattr(loop, '_publication_request_source', None):
             raise ContractError('request_source_view', '实际请求原文视图与规范历史不一致。')
-        if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v2'
+        if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v3'
                 or view.get('request_source') != _owned_request_context.public_request_source(source)):
             raise ContractError('request_source_view', '实际请求未提供本版完整原文与全部引用区间。')
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
@@ -553,11 +554,16 @@ def bind_start_obligations(loop, frame, arguments):
     if not sources:
         return
     if old:
-        if sources != old or obligations != root['local_analysis_binding']:
+        if sources == old and obligations == root['local_analysis_binding']:
+            frame.checked_starts.add(key)
+            return
+        from data_agent.agent.execution_authorization import authorization_needed
+        grows_unexecuted=(not root.get('business_request') and set(old)<set(sources)
+            and all(sources[name]==identity and obligations.get(name)==root['local_analysis_binding'][name]
+                    for name,identity in old.items()) and authorization_needed(loop))
+        if not grows_unexecuted:
             raise ContractError('business_obligations_changed', '原问已登记的义务不能由新工具参数覆盖。',
                                 fault_scope='call', recoverability='correct_proposal')
-        frame.checked_starts.add(key)
-        return
     state = loop.context.analysis_state
     revision, updated = state.requirement_revision, state.updated_at
     keys = {'local_analysis_sources': sources, 'local_analysis_binding': obligations,
@@ -1055,10 +1061,10 @@ def _prepare_terminal_draft(loop, response):
     rewrite_products = None
     baseline = None
     slots = view.get('product_slots', {})
-    from data_agent.agent.publication.answer_references import compile_runs, resolve_run_slots, compile_literal_references
+    from data_agent.agent.publication.answer_references import compile_runs, resolve_run_slots, compile_literal_references, expand_reference_tables
     frozen_products = json.loads(frame.products_json)
     offered = frozen_products.get('terminal_references', {})
-    offered_slots = {slot: offered[slot]['ref'] for slot in view.get('answer_references', {})}
+    offered_slots = {slot: offered[slot]['ref'] for slot in expand_reference_tables(view)}
     reference_catalog = {row['ref']: row['operand'] for slot, row in offered.items()
                          if slot in offered_slots}
     inline_content = {}

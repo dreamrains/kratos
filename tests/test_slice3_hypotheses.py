@@ -1,6 +1,7 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
@@ -813,7 +814,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                     product,=[slot for slot,row in view['product_slots'].items()
                         if row['kind']=='claim' and row.get('target',{}).get('metric')==metric
                         and row['target'].get('statistic')=='sum']
-                    ref,=[slot for slot,row in view['answer_references'].items()
+                    ref,=[slot for slot,row in _current_answer_references(view).items()
                         if row['kind']=='quantity' and row.get('path')==[] and product in row.get('product_slots',[])]
                     assert interpretation.count(literal)==1
                     start=interpretation.index(literal)
@@ -1051,8 +1052,8 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
             evidence_requirements=['原比较与未决原因边界'],required_evidence_step_ids=[],
             required_deliveries=[dict(requirement_id=owner,kind='limitation',scope={'datasets':['sales'],'metrics':['amount']},label='原竞争解释边界')]))
         original_builder=_owner_data_agent_agent_publication_snapshots._hypothesis_execution_context;mutations=[]
-        def drift_after_original_builder(context,candidate,measured):
-            value=original_builder(context,candidate,measured)
+        def drift_after_original_builder(context,candidate,measured,**kwargs):
+            value=original_builder(context,candidate,measured,**kwargs)
             if candidate.get('hypothesis_id')==hid and not mutations:
                 assert value['current_plan']['plan_sha256']==before_plan['plan_sha256']
                 result=commit_analysis_plan(appended)

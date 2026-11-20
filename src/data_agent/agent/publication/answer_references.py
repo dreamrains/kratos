@@ -344,6 +344,136 @@ def compact_reference_roles(context):
         context.update(after)
 
 
+def expand_reference_tables(context):
+    """Resolve only explicitly offered cells of the current public catalogue."""
+    references = context.get('answer_references', {})
+    tables = context.get('answer_reference_tables', [])
+    if not isinstance(references, dict) or not isinstance(tables, list):
+        _fail('catalog', '当前引用目录须为对象，引用表须为数组。')
+    roles = context.get('reference_roles', [])
+    if not isinstance(roles, list):
+        _fail('catalog', '方法描述须为本次目录数组。')
+    def validate_role(row):
+        if not isinstance(row, dict):
+            _fail('catalog', '当前引用须为对象。')
+        if 'role_ref' in row and (type(row['role_ref']) is not int
+                or not 0 <= row['role_ref'] < len(roles) or 'producer_role' in row):
+            _fail('catalog', '方法描述索引不属于当前完整请求。')
+    for row in references.values():
+        validate_role(row)
+    result = deepcopy(references)
+    if not tables:
+        return result
+    fields = context.get('claim_fields', [])
+    rows = context.get('claims', [])
+    if (not isinstance(fields, list) or not all(isinstance(key, str) for key in fields)
+            or len(fields) != len(set(fields))
+            or 'id' not in fields or 'value' not in fields or not isinstance(rows, list)):
+        _fail('catalog', '引用表没有当前完整产品列。')
+    claims = {}
+    for row in rows:
+        if not isinstance(row, list) or len(row) != len(fields):
+            _fail('catalog', '当前产品行与列不一致。')
+        claim = dict(zip(fields, row))
+        identity = claim['id']
+        if not isinstance(identity, str) or not identity or identity in claims:
+            _fail('catalog', '当前产品身份为空或重复。')
+        claims[identity] = claim['value']
+    seen = set()
+    allowed = {'kind', 'unit', 'coordinate', 'text', 'product_slots', 'producer_role',
+        'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source',
+        'source_claim_refs', 'display_styles', 'expression_operations', 'hypothetical_scales', 'role_ref'}
+    for family in tables:
+        if not isinstance(family, dict) or set(family) != {'claim_id', 'columns', 'row_slots'}:
+            _fail('catalog', '引用表字段不属于当前合同。')
+        identity = family['claim_id']
+        if not isinstance(identity, str) or identity not in claims or identity in seen:
+            _fail('catalog', '引用表产品不属于当前目录或重复。')
+        seen.add(identity)
+        value = claims[identity]
+        columns, slots = family['columns'], family['row_slots']
+        if (not isinstance(value, list) or not value or not all(isinstance(row, dict) for row in value)
+                or not isinstance(columns, list) or not columns or not isinstance(slots, list)
+                or len(slots) != len(value)):
+            _fail('catalog', '引用表与原产品的行列不一致。')
+        keys = set()
+        for column in columns:
+            if (not isinstance(column, dict) or set(column) != {'key', 'reference'}
+                    or not isinstance(column['key'], str) or column['key'] in keys
+                    or not isinstance(column['reference'], dict)
+                    or not set(column['reference']) <= allowed
+                    or column['reference'].get('kind') != 'quantity'):
+                _fail('catalog', '引用表列或数量描述无效。')
+            keys.add(column['key'])
+            validate_role(column['reference'])
+        for index, row in enumerate(slots):
+            if not isinstance(row, list) or len(row) != len(columns):
+                _fail('catalog', '引用表槽位的行列不完整。')
+            for column, slot in zip(columns, row):
+                if slot is None:
+                    continue  # An unoffered or unknown cell grants no reference.
+                key = column['key']
+                if (not isinstance(slot, str) or not 1 <= len(slot) <= 128 or slot in result
+                        or key not in value[index] or type(value[index][key]) not in (int, float)):
+                    _fail('catalog', '引用槽重复、缺失或不指向原数值。')
+                _owned_numeric_literals._number(value[index][key])
+                result[slot] = {**deepcopy(column['reference']), 'claim_id': identity,
+                    'path': [index, key], 'value': deepcopy(value[index][key])}
+    return result
+
+
+def compact_reference_tables(context):
+    """Share repeated cell descriptors, retaining every original opaque slot."""
+    references = context.get('answer_references', {})
+    fields = context.get('claim_fields', [])
+    if 'id' not in fields or 'value' not in fields:
+        return
+    claims = {row[fields.index('id')]: row[fields.index('value')] for row in context['claims']}
+    remaining, families = deepcopy(references), []
+    for identity, value in claims.items():
+        if not isinstance(value, list) or not value or not all(isinstance(row, dict) for row in value):
+            continue
+        cells = {slot: row for slot, row in references.items()
+            if row.get('claim_id') == identity and row.get('kind') == 'quantity'
+            and len(row.get('path', [])) == 2 and type(row['path'][0]) is int
+            and isinstance(row['path'][1], str)}
+        if len(cells) < 16:
+            continue
+        columns = {}
+        for row in cells.values():
+            index, key = row['path']
+            metadata = {field: deepcopy(item) for field, item in row.items()
+                        if field not in {'claim_id', 'path', 'value'}}
+            if (not 0 <= index < len(value) or key not in value[index]
+                    or encode(value[index][key]) != encode(row['value'])
+                    or key in columns and encode(columns[key]) != encode(metadata)):
+                break
+            columns[key] = metadata
+        else:
+            keys = sorted(columns)
+            slots = [[None for _ in keys] for _ in value]
+            for slot, row in cells.items():
+                index, key = row['path']
+                position = keys.index(key)
+                if slots[index][position] is not None:
+                    break
+                slots[index][position] = slot
+            else:
+                families.append({'claim_id': identity,
+                    'columns': [{'key': key, 'reference': columns[key]} for key in keys], 'row_slots': slots})
+                for slot in cells:
+                    remaining.pop(slot)
+    if not families:
+        return
+    candidate = {**context, 'answer_references': remaining, 'answer_reference_tables': families}
+    if encode(expand_reference_tables(candidate)) != encode(references):
+        _fail('catalog', '引用表不能精确还原当前目录。')
+    before = {'answer_references': references}
+    after = {'answer_references': remaining, 'answer_reference_tables': families}
+    if len(encode(after)) < len(encode(before)):
+        context.update(after)
+
+
 def run_schema():
     from data_agent.agent.publication.illustrations import schema as example_schema
     from data_agent.agent.publication.program_arithmetic import schema as program_schema

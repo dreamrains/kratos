@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -165,7 +166,7 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
             response = super().chat(messages, system=system, **kwargs)
             if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                refs = view['answer_references']
+                refs = _current_answer_references(view)
                 first, = [key for key, row in refs.items()
                           if row.get('kind') == 'quantity' and row.get('path') == [0, 'y']]
                 last, = [key for key, row in refs.items()

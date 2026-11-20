@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -306,8 +307,8 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
             response=super().chat(messages,system=system,tools=tools,**kw)
             if numeric_rule and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                ref, = [key for key,row in view['answer_references'].items() if row.get('rule_id')=='project_alpha']
-                assert view['answer_references'][ref]['value']==.01
+                ref, = [key for key,row in _current_answer_references(view).items() if row.get('rule_id')=='project_alpha']
+                assert _current_answer_references(view)[ref]['value']==.01
                 response.tool_calls[0].arguments['content'].append({'purpose':'knowledge','runs':[
                     {'text':'项目统计约定的显著性水平为'},{'ref':ref},{'text':'。'}]})
             return response

@@ -220,26 +220,43 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
     return result
 
 
-def preserve_rewrite_gaps(requirements, request_id):
-    """Expression alone cannot complete the exact selected answer's old work.
+def exact_rewrite_scope(requirements, root):
+    """Resolve a current typed presentation to its exact retained baseline.
 
-    Product ancestors locate immutable members; only the selected answer owns
-    its outcome. New work uses normal submit_answer before a later exact rewrite.
+    No business transition, pending result or new operation can borrow this
+    relation. The full current question still needs its own semantic verdict.
     """
-    current = {r['id']: r for r in requirements if not r['withdrawn']}
+    if (not root.get('request_root') or root.get('withdrawn')
+            or any(root.get(key) for key in ('business_request', 'business_continuation',
+                'necessary_scope', 'pending_deliveries', 'required_business_effects',
+                'required_delivery_contracts', 'required_delivery_refs', 'gap'))):
+        return None
+    current={r['id']:r for r in requirements if not r['withdrawn']}
+    matches=[]
     for style in current.values():
-        baseline = style.get('answer_baseline')
-        if not baseline or style['source_turn'] != request_id:
+        baseline=style.get('answer_baseline')
+        shape=style.get('answer_style')
+        if (not baseline or not shape or style['source_turn']!=root['source_turn']
+                or style.get('gap') or shape['source_answer_id']!=baseline['answer_id']
+                or baseline['answer_ref']['answer_id']!=baseline['answer_id']):
             continue
-        for outcome in baseline['requirement_outcomes']:
-            rid = outcome['requirement_id']
-            requirement = current.get(rid)
-            if (outcome['status'] != 'partial' or requirement is None or requirement.get('answer_style')
-                    or rid not in style['answer_style']['source_requirement_ids']
-                    or outcome['source_turn'] != requirement['source_turn'] or requirement['gap']):
-                continue
-            requirement['gap'] = {'status':'not_computed',
-                'reason':'原答仍有未完成项；本次改写保留原缺口，未补齐必要交付。'}
+        sources=shape['source_requirement_ids']
+        outcomes={o['requirement_id']:o for o in baseline['requirement_outcomes']
+            if o['requirement_id'] in sources and o['requirement_id'] in current
+            and current[o['requirement_id']]['source_turn']==o['source_turn']
+            and o['source_turn']!=root['source_turn']}
+        if set(outcomes)!=set(sources):continue
+        products={kind:set() for kind in ('claim','artifact','effect')}
+        for rid in sources:
+            for prior in current[rid].get('prior_deliveries', ()):
+                if prior['answer_ref']==baseline['answer_ref']:
+                    for kind in products:products[kind].update(prior['products'].get(kind,()))
+        if (not set(root['claim_ids'])<=products['claim']
+                or not set(root['artifact_ids'])<=products['artifact']
+                or not set(root.get('effect_ids',()))<=products['effect']):
+            continue
+        matches.append((style,baseline,outcomes,products))
+    return matches[0] if len(matches)==1 else None
 
 
 def repeated_calculation_scope(loop, frame, tool, arguments):

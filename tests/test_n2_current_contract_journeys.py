@@ -1,4 +1,5 @@
 """Current A consumers; original inputs and business oracles stay independent."""
+from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import csv
 from copy import deepcopy
 from decimal import Decimal
@@ -88,7 +89,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             self.proposed_calls=getattr(self,'proposed_calls',[])+[(call.name,deepcopy(call.arguments)) for call in response.tool_calls]
             if not response.tool_calls or response.tool_calls[0].name != 'submit_answer':
                 return response
-            refs = current['answer_references']
+            refs = _current_answer_references(current)
             version, = {r['text'] for r in refs.values()
                         if r['kind'] == 'identifier' and r.get('text','').startswith('dv_')}
             def scalar(value, statistic, metric=None):
