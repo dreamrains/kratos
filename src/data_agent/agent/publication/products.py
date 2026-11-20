@@ -260,11 +260,12 @@ import data_agent.agent.publication.facts as _owned_facts
 from data_agent.agent.publication.contracts import ContractError, encode, digest
 from data_agent.agent.publication.facts import load_receipt_result
 from data_agent.agent.publication.native import resolve_hypothesis_claims
-from data_agent.agent.publication.facts import _artifact_target, _product_trust_gaps, _registered_artifact
+from data_agent.agent.publication.facts import _artifact_target, _registered_artifact
+from data_agent.agent.publication.source_archives import _product_trust_gaps
 
 def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                      receipt_originals=None, _read_attempt=0, _task_requirements=None,
-                     _with_rows=False, previous_checks=None):
+                     _with_rows=False, previous_checks=None, metadata_selection=None):
     """Rebuild current products, or finish one task projection within the same read proof."""
     claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
     measurements, native_checks, checked_frames = {}, {}, set()
@@ -311,7 +312,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     for reference in hypothesis_refs:
         try:
             resolved, missing = resolve_hypothesis_claims(session_id=session_id, hypothesis_set_id=reference['id'],
-                evidence_records=state.evidence_records, measurements=measurements)
+                evidence_records=state.evidence_records, measurements=measurements, metadata_selection=metadata_selection)
             claims.extend(resolved)
             gaps.extend(missing)
         except (ValueError,OSError,KeyError,TypeError) as exc:
@@ -338,9 +339,9 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     # whether a producer's output was an original necessary delivery. Keep the
     # execution receipt/effect; unavailable or blocked source proof cannot be
     # offered as a business fact through the native request-root path.
-    from data_agent.agent.artifact_refs import begin_collect_read_proof
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof
     excluded_claims,excluded_artifacts=set(),set()
-    read_proof = begin_collect_read_proof(state, session_id, reuse=_read_attempt == 0)
+    read_proof = begin_collect_read_proof(state, session_id, reuse=_read_attempt == 0,metadata_selection=metadata_selection)
     from data_agent.agent.publication.deliveries import catalogue, project_deliveries
     rows = catalogue(claims, artifacts, effects, state=state)
     try:
@@ -359,6 +360,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
             _, task_projection = project_deliveries(
                 _task_requirements, claims, artifacts, effects=effects,
                 product_gaps=gaps, _trust_read_proof=read_proof, rows=rows,
+                metadata_selection=metadata_selection,
             )
         # The final fence covers all groups used by both read-only stages.
         stable = read_proof.finish()
@@ -370,7 +372,8 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         # This repeats no tool, Provider call or persistence transaction.
         if _read_attempt == 0 and _task_requirements is None:
             return collect_products(state, session_id, receipt_ids=receipt_ids,
-                                    hypothesis_refs=hypothesis_refs, _read_attempt=1, _with_rows=_with_rows, previous_checks=previous_checks)
+                                    hypothesis_refs=hypothesis_refs, _read_attempt=1, _with_rows=_with_rows,
+                                    previous_checks=previous_checks,metadata_selection=metadata_selection)
         raise ContractError('source_trust_changed', '来源证明在只读快照构造期间持续变化，未交付复用结果。')
     if _task_requirements is not None:
         return task_projection

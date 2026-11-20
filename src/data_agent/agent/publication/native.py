@@ -214,7 +214,7 @@ def resolve_native_products(*,session_id,receipt_id):
 
 def native_dependencies(context, receipt, result, binding, *, check_filter=True):
     """Live inputs outside the original result, receipt and execution plan."""
-    from data_agent.agent.artifact_refs import verified_filter_scope_producer
+    from data_agent.agent.publication.source_archives import verified_filter_scope_producer
     from data_agent.agent.publication.facts import _input_binding
     from data_agent.agent.publication.source_units import source_unit_binding
 
@@ -1307,18 +1307,18 @@ def _measurement_candidates(context, matches):
             continue
 
 
-def _hypothesis_source_roles(state, dataset, contract_ids=()):
+def _hypothesis_source_roles(state, dataset, contract_ids=(), *, metadata_selection=None):
     """Current original role evidence; no semantic hypothesis relation grant."""
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.artifact_refs import hydrate_refs, trust_delivery_gap
+    from data_agent.agent.publication.source_archives import hydrate_refs, trust_delivery_gap
     context = get_current_context()
     unavailable = {'source_current':False,'field_roles':{}}
     if context is None or context.session_id != state.session_id:
         return unavailable
     identity = context.workspace._publication_data_identity(dataset)
-    if not identity or trust_delivery_gap(state,{'kind':'hypothesis','scope':{'datasets':[dataset]}}):
+    if not identity or trust_delivery_gap(state,{'kind':'hypothesis','scope':{'datasets':[dataset]}},metadata_selection=metadata_selection):
         return unavailable
-    records = [record for record in hydrate_refs(state.dataset_contracts,trust_records=True)
+    records = [record for record in hydrate_refs(state.dataset_contracts,trust_records=True,metadata_selection=metadata_selection)
                if record.get('dataset') == dataset
                and record.get('trust_resolution',{}).get('status') == 'current'
                and record.get('source_binding',{}).get('data_identity') == identity
@@ -1365,7 +1365,7 @@ def hypothesis_role_action_current(state, answer, requirement, trace):
                    for item in owner.get('verified_limits', ()))
 
 
-def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=None,hypothesis_set=None,measurements=None):
+def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=None,hypothesis_set=None,measurements=None,metadata_selection=None):
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
     if ctx is None or ctx.session_id!=session_id or ctx.analysis_state is None:
@@ -1417,7 +1417,7 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
                             and hypothesis_set['dataset'] in delivery.get('scope', {}).get('datasets', [])
                             for delivery in step.get('required_deliveries', []))
                     for cid in step.get('dataset_contract_ids', [])}
-    source_roles = (_hypothesis_source_roles(state, hypothesis_set['dataset'], contract_ids)
+    source_roles = (_hypothesis_source_roles(state, hypothesis_set['dataset'], contract_ids,metadata_selection=metadata_selection)
                     if business_id or contract_ids else {'source_current':False,'field_roles':{}})
     valid=[]
     for record in evidence_records:

@@ -212,7 +212,7 @@ def _record_trust_workflow(
         for route in routes
     ]
 
-    from data_agent.agent.artifact_refs import bind_trust_record
+    from data_agent.agent.publication.source_archives import bind_trust_record
     source_binding = bind_trust_record(cleaning_path, state=state, dataset=dataset, frame=df, producer_receipt_id=producer_receipt_id)
     if producer_receipt_id and source_binding is None:raise ValueError("Derived contract original producer proof is unavailable")
     def binding(path):

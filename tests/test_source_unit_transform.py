@@ -113,7 +113,7 @@ def test_ac25_single_parent_derived_snapshot_is_atomic_before_success_receipt(en
 @pytest.mark.parametrize('case',['current','missing_receipt','changed_parent','missing_child_snapshot','contract_failure'])
 def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_method_roles(engine,tmp_path,monkeypatch,route,case):
     from tests.support.slice3_publication import _joint_trust_original
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.tools import data_io
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
     args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='top_n',arguments=args)));request(loop,'将当前sales排序生成ranked，当前子合同须独立检查，不能继承父对象字段角色或方法就绪。',spec)
@@ -152,7 +152,7 @@ def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_
 def test_ac25_real_arbitrary_transform_and_multi_parent_scope_keep_unit_gap(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
     from data_agent.tools.registry import registry
-    from data_agent.agent.artifact_refs import verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import verified_child_contract_producer
     loop,cfg=engine
     for name,frame in [('left',pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))),('right',pd.DataFrame(dict(key=[1,2],amount_other=[2.,4.],currency_other=['USD','USD'])))]:
         path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_data(str(path),name)
@@ -230,7 +230,7 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
 @pytest.mark.parametrize('case',['current','missing_receipt','changed_parent','missing_child_snapshot','contract_failure'])
 def test_ac25_select_current_contract_requires_owned_originals_and_independent_quality(engine,tmp_path,monkeypatch,route,case):
     from tests.support.slice3_publication import _joint_trust_original
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.tools import data_io
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
     args=dict(name='sales',operation='select',columns=['amount','currency'],save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args)));request(loop,'将当前sales排序生成ranked，当前子合同须独立检查，不能继承父对象字段角色或方法就绪。',spec)
@@ -268,7 +268,7 @@ def test_ac25_select_current_contract_requires_owned_originals_and_independent_q
 @pytest.mark.parametrize('case',['filter','sort','rename','group','resample','pivot_wide','pivot_long','merge'])
 def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_scope(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.artifact_refs import hydrate_refs,verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import hydrate_refs, verified_child_contract_producer
     from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine;names,frames,args,metric,unit=_ac25_remaining_transform_input(case)
     for name,frame in zip(names,frames):
@@ -345,7 +345,7 @@ def test_ac25_actual_auto_named_transform_child_contract_uses_original_effect_ta
 def test_ac25_multi_parent_current_contract_rechecks_all_originals(engine,tmp_path,route,fault):
     from copy import deepcopy
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.artifact_refs import hydrate_refs,verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import hydrate_refs, verified_child_contract_producer
     loop,cfg=engine;names,frames,args,_,_=_ac25_remaining_transform_input('merge')
     for name,frame in zip(names,frames):
         path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);load_data(str(path),name)

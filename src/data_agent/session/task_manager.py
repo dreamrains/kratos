@@ -829,6 +829,7 @@ class TaskManager:
                     hypothesis_refs=[ref for ref in state.hypothesis_sets
                                      if (ref.get('business_requirement_id'), ref.get('dataset')) in candidates],
                     _read_attempt=read_attempt, _task_requirements=requirements,
+                    metadata_selection=None,
                 )
             except ContractError as error:
                 if error.code != "source_trust_changed" or read_attempt:

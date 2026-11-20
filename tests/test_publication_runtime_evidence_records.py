@@ -165,7 +165,7 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     from tests.support.slice3_publication import _p1_original_call
     from data_agent.tools.data_io import load_data
     from data_agent.agent.hypotheses import persist_hypothesis_set,receipt_verified_hypothesis_measurements
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     from tests.support.publication_runtime import draft
     loop,cfg=engine;path=tmp_path/'canonical.csv';pd.DataFrame(dict(day=pd.date_range('2026-09-01',periods=4),amount=[1.,2.,3.,4.])).to_csv(path,index=False);load_data(str(path),'sales')
@@ -207,7 +207,7 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
 def test_normal_canonical_self_consistent_note_cannot_replace_actual_sum(engine,tmp_path):
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence,_measurement
     from tests.support.slice3_publication import _joint_http_answer
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.llm.client import Response,ToolCall
     content='加载附件将其命名为sales；只报告当前amount真实合计，canonical记录及其自洽算式仍须有实际工具原测量。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum'))
     model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec])
@@ -232,7 +232,7 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
     from decimal import Decimal
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence
     from tests.test_answer_numeric_consistency import _measurement,_derived
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from tests.support.publication_runtime import draft
     loop,cfg=engine;request(loop,'只报告当前orders真实记录数；canonical其余具名算式及其范围只作为核定候选，不能替代原测量。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));rid,_=execute(loop,'describe_dataset',dict(name='orders'));state=loop.context.analysis_state
     operation=case if case in {'difference','product','ratio','percent_change','percentage_point_change'} else {'extra_difference_operand':'difference','duplicate_operand_id':'ratio','cross_version_product':'product','mixed_unit_difference':'difference','cross_population_ratio':'ratio','cross_window_growth':'percent_change','zero_denominator':'ratio','zero_growth_base':'percent_change','wrong_percentage_points':'percentage_point_change'}[case]
@@ -263,7 +263,7 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence
     from tests.test_answer_numeric_consistency import _measurement,_derived
     from tests.support.slice3_publication import _joint_http_answer
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.llm.client import Response,ToolCall
     content='加载附件将其命名为rates；按原表两行rate实际计算差、乘积、比值、相对变化与百分点差，报告原工具结构化结果；记录中的模型算式不能自授事实。'
     code="df=get_dataset('rates')\na=float(df['rate'].iloc[0]); b=float(df['rate'].iloc[1])\nresult={'difference':a-b,'product':a*b,'ratio':a/b,'percent_change':(b-a)/a*100,'percentage_point_change':(b-a)*100}\nresult"
@@ -292,7 +292,7 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('action',['record_data_requirement','record_analysis_spec','record_evidence_record'])
 def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(engine,tmp_path,route,action):
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from tests.support.publication_runtime import draft
     from tests.support.slice3_publication import _p1_original_call
     from data_agent.agent.analysis_state import load_analysis_state

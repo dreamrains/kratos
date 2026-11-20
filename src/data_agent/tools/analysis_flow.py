@@ -657,8 +657,8 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
 
         dataset_contracts = None
         if state is not None:
-            from data_agent.agent.artifact_refs import hydrate_refs
-            dataset_contracts = hydrate_refs(list(getattr(state, "dataset_contracts", []) or []))
+            from data_agent.agent.publication.source_archives import hydrate_refs
+            dataset_contracts = hydrate_refs(list(getattr(state, "dataset_contracts", []) or []),metadata_selection=None)
         from data_agent.session.history import load_canonical_history
         from data_agent.agent.context import get_current_context
         from data_agent.agent.request_requirements import business_input_current

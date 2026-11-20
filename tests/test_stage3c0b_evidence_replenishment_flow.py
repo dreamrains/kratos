@@ -207,7 +207,7 @@ def test_bounded_replenishment_loop_projects_independent_task_and_completes_from
     from data_agent.session.task_manager import task_manager as manager
     loop,_=engine;state=loop.context.analysis_state
     from data_agent.tools.data_io import load_data,reload_data
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     source=tmp_path/"orders.csv";pd.DataFrame({"revenue_per_user":[12.5]*24}).to_csv(source,index=False)
     loaded=reload_data(str(source),"orders");assert not str(loaded).startswith("Error"),loaded
     contract_id=next(c["id"] for c in hydrate_refs(state.dataset_contracts) if c["dataset"]=="orders")
@@ -246,7 +246,7 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     from data_agent.session.task_manager import task_manager as manager
     loop,_=engine;state=loop.context.analysis_state
     from data_agent.tools.data_io import load_data,reload_data
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     source=tmp_path/"orders.csv";pd.DataFrame({"revenue_per_user":[12.5]*24}).to_csv(source,index=False)
     loaded=reload_data(str(source),"orders");assert not str(loaded).startswith("Error"),loaded
     contract_id=next(c["id"] for c in hydrate_refs(state.dataset_contracts) if c["dataset"]=="orders")

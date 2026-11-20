@@ -148,7 +148,7 @@ def scoped_child_permission(loop, root, name, arguments):
     parents = {dataset for dataset in restricted if bound[dataset].get('version_id') in ancestors}
     if not parents:
         return None
-    from data_agent.agent.artifact_refs import verified_filter_scope
+    from data_agent.agent.publication.source_archives import verified_filter_scope
     _, proof = verified_filter_scope(loop.context, child, [root['id']], request_requirement_id=root['id'])
     if (proof is None or parents != {proof['source_dataset']}
             or bound[proof['source_dataset']] != proof['source_data_identity']):

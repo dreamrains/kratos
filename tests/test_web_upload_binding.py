@@ -926,7 +926,7 @@ def test_s2_new_upload_discovers_prior_objects_after_factual_task_finishes(isola
             _upload_native_input(loop,ticket,"business",replace=True,user="用 business-v2.csv 替换 business 原对象。")
             assert workspace.get_data_identity("business")!=original
             assert workspace.get("business")["amount"].tolist()==[99,99,99]
-            from data_agent.agent.artifact_refs import hydrate_refs
+            from data_agent.agent.publication.source_archives import hydrate_refs
             state=loop.context.analysis_state
             assert state.active_scope["active_dataset"]=="business"
             source=next(r for r in reversed(state.dataset_contracts) if r.get("dataset")=="business")

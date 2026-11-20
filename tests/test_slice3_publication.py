@@ -108,7 +108,7 @@ def _p4_load(loop,cfg,name='sales',values=(1.,2.,3.,4.)):
 
 def _p4_record(loop,route,tool,claim='原真实工具结果'):
     from data_agent.tools.analysis_flow import record_evidence_record
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     payload={'claim':claim,'dataset':'sales','method':tool,'tool_calls':[tool],'result_summary':'Actual original receipt;prose grants no verification','limitations':['当前原文件内描述量'],'confidence':'medium'}
     result=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary;parsed=json.loads(result);assert parsed.get('evidence_id'),parsed
     return next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v.get('id')==parsed['evidence_id'])

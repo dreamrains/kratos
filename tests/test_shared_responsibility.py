@@ -236,7 +236,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     from data_agent.agent.publication.snapshots import _hypothesis_execution_context
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.artifact_refs import verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import verified_child_contract_producer
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.config import get_config
     state=loop.context.analysis_state;cfg=get_config()
@@ -287,14 +287,15 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
 
 
 @pytest.mark.parametrize('streaming', [False, True])
-def test_same_alias_verified_reload_rebinds_the_original_business(engine, streaming):
+def test_same_alias_verified_reload_rebinds_the_original_business(engine, streaming, monkeypatch):
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg = engine
     folder=cfg.workspace_resolved;folder.mkdir(parents=True,exist_ok=True)
     first_file=folder/'first.csv';new_file=folder/'new.csv'
-    pd.DataFrame({'amount':[1,2]}).to_csv(first_file,index=False)
-    pd.DataFrame({'amount':[3,4]}).to_csv(new_file,index=False)
+    dates=['2026-09-01','2026-09-02']
+    pd.DataFrame({'date':dates,'amount':[1,2]}).to_csv(first_file,index=False)
+    pd.DataFrame({'date':dates,'amount':[3,4]}).to_csv(new_file,index=False)
     run(loop,'分析账本：报告book记录数和amount合计。',[
         ('load_data',{'source':str(first_file),'name':'book'}),
         ('start_analysis',{'datasets':['book']}),
@@ -317,6 +318,68 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     assert all(o['status']=='answered' for o in current['requirement_outcomes']),current
     assert '7（单位未知）' in current['body']
     assert original==read_answer(loop.session_id,state.accepted_answers[0])
+    if not streaming:
+        # A new exact rewrite retains the latest answer after a source change.
+        # Its optional historical-route read keeps the explicit selection and
+        # must reject overwritten original bytes before any archive reuse.
+        from data_agent.agent.publication import source_archives
+        from tests.support.publication_runtime import NativeRewriteModel
+        hydrate=source_archives._hydrate_current_trust_ref
+        active=[]; delegated_selections=[]; archived_reads=[]
+        def observed(item, **kwargs):
+            selection=kwargs.get('metadata_selection')
+            if active and active[-1] is not None:
+                delegated_selections.append((deepcopy(active[-1]),deepcopy(selection)))
+                assert selection==active[-1]
+            active.append(selection)
+            try:
+                if selection is not None and not archived_reads:
+                    # Probe the real route reader with this actual frame's
+                    # qualified selection; baseline product collection itself
+                    # does not consume optional routes.
+                    archived_reads.append(None)
+                    old_route=next(r for r in state.route_proposals if r['dataset']=='book'
+                        and r['source_binding']['data_identity']!=loop.context.workspace._publication_data_identity('book'))
+                    view=observed(old_route,metadata_selection=selection)
+                    archived_reads[0]=view
+                    import json
+                    (cfg.workspace_resolved/'actual-route-selection-probe.json').write_text(
+                        json.dumps({'selection':selection,'scope':vars(loop.context.workspace_scope),'view':view},
+                                   ensure_ascii=False,default=str,indent=2),encoding='utf-8')
+                return hydrate(item,**kwargs)
+            finally:active.pop()
+        monkeypatch.setattr(source_archives,'_hydrate_current_trust_ref',observed)
+        before_receipts=deepcopy(state.tool_receipts)
+        latest_ref=deepcopy(state.accepted_answers[-1])
+        before_raw=(cfg.sessions_resolved/loop.session_id/latest_ref['path']).read_bytes()
+        class LatestBookRewrite(NativeRewriteModel):
+            def chat(self,messages,system='',tools=None,**kwargs):
+                import json
+                from tests.support.execution_authorization import is_authorization_request,authorization_response
+                from tests.support.publication_runtime import is_publication_review
+                from data_agent.llm.client import Response,ToolCall
+                if is_authorization_request(tools):
+                    doc=json.loads(messages[-1]['content'])
+                    self.authorization_requests.append(deepcopy(doc))
+                    return authorization_response(doc,permitted=(),history_answer_id=latest_ref['answer_id'])
+                if not is_publication_review(system):
+                    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    if not view.get('rewrite_material'):
+                        slot,=[slot for slot,aid in view['answer_slots'].items() if aid==latest_ref['answer_id']]
+                        return Response(tool_calls=[ToolCall('latest-book-rewrite','rewrite_answer',
+                            {'source_answer':slot,'audience':'plain','scope':'turn'})])
+                    assert view['rewrite_material']['answer_id']==latest_ref['answer_id']
+                return super().chat(messages,system=system,tools=tools,**kwargs)
+        loop.client=loop.auxiliary_llm_client=LatestBookRewrite()
+        rewritten=loop.run_turn_structured('保留原口径与结果，将最新账本答复改写为简述，不新增计算。')
+        latest=read_answer(loop.session_id,state.accepted_answers[-1])
+        assert state.accepted_answers[-1]!=latest_ref, rewritten
+        assert all(o['status']=='answered' for o in latest['requirement_outcomes'])
+        assert delegated_selections and archived_reads
+        assert archived_reads[0]['trust_resolution']=={
+            'status':'unassessed','reason':'Original artifact bytes changed.'}
+        assert state.tool_receipts==before_receipts
+        assert (cfg.sessions_resolved/loop.session_id/latest_ref['path']).read_bytes()==before_raw
 
 
 @pytest.mark.parametrize('changed', [False, True])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from data_agent.agent.artifact_refs import hydrate_refs, unassessed_trust_records
+from data_agent.agent.publication.source_archives import hydrate_refs, unassessed_trust_records
 from data_agent.agent.confirmation_policy import (
     empty_confirmation_gate,
     pending_confirmation_gate,
@@ -106,12 +106,12 @@ def build_route_capabilities(state: Any, limit: int = 4) -> dict[str, Any]:
     active_route = _text(scope.get("active_route"))
     active_mode = _active_mode(state, scope, active_dataset)
 
-    contracts = hydrate_refs(_list_attr(state, "dataset_contracts"), trust_records=True)
-    routes = hydrate_refs(_list_attr(state, "route_proposals"), trust_records=True)
-    cleaning_logs = hydrate_refs(_list_attr(state, "cleaning_logs"), trust_records=True)
+    contracts = hydrate_refs(_list_attr(state, "dataset_contracts"), trust_records=True,metadata_selection=None)
+    routes = hydrate_refs(_list_attr(state, "route_proposals"), trust_records=True,metadata_selection=None)
+    cleaning_logs = hydrate_refs(_list_attr(state, "cleaning_logs"), trust_records=True,metadata_selection=None)
     confirmation_gate = pending_confirmation_gate(state) or empty_confirmation_gate()
 
-    unresolved = unassessed_trust_records(state)
+    unresolved = unassessed_trust_records(state,metadata_selection=None)
     if unresolved:
         executable = []
         exploratory = []

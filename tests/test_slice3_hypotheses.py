@@ -318,7 +318,7 @@ def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持�
     payload={'claim':phrase,'dataset':'sales','method':tool,'tool_calls':[tool],'result_summary':'Actual current original tool receipt','limitations':['No causal or external validation'],'confidence':'high','measurements':[{'metric':'amount','delta':delta}], 'competing_hypotheses':[{'hypothesis_id':hid,'relation':'refutes' if delta==0 else 'supports','metric':'amount','observed':'flat' if delta==0 else 'increased' if delta>0 else 'decreased'}]}
     result=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary
     parsed=json.loads(result);assert parsed.get('evidence_id'),parsed
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     return next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v['id']==parsed['evidence_id'])
 
 
@@ -493,7 +493,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
 
 def _h_scope_record(loop,route,dataset,claim,hids,rid,delta):
     from data_agent.tools.analysis_flow import record_evidence_record
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     payload={'claim':claim,'dataset':dataset,'method':'analyze_time_series','tool_calls':['analyze_time_series'],'tool_receipt_ids':[rid],'result_summary':'Real current original trend','limitations':['Descriptive only;no causal validation'],'confidence':'medium','measurements':[{'metric':'amount','delta':delta}],'competing_hypotheses':[{'hypothesis_id':hid,'relation':'supports','metric':'amount','observed':'increased'} for hid in hids]}
     result=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary
     parsed=json.loads(result)
@@ -696,7 +696,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
 
 @pytest.mark.parametrize('case',['other_object','same_business_next_operation','current_control','distinguishing_steps'])
 def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tmp_path,monkeypatch,case):
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
     names=['sales','other'] if case=='other_object' else ['sales']
     content='加载附件，'+'和'.join('将其命名为'+n for n in names)+'；比较2026-09-01至2026-09-02与2026-09-03至2026-09-04，提出并检验各对象amount变化的竞争假设；未排除原因保持未决并分别给出所需字段和具体区分性检验，不把其他对象结果用于当前假设。'

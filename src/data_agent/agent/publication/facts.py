@@ -172,7 +172,7 @@ def verify_record_request_origin(context, receipt, before):
     """Verify a record's exact pre-dispatch original; never select a request."""
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.request_context import canonical_request_sources
-    from .contracts import digest
+    from data_agent.agent.publication.contracts import digest
     reference = before['source_message_ref']
     origin = canonical_request_sources(load_canonical_history(context.session_id), [reference], context.session_id)[reference]
     if digest(origin) != before.get('source_request_sha256') or not any(
@@ -311,20 +311,6 @@ def _registered_artifact(session_id, reference):
         kind=reference.get('type', 'artifact'), description=reference.get('description') or full.name,
         expected_sha256=reference['sha256'])
 
-def _product_trust_gaps(state, rows, *, read_proof):
-    from data_agent.agent.artifact_refs import trust_delivery_gap
-
-    for row in rows:
-        if not row['data_identities'] or row.get('effect_ids'):
-            continue
-        scope = {'datasets': sorted(row['data_identities'])}
-        for key in ('parameters', 'metrics'):
-            if row[key]:
-                scope[key] = row[key]
-        if row['quantity'] is not None:
-            scope['quantity'] = row['quantity']
-        if gap := trust_delivery_gap(state, {'kind': row['kind'], 'scope': scope}, read_proof=read_proof):
-            yield row, gap, scope
 
 def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None, producer_products=None,
                                  invalid=None):
@@ -360,15 +346,6 @@ def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None
                 raise
             invalid[artifact['id']] = {'code': getattr(exc, 'code', 'publication_artifact'), 'reason': str(exc)}
 
-def verify_publication_source_trust(state, rows):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof
-
-    proof = begin_collect_read_proof(state, state.session_id)
-    try:
-        if next(_product_trust_gaps(state, rows, read_proof=proof), None) or not proof.finish():
-            raise ContractError('source_trust_changed', '当前来源证明无法复核。')
-    finally:
-        proof.close()
 
 def _filter_historical_producer_receipts(claims):
     """Only the added producer basis with no other current consumer qualifies."""

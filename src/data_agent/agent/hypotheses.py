@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from data_agent.agent.artifact_refs import hydrate_refs
+from data_agent.agent.publication.source_archives import hydrate_refs
 from data_agent.config import get_config
 
 
@@ -127,7 +127,7 @@ def persist_hypothesis_set(session_id: str, hypothesis_set: dict[str, Any]) -> d
 
 def hydrate_hypothesis_refs(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Hydrate compact hypothesis refs from their JSON artifacts."""
-    return hydrate_refs(refs)
+    return hydrate_refs(refs,metadata_selection=None)
 
 
 def _measurement_direction(measurement: dict[str, Any]) -> str:
@@ -367,7 +367,7 @@ def _candidate_execution_scope(state, candidate, execution_contexts):
             from data_agent.agent.context import AgentContext, use_agent_context
             from data_agent.session.history import load_canonical_history
             from data_agent.session.workspace import persisted_receipt_identity_matches
-            from data_agent.agent.artifact_refs import trust_delivery_gap
+            from data_agent.agent.publication.source_archives import trust_delivery_gap
             owner_id = candidate['business_requirement_id']
             owners = [r for r in state.answer_requirements if r.get('id') == owner_id
                       and r.get('lifecycle_status') == 'active']
@@ -403,7 +403,7 @@ def _candidate_execution_scope(state, candidate, execution_contexts):
                             or not cold.workspace._receipt_identity_matches(name,identity)):
                         raise ContractError('hypothesis_execution_context','冷读实际来源未完整恢复。')
                 if trust_delivery_gap(cold.analysis_state,
-                        {'kind':'hypothesis','scope':{'datasets':sorted(needed)}}):
+                        {'kind':'hypothesis','scope':{'datasets':sorted(needed)}},metadata_selection=None):
                     raise ContractError('hypothesis_execution_context','冷读来源原件或权限尚未核定。')
                 return _candidate_execution_scope(state,candidate,execution_contexts)
         except (ValueError,OSError,KeyError,TypeError):

@@ -411,7 +411,8 @@ def complete_reads(loop, request_id):
     return complete
 
 
-def source_context(loop, complete, canonical_claims, read, *, rewrite=None, baseline_views=None):
+def source_context(loop, complete, canonical_claims, read, *, rewrite=None, baseline_views=None,
+                   metadata_selection=None):
     """Use verified presentation operands from exact reads or a C14-selected rewrite.
 
     baseline_views is the current-snapshot owner's product settlement. The
@@ -445,7 +446,7 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
         ids = {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
         if selected_rewrite:
             expected = product_views(loop, refs[0], answer=answer,
-                members={('claim', cid) for cid in ids})['claim']
+                members={('claim', cid) for cid in ids},metadata_selection=metadata_selection)['claim']
         else:
             expected = expected_views(loop, refs[0], answer=answer)['claim']
             if any(cid not in expected or canonical_claims.get(cid) != expected[cid] for cid in ids):
@@ -543,7 +544,7 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         cache[key] = deepcopy(products)
     return products
 
-def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=None, answer=None, members=None):
+def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=None, answer=None, members=None,metadata_selection=None):
     """Fresh qualify one exact sealed expectation after explicit selection."""
     if answer is None:
         answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
@@ -561,7 +562,7 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
     if canonical_products is None:
         receipt_ids = _snapshot_receipt_ids(snapshot)
         claims, artifacts, gaps, _, effects = collect_products(
-            loop.context.analysis_state, loop.session_id, receipt_ids=receipt_ids)
+            loop.context.analysis_state, loop.session_id, receipt_ids=receipt_ids,metadata_selection=metadata_selection)
         canonical_products = _product_maps(claims, artifacts, effects)
     products = {kind: {} for kind in expected}
     for kind, rows in expected.items():

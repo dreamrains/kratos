@@ -580,7 +580,7 @@ def test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence(e
 def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equivalent(engine):
     from pathlib import Path
 
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs, trust_delivery_gap
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs, trust_delivery_gap
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.source_archives import verified_route_archive
@@ -659,7 +659,7 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     ]
     for path, changed in controls:
         raw = path.read_bytes()
-        proof = begin_collect_read_proof(state, loop.session_id)
+        proof = begin_collect_read_proof(state, loop.session_id,metadata_selection=None)
         try:
             assert trust_delivery_gap(state, delivery, read_proof=proof) is None
             path.write_bytes(changed)

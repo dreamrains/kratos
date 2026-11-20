@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -34,7 +35,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 @pytest.mark.parametrize("form",["compact","expanded","missing_contract","missing_cleaning","changed_version","ready_dependent","blocked_target","missing_target_contract"])
 def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_path,monkeypatch,route,form):
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt,_NativeProductModel
     from copy import deepcopy
@@ -63,12 +64,12 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     # Observe the actual current-product source guard; generic diagnostic
     # thresholds do not independently establish method-invalid inputs.
     from data_agent.agent import artifact_refs as trust_owner
-    original_gap=trust_owner.trust_delivery_gap;trust_checks=[]
+    original_gap=_owner_data_agent_agent_publication_source_archives.trust_delivery_gap;trust_checks=[]
     def observe_gap(actual_state,delivery,*,read_proof=None):
         gap=original_gap(actual_state,delivery,read_proof=read_proof)
         trust_checks.append({'scope':deepcopy(delivery['scope']),'gap':deepcopy(gap)})
         return gap
-    monkeypatch.setattr(trust_owner,'trust_delivery_gap',observe_gap)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives,'trust_delivery_gap',observe_gap)
     snap=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snap.as_dict()
     parts=[{'kind':'claim','ref':cid} for r in host['requirements'] for cid in r.get('product_claim_ids',[])]
     diagnostic_names=(['sales'] if form=='blocked_target' else [])+(['other'] if form!='ready_dependent' else [])
@@ -129,7 +130,7 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
 @pytest.mark.parametrize("form",["compact","expanded","missing_contract"])
 def test_original_i07_i08_normal_upload_producer_joint_dependency_and_independent_result(engine,tmp_path,monkeypatch,form):
     from data_agent.tools import data_io as producer
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     record=producer._record_trust_workflow;originals={};pending_missing=[];injected=[]
     def host_producer(**kw):
         if kw["dataset"]=="other":kw["quality"]=dict(kw["quality"],block_issues=["Original F-BAD-OTHER: source cannot support formal analysis"])

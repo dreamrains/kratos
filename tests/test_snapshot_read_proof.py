@@ -3,6 +3,7 @@
 All views come from actual producer files. Reader hooks count real calls or
 change original bytes; they never fabricate a successful proof or an oracle.
 """
+import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -32,17 +33,17 @@ def test_success_is_reused_with_an_unrelated_unassessed_item_in_the_same_group(e
     missing = deepcopy(good)
     missing['artifact_path'] = str(Path(good['artifact_path']).with_name('missing-original.json'))
     group = [good, missing]
-    original = artifact_refs._hydrate_ref
+    original = _owner_data_agent_agent_publication_source_archives._hydrate_ref
     reads = []
     def counted(item, **kwargs):
         reads.append(item['artifact_path'])
         return original(item, **kwargs)
-    monkeypatch.setattr(artifact_refs, '_hydrate_ref', counted)
-    proof = artifact_refs.begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, '_hydrate_ref', counted)
+    proof = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
         expected = None
         for _ in range(3):
-            view = artifact_refs.hydrate_refs(group, trust_records=True, read_proof=proof)
+            view = _owner_data_agent_agent_publication_source_archives.hydrate_refs(group, trust_records=True, read_proof=proof)
             assert [row['trust_resolution']['status'] for row in view] == ['current', 'unassessed']
             if expected is None:
                 expected = deepcopy(view)
@@ -54,9 +55,9 @@ def test_success_is_reused_with_an_unrelated_unassessed_item_in_the_same_group(e
         assert reads.count(missing['artifact_path']) == 4
     finally:
         proof.close()
-    next_proof = artifact_refs.begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    next_proof = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
-        assert artifact_refs.hydrate_refs(group, trust_records=True, read_proof=next_proof) == expected
+        assert _owner_data_agent_agent_publication_source_archives.hydrate_refs(group, trust_records=True, read_proof=next_proof) == expected
         assert reads.count(good['artifact_path']) == 3
     finally:
         next_proof.close()
@@ -65,18 +66,18 @@ def test_success_is_reused_with_an_unrelated_unassessed_item_in_the_same_group(e
 def test_success_for_one_reference_group_is_not_borrowed_by_another_group(engine, monkeypatch):
     from data_agent.agent import artifact_refs
     loop, good = _source(engine)
-    original = artifact_refs._hydrate_ref
+    original = _owner_data_agent_agent_publication_source_archives._hydrate_ref
     reads = []
     def counted(item, **kwargs):
         reads.append(item['artifact_path'])
         return original(item, **kwargs)
-    monkeypatch.setattr(artifact_refs, '_hydrate_ref', counted)
-    proof = artifact_refs.begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, '_hydrate_ref', counted)
+    proof = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
-        artifact_refs.hydrate_refs([good], trust_records=True, read_proof=proof)
-        artifact_refs.hydrate_refs([good], trust_records=True, read_proof=proof)
+        _owner_data_agent_agent_publication_source_archives.hydrate_refs([good], trust_records=True, read_proof=proof)
+        _owner_data_agent_agent_publication_source_archives.hydrate_refs([good], trust_records=True, read_proof=proof)
         assert reads.count(good['artifact_path']) == 1
-        artifact_refs.hydrate_refs([good, deepcopy(good)], trust_records=True, read_proof=proof)
+        _owner_data_agent_agent_publication_source_archives.hydrate_refs([good, deepcopy(good)], trust_records=True, read_proof=proof)
         assert reads.count(good['artifact_path']) == 2
         assert proof.finish() is True
     finally:
@@ -89,21 +90,21 @@ def test_initial_unavailable_optimization_context_keeps_original_fail_closed_rea
     from data_agent.agent.context import AgentContext, use_agent_context
     loop, record = _source(engine)
     raw = Path(record['artifact_path']).read_bytes()
-    original = artifact_refs._hydrate_ref
+    original = _owner_data_agent_agent_publication_source_archives._hydrate_ref
     reads = []
     def counted(item, **kwargs):
         reads.append(item['artifact_path'])
         return original(item, **kwargs)
-    monkeypatch.setattr(artifact_refs, '_hydrate_ref', counted)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, '_hydrate_ref', counted)
     foreign = AgentContext(session_id='other_read_proof_owner',
         analysis_state=AnalysisSessionState('other_read_proof_owner'))
     with use_agent_context(foreign):
-        baseline = artifact_refs.hydrate_refs([record], trust_records=True)
+        baseline = _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True)
         assert baseline[0]['trust_resolution']['status'] == 'unassessed'
-        proof = artifact_refs.begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+        proof = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
         try:
-            assert artifact_refs.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
-            assert artifact_refs.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
+            assert _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
+            assert _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
             assert proof.finish() is True  # No reuse, no added context requirement.
         finally:
             proof.close()
@@ -124,7 +125,7 @@ def test_two_real_original_changes_stop_after_one_uncached_reconstruction(engine
     assert b'\n ' in raw
     changed = raw.replace(b'\n ', b' \n', 1)
     assert changed != raw and json.loads(changed) == json.loads(raw)
-    original = artifact_refs.begin_collect_read_proof
+    original = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof
     attempts, closed = [], []
     class ChangingBoundary:
         def __init__(self, proof, number):
@@ -142,7 +143,7 @@ def test_two_real_original_changes_stop_after_one_uncached_reconstruction(engine
     def changing(state, session_id, **kwargs):
         attempts.append(kwargs.get('reuse', True))
         return ChangingBoundary(original(state, session_id, **kwargs), len(attempts))
-    monkeypatch.setattr(artifact_refs, 'begin_collect_read_proof', changing)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'begin_collect_read_proof', changing)
     with pytest.raises(ContractError) as rejected:
         collect_products(loop.context.analysis_state, loop.session_id)
     assert rejected.value.code == 'source_trust_changed'

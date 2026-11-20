@@ -55,7 +55,14 @@ def _producer_risk(loop, frame, column, suggestion='ambiguous_numeric'):
         quality={}, interpretation_data={}, detail_path='')
 
 
-def _begin_business(loop, route):
+def _begin_business(loop, route, actions):
+    from data_agent.llm.client import ToolCall
+    # Author the actual methods before the one C14, rather than requesting
+    # permission by tool name after start_analysis already consumed it.
+    proposed = [('start_analysis', {'datasets': ['field_source']}), *actions]
+    kernel_request_frame(loop, [name for name, _ in proposed], proposed=[
+        ToolCall('field-proposal-' + str(index), name, arguments)
+        for index, (name, arguments) in enumerate(proposed)])
     receipt, result = native_tool_receipt(loop, route, 'start_analysis', {'datasets': ['field_source']})
     assert receipt and result['status'] == 'started', result
 
@@ -67,10 +74,10 @@ def test_real_producer_field_risk_suspends_before_execution(engine, route, tool,
     frame = _source(loop)
     kernel_request_frame(loop, ['start_analysis', tool], '执行明确字段方法，保留当前原来源及确认义务。')
     _producer_risk(loop, frame, risk_field)
-    _begin_business(loop, route)
     args = dict(arguments)
     if tool != 'create_chart':
         args['name'] = 'field_source'
+    _begin_business(loop, route, [(tool, args)])
     before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str)
     receipt, result = native_tool_receipt(loop, route, tool, args)
     assert receipt == '' and result['status'] == 'suspended', result
@@ -86,10 +93,10 @@ def test_unrelated_field_and_exact_rows_keep_their_original_execution(engine, ro
     tool = 'compare_periods' if control == 'unrelated_profit' else 'describe_dataset'
     kernel_request_frame(loop, ['start_analysis', tool], '仅交付明确选择的独立原结果。')
     _producer_risk(loop, frame, 'amount')
-    _begin_business(loop, route)
     args = ({'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS}
         if control == 'unrelated_profit' else {'name': 'field_source', 'sum_columns': ['Amount']}
         if control == 'exact_case' else {'name': 'field_source', 'record_count': True, 'sum_columns': []})
+    _begin_business(loop, route, [(tool, args)])
     receipt, result = native_tool_receipt(loop, route, tool, args)
     assert receipt and result.get('status') != 'suspended', result
     if control == 'unrelated_profit':
@@ -107,7 +114,8 @@ def test_invalid_explicit_input_does_not_execute_or_poison_next_call(engine, rou
     frame = _source(loop)
     kernel_request_frame(loop, ['start_analysis', tool, 'compare_periods'])
     _producer_risk(loop, frame, 'amount')
-    _begin_business(loop, route)
+    corrected = {'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS}
+    _begin_business(loop, route, [(tool, arguments), ('compare_periods', corrected)])
     before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str)
     receipt, error = native_tool_receipt(loop, route, tool, arguments)
     assert not receipt and error['code'] == error_code, error
@@ -126,7 +134,8 @@ def test_cohort_optional_event_label_is_not_a_value_dependency(engine, route):
     kernel_request_frame(loop, ['start_analysis', 'cohort_analysis'],
         '按user_id与day交付原逐月留存；group只作事件列声明，不筛事件值。')
     _producer_risk(loop, frame, 'group')
-    _begin_business(loop, route)
+    _begin_business(loop, route, [('cohort_analysis',
+        {'name': 'field_source', 'user_col': 'user_id', 'time_col': 'day', 'event_col': 'group'})])
     receipt, result = native_tool_receipt(loop, route, 'cohort_analysis',
         {'name': 'field_source', 'user_col': 'user_id', 'time_col': 'day', 'event_col': 'group'})
     assert receipt and result.get('status') != 'suspended', result
@@ -143,7 +152,9 @@ def test_confirmed_original_field_decision_is_reused_by_a_different_method(engin
     kernel_request_frame(loop, ['start_analysis', 'compare_periods', 'describe_dataset'],
         '比较amount两期合计，再交付同一amount全表合计；沿同一原业务。')
     _producer_risk(loop, frame, 'amount')
-    _begin_business(loop, route)
+    _begin_business(loop, route, [
+        ('compare_periods', {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}),
+        ('describe_dataset', {'name': 'field_source', 'sum_columns': ['amount']})])
     receipt, active = native_tool_receipt(loop, route, 'compare_periods',
         {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS})
     assert not receipt and active['status'] == 'suspended', active
@@ -170,8 +181,8 @@ def test_pending_card_does_not_refresh_away_a_pre_admission_scope_error(engine, 
     frame = _source(loop)
     kernel_request_frame(loop, ['start_analysis', 'compare_periods'], '比较amount两期合计，沿原字段确认。')
     _producer_risk(loop, frame, 'amount')
-    _begin_business(loop, 'automatic')
     arguments = {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}
+    _begin_business(loop, 'automatic', [('compare_periods', arguments)])
     receipt, active = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
     assert not receipt and active['status'] == 'suspended', active
     service = loop._confirmation_runtime()
@@ -206,7 +217,8 @@ def test_field_selection_uses_protected_guard_before_callback_under_class_shadow
     frame = _source(loop)
     kernel_request_frame(loop, ['start_analysis', 'compare_periods'], '先比较profit，再选择amount原指标；不扩大读取域。')
     _producer_risk(loop, frame, 'amount')
-    _begin_business(loop, 'automatic')
+    _begin_business(loop, 'automatic', [('compare_periods',
+        {'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS})])
     receipt, result = native_tool_receipt(loop, 'automatic', 'compare_periods',
         {'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS})
     assert receipt, result
@@ -242,9 +254,9 @@ def test_original_category_suggestion_applies_to_actual_use_not_every_read(engin
     tool = 'compare_periods' if use == 'numeric_value' else 'ab_test'
     kernel_request_frame(loop, ['start_analysis', tool], '执行明确所选原指标或分组，不替换字段业务用途。')
     _producer_risk(loop, frame, 'amount' if use == 'numeric_value' else 'group', 'category_maybe')
-    _begin_business(loop, route)
     arguments = ({'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}
         if use == 'numeric_value' else {'name': 'field_source', 'group_col': 'group', 'metric_col': 'profit'})
+    _begin_business(loop, route, [(tool, arguments)])
     receipt, result = native_tool_receipt(loop, route, tool, arguments)
     if use == 'dimension':
         assert not receipt and result['status'] == 'suspended' and 'group' in result['question'], result

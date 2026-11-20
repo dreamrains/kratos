@@ -963,7 +963,7 @@ def _create_workspace_registry(
         if operation == "register_child_contract":
             if owner is None or scope.phase in {"planning","synthesis","error"}:return False
             receipt_id=args[0];receipt=next((r for r in owner.analysis_state.tool_receipts if r.get("id")==receipt_id),{})
-            from data_agent.agent.artifact_refs import verified_child_contract_producer
+            from data_agent.agent.publication.source_archives import verified_child_contract_producer
             effect=verified_child_contract_producer(owner,None,receipt_id)
             target=effect["object"]["name"] if effect else None
             snapshot=_read_persisted_snapshot(owner.session_id,target) if effect else None

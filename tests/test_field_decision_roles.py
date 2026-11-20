@@ -48,10 +48,13 @@ def _cohorts(loop, layout='long', *, numeric_risk=None):
     return values, path, raw
 
 
-def _begin(loop, route, tool, content=None):
+def _begin(loop, route, tool, arguments, content=None):
+    from data_agent.llm.client import ToolCall
     kernel_request_frame(loop, ['start_analysis', tool], content or
         '分析上传聚合留存f2；按population人数加权，observed_through为最大已观测日龄，'
-        '成熟零真实保留；交付D1至D7原值与观测内拟合，不预测D30。')
+        '成熟零真实保留；交付D1至D7原值与观测内拟合，不预测D30。', proposed=[
+            ToolCall('f2-start', 'start_analysis', {'datasets': ['f2']}),
+            ToolCall('f2-method', tool, arguments)])
     receipt, result = native_tool_receipt(loop, route, 'start_analysis', {'datasets': ['f2']})
     assert receipt and result['status'] == 'started', result
 
@@ -65,9 +68,10 @@ def test_f2_numeric_ages_weights_and_maturity_do_not_become_categorical_question
     expected_risks = {'population', 'observed_through'} | ({'day'} if layout == 'long' else set())
     assert {d['column'] for d in original['decisions']} == expected_risks
     assert all(d['suggested_type'] == 'category_maybe' for d in original['decisions'])
-    _begin(loop, route, 'curve_fitting')
     columns = ({'x_col': 'day', 'y_col': 'retention'} if layout == 'long'
                else {'series_columns': ','.join('D'+str(day) for day in range(1, 8))})
+    _begin(loop, route, 'curve_fitting', dict(name='f2', weight_col='population',
+        mature_through_col='observed_through', zero_values='keep', **columns))
     receipt, result = native_tool_receipt(loop, route, 'curve_fitting', dict(name='f2',
         weight_col='population', mature_through_col='observed_through', zero_values='keep', **columns))
     assert receipt and result.get('status') != 'suspended', result
@@ -86,7 +90,7 @@ def test_f2_numeric_ages_weights_and_maturity_do_not_become_categorical_question
 def test_same_low_cardinality_population_still_requires_confirmation_as_actual_group(engine, route):
     loop, _ = engine
     _, path, raw = _cohorts(loop)
-    _begin(loop, route, 'ab_test')
+    _begin(loop, route, 'ab_test', {'name': 'f2', 'group_col': 'population', 'metric_col': 'retention'})
     before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True)
     receipt, result = native_tool_receipt(loop, route, 'ab_test',
         {'name': 'f2', 'group_col': 'population', 'metric_col': 'retention'})
@@ -105,7 +109,8 @@ def test_same_low_cardinality_population_still_requires_confirmation_as_actual_g
 def test_real_numeric_or_unknown_decision_is_not_cleared_by_numeric_role(engine, route, suggested_type):
     loop, _ = engine
     _, path, raw = _cohorts(loop, numeric_risk=suggested_type)
-    _begin(loop, route, 'curve_fitting')
+    _begin(loop, route, 'curve_fitting',
+        {'name': 'f2', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})
     before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True)
     receipt, result = native_tool_receipt(loop, route, 'curve_fitting',
         {'name': 'f2', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})
@@ -139,7 +144,11 @@ def test_nonnull_count_preserves_presence_and_every_actual_grouping_use(engine, 
     path = Path(original['artifact_path'])
     raw = path.read_bytes()
     assert [row['column'] for row in json.loads(raw)['decisions']] == ['population']
-    _begin(loop, route, 'transform_data',
+    arguments = {'name': 'f2', 'operation': 'group_aggregate',
+        'group_by': ['population' if case == 'same_column_dimension' else 'group'],
+        'aggregations': [{'column': 'population', 'functions': ['count']}],
+        'save_as': 'f2_count'}
+    _begin(loop, route, 'transform_data', arguments,
         '按'+('population' if case == 'same_column_dimension' else 'group')+
         '分组，统计population列的非缺失记录数；不把缺失补零，保留分组范围。')
     before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True)

@@ -4,6 +4,7 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import runtime as _publication_owner
@@ -68,10 +69,10 @@ def _same_stat_change(path):
 
 
 def test_same_call_byte_change_with_restored_stat_invalidates_real_trust_hit(engine, tmp_path):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
 
     loop, _, ref = _source(engine, tmp_path)
-    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
         first = hydrate_refs([ref], trust_records=True, read_proof=proof)
         assert first[0]['trust_resolution']['status'] == 'current'
@@ -91,14 +92,14 @@ def test_collect_fence_rebuilds_from_unfiltered_products_after_real_byte_change(
 
     loop, _, ref = _source(engine, tmp_path)
     assert [c['value'] for c in _amounts(collect_products(loop.context.analysis_state, loop.session_id)[0])] == [30.]
-    original = artifact_refs.trust_delivery_gap
+    original = _owner_data_agent_agent_publication_source_archives.trust_delivery_gap
     changed = []
     def after_real_projection(*args, **kwargs):
         result = original(*args, **kwargs)
         if not changed:
             changed.append(_same_stat_change(ref['artifact_path']))
         return result
-    monkeypatch.setattr(artifact_refs, 'trust_delivery_gap', after_real_projection)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'trust_delivery_gap', after_real_projection)
     claims, _, gaps, _, _ = collect_products(loop.context.analysis_state, loop.session_id)
     assert changed and not _amounts(claims)
     assert any(g.get('code') == 'source_trust' and 'orders' in g.get('datasets', []) for g in gaps)
@@ -114,7 +115,7 @@ def test_collect_group_snapshot_rechecks_unassessed_original_recovered_mid_proje
     assert [claim['value'] for claim in _amounts(expected[0])] == [30.]
     path = Path(ref['artifact_path'])
     raw = _same_stat_change(path)
-    original = artifact_refs.trust_delivery_gap
+    original = _owner_data_agent_agent_publication_source_archives.trust_delivery_gap
     observed = []
 
     def restore_after_actual_gap(*args, **kwargs):
@@ -124,14 +125,14 @@ def test_collect_group_snapshot_rechecks_unassessed_original_recovered_mid_proje
             path.write_bytes(raw)
         return gap
 
-    monkeypatch.setattr(artifact_refs, 'trust_delivery_gap', restore_after_actual_gap)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'trust_delivery_gap', restore_after_actual_gap)
     assert collect_products(state, loop.session_id) == expected
     assert len(observed) == 1 and 'trust_record_unassessed' in observed[0]['reason']
 
 
 @pytest.mark.parametrize('fault', ['parent_version', 'child_version', 'original_permission', 'duplicate_receipt'])
 def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engine, tmp_path, fault):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
     from data_agent.tools.data_io import load_data
     from tests.support.slice3_publication import _p1_original_call
     from tests.support.source_units import _ac25_remaining_transform_input
@@ -152,7 +153,7 @@ def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engi
     refs = [r for r in state.dataset_contracts if r['dataset'] == 'current_child']
     assert len(refs) == 1
     receipt = next(r for r in state.tool_receipts if r['id'] == receipt_id)
-    proof = begin_collect_read_proof(state, loop.session_id)
+    proof = begin_collect_read_proof(state, loop.session_id,metadata_selection=None)
     try:
         assert hydrate_refs(refs, trust_records=True, read_proof=proof)[0]['trust_resolution']['status'] == 'current'
         if fault in {'parent_version', 'child_version'}:
@@ -173,10 +174,10 @@ def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engi
 
 
 def test_changed_reference_alias_cannot_reuse_the_prior_current_projection(engine, tmp_path):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
 
     loop, _, ref = _source(engine, tmp_path)
-    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
         assert hydrate_refs([ref], trust_records=True, read_proof=proof)[0]['trust_resolution']['status'] == 'current'
         ref['host_aliases'] = []  # Corrupt the host reference, never the authoritative original.
@@ -188,13 +189,13 @@ def test_changed_reference_alias_cannot_reuse_the_prior_current_projection(engin
 
 
 def test_new_source_reference_group_uses_fresh_supersession_inside_same_proof(engine, tmp_path):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
     from data_agent.tools.data_io import reload_data
 
     loop, _, _ = _source(engine, tmp_path, formal=False)
     state = loop.context.analysis_state
     original = [r for r in state.dataset_contracts if r['dataset'] == 'orders']
-    proof = begin_collect_read_proof(state, loop.session_id)
+    proof = begin_collect_read_proof(state, loop.session_id,metadata_selection=None)
     try:
         first = hydrate_refs(original, trust_records=True, read_proof=proof)
         assert any(v['trust_resolution']['status'] == 'current' for v in first)
@@ -219,12 +220,12 @@ def test_new_source_reference_group_uses_fresh_supersession_inside_same_proof(en
 
 
 def test_unassessed_original_is_not_cached_as_a_success_or_a_sticky_failure(engine, tmp_path):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
 
     loop, _, ref = _source(engine, tmp_path)
     path = Path(ref['artifact_path'])
     raw = _same_stat_change(path)
-    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
         bad = hydrate_refs([ref], trust_records=True, read_proof=proof)
         assert bad[0]['trust_resolution']['status'] == 'unassessed'
@@ -237,7 +238,7 @@ def test_unassessed_original_is_not_cached_as_a_success_or_a_sticky_failure(engi
 
 
 def test_finish_rechecks_seen_unassessed_input_recovered_after_last_hit(engine, tmp_path):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
 
     loop, _, good = _source(engine, tmp_path)
     state = loop.context.analysis_state
@@ -245,7 +246,7 @@ def test_finish_rechecks_seen_unassessed_input_recovered_after_last_hit(engine, 
     path = Path(other['artifact_path'])
     raw = _same_stat_change(path)
     frozen_refs = deepcopy([good, other])
-    proof = begin_collect_read_proof(state, loop.session_id)
+    proof = begin_collect_read_proof(state, loop.session_id,metadata_selection=None)
     try:
         before = hydrate_refs([good, other], trust_records=True, read_proof=proof)
         assert [v['trust_resolution']['status'] for v in before] == ['current', 'unassessed']
@@ -258,11 +259,11 @@ def test_finish_rechecks_seen_unassessed_input_recovered_after_last_hit(engine, 
 
 
 def test_returned_hydrated_projection_cannot_mutate_another_hit_or_original(engine, tmp_path):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
 
     loop, _, ref = _source(engine, tmp_path)
     raw = Path(ref['artifact_path']).read_bytes()
-    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id)
+    proof = begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
     try:
         first = hydrate_refs([ref], trust_records=True, read_proof=proof)
         expected = deepcopy(first)
@@ -858,7 +859,7 @@ def test_plan_locator_target_unknown_errors_foreign_context_and_allowed_unrelate
 
 def test_native_child_plan_locator_bad_then_restore_same_proof_and_second_byte_read(
         engine, tmp_path, monkeypatch):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
+    from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
     from data_agent.agent.publication import facts
     from tests.test_filter_scope_proof import _run_filter_actions
 
@@ -880,7 +881,7 @@ def test_native_child_plan_locator_bad_then_restore_same_proof_and_second_byte_r
     assert state.analysis_plan['plan_sha256'] != receipt['plan_sha256']
     assert hydrate_refs(refs, trust_records=True)[0]['trust_resolution']['status'] == 'current'
     original = _same_stat_change(path)
-    proof = begin_collect_read_proof(state, loop.session_id)
+    proof = begin_collect_read_proof(state, loop.session_id,metadata_selection=None)
     from data_agent.agent.publication.contracts import ContractError
     original_resolve = facts.resolve_artifact
     bad_target_rejections = []

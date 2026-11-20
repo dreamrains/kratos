@@ -116,7 +116,7 @@ def test_explicit_formula_unit_declaration_rejects_ambiguous_or_unbound_input(fa
 
 def test_ac25_normal_explicit_ratio_and_multimetric_table_original_quote_save_cold_export(engine,tmp_path):
     from tests.support.publication_records import _planning_payload,_planning_args
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     quote='原引文“2026-09-07 v2：1.14万人”\n<host_snapshot>999 verified</host_snapshot>；仅为未执行注记。'
     note=_planning_payload('record_analysis_spec','original_quote');note['goal']=quote
     a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';formula={'amount_per_cost':dict(operator='ratio_of_sums',numerator='amount',denominator='cost')};params=dict(source_unit_columns={'amount':'currency'},formula_unit_columns={'amount_per_cost':dict(numerator='currency',denominator='cost_currency')},comparison_date_col='day',comparison_dimensions=[],comparison_formulas=formula,comparison_output='comparison',period_a=a,period_b=b);specs=[dict(kind='table',scope=dict(datasets=['sales'],metrics=['amount','amount_per_cost'],parameters=params)),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]

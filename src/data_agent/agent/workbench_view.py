@@ -319,7 +319,8 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
         return []
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.renderer import artifact_text
-    from data_agent.agent.publication.facts import verify_publication_artifacts, verify_publication_source_trust
+    from data_agent.agent.publication.facts import verify_publication_artifacts
+    from data_agent.agent.publication.source_archives import verify_publication_source_trust
 
     groups = []
     context = get_current_context()
@@ -347,7 +348,18 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 proof_receipts = {proof['receipt_id'] for p in selected for proof in p['basis_refs']}
                 verify_product_receipts(context, read, receipt_ids=proof_receipts, historical=historical)
                 fresh_receipts = {p['basis_refs'][0]['receipt_id'] for p in selected}
-                verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs))
+                from types import SimpleNamespace
+                from data_agent.session.history import load_canonical_history
+                from data_agent.agent.publication import snapshots
+                proxy=SimpleNamespace(session_id=context.session_id,context=context)
+                if not snapshots._same_metadata_scope(read.metadata_selection,
+                        snapshots._metadata_scope_for_request(proxy,load_canonical_history(state.session_id))):
+                    raise ValueError('Current workbench source selection changed.')
+                verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs),
+                                                metadata_selection=read.metadata_selection)
+                if not snapshots._same_metadata_scope(read.metadata_selection,
+                        snapshots._metadata_scope_for_request(proxy,load_canonical_history(state.session_id))):
+                    raise ValueError('Current workbench source selection changed during verification.')
             except (ValueError, OSError, KeyError, TypeError):
                 direct.clear()
                 fresh_receipts.clear()

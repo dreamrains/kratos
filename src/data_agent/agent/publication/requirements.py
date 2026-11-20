@@ -133,11 +133,11 @@ def project_current_uses(state, bindings, delivery_projection):
 
 
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
-                      request_id=None, allow_original_duties=True):
+                      request_id=None, allow_original_duties=True,metadata_selection=None):
     from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_comparison_charts, project_original_comparisons, project_deliveries, project_original_measurements, OPEN_KINDS
     if catalogue_projection is None:
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
-                                               product_gaps=product_gaps,state=state)
+                                               product_gaps=product_gaps,state=state,metadata_selection=metadata_selection)
     catalogue_rows, projection = catalogue_projection
     source_answers = source_answers or {}
     rendered = {aid: rendered_product_refs(answer) for aid, answer in source_answers.items()}

@@ -676,7 +676,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode
 
-def _hypothesis_execution_context(context, hypothesis_set, measured):
+def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata_selection=None):
     """Project existing execution provenance for the same semantic review.
 
     This grants no relation and changes no candidate or receipt. Only actual
@@ -706,7 +706,7 @@ def _hypothesis_execution_context(context, hypothesis_set, measured):
     sources = business.get('source_data_identities', {})
     if not isinstance(sources, dict):sources = {}
     from data_agent.agent.request_requirements import business_input_current, business_receipt_current, receipt_input_identities
-    from data_agent.agent.artifact_refs import _receipt_bound_metadata_current, verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current, verified_child_contract_producer
     # Candidate aliases come only from actual retained claim bases and current
     # immutable plan inputs, never from all workspace names or model labels.
     needed = set(sources)
@@ -723,7 +723,7 @@ def _hypothesis_execution_context(context, hypothesis_set, measured):
             if (not identity or not business or not business_input_current(state,business,name,identity)
                     or not context.workspace._receipt_identity_matches(name,identity)
                     or not context.workspace._publication_persisted_identity_matches(name,identity)
-                    or not _receipt_bound_metadata_current(context,name,identity)):
+                    or not _receipt_bound_metadata_current(context,name,identity,metadata_selection=metadata_selection)):
                 continue
             if name not in sources:
                 producers = [r for r in state.tool_receipts
@@ -828,7 +828,8 @@ from data_agent.agent.publication import accepted_answers
 from data_agent.agent.publication.requirements import bind_requirements, project_requirements
 from data_agent.agent.publication.presentation_scope import current_publication_requirement, presentation_applies
 from data_agent.agent.request_requirements import target_datasets
-from data_agent.agent.publication.facts import verify_publication_artifacts, verify_publication_source_trust
+from data_agent.agent.publication.facts import verify_publication_artifacts
+from data_agent.agent.publication.source_archives import verify_publication_source_trust
 from data_agent.agent.publication import products as product_owner
 from data_agent.agent.publication.products import _product_identities, _product_maps, _product_subject, _restrict_catalogue
 from data_agent.agent.publication import answer_source
@@ -856,6 +857,7 @@ class _PublicationRead(NamedTuple):
     native_checks: dict
     active_requirements: str
     archive_digests: tuple | None
+    metadata_selection: dict | None
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -879,9 +881,51 @@ def current_request_uses_data(loop):
                for r in loop.context.analysis_state.answer_requirements)
 
 
+def _metadata_scope_for_request(loop, history, *, selection=None):
+    """Qualify the current request's exact source before passing plain inputs down."""
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.execution_authorization import verified_rewrite_selection
+    from .answer_source import _answer_origins, rewrite_original_targets
+    state = loop.context.analysis_state
+    root = current_request_root(state, history.messages)
+    if root is None:
+        return None
+    selection = selection or _selected_rewrite_basis(loop, history, state.answer_requirements)
+    kind = 'registered'
+    if selection is None:
+        allowed = verified_rewrite_selection(loop, root)
+        if not allowed:
+            return None
+        ref = allowed['answer_ref']
+        query = _answer_origins(loop)
+        expanded = _expanded_public_history(history.messages, loop.session_id)
+        headers = [header for header in query.headers(expanded, before_request=root['source_message_ref'])
+                   if header[2]['answer_ref'] == ref]
+        if len(headers) != 1:
+            return None
+        answer = query.open(headers[0], strict=True).answer
+        active = {r['id'] for r in state.answer_requirements
+                  if r.get('request_root') and r.get('lifecycle_status') == 'active'}
+        roots = rewrite_original_targets(loop, history, [r['id'] for r in answer['source_snapshot']['requirements']
+            if r['id'] in active and not r['withdrawn']])
+        selection = ref, answer, roots
+        kind = 'authorized'
+    ref, answer, roots = selection
+    return {'selection_kind':kind,'session_id':loop.session_id,'request_id':root['source_message_ref'],
+            'answer_ref':deepcopy(ref),'root_ids':[r['id'] for r in roots],
+            'data_identities':deepcopy(answer['source_snapshot']['data_identities']),
+            'history_digest':history.sha256,'requirement_revision':state.requirement_revision}
+
+
+def _same_metadata_scope(left, right):
+    keys = ('session_id','request_id','answer_ref','root_ids','data_identities')
+    return (left is None and right is None or left is not None and right is not None
+            and all(left[key] == right[key] for key in keys))
+
+
 def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False,
                       verify_read_sources=(), previous_read=None, rewrite_source=None, issued_receipts=None,
-                      excluded_artifacts=()):
+                      excluded_artifacts=(),metadata_selection=None):
     from data_agent.agent.request_context import current_request_root
 
     state = loop.context.analysis_state
@@ -896,11 +940,11 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
     return _snapshot_for_request(loop, history, root, root['source_message_ref'],
         with_baselines=with_baselines, offer_rewrites=offer_rewrites, verify_read_sources=verify_read_sources,
         previous_read=previous_read, rewrite_source=rewrite_source, issued_receipts=issued_receipts,
-        excluded_artifacts=excluded_artifacts)
+        excluded_artifacts=excluded_artifacts,metadata_selection=metadata_selection)
 
 def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=False,
                           offer_rewrites=False, verify_read_sources=(), previous_read=None,
-                          rewrite_source=None, issued_receipts=None, issued_products=None, excluded_artifacts=()):
+                          rewrite_source=None, issued_receipts=None, issued_products=None, excluded_artifacts=(),metadata_selection=None):
     from data_agent.agent.request_context import prior_request_context
     from data_agent.agent.request_requirements import load_confirmed_scope_requirements, request_business_owners, selected_business_owners
     from data_agent.agent.publication.source_scope import project_filter_claim_subject
@@ -958,6 +1002,10 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         return None
 
     selection = _selected_rewrite_basis(loop, history, effective_requirements, read_relevant)
+    selected_metadata = _metadata_scope_for_request(loop, history,selection=selection)
+    if metadata_selection is not None and not _same_metadata_scope(selected_metadata,metadata_selection):
+        raise ContractError('stale_answer_baseline','明确传入的原答元数据范围与当前请求选择不一致。')
+    metadata_selection = selected_metadata
     shared_rewrite_needs = set()
     exact_rewrite_origins = set()
     rewrite_origins_by_requirement = {}
@@ -1030,7 +1078,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     if issued_products is None:
         issued_products = product_owner.collect_products(state, loop.session_id, receipt_ids=relevant,
             hypothesis_refs=hypotheses, _with_rows=True,
-            previous_checks=previous_read.native_checks if previous_read else None)
+            previous_checks=previous_read.native_checks if previous_read else None,metadata_selection=metadata_selection)
     all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = issued_products
     if excluded_artifacts:
         all_artifacts = [artifact for artifact in all_artifacts if artifact['id'] not in excluded_artifacts]
@@ -1085,7 +1133,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         replacements = {row['id']: row for row in catalogue(subject_views, state=state)}
         rows = [replacements.get(row['id'], row) for row in rows]
     rows, delivery_projection = project_deliveries(scoped.answer_requirements, claims, artifacts,
-        effects=effects, product_gaps=gaps, rows=rows, amendment_ownership=amendment_ownership)
+        effects=effects, product_gaps=gaps, rows=rows, amendment_ownership=amendment_ownership,metadata_selection=metadata_selection)
     from data_agent.agent.publication.continuation_view import bare_continuation_without_readback, explicit_cumulative_readback, partial_delivery_refs, prior_measurement_demand, prior_measurement_operand
     requested_measurement = prior_measurement_operand(root)
     missing_readback = (requested_measurement is None
@@ -1094,7 +1142,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                         and not explicit_cumulative_readback(root))
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request,
-        allow_original_duties=not missing_readback)
+        allow_original_duties=not missing_readback,metadata_selection=metadata_selection)
     source_status = {}
     identities = loop.context.workspace._publication_source_identities()
     for req in scoped.answer_requirements:
@@ -1246,7 +1294,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 raise ContractError('hypothesis_execution_context', '冻结前没有同一真实执行所有者。')
             candidate = dict(part, plan_id=part.get('candidate_plan_id', ''))
             execution = _hypothesis_execution_context(context, candidate,
-                [host_claims[cid] for cid in part['claim_refs']])
+                [host_claims[cid] for cid in part['claim_refs']],metadata_selection=metadata_selection)
             if execution is not None:
                 key = encode(execution)
                 if key not in context_refs:
@@ -1317,7 +1365,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     # products, required scope or a completion vote.
     read_sources, source_claims, source_catalog, read_paths, rewrite_material = source_context(
         loop, complete, canonical_products['claim'], read_relevant, rewrite=rewrite_selection,
-        baseline_views=(_baseline_expected_views, _baseline_product_views))
+        baseline_views=(_baseline_expected_views, _baseline_product_views),metadata_selection=metadata_selection)
     if any(row not in read_sources for row in verify_read_sources):
         raise ContractError('stale_answer_baseline', '准确原答的完整读取或原数量已经变化。')
     for row in verify_read_sources:
@@ -1355,6 +1403,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
     admissions = product_admissions(projected, available)
+    if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
+        raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
         _review_context(root, headers, prior_requests, read_relevant, read_sources), expanded,
@@ -1362,7 +1412,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
-        None if archive_errors else tuple(archive_digests))
+        None if archive_errors else tuple(archive_digests),metadata_selection)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 
@@ -1480,6 +1530,8 @@ class _PublicationArtifactsChanged(ContractError):
         self.invalid = invalid
 
 def _verify_publication_products(loop, host, read):
+    if not _same_metadata_scope(read.metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
+        raise ContractError('stale_answer_baseline','提交前原答元数据选择已变化。')
     from data_agent.agent.publication.source_archives import load_filter_historical_basis
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.products import verify_product_receipts
@@ -1519,7 +1571,9 @@ def _verify_publication_products(loop, host, read):
     verify_publication_artifacts(loop.session_id, host['artifacts'], receipt_original=original,
         producer_products={rid: read.native_checks[rid].claims for rid in read.receipt_digests
                            if rid in read.native_checks and rid not in historical}, invalid=invalid)
-    verify_publication_source_trust(state, read.rows)
+    verify_publication_source_trust(state, read.rows,metadata_selection=read.metadata_selection)
+    if not _same_metadata_scope(read.metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
+        raise ContractError('stale_answer_baseline','来源复核期间原答元数据选择已变化。')
     if invalid:
         raise _PublicationArtifactsChanged(invalid)
 

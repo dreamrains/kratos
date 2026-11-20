@@ -1,4 +1,5 @@
 """Actual completion-owner replay, not natural-model or browser acceptance."""
+import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from copy import deepcopy
 import hashlib
@@ -183,7 +184,7 @@ def test_task_projection_rechecks_original_after_last_shared_trust_read(engine, 
     state = loop.context.analysis_state
     original_plan = deepcopy(state.analysis_plan)
     original_projection = deliveries.project_deliveries
-    original_finish = artifact_refs._CollectTrustReadProof.finish
+    original_finish = _owner_data_agent_agent_publication_source_archives._CollectTrustReadProof.finish
     attempts = []
     fences = []
 
@@ -207,7 +208,7 @@ def test_task_projection_rechecks_original_after_last_shared_trust_read(engine, 
         return stable
 
     monkeypatch.setattr(deliveries, 'project_deliveries', project_then_change)
-    monkeypatch.setattr(artifact_refs._CollectTrustReadProof, 'finish', observe_fence)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives._CollectTrustReadProof, 'finish', observe_fence)
     try:
         assert manager.update(target['id'], status='completed', completed_by='verified_deliveries') is None
         if fault == 'source_bytes':

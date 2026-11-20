@@ -340,7 +340,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
 def test_original_c01_c03_exact_small_single_source_does_not_become_inference(engine,tmp_path,route):
     from data_agent.tools.data_io import load_data
     from data_agent.tools.analysis_flow import record_evidence_record
-    from data_agent.agent.artifact_refs import hydrate_refs
+    from data_agent.agent.publication.source_archives import hydrate_refs
     from tests.test_trusted_publication_runtime import request,draft
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[10]*12}).to_csv(path,index=False);load_data(str(path),'sales')
     request(loop,'仅计算F-SALES当前完整12条原记录的amount加总，不推断市场。',[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}])

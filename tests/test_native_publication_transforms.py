@@ -1,3 +1,4 @@
+import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.operation_effects as _owner_data_agent_agent_operation_effects
 import data_agent.agent.request_requirements as _owner_data_agent_agent_request_requirements
@@ -409,7 +410,7 @@ def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine
 @pytest.mark.parametrize("delivery",["operation","table"])
 def test_transform_resample_partial_effect_and_fact_keep_original_known_results(engine,delivery,tmp_path):
     import hashlib
-    from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
+    from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.native import resolve_native_products
@@ -446,7 +447,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     assert receipt['operation_binding']['source_data_identities']=={'orders':parent}
     assert receipt['data_identities']=={'orders':parent,result['dataset']:child}
     assert child['parent_version_ids']==[parent['version_id']] and child['source_origins']==parent['source_origins']
-    metadata_current=_receipt_bound_metadata_current(loop.context,result['dataset'],child)
+    metadata_current=_receipt_bound_metadata_current(loop.context,result['dataset'],child,metadata_selection=None)
     _save_native_case_observation(tmp_path,loop,'resample-metadata',parent_identity=parent,
         child_identity=child,metadata_current=metadata_current)
     assert metadata_current
@@ -503,7 +504,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
 
 
 def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_policy(engine,tmp_path):
-    from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
+    from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.native import resolve_native_products
@@ -528,7 +529,7 @@ def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_po
     # it is independent of business-current metadata admission and grants none.
     assert loop.context.workspace.exists(result['dataset'])
     assert list(loop.context.workspace.get(result['dataset'])['amount'].isna())==[False,True,True]
-    metadata_current=_receipt_bound_metadata_current(loop.context,result['dataset'],child)
+    metadata_current=_receipt_bound_metadata_current(loop.context,result['dataset'],child,metadata_selection=None)
     _save_native_case_observation(tmp_path,loop,'ownerless-resample-metadata',parent_identity=parent,
         child_identity=child,metadata_current=metadata_current)
     assert not metadata_current
@@ -753,7 +754,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         traces = {'projection': [], 'binding': [], 'trust': [], 'uses': []}
         actual_projection = deliveries.project_deliveries
         actual_binding = runtime.bind_requirements
-        actual_trust = artifact_refs.trust_delivery_gap
+        actual_trust = _owner_data_agent_agent_publication_source_archives.trust_delivery_gap
         actual_uses = requirements.project_current_uses
 
         def project_actual(actual_requirements, claims, artifacts=(), **kwargs):
@@ -790,7 +791,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         monkeypatch.setattr(deliveries, 'project_deliveries', project_actual)
         monkeypatch.setattr(requirements, 'bind_requirements', bind_actual)
         monkeypatch.setattr(runtime, 'bind_requirements', bind_actual)
-        monkeypatch.setattr(artifact_refs, 'trust_delivery_gap', trust_actual)
+        monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'trust_delivery_gap', trust_actual)
         monkeypatch.setattr(requirements, 'project_current_uses', uses_actual)
         before_receipts = deepcopy(state.tool_receipts)
         main = _LiteralProductViewMain(baseline_answer_id=original_ref['answer_id'])

@@ -7,9 +7,7 @@ import data_agent.agent.publication.source_archives as _owner_data_agent_agent_p
 import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
-import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
-import data_agent.agent.publication.source_scope as _owner_data_agent_agent_publication_source_scope
 import data_agent.agent.publication.source_scope as _owner_data_agent_agent_publication_source_scope
 from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
@@ -457,6 +455,7 @@ class _ProductViewEvidence:
     def delegate(self, monkeypatch):
         """Keep every real return/error; observe the actual call, not a replay."""
         from data_agent.agent.publication import native, runtime, facts, turns
+        from data_agent.agent.publication import deliveries
         from data_agent.agent import artifact_refs
         from data_agent.session.task_manager import TaskManager
         from contextlib import contextmanager
@@ -464,7 +463,11 @@ class _ProductViewEvidence:
         from data_agent.agent.context import get_current_context, use_agent_context
 
         selector = turns.selected_baseline_metadata
-        current_selection = turns.current_baseline_metadata_selection
+        assert not hasattr(turns,'current_baseline_metadata_selection')
+        assert not hasattr(turns,'current_baseline_metadata_owner')
+        # Recorder association only; never an input to production readers.
+        observed_selection = [None]
+        def current_selection():return deepcopy(observed_selection[0])
 
         @contextmanager
         def selected(*args, **kwargs):
@@ -472,41 +475,62 @@ class _ProductViewEvidence:
             before = len(self.events)
             try:
                 with selector(*args, **kwargs) as value:
-                    actual = current_selection()
+                    actual = value
+                    observed_selection[0] = deepcopy(value)
                     assert actual is not None, 'Only a genuine selected frame creates metadata association.'
                     ctx = get_current_context()
                     def isolated():
                         with use_agent_context(ctx):
-                            return current_selection()
+                            assert not hasattr(turns,'current_baseline_metadata_selection')
+                            return None
                     other_selection = Context().run(isolated)
-                    assert other_selection == previous, 'Another context may see only its prior registered association, never this transient response token.'
+                    assert other_selection is None, 'Explicit input creates no context-local selection capability.'
                     self.save('selector-enter', selection=actual, previous=previous, other_context_selection=other_selection)
                     yield value
             finally:
+                observed_selection[0] = previous
                 restored = current_selection()
                 self.save('selector-exit', selection=restored, previous=previous, delegated_stages=[e['stage'] for e in self.events[before:]])
                 assert restored == previous, 'Success and failure must restore the original context-local selector.'
         monkeypatch.setattr(turns, 'selected_baseline_metadata', selected)
 
-        original_begin = artifact_refs.begin_collect_read_proof
+        original_begin = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof
         def begin_proof(*args, **kwargs):
             proof = original_begin(*args, **kwargs)
-            self.save('proof-begin', proof_id=id(proof), selection=current_selection())
+            self.save('proof-begin', proof_id=id(proof), selection=kwargs['metadata_selection'])
+            if kwargs['metadata_selection'] is not None and not getattr(self,'scope_conflict_checked',False):
+                from data_agent.agent.publication.contracts import ContractError,encode
+                self.scope_conflict_checked=True
+                changed=deepcopy(kwargs['metadata_selection'])
+                changed['answer_ref']['sha256']='sha256:'+'f'*64
+                before=encode(vars(proof._state))
+                for consumer,invoke in (
+                    ('hydrate',lambda:_owner_data_agent_agent_publication_source_archives.hydrate_refs(
+                        [],read_proof=proof,metadata_selection=changed)),
+                    ('member',lambda:_owner_data_agent_agent_publication_source_archives.trust_delivery_gap(
+                        proof._state,{'kind':'measurement','scope':{'datasets':[],'quantity':'sum'}},
+                        read_proof=proof,metadata_selection=changed))):
+                    with pytest.raises(ContractError) as refused:invoke()
+                    assert refused.value.code=='source_metadata_scope'
+                    self.save('scope-mismatch-refused',consumer=consumer,code=refused.value.code,
+                              original=kwargs['metadata_selection'],changed=changed)
+                assert encode(vars(proof._state))==before
             return proof
-        monkeypatch.setattr(artifact_refs, 'begin_collect_read_proof', begin_proof)
+        monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'begin_collect_read_proof', begin_proof)
 
         for proof_method in ('finish', 'close'):
-            original_proof = getattr(artifact_refs._CollectTrustReadProof, proof_method)
+            original_proof = getattr(_owner_data_agent_agent_publication_source_archives._CollectTrustReadProof, proof_method)
             def proof_call(proof, *args, _name=proof_method, _original=original_proof, **kwargs):
-                selected_before = current_selection()
+                selected_before = deepcopy(proof._metadata_selection)
                 result = _original(proof, *args, **kwargs)
                 self.save('proof-' + _name, proof_id=id(proof), selection=selected_before, result=result,
                           closed=proof._closed, cache_entries=len(proof._cache), groups=len(proof._groups),
                           anchor_present=proof._anchor is not None)
                 if _name == 'close':
                     assert proof._closed and not proof._cache and not proof._groups and proof._anchor is None
+                    assert proof._metadata_selection is None
                 return result
-            monkeypatch.setattr(artifact_refs._CollectTrustReadProof, proof_method, proof_call)
+            monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives._CollectTrustReadProof, proof_method, proof_call)
 
         original_projection = TaskManager._task_delivery_projection
         def step_projection(manager, task):
@@ -532,8 +556,10 @@ class _ProductViewEvidence:
         monkeypatch.setattr(turns.RequestFrame, 'capture', classmethod(issued))
         for module, name in [(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn'),
                              (_owner_data_agent_agent_publication_products, 'collect_products'),
+                             (deliveries, 'project_deliveries'),
                              (_owner_data_agent_agent_publication_answer_source, '_baseline_expected_views'),
-                             (artifact_refs, '_hydrate_current_trust_ref'),
+                             (_owner_data_agent_agent_publication_answer_source, 'source_context'),
+                             (_owner_data_agent_agent_publication_source_archives, '_hydrate_current_trust_ref'),
                              (_owner_data_agent_agent_publication_answer_source, '_baseline_product_views'),
                              (accepted_answer_owner, '_snapshot_current_identities'),
                              (accepted_answer_owner, '_claim_current_identities'),
@@ -708,8 +734,8 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
         prepared = turns.prepare_terminal_draft(loop, response)
     observations.save('prepared-terminal', draft=prepared.as_dict())
     if main.baseline_answer_id is not None:
-        assert turns.current_baseline_metadata_selection() is None, 'The response capability must not outlive fresh admission.'
-        registered = turns.current_baseline_metadata_owner(loop.context)
+        assert not hasattr(turns,'current_baseline_metadata_selection'), 'No implicit response capability survives admission.'
+        registered = loop.context.publication_read.metadata_selection
         assert registered is not None and registered['selection_kind'] == 'registered'
         observations.save('postaccept-registered-metadata-owner', owner=registered)
     body, error = runtime.publish(loop, prepared)
@@ -1099,7 +1125,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 durable = load_analysis_state(loop.session_id, loop.context.project_name)
                 assert durable.answer_requirements == state_before_admission
                 assert durable.requirement_revision == expected_revision
-                assert turns.current_baseline_metadata_selection() is None
+                assert not hasattr(turns,'current_baseline_metadata_selection')
                 events = observations.events[before_events:]
                 observations.save('refused-' + fault, code=rejected.value.code, path=rejected.value.path, delegated_events=events)
                 expected = ('request_frame' if fault == 'new_current_turn' else
@@ -1204,10 +1230,18 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
 
 
 def _assert_selected_metadata_cleanup(events, *, require_proof=True):
+    for event in events:
+        if event['stage']=='source_context-return' and event['kwargs'].get('rewrite'):
+            selection=event['kwargs'].get('metadata_selection')
+            assert selection is not None, 'C14-selected authoring material retains its exact metadata source.'
+            assert selection['answer_ref']==event['kwargs']['rewrite']['answer_ref']
+        if (event['stage']=='_baseline_product_views-return' and event['kwargs'].get('members')
+                and event['kwargs'].get('canonical_products') is None):
+            assert event['kwargs'].get('metadata_selection') is not None
     entries = [e for e in events if e['stage'] == 'selector-enter']
     exits = [e for e in events if e['stage'] == 'selector-exit']
     assert entries and len(entries) == len(exits), 'The real selector must enter and exit; an earlier refusal is NOT_REACHED.'
-    assert all(e['selection'] is not None and e['other_context_selection'] == e['previous'] for e in entries)
+    assert all(e['selection'] is not None and e['other_context_selection'] is None for e in entries)
     assert all(e['selection'] == e['previous'] for e in exits)
     begins = [e for e in events if e['stage'] == 'proof-begin' and e['selection'] is not None]
     closes = [e for e in events if e['stage'] == 'proof-close' and e['selection'] is not None]
@@ -1216,3 +1250,20 @@ def _assert_selected_metadata_cleanup(events, *, require_proof=True):
     if require_proof:
         assert begins and closes, 'A successful native reconstruction must actually collect and close its read proof.'
         assert any(e['stage'] == 'proof-finish' and e['selection'] is not None and e['result'] is True for e in events)
+        projections=[e['kwargs'].get('metadata_selection') for e in events
+            if e['stage']=='project_deliveries-return' and e['kwargs'].get('metadata_selection') is not None]
+        assert projections, 'The actual member projection must receive the selected source explicitly.'
+        identity=lambda s:{k:s[k] for k in ('session_id','request_id','answer_ref','root_ids','data_identities')}
+        allowed=[identity(e['selection']) for e in begins]
+        assert all(identity(scope) in allowed for scope in projections)
+        assert {e['consumer'] for e in events if e['stage']=='scope-mismatch-refused'}=={'hydrate','member'}
+        for event in events:
+            if event['stage']=='collect_products-return' and event['kwargs'].get('_task_requirements'):
+                assert event['kwargs']['metadata_selection'] is None, 'Task completion cannot borrow an answer selection.'
+    pending={}
+    for event in events:
+        if event['stage']=='proof-begin':pending[event['proof_id']]=event['selection']
+        elif event['stage'] in {'proof-finish','proof-close'}:
+            assert event['selection']==pending[event['proof_id']]
+            if event['stage']=='proof-close':pending.pop(event['proof_id'])
+    assert not pending

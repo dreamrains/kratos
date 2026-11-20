@@ -13,7 +13,6 @@ from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode
 from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission
 
 _owner = ContextVar("main_response_owner", default=None)
-_baseline_metadata_owner = ContextVar("selected_baseline_metadata_owner", default=None)
 
 
 def dispatch_guard_identity(frame_type):
@@ -25,108 +24,33 @@ def dispatch_guard_identity(frame_type):
         for fn in [getattr(frame_type, name)]})
 
 
-def current_baseline_metadata_selection(context=None):
-    """Private metadata-only association, confined to one actual response."""
-    binding = _baseline_metadata_owner.get()
-    if binding is None:
-        return None
-    from data_agent.agent.context import get_current_context
-    import threading
-    import asyncio
-    ctx = context or get_current_context()
-    try:
-        task = asyncio.current_task()
-    except RuntimeError:
-        task = None
-    if (ctx is None or id(ctx) != binding['context_identity'] or threading.get_ident() != binding['thread_identity']
-            or id(task) != binding['task_identity'] or ctx.session_id != binding['session_id']
-            or id(ctx.analysis_state) != binding['state_identity']):
-        return None
-    loop, frame = binding['loop'], binding['frame']
-    _validate_baseline_metadata_origin(loop, frame, native_read=binding['native_read'])
-    if load_canonical_history(ctx.session_id).sha256 != binding['history_digest']:
-        raise ContractError('stale_answer_baseline', '选择期间原规范请求已变化。')
-    return deepcopy(binding['proof'])
 
 
-def current_baseline_metadata_owner(context=None):
-    """Revalidate the current exact choice at every metadata freshness fence.
-
-    A response-local selector has priority. After it closes, only the CURRENT
-    canonical root's persisted original selection can supply an association;
-    a new request and the active-business cursor cannot inherit this right.
-    """
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.execution_authorization import verified_rewrite_selection
-    from data_agent.agent.publication.answer_source import _answer_origins, _selected_rewrite_basis, rewrite_original_targets
-    from data_agent.session.public_messages import _expanded_public_history
-    from types import SimpleNamespace
-    ctx = context or get_current_context()
-    if ctx is None or ctx.analysis_state is None:
-        return None
-    selected = current_baseline_metadata_selection(ctx)
-    if selected is not None:
-        return selected
-    state = ctx.analysis_state
-    history = load_canonical_history(ctx.session_id)
-    proxy = SimpleNamespace(session_id=ctx.session_id, context=ctx)
-    root = _owned_request_context.current_request_root(state, history.messages)
-    if root is None:
-        return None
-    selection = _selected_rewrite_basis(proxy, history, state.answer_requirements)
-    kind = 'registered'
-    if selection is None:
-        allowed = verified_rewrite_selection(proxy, root)
-        if not allowed:
-            return None
-        ref = allowed['answer_ref']
-        query = _answer_origins(proxy)
-        expanded = _expanded_public_history(history.messages, ctx.session_id)
-        headers = [header for header in query.headers(expanded, before_request=root['source_message_ref'])
-                   if header[2]['answer_ref'] == ref]
-        if len(headers) != 1:
-            return None
-        answer = query.open(headers[0], strict=True).answer
-        active = {r['id'] for r in state.answer_requirements
-                  if r.get('request_root') and r.get('lifecycle_status') == 'active'}
-        roots = rewrite_original_targets(proxy, history, [r['id'] for r in answer['source_snapshot']['requirements']
-                                                          if r['id'] in active and not r['withdrawn']])
-        selection = ref, answer, roots
-        kind = 'authorized'
-    ref, answer, roots = selection
-    return {'selection_kind': kind, 'session_id': ctx.session_id,
-            'request_id': root['source_message_ref'], 'answer_ref': deepcopy(ref),
-            'root_ids': [r['id'] for r in roots], 'data_identities': deepcopy(answer['source_snapshot']['data_identities']),
-            'history_digest': history.sha256, 'requirement_revision': state.requirement_revision}
 
 
 @contextmanager
 def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read=False):
-    """Associate only this selected historical source; never grant raw access."""
-    import asyncio
-    import threading
+    """Yield explicit metadata inputs under this exact native/terminal fence."""
     _validate_baseline_metadata_origin(loop, frame, native_read=native_read)
     import json
     pinned = json.loads(frame.products_json).get('baseline_views', {}).get(baseline['answer_id'])
     if not pinned or pinned['answer_ref'] != answer_ref:
         raise ContractError('stale_answer_baseline', '选择的原答案期望与冻结原件不一致。')
-    state = loop.context.analysis_state
+    context = loop.context
+    state = context.analysis_state
     from data_agent.agent.publication.answer_source import rewrite_original_targets
     history = load_canonical_history(loop.session_id)
     roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
     history_digest = history.sha256 if native_read else frame.history_digest
-    try:
-        task = asyncio.current_task()
-    except RuntimeError:
-        task = None
     proof = {'selection_kind': 'response', 'session_id': loop.session_id, 'request_id': frame.request_id,
              'answer_ref': deepcopy(answer_ref), 'root_ids': [r['id'] for r in roots],
              'data_identities': deepcopy(baseline['data_identities']), 'history_digest': history_digest}
-    token = _baseline_metadata_owner.set({'context_identity': id(loop.context), 'state_identity': id(state),
-        'thread_identity': threading.get_ident(), 'task_identity': id(task), 'session_id': loop.session_id,
-        'loop': loop, 'frame': frame, 'history_digest': history_digest, 'proof': proof,'native_read':native_read})
     try:
         yield deepcopy(proof)
+        _validate_baseline_metadata_origin(loop, frame, native_read=native_read)
+        if (loop.context is not context or context.analysis_state is not state
+                or load_canonical_history(loop.session_id).sha256 != history_digest):
+            raise ContractError('stale_answer_baseline', '选择期间原上下文或规范请求已变化。')
     except ContractError as error:
         try:
             from data_agent.agent.publication.accepted_answers import _archive_product_failure
@@ -137,8 +61,6 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
         except Exception:
             pass  # Diagnostics cannot mask the original product refusal.
         raise
-    finally:
-        _baseline_metadata_owner.reset(token)
 
 
 def _validate_baseline_metadata_origin(loop, frame, *, native_read):
@@ -472,8 +394,8 @@ class RequestFrame:
                 raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
             baseline = exact[0]
             if with_products:
-                with selected_baseline_metadata(loop, self, baseline, ref,native_read=native_read):
-                    products = _baseline_product_views(loop, ref, answer=original)
+                with selected_baseline_metadata(loop, self, baseline, ref,native_read=native_read) as metadata:
+                    products = _baseline_product_views(loop, ref, answer=original,metadata_selection=metadata)
                 baseline = (baseline, products)
         except (ValueError, OSError, KeyError, TypeError) as cause:
             exc = (cause if isinstance(cause, ContractError) and cause.code == 'stale_answer_baseline'
@@ -1214,9 +1136,10 @@ def _prepare_terminal_draft(loop, response):
             pass
     if fresh_snapshot is None:
         metadata = selected_baseline_metadata(loop, frame, baseline, rewrite_source[0]) if introduced else nullcontext()
-        with metadata:
+        with metadata as selection_data:
             fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views,
-                                               previous_read=read, rewrite_source=rewrite_source)
+                                               previous_read=read, rewrite_source=rewrite_source,
+                                               metadata_selection=selection_data)
     if introduced:
         rewrite_products = loop._publication_runtime.rewrite_products
         if rewrite_products is None:

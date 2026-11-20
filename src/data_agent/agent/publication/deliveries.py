@@ -505,11 +505,11 @@ def delivery_candidates(rows, receipts):
 
 
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
-                       state=None, _trust_read_proof=None, rows=None, amendment_ownership=None):
+                       state=None, _trust_read_proof=None, rows=None, amendment_ownership=None,metadata_selection=None):
     if rows is None:
         rows = catalogue(claims, artifacts, effects, state=state)
     result = {}
-    trust_options = {"read_proof": _trust_read_proof} if _trust_read_proof is not None else {}
+    trust_options = {"read_proof":_trust_read_proof,"metadata_selection":metadata_selection}
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
     owner=state if state is not None else getattr(ctx,'analysis_state',None)
@@ -547,7 +547,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             candidates = [r for r in rows if matches(delivery, r, expected,
                 explicit=bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
                 and (not r.get('source_message_ref') or r['source_message_ref'] == req['source_message_ref'])]
-            from data_agent.agent.artifact_refs import trust_delivery_gap
+            from data_agent.agent.publication.source_archives import trust_delivery_gap
             trust_gap = trust_delivery_gap(ctx.analysis_state, delivery, **trust_options) if ctx else None
             # Whole products cover their internal cells; retain a specific
             # child only when its business type/scope excludes the parent.
