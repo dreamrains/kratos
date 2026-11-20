@@ -1320,7 +1320,7 @@ _ATTACHMENT = r'本轮(?:独立)?附件|本次附件|新附件|(?:本轮|新|当
 
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 
-_REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
+_REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:先\s*)?(?:单独\s*)?'
 
 _REPORT = r'(?:[仅只]\s*)?报告'
 
@@ -1635,6 +1635,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     # still requires its own independently checked business and arguments.
     clauses_by_name = {name: original_analysis_clauses(root, name, request_text=request_text)
                        for name in dict.fromkeys([*datasets, *intake])}
+    declared_aliases={alias:source for source,alias,_ in _named_upload_alias_clauses(request_text,intake)}
     workspace = loop.context.workspace
     loaded_upload = None
     if len(datasets) == 1:
@@ -1698,6 +1699,12 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             raise ContractError('business_obligation_origin', '上传附注不能充当原问义务。', recoverability='correct_proposal')
         upload = intake.get(name, {})
         identity = upload.get('identity') or workspace._publication_data_identity(name)
+        if name in declared_aliases and name != declared_aliases[name]:
+            upload=_verified_loaded_request_upload(loop,root,name,identity,
+                upload_source=declared_aliases[name])
+            if upload is None:
+                raise ContractError('input_effect_pending','该别名尚无本请求准确附件的实际载入回执。',
+                    fault_scope='call',recoverability='correct_proposal')
         filename = upload.get('filename', name)
         sole_upload = bool(upload) and len(intake) == 1
         # A quote carried by a recognized clause binds that clause's duty even
@@ -1799,18 +1806,21 @@ def _bind_measurement_columns(measure, columns):
             day = measure['day']
             measure['parameters'] = {'start_date':day, 'end_date':day, 'filters':{'date_column':dates[0]}}
 
-def _verified_loaded_request_upload(loop, root, alias, identity, *, reload_receipt_id=None):
+def _verified_loaded_request_upload(loop, root, alias, identity, *, reload_receipt_id=None,upload_source=None):
     """Verify the named current upload against its same-request actual input effect."""
     from data_agent.agent.operation_effects import resolve_operation_effect
 
     intake = root.get('request_upload_sources', {})
-    if len(intake) != 1 or identity.get('role') != 'analysis':
+    if not identity or identity.get('role') != 'analysis':
         return None
-    name, = intake
-    ticket = intake[name]
+    if upload_source is None:
+        if len(intake)!=1:return None
+        upload_source,=intake
+    ticket = intake.get(upload_source)
+    if ticket is None:return None
     action = 'reload_data' if reload_receipt_id else 'load_data'
     if (identity.get('source_origins') != ticket['identity'].get('source_origins')
-            or not upload_input_requested(root, name, action, alias)):
+            or not upload_input_requested(root, upload_source, action, alias)):
         return None
     receipts = [r for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] == action and r.get('request_requirement_id') == root['id']
@@ -2012,21 +2022,47 @@ def _positive_source_clause(clause, name, attachment):
         and any(not re.match(r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',operands[match.end():])
                 for match in re.finditer(r'(?:和|及|与|、)\s*'+named,operands,re.IGNORECASE)))
 
+def _named_upload_alias_clauses(original,uploads):
+    """Exact file-to-alias declarations with their own literal measurement."""
+    from .request_language import affirmative_directive
+    rows=[]
+    for part in _CLAUSES.finditer(original):
+        clause=part[0].strip()
+        matches=[]
+        for source,upload in uploads.items():
+            match=re.fullmatch(r'(?:问题\s*[1-9]\d*\s*[:：]\s*)?'+_REQUEST+
+                r'(?:把|将)\s*'+_source_operand(upload['filename'])+
+                r'\s*命名为\s*(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s*[，,]\s*(?P<use>.+)',clause)
+            if match is None or not affirmative_directive(clause):continue
+            head=_IMPLICIT_ACTION.match(match['use'])
+            measure=_literal_measurement(match['use'][head.end():].rstrip('。；;！？!?').strip()) if head else None
+            if measure and not _restricted(measure):
+                matches.append((source,match['alias'],clause))
+        if len(matches)==1:
+            source,alias,_=matches[0]
+            if alias not in uploads or alias==source:rows.extend(matches)
+        # Equal filenames cannot choose a ticket, even via the proposed alias.
+    return [row for row in rows if sum(other[1]==row[1] for other in rows)==1]
+
 def original_analysis_clauses(root, name, *, request_text=None):
     """Positive original actions whose grammatical operand is this object."""
     intake = root.get('request_upload_sources', {})
-    upload = intake.get(name)
     original = request_text if request_text is not None else _owned_request_context._without_upload_footer(root['original_text'], intake)
+    aliases=_named_upload_alias_clauses(original,intake)
+    source=next((source for source,alias,_ in aliases if alias==name),name)
+    upload = intake.get(source)
     from data_agent.agent.request_language import literal_business_title,affirmative_directive
+    linked={name,source,*[alias for owner,alias,_ in aliases if owner==source]}
     operand=r'(?:'+'|'.join(_source_operand(value) for value in
-        dict.fromkeys([name,*([upload['filename']] if upload else [])]))+')'
+        dict.fromkeys([*sorted(linked),*([upload['filename']] if upload else [])]))+')'
     denied=re.compile(r'(?:不要|不得|禁止|别|不)(?:(?:读取|读|使用|用|计算|统计|分析)\s*)?'+operand,
                       re.IGNORECASE)
     standby=re.compile(operand+r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',re.IGNORECASE)
     only_other=any(re.match(_REQUEST+r'(?:仅|只)(?:报告|读取|读|使用|用|采用|分析|统计|计算)?\s*'
         +_source_operand(other),part[0],re.IGNORECASE)
         and not re.search(r'(?:和|及|与|、)\s*'+operand,part[0],re.IGNORECASE)
-        for part in _DIRECTIVE_CLAUSES.finditer(original) for other in intake if other!=name)
+        for part in _DIRECTIVE_CLAUSES.finditer(original)
+        for other in {*intake,*[alias for _,alias,_ in aliases]} if other not in linked)
     if denied.search(original) or standby.search(original) or only_other:
         return []  # Neither a coordinated clause nor annotation erases exclusions.
 
@@ -2041,6 +2077,7 @@ def original_analysis_clauses(root, name, *, request_text=None):
             original = remainder
     clauses = [match[0].strip() for match in _CLAUSES.finditer(original) if match[0].strip()]
     named = [clause for clause in clauses if matches(clause)]
+    named += [clause for source,alias,clause in aliases if name in {source,alias} and clause not in named]
     if named or not upload:
         return named
     # A version label in the original source operand may identify a verified
@@ -2073,6 +2110,13 @@ def original_analysis_clauses(root, name, *, request_text=None):
         return []  # A separate file mention must be resolved by its own clause.
     current_set = [clause for clause in clauses if (match := all_sources.match(clause))
                    and not re.search(r'\.[A-Za-z0-9]+', match['detail'])]
+    if declared_set:
+        # These operands refer only to the exactly named, current input set.
+        # A merge still needs its actual parameters approved by the one C14.
+        current_set += [clause for clause in clauses if re.fullmatch(_REQUEST +
+            r'(?:(?:同时)?保留各自原?行数|按\s*[A-Za-z_][A-Za-z0-9_]*\s*合并保存\s*[A-Za-z_][A-Za-z0-9_]*'
+            r'(?:[，,]\s*(?:同时)?保留各自原?行数)?)[。；;！？!?]?',
+            clause) and (count == 2 or '合并' not in clause)]
     return current_set
 
 def upload_input_requested(root, name, action, target=None):
@@ -2096,10 +2140,17 @@ def upload_input_requested(root, name, action, target=None):
                for clause in _DIRECTIVE_CLAUSES.finditer(original)
                for action in denied.finditer(clause[0])):
             return False
+        if any(source==name and alias==target for source,alias,_ in _named_upload_alias_clauses(original,uploads)):
+            return bool(original_analysis_clauses(root,target))
+        if (len(uploads)==1 and target and re.fullmatch(_REQUEST
+                +r'(?:加载|载入|导入)(?:为|到|至|成)\s*'+_source_operand(target)+r'[。！？!?]?\s*',original)):
+            return True  # The sole current ticket supplies the omitted input operand.
         # An explicit same-name list binds each current ticket independently.
         # It cannot assign a different alias or select a subset of the uploads.
         if len(uploads) > 1 and target == name:
-            aliases = re.match(_REQUEST + r'(?:加载|载入|导入)附件[，,]?\s*([^。；;！？!\n]+)', original)
+            counts='|'.join(map(re.escape,[str(len(uploads)),
+                *[key for key,value in _CN_COUNT.items() if value==len(uploads)]]))
+            aliases = re.match(_REQUEST + rf'(?:加载|载入|导入)(?:(?:{counts})(?:份|个))?附件[，,]?\s*([^。；;！？!\n]+)', original)
             if aliases:
                 assignments = re.findall(r'(?:把|将)其命名为\s*([A-Za-z0-9_-]+)', aliases[1])
                 syntax = r'(?:把|将)其命名为\s*[A-Za-z0-9_-]+'
@@ -2131,7 +2182,7 @@ def upload_input_requested(root, name, action, target=None):
         if len(uploads) == 1:
             operand = (r'(?:' + operand + r'|(?:本轮|新|当前)上传文件(?!\s*[\w.-]+\.[A-Za-z0-9]+)'
                        r'|本轮第(?:[1-9]\d*|[一二三四五六七八九十百]+)版附件(?=\s*是同一业务(?:数据)?的新版))')
-        requested = (r'(?:(?:把|将)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
+        requested = (r'(?:(?:把|将|用)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
                      + operand + r'\s*作为同一业务对象的(?:新数据版本|新版)\s*(?:载入|加载)|'
                      + change + r'|' + operand + r'\s*是[^，,。；;]*新版')
         if target and action in {'reload_data', 'replace_current_analysis_source'}:

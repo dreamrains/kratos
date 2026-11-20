@@ -1353,11 +1353,13 @@ def _create_execution_authorization_owner():
         """Verify authorization provenance of completed same-request effects."""
         from types import SimpleNamespace
         from data_agent.config import get_config
+        from .local_analysis_permission import recorded_local_input_allowed
 
         authorization = root.get('execution_authorization')
-        if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
+        if root.get('original_text') != original:
             return False
         operations = []
+        local = []
         for receipt in receipts:
             name = receipt.get('tool_name')
             if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
@@ -1369,24 +1371,29 @@ def _create_execution_authorization_owner():
             if before.get('session_id') != context.session_id or before.get('operation') != action:
                 return False
             operations.append({'name': name, 'action': action})
+            local.append(recorded_local_input_allowed(SimpleNamespace(context=context),root,receipt))
+        if not operations:
+            return False
+        if authorization is None:
+            return all(local)  # Only the original exact local load; never reload/replace.
+        if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
+            return False
         cfg = get_config()
         binding = {'session_id': context.session_id, 'request_id': root['source_message_ref'],
                    'source_sha256': digest(original), 'project_name': context.project_name,
                    'project_root': str(cfg.project_resolved.resolve()),
                    'sessions_root': str(cfg.sessions_resolved.resolve())}
-        if not operations:
-            return False
         record = _current_record(SimpleNamespace(session_id=context.session_id), (None, root, None, binding))
-        if record['status'] != 'decided':
+        if record is None or record['status'] != 'decided':
             return False
         allowed = record['allowed_contracts']
         request = record['request_original']['input']
         proposed = request['proposed_actions']
         # Provenance is attribution for the permission set, not part of the
         # approved action. Compare the canonical name and exact action only.
-        return all(any(operation['name'] == proposed[slot].get('name')
+        return all(locally_allowed or any(operation['name'] == proposed[slot].get('name')
                        and operation['action'] == proposed[slot].get('action')
-                       for slot in allowed) for operation in operations)
+                       for slot in allowed) for operation,locally_allowed in zip(operations,local))
 
 
     def _advance_request_sources(loop, root, record, current):
@@ -1786,7 +1793,7 @@ def _create_execution_authorization_owner():
                         if inputs:
                             originals = original['source_identities_original']
                             writes = {n: identity for n, identity in before.items() if originals.get(n) != identity}
-                            expected = {**writes, **inputs}
+                            expected = {**inputs, **writes}
                         if all(expected.get(target) and current.get(target) == expected[target] for target in read_targets):
                             return
                         if any(target in inputs and current.get(target) != inputs[target] for target in read_targets):

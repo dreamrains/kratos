@@ -374,6 +374,16 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
         owner.setdefault('source_data_identities',{}).pop(data,None)
         owner['source_data_identities'][replacement]=deepcopy(replacement_identity)
         owner['business_scope']['datasets']=[replacement if n==data else n for n in owner['business_scope'].get('datasets',[])]
+        if (current['id']!=owner['id'] and current.get('business_requirement_id')==owner['id']
+                and not current.get('business_continuation')
+                and current.get('source_data_identities',{}).get(data)==current_identity):
+            # A whole-business continue copied this exact pre-change source.
+            # Advance only this request with the actual source transaction;
+            # independent questions and historical version requests keep theirs.
+            current['source_data_identities'].pop(data)
+            current['source_data_identities'][replacement]=deepcopy(replacement_identity)
+            current['business_scope']['datasets']=[replacement if n==data else n
+                for n in current['business_scope'].get('datasets',[])]
         owner.setdefault('business_changes',[]).append({'source_message_ref':current['source_message_ref'],
             'operation':'replace_source','data':data,'replacement':replacement,'old_identity':current_identity,'new_identity':replacement_identity,
             **({'reload_receipt_id':reload_receipt_id} if reload_receipt_id else {}),

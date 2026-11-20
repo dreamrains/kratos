@@ -124,7 +124,9 @@ def test_chat_binds_and_loads_upload_before_the_model_turn(isolated_storage):
     assert "retention" in observed["datasets"]
     assert "retention__raw" in observed["datasets"]
     assert "retention.csv" in observed["turn_context"]
-    assert "already loaded" in observed["turn_context"]
+    assert 'server verified these attachment tickets' in observed['turn_context']
+    assert 'upload_id='+uploaded['upload_id'] in observed['turn_context']
+    assert 'load_source=upload:'+uploaded['upload_id'] in observed['turn_context']
     assert "Do not ask for file paths or reload into the same name." in observed["turn_context"]
     bound_file = (
         isolated_storage.sessions_resolved
@@ -382,7 +384,12 @@ def test_upload_context_does_not_promote_repeated_ids_or_reclassify_prices(isola
         response = client.post("/api/chat", json={"session_id":"semantic-upload", "message":"比较订单金额", "uploads":[uploaded]}, buffered=True)
     assert response.status_code == 200
     context = observed["context"]
-    assert "1 ID" in context
+    assert 'upload_id='+uploaded['upload_id'] in context and uploaded['sha256'] in context
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):
+        loaded=loop.context.workspace.get('orders').copy()
+    assert loaded['user_id'].map(str).tolist()==[str(700000000000000000+i%2) for i in range(20)]
+    assert loaded['售价'].tolist()==[12,45]*10
     assert "user_id 整体呈" not in context and "的 user_id" not in context
     assert "列 '售价'" not in context
 
@@ -553,14 +560,15 @@ def test_first_party_web_assets_are_content_versioned(isolated_storage):
     assert "/static/css/app.css?v=" in html
 
 
-def _upload_native_request(loop, user, *, permissions=("tool_search", "load_data", "reload_data", "start_analysis", "replace_current_analysis_source", "ask_user_question")):
+def _upload_native_request(loop, user, *, proposed=(), permissions=("tool_search", "load_data", "reload_data", "start_analysis", "replace_current_analysis_source", "ask_user_question")):
     """Use original preparation/C14 and public views for input-owner checks."""
     from data_agent.tools import discover_tools
     discover_tools()
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
     from tests.support.execution_authorization import authorize_existing_request
     prepare_original_request(loop,user)
-    authorize_existing_request(loop,permitted=permissions)
+    if proposed:
+        authorize_existing_request(loop,permitted=permissions,proposed=proposed)
     kernel_request_frame(loop,permissions)
     _publication_owner.publication_prompt(loop)
     return kernel_request_frame(loop,permissions)
@@ -573,7 +581,9 @@ def _upload_native_input(loop, ticket, target, *, replace=False, user=None, sele
     from tests.test_upload_object_binding import select_binding
     action="reload_data" if replace else "load_data"
     user=user or ("用本次附件替换 business 原对象。" if replace else "加载为 "+target)
-    frame=_upload_native_request(loop,user)
+    from data_agent.llm.client import ToolCall
+    frame=_upload_native_request(loop,user,proposed=[ToolCall('actual-upload-input',action,{
+        'source':'upload:'+ticket['upload_id'],'name':target})])
     if select:
         view=json.loads(frame.view_json)
         candidate=build_upload_object_binding_candidate(loop,frame,{
@@ -703,8 +713,9 @@ def test_object_mapping_persistence_failure_restores_exact_namespace_metadata_an
         with create_app().test_client() as client:
             ticket=_upload(client,"replacement.csv",b"amount\n20\n")
             bound=adapter.bind_uploads_to_session(loop.session_id,[ticket]);adapter.ingest_bound_uploads(loop,bound)
-        frame=_upload_native_request(loop,"用 replacement.csv 替换 business，保留其他对象与历史。")
         args={"source":"upload:"+ticket["upload_id"],"name":"business"}
+        frame=_upload_native_request(loop,"用 replacement.csv 替换 business，保留其他对象与历史。",
+            proposed=[ToolCall('actual-atomic-input','reload_data',args)])
         # Freeze at the real last input write boundary after its typed native
         # admission. Pending request obligations remain legitimate history.
         call=ToolCall("real_input_write_failure","reload_data",args)
@@ -780,13 +791,17 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
             # Filename-derived original aliases already are the exact targets.
         original_id=workspace.get_data_identity(material["object"])
         other_id=workspace.get_data_identity(material["other_object"])
-        _upload_native_request(loop,"保留 "+material["object"]+" 的原业务及其他对象。")
+        from data_agent.llm.client import ToolCall
+        _upload_native_request(loop,"分析 "+material["object"]+" 的原业务，保留其他对象。",
+            proposed=[ToolCall('actual-original-business','start_analysis',{'datasets':[material['object']]})])
         rid,result=native_tool_receipt(loop,"automatic","start_analysis",{"datasets":[material["object"]]})
         assert rid and result["status"]=="started",result
         ticket=_upload(client,material["filename"],material["csv"].encode("utf-8"))
         assert ticket["sha256"]==material["csv_sha256"]
         bound=bind_uploads_to_session(loop.session_id,[ticket]);ingest_bound_uploads(loop,bound)
-        frame=_upload_native_request(loop,material["user_input"])
+        frame=_upload_native_request(loop,material["user_input"],proposed=[
+            ToolCall('actual-m06-input','reload_data',{'source':'upload:'+ticket['upload_id'],'name':material['object']}),
+            ToolCall('actual-m06-replace','replace_current_analysis_source',{'data':material['object'],'replacement':material['object']})])
         view=json.loads(frame.view_json)
         proposal={"source_ref":view["request_source"]["message_ref"],"relations":[{
             "upload_id":ticket["upload_id"],"relation":"replace","candidates":view["current_uploads"]["prior_objects"]}]}
@@ -798,8 +813,17 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
                 build_upload_object_binding_candidate(loop,frame,proposal,turn_id="malformed_original_reference")
             assert failure.value.code==("request_source_ref" if fault=="foreign_span" else "invalid_fields"),failure.value.code
         elif fault=="unmentioned_object":
+            from data_agent.session.uploads import guard_upload_object_replacement
+            from data_agent.agent.publication.contracts import digest
+            args={'source':'upload:'+ticket['upload_id'],'name':material['other_object']}
+            actual_input={'path':str(bound[0].path.resolve()),'source_id':digest(str(bound[0].path.resolve())),
+                          'sha256':ticket['sha256'],'size':ticket['size']}
+            with pytest.raises(ContractError) as direct_source:
+                guard_upload_object_replacement(loop.context,tool_name='reload_data',
+                    arguments=args,input_file=actual_input,frame=frame)
+            assert direct_source.value.code=='upload_object_selection'
             _,result=native_tool_receipt(loop,"automatic","reload_data",{"source":"upload:"+ticket["upload_id"],"name":material["other_object"]})
-            assert result.get("code")=="upload_object_selection",result
+            assert result.get('code') in {'upload_object_selection','execution_not_authorized'},result
         else:
             rid,result=native_tool_receipt(loop,"automatic","reload_data",{"source":"upload:"+ticket["upload_id"],"name":material["object"]})
             assert rid and result["status"]=="loaded",result

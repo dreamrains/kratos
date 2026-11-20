@@ -275,6 +275,11 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     assert loop.context.workspace_scope.phase=="synthesis"
     assert all(t["step_id"]!="step_synthesis" for t in manager.list_active_for_scope(session_id=loop.session_id))
     host=component_snapshot(loop).as_dict()
-    assert host["requirements"][0]["claim_ids"] and host["requirements"][0]["gap"]["status"]=="not_computed"
+    requirement=host["requirements"][0]
+    assert requirement['claim_ids'] and requirement['gap'] is None
+    assert any(d['status']=='not_computed' and d['datasets']==['retention']
+               for d in requirement['pending_deliveries'])
+    assert not any(d['datasets']==['orders'] and d['kind']=='measurement'
+                   for d in requirement['pending_deliveries'])
     assert {c["scope"]["dataset"] for c in host["claims"]}=={"orders"}
     assert any(c["id"] in host["requirements"][0]["claim_ids"] and c["value"]==12.5 for c in host["claims"])

@@ -379,13 +379,24 @@ def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine,
 
 @pytest.mark.parametrize('explicit,preloaded', [(False, False), (True, False), (False, True)])
 def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation_needs_no_reload_permission(engine, tmp_path, explicit, preloaded):
-    user = ('请将本轮附件载入 m06_promo_v2，并将 m06_promo 业务改用这个新对象。' if explicit else None)
-    loop, _, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False,
-        permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'))
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    # Grant the input alias explicitly while leaving the old-object question
+    # unresolved. Loading alone must never decide that separate relation.
+    user = ('请将本轮附件载入 m06_promo_v2，并将 m06_promo 业务改用这个新对象。' if explicit else
+            '请将本轮附件加载为 fresh_alias；新附件对应的旧对象尚未明确，请先选择分别替换哪个旧对象，再继续原请求。')
+    loop, _, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False)
     before = deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
     owner_id = loop.context.analysis_state.active_business_requirement_id
     replacement = (json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset'] if preloaded
                    else 'm06_promo_v2' if explicit else 'fresh_alias')
+    proposed = ([] if preloaded else [ToolCall('new_input', 'load_data',
+        {'source': 'upload:' + tickets[0].upload_id, 'name': replacement})])
+    proposed.append(ToolCall('new_relation', 'replace_current_analysis_source',
+        {'data': 'm06_promo', 'replacement': replacement}))
+    authorize_existing_request(loop,
+        permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'),
+        proposed=proposed)
     if not preloaded:
         receipt, result = native_tool_receipt(loop, 'automatic', 'load_data', {'source': 'upload:' + tickets[0].upload_id, 'name': replacement})
         assert receipt and result['status'] == 'loaded'
@@ -397,7 +408,7 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
         assert changed and result['status'] == 'source_replaced', result
         assert owner['source_data_identities'][replacement] == loop.context.workspace._publication_data_identity(replacement)
     else:
-        assert not changed and result['code'] == 'upload_object_selection', result
+        assert not changed and result['code'] in {'upload_object_selection','execution_not_authorized'}, result
         assert owner['source_data_identities']['m06_promo'] == before
     assert loop.context.workspace._publication_data_identity('m06_promo') == before
     assert not any(r['tool_name'] == 'reload_data' for r in loop.context.analysis_state.tool_receipts)
@@ -407,31 +418,84 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
 
 def test_real_filename_containing_old_alias_does_not_identify_replacement_target(engine, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
     filename = 'm06_promo-v2.csv'
-    user = '请将 ' + filename + ' 作为同一业务对象新版载入并更新其业务来源。'
-    loop, _, frame, _, tickets = binding_case(engine, tmp_path, filename=filename, user=user, build_card=False,
-        permitted=('tool_search', 'ask_user_question', 'load_data', 'reload_data', 'replace_current_analysis_source'))
+    user = ('请将 ' + filename + ' 作为同一业务对象新版载入并更新其业务来源。'
+            '请先将本轮附件加载为 fresh_alias，旧对象尚未选择。')
+    loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, filename=filename, user=user, build_card=False)
+    authorize_existing_request(loop,
+        permitted=('tool_search', 'ask_user_question', 'load_data', 'reload_data', 'replace_current_analysis_source'),
+        proposed=[ToolCall('new_input', 'load_data', {'source': 'upload:' + tickets[0].upload_id, 'name': 'fresh_alias'}),
+                  ToolCall('ambiguous_reload', 'reload_data', {'source': tickets[0].filename, 'name': 'm06_promo'}),
+                  ToolCall('ambiguous_relation', 'replace_current_analysis_source',
+                           {'data': 'm06_promo', 'replacement': 'fresh_alias'})])
     assert filename in user and user.replace(filename, '').count('m06_promo') == 0
     assert json.loads(frame.view_json)['current_uploads']['uploads'][0]['filename'] == filename
     state = loop.context.analysis_state
     originals = {name: deepcopy(loop.context.workspace._publication_data_identity(name)) for name in ['m06_promo', 'other']}
     old_answer_ref = deepcopy(state.accepted_answers[0])
     old_answer = read_answer(loop.session_id, old_answer_ref)
+    old_answer_path=cfg.sessions_resolved/loop.session_id/old_answer_ref['path']
+    old_answer_bytes=old_answer_path.read_bytes()
     owner_id = state.active_business_requirement_id
+    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.session.uploads import guard_upload_object_replacement
+    payload=tickets[0].path.read_bytes()
+    with pytest.raises(ContractError) as rejected:
+        guard_upload_object_replacement(loop.context,tool_name='reload_data',
+            arguments={'source':tickets[0].filename,'name':'m06_promo'},frame=frame,
+            input_file={'path':str(tickets[0].path.resolve()),
+                        'source_id':digest(str(tickets[0].path.resolve())),
+                        'sha256':digest(payload.decode('utf-8')),'size':len(payload)})
+    assert rejected.value.code=='upload_object_selection'
     reloaded, result = native_tool_receipt(loop, 'automatic', 'reload_data',
         {'source': tickets[0].filename, 'name': 'm06_promo'})
-    assert not reloaded and result['code'] == 'upload_object_selection', result
+    assert not reloaded and result['code'] in {'upload_object_selection','execution_not_authorized'}, result
     assert {name: loop.context.workspace._publication_data_identity(name) for name in originals} == originals
     loaded, result = native_tool_receipt(loop, 'automatic', 'load_data',
-        {'source': tickets[0].filename, 'name': 'fresh_alias'})
+        {'source': 'upload:' + tickets[0].upload_id, 'name': 'fresh_alias'})
     assert loaded and result['status'] == 'loaded', result
     changed, result = native_tool_receipt(loop, 'automatic', 'replace_current_analysis_source',
         {'data': 'm06_promo', 'replacement': 'fresh_alias'})
-    assert not changed and result['code'] == 'upload_object_selection', result
+    assert not changed and result['code'] in {'upload_object_selection','execution_not_authorized'}, result
     owner = next(r for r in state.answer_requirements if r['id'] == owner_id)
     assert owner['source_data_identities']['m06_promo'] == originals['m06_promo']
     assert {name: loop.context.workspace._publication_data_identity(name) for name in originals} == originals
     assert read_answer(loop.session_id, old_answer_ref) == old_answer
+    assert old_answer_path.read_bytes()==old_answer_bytes
+    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+
+
+@pytest.mark.parametrize('original',[
+    '新附件对应的旧对象尚未明确，请先选择分别替换哪个旧对象，再继续原请求。',
+    '本轮附件请先加载为新别名，再用它更新原业务；尚未选择对应的旧对象。'])
+def test_unnamed_input_cannot_authorize_an_arbitrary_alias_or_choose_old_object(engine,tmp_path,original):
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,cfg,_,_,tickets=binding_case(engine,tmp_path,user=original,build_card=False)
+    state=loop.context.analysis_state
+    owner_id=state.active_business_requirement_id
+    owner=deepcopy(next(r for r in state.answer_requirements if r['id']==owner_id))
+    identities=deepcopy(loop.context.workspace._publication_source_identities())
+    receipts=deepcopy(state.tool_receipts)
+    originals={cfg.sessions_resolved/loop.session_id/ref['path']:
+        (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
+    load={'source':'upload:'+tickets[0].upload_id,'name':'arbitrary_alias'}
+    relation={'data':'m06_promo','replacement':'arbitrary_alias'}
+    author=authorize_existing_request(loop,permitted=('load_data','replace_current_analysis_source'),
+        proposed=[ToolCall('unnamed_input','load_data',load),
+                  ToolCall('unselected_object','replace_current_analysis_source',relation)])
+    assert len(author.requests)==1 and author.requests[0]['current_request']['text']==original
+    for tool,args in [('load_data',load),('replace_current_analysis_source',relation)]:
+        receipt,result=native_tool_receipt(loop,'automatic',tool,args)
+        assert not receipt and result['code']==('execution_not_authorized' if tool=='load_data'
+                                                else 'upload_object_identity'),result
+    assert not loop.context.workspace._publication_dataset_exists('arbitrary_alias')
+    assert loop.context.workspace._publication_source_identities()==identities
+    assert state.tool_receipts==receipts
+    assert next(r for r in state.answer_requirements if r['id']==owner_id)==owner
+    assert all(path.read_bytes()==raw for path,raw in originals.items())
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
 
 
@@ -1046,8 +1110,10 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
             assert props['name']['enum'] == ['m06_promo']
         assert any(m.get('tool_issue', {}).get('code') == 'upload_object_selection' for m in loop.messages)
     else:
-        assert not offers
-        expected = 'execution_not_authorized' if fault == 'denied' else 'tool_not_offered'
+        # Registry discovery keeps the current metadata visible. The actual
+        # resource/action grant, rather than hiding the tool, owns refusal.
+        assert offers
+        expected = 'execution_not_authorized' if fault == 'denied' else 'upload_object_origin'
         assert any(m.get('tool_issue', {}).get('code') == expected for m in loop.messages)
     assert Counter(r['tool_name'] for r in state.tool_receipts)['reload_data'] == counts['reload_data']
     assert loop.context.workspace._publication_source_identities() == identities
@@ -1246,6 +1312,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
 @pytest.mark.parametrize('explicit', [False, True])
 def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains(engine, tmp_path, explicit):
     from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
@@ -1256,10 +1323,13 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
     new = _single_business_upload(loop, 200, 'replacement.csv')
     loop._reset_turn_tracking()
     user = ('请将本轮附件加载为 m06_promo_v2，并将 m06_promo 业务改用 m06_promo_v2。' if explicit else
-            '本轮附件请先加载为新别名，再用它更新原业务；尚未选择对应的旧对象。')
+            '本轮附件请先加载为 m06_promo_v2，再用它更新原业务；尚未选择对应的旧对象。')
     loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_new_alias_no_d10_permission'})
     loop._prepare_analysis_turn(user)
-    authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'))
+    authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'),
+        proposed=[ToolCall('new_input', 'load_data', {'source': 'upload:' + new.upload_id, 'name': 'm06_promo_v2'}),
+                  ToolCall('new_relation', 'replace_current_analysis_source',
+                           {'data': 'm06_promo', 'replacement': 'm06_promo_v2'})])
     kernel_request_frame(loop, ['load_data', 'replace_current_analysis_source'])
     _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['load_data', 'replace_current_analysis_source'])
@@ -1272,7 +1342,7 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
     if explicit:
         assert changed and result['status'] == 'source_replaced', result
     else:
-        assert not changed and result['code'] == 'upload_object_selection', result
+        assert not changed and result['code'] in {'upload_object_selection','execution_not_authorized'}, result
     assert loop.context.workspace._publication_data_identity('m06_promo') == identity
     assert not any(r['tool_name'] == 'reload_data' for r in loop.context.analysis_state.tool_receipts)
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
@@ -1328,6 +1398,8 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
 
 def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_reload(engine, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
     user = '请将本轮附件替换 m06_promo，再继续报告原合计。'
     loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False)
     alias = json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset']
@@ -1342,6 +1414,11 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     ordinary = cfg.workspace_resolved / 'inbox' / 'different-materialization.csv'
     ordinary.parent.mkdir(parents=True, exist_ok=True)
     ordinary.write_text('amount\n777\n', encoding='utf-8')
+    authorize_existing_request(loop,
+        permitted=('reload_data', 'replace_current_analysis_source'),
+        proposed=[ToolCall('ordinary_reload', 'reload_data', {'source': ordinary.name, 'name': alias}),
+                  ToolCall('ticket_relation', 'replace_current_analysis_source',
+                           {'data': 'm06_promo', 'replacement': alias})])
     loaded, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': ordinary.name, 'name': alias})
     assert loaded and result['status'] == 'loaded', result
     actual = next(r for r in state.tool_receipts if r['id'] == loaded)

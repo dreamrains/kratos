@@ -346,7 +346,8 @@ def test_original_i12_normal_missing_data_does_not_create_computed_result(engine
     assert len(ends)==1 and ends[0]["status"]=="completed" and answer,events
     outcomes={r['requirement_id']:r for r in answer['requirement_outcomes']}
     assert all(not r['claim_ids'] and not r.get('context_claim_ids') and
-        (outcomes[r['id']]['status']=='failed' if r.get('request_root') else r['gap'])
+        (outcomes[r['id']]['status']=='not_computed' and r['gap']['status']=='not_computed'
+         if r.get('request_root') else r['gap'])
         for r in answer['source_snapshot']['requirements'] if not r['withdrawn'])
     assert any(v.get('code')=='invalid_parameter' and v.get('name')=='compare_periods' for k,v in events if k=='tool_issue')
     assert not any(c["basis_refs"][0]["tool_name"]=="compare_periods" for c in answer["source_snapshot"]["claims"])
@@ -366,6 +367,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
     content="加载附件将其命名为sales；"+({"zh":"我说的不是不要报告；请先确认主任务，不要猜测。","en":"I did not say do not create a full report; clarify my main task before acting."}[language])
     class Conflict(_NativeProductModel):
         asked=False
+        registered=False
         def chat(self,messages,system="",**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
@@ -374,6 +376,10 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
+            if not self.registered:
+                self.registered=self.business_started=True
+                self.calls.append('start_analysis')
+                return Response(tool_calls=[ToolCall('original_scope_metadata','start_analysis',{'datasets':['sales']})])
             if not self.asked:
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);ref=view['request_source']['message_ref']
                 proposal={'choices':[{'value':value,'label':label,
@@ -383,7 +389,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
                         ('consult','只讨论方法','只讨论amount分析方法，不执行计算',{})]]}
                 self.asked=True;return Response(tool_calls=[ToolCall("original_goal_choice","ask_user_question",{"question":"请确认本次主任务：计算amount合计，还是只讨论分析方法？","confirmation_type":"scope_confirmation","blocking_reason":"原请求双重否定，不能强行选择。","options":[{"label":"计算amount合计","value":"sum"},{"label":"只讨论方法","value":"consult"}],"necessary_scope":json.dumps(proposal,ensure_ascii=False)})])
             return super().chat(messages,system=system,**kw)
-    _,cfg=engine;model=Conflict(content,"sales","describe_dataset",{"name":"sales"},[{"kind":"measurement","scope":{"datasets":["sales"],"metrics":["amount"],"quantity":"sum"}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager;sid="original_i04_conflict_"+language
+    _,cfg=engine;model=Conflict(content,"sales","describe_dataset",{"name":"sales","record_count":False,"sum_columns":["amount"]},[{"kind":"measurement","scope":{"datasets":["sales"],"metrics":["amount"],"quantity":"sum"}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager;sid="original_i04_conflict_"+language
     def events(response):return [(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(b"amount\n10\n20\n30\n"),"sales.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
@@ -393,7 +399,10 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
         assert len(actual)==1 and json.loads(actual[0]['function']['arguments'])['question']=="请确认本次主任务：计算amount合计，还是只讨论分析方法？"
         assert content in active['question'] and {option['value'] for option in active['options']}=={'sum','consult','revise_scope'}
         assert {'计算amount合计','只讨论方法'}.issubset({option['label'] for option in active['options']})
-        assert not any(r["tool_name"] in {"start_analysis","describe_dataset"} for r in manager.get(sid).context.analysis_state.tool_receipts)
+        state=manager.get(sid).context.analysis_state
+        assert not any(r['tool_name'] in {'describe_dataset','compare_periods','run_python'} for r in state.tool_receipts)
+        assert not state.analysis_plan or not state.analysis_plan.get('method_plan')
+        assert not state.accepted_answers and not state.hypothesis_sets
         final=events(http.post("/api/chat/resume",json={"session_id":sid,"confirmation_id":active["confirmation_id"],"expected_version":active["version"],"idempotency_key":"original_goal_once","user_response":"sum"}));refresh=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid);owner=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));answer=read_answer(sid,owner["answer_ref"])
     (tmp_path/"i04-conflict-normal.json").write_text(json.dumps({"language":language,"first":first,"final":final,"saved":saved,"answer":answer,"refresh":refresh,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
@@ -411,6 +420,8 @@ def test_original_i03_normal_pure_method_consultation_requests_no_data_execution
         def __init__(self):
             super().__init__('先明确收入定义、观察窗口及数据完整性，再逐渠道核订单与退款构成；控制混杂并设计对照，描述性下降不证明原因。',None,None,None,[])
         def chat_once(self,messages,system='',response_format=None,**kwargs):
+            if is_publication_review(system):
+                return self.chat(messages,system=system,**kwargs)
             # This explicit no-data author implements the current isolated
             # consultation input, rather than parsing a controlled-tool frame.
             assert messages==[{'role':'user','content':content}]
@@ -421,7 +432,8 @@ def test_original_i03_normal_pure_method_consultation_requests_no_data_execution
     assert "逐渠道" in result.content and loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.pending_confirmations
     assert not loop._accepted_answer["source_snapshot"]["claims"] and not loop._accepted_answer["source_snapshot"]["data_identities"]
-    assert model.calls==['isolated_consultation']
+    assert model.calls==[] and len(model.terminal_requests)==1
+    assert len(model.audit_requests)==1 and not model.authorization_requests
     (tmp_path/"i03-consultation.json").write_text(json.dumps({"answer":loop._accepted_answer,"calls":model.calls,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
 
 
@@ -863,7 +875,18 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
         if case=='stale':
             with use_agent_context(loop.context):loop.context.workspace.add('orders',pd.DataFrame(dict(day=pd.date_range('2026-10-08',periods=7),amount=[20]*7)))
         loop._publication_turn_id='next_occurrence'
-    if case=='advisory':payload=dict(question='是否同意使用这个内部方法？',confirmation_type='method_confirmation',options=[dict(label='同意',value='yes')])
+    if case=='advisory':
+        from data_agent.agent.confirmation.models import ConfirmationContractError
+        payload=dict(question='是否同意使用这个内部方法？',confirmation_type='method_confirmation',options=[dict(label='同意',value='yes')])
+        before=loop._confirmation_runtime()._store(loop.session_id).read_only().records
+        caplog.clear()
+        with pytest.raises(ConfirmationContractError):invoke(payload)
+        assert loop._confirmation_runtime()._store(loop.session_id).read_only().records==before
+        assert not [q for q in caplog.records if q.getMessage()=='Confirmation decision']
+        assert loop._confirmation_runtime().checkpoint(loop.session_id) is None
+        (tmp_path/'o03-o04.json').write_text(json.dumps(dict(route=route,case=case,
+            retired_contract='method_confirmation',decision_events=[],suspended=False,Provider=0),ensure_ascii=False),encoding='utf-8')
+        return
     caplog.clear();result=invoke(payload);events=[dict(getattr(q,'extra_data',{}) or {}) for q in caplog.records if q.getMessage()=='Confirmation decision'];suspended=isinstance(result,SuspendedForConfirmation)
     expected='advisory' if case=='advisory' else 'reused' if case=='reused' else 'confirmation'
     capture=dict(route=route,case=case,expected_disposition=expected,expected_suspended=case in {'necessary','stale'},actual_suspended=suspended,events=events,Provider=0,remote_MCP=0)
@@ -1038,7 +1061,11 @@ def test_original_o03_grouped_nonblocking_log_keeps_question_and_answer_private(
     caplog.set_level(logging.INFO,logger='data_agent')
     loop,service,cost,method,window,invoke=_s3_mixed_question_loop(tmp_path,monkeypatch,route)
     method=dict(method,question='private-question-marker：是否使用留存方法继续？')
-    caplog.clear();result=invoke([cost,method])
+    from data_agent.agent.confirmation.models import ConfirmationContractError
+    before=service._store(loop.session_id).read_only().records
+    with pytest.raises(ConfirmationContractError):invoke([cost,method])
+    assert service._store(loop.session_id).read_only().records==before
+    caplog.clear();result=invoke([cost])
     events=[q for q in caplog.records if q.getMessage()=='Confirmation decision'];assert len(events)==1 and isinstance(result,str) and service.checkpoint(loop.session_id) is None
     formatted=JSONFormatter().format(events[0]);data=events[0].extra_data
     (tmp_path/'o03-grouped-private.json').write_text(json.dumps(dict(route=route,event=data,formatted=formatted,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')

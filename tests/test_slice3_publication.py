@@ -64,17 +64,27 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     assert json.loads(contract_raw)['dataset']=='orders'
     spec=operation_spec("export_conversation",args)
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt,_NativeProductModel
+    from data_agent.llm.client import ToolCall
     content="导出报告并完整分析：给出orders的amount合计，导出报告必须包含本次分析，不把此前会话当本次结果。"
-    frame=kernel_request_frame(loop,['start_analysis','describe_dataset','export_conversation'],content)
+    start_args={'datasets':['orders']}
+    describe_args={'name':'orders','record_count':False,'sum_columns':['amount']}
+    frame=kernel_request_frame(loop,['start_analysis','describe_dataset','export_conversation'],content,
+        proposed=[ToolCall('register', 'start_analysis', start_args),
+                  ToolCall('sum', 'describe_dataset', describe_args),
+                  ToolCall('export', 'export_conversation', args)])
     canonical=[m for m in loop.messages if m.get('role')=='user']
     assert len(canonical)==1 and canonical[0]['content']==content and canonical[0]['request_id']==frame.request_id
-    _,started=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+    _,started=native_tool_receipt(loop,'automatic','start_analysis',start_args)
     assert started.get('status')=='started',started
-    describe_id,actual=native_tool_receipt(loop,route,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
+    # Local registration precedes the one C14; retain the original complete
+    # batch when this cross-interface kernel executes it as separate calls.
+    kernel_request_frame(loop,['describe_dataset','export_conversation'],proposed=[
+        ToolCall('sum', 'describe_dataset', describe_args), ToolCall('export', 'export_conversation', args)])
+    describe_id,actual=native_tool_receipt(loop,route,'describe_dataset',describe_args)
     assert describe_id and 'error' not in actual,actual
     assert actual['shape']['rows']==12 and next(c for c in actual['field_statistics'] if c['name']=='amount')['stats']['sum']==180
     described=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==describe_id)
-    assert described['arguments']=={'name':'orders','record_count':True,'sum_columns':['amount']}
+    assert described['arguments']==describe_args
     assert described['data_identities']['orders']==identity and described['request_requirement_id']==started['business_requirement_id']
     plan=loop.context.analysis_state.analysis_plan
     assert described['plan_id']==plan['id'] and described['plan_sha256']==plan['plan_sha256']
@@ -85,7 +95,9 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
     root=host['requirements'][0]
     parts=[{'kind':'claim','ref':cid} for cid in root.get('product_claim_ids',[])]
-    body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})).get('sections', [])))
+    body,error=_publication_owner.publish(loop,component_draft(snapshot,
+        selected={('claim', part['ref']): [root['id']] for part in parts},
+        sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})).get('sections', [])))
     assert error is None and '180' in body and root['request_root']
     assert len([m for m in loop.messages if m.get('role')=='user'])==1
     assert result["status"]=="deferred" and not list((cfg.sessions_resolved/loop.session_id/"reports").glob("*.md"))
@@ -329,15 +341,29 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
     content='加载附件将其命名为sales；交付记录数和never_computed合计，工具失败时不得宣称合计完成或方法已验证。'
     question={'question':'是否批准使用合计分析方法？','confirmation_type':'method_confirmation',
         'options':[{'label':'继续','value':'yes'}]}
+    from data_agent.agent.confirmation.models import ConfirmationContractError
+    from data_agent.agent.loop import UserConfirmationRequired
+    fixture_loop,_=engine
+    before=fixture_loop._confirmation_runtime()._store(fixture_loop.session_id).read_only().records
+    with pytest.raises(ConfirmationContractError):
+        fixture_loop._suspend_for_confirmation_request(UserConfirmationRequired(**question),turn_id='retired_method')
+    assert fixture_loop._confirmation_runtime()._store(fixture_loop.session_id).read_only().records==before
     args={'code':"get_dataset('sales');raise ValueError('expected failed actual calculation')",'inputs':['sales'],
         'outputs':[{'key':'never_computed','kind':'measurement'}]}
     model=_NativeProductModel(content,'sales','run_python',args,[],[
-        ('describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]}),('ask_user_question',question)])
+        ('describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})])
     frame=pd.DataFrame({'amount':[1.,2.,3.,4.]})
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_s04_failed',expected_status='failed')
     assert answer is None and not loop.context.analysis_state.accepted_answers
-    assert model.calls==['start_analysis','describe_dataset','ask_user_question','tool_search','run_python']
+    assert [c for c in model.calls if c!='tool_search']==['start_analysis','describe_dataset','run_python']
+    assert len(model.authorization_requests)==1
     assert not model.terminal_requests and not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
+    from tests.support.publication_runtime import assert_native_failure
+    record=json.loads((tmp_path/'joint-normal-final.json').read_text('utf-8'))
+    assert_native_failure(loop,record['events'],'run_python',answer)
+    assert any(kind=='tool_issue' and value.get('name')=='run_python'
+               and value.get('code')=='sandbox_execution_error'
+               for kind,value in record['events'])
     def cold_read():
         with create_app().test_client() as http:
             response=http.get('/api/sessions/'+loop.session_id+'/trust');assert response.status_code==200
@@ -521,7 +547,8 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
     if case=='both_results':actions.append(('preview_data',{'name':'p5_repeat','n':1}))
     class Model(_NativeProductModel):
         def __init__(self):
-            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False)
+            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],
+                expected_result_available=False,batch_actions=case!='budget_missing')
             self.drafts=[];self.closed=[]
         def chat(self,messages,system='',tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
@@ -875,6 +902,17 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
         specs.append(dict(kind="chart",scope=dict(datasets=["other"],metrics=["amount"])))
     before,after="图前说明：下表与图均来自当前sales原文件。","图后限制：这是原表观测，不确证因果。"
     args=dict(chart_type="bar",data="sales",x_col="group",y_col="amount",title="normal_reference") if case=="references" else dict(chart_type="scatter",data="sales",x_col="amount",title="normal_failure") if case=="validation" else dict(chart_type="bar",data="other",x_col="group",y_col="amount",title="other_object")
+    preparation=[('top_n',table_args)]
+    if case!='validation':
+        chart_source='other' if case=='other_object' else 'sales'
+        evidence_tool='preview_data' if case=='other_object' else 'top_n'
+        if case=='other_object':preparation.append(('preview_data',{'name':'other','n':2}))
+        preparation.append(('record_evidence_record',{'record_json':{
+            'id':'ac35_actual_chart_source','claim':'图只展示当前原表观测，不作因果或外推。',
+            'dataset':chart_source,'method':evidence_tool,'tool_calls':[evidence_tool],
+            'result_summary':'实际同源工具回执；原表数值及限制保留。',
+            'limitations':['只描述当前原表。'],'confidence':'medium'}}))
+        args.update(purpose='evidence',evidence_ids='ac35_actual_chart_source')
     def no_png(*a,**kw):raise RuntimeError("AC33/35 first static rendering unavailable;interactive original retained")
     monkeypatch.setattr(go.Figure,"to_image",no_png)
     class Model(_NativeProductModel):
@@ -889,7 +927,8 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 self.drafts.append(response.tool_calls[0].arguments)
             return response
-    model=Model(content,'sales','create_chart',args,specs,preparatory_calls=[('top_n',table_args)],business_datasets=names,
+    model=Model(content,'sales','create_chart',args,specs,preparatory_calls=preparation,business_datasets=names,
+        product_filters=[{'kind':'claim','tool':'top_n'},{'kind':'artifact','tool':'create_chart'}],
         terminal_content=[{'purpose':'interpretation','text':before,'position':'before_products'},
                           {'purpose':'limitation','text':after,'position':'after_products'}] if case=='references' else [])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_chart_'+case,
@@ -911,7 +950,8 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             table=table,exports='blocked: no AcceptedAnswer',Provider=0,visual='unassessed'),ensure_ascii=False,indent=2),'utf8')
         return
     body=answer["body"];root=cfg.sessions_resolved/loop.session_id
-    assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','top_n','create_chart']
+    assert [c for c in model.calls if c not in {'tool_search','load_data'}]==[
+        'start_analysis',*[name for name,_ in preparation],'create_chart']
     assert "| group | amount |" in body and all(v in body for v in ["| B | 30.0 |","| C | 20.0 |","| A | 10.0 |"])
     originals={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for folder in ["charts","analyses","tool_outputs"] for p in (root/folder).glob("*") if p.is_file()}
     exports=[]

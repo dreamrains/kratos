@@ -1431,3 +1431,103 @@ def test_collective_source_annotation_never_overrides_explicit_exclusion(origina
 def test_coordinated_source_operand_keeps_reference_exclusion_and_alias_boundary(text,names,expected):
     from data_agent.agent.request_requirements import _positive_source_clause
     assert {name for name in names if _positive_source_clause(text,name,False)}==expected
+
+
+@pytest.mark.parametrize('count,tail,expected',[
+    ('两','按key合并保存combined，同时保留各自原行数',{'A','B'}),
+    ('2','按key合并保存combined',{'A','B'}),
+    ('三','按key合并保存combined',set()),
+    ('两','按key合并保存combined；不读取B',{'A'}),
+    ('两','按key合并保存combined；只用A，B仅备用',{'A'}),
+    ('两','不要按key合并保存combined',set()),
+    ('两','按key合并保存combined和backup',set())])
+def test_declared_two_input_merge_never_selects_other_or_excluded_sources(count,tail,expected):
+    from data_agent.agent.request_requirements import original_analysis_clauses
+    root={'original_text':f'加载{count}份附件，将其命名为A和将其命名为B；{tail}。',
+          'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
+    assert {name for name in ['A','B','backup'] if original_analysis_clauses(root,name)}==expected
+
+
+@pytest.mark.parametrize('directive,expected',[
+    ('请先将本轮附件加载为 fresh_alias',True),
+    ('先将本轮附件加载为 fresh_alias',True),
+    ('请先不要将本轮附件加载为 fresh_alias',False),
+    ('请先别加载本轮附件为 fresh_alias',False),
+    ('请先将本轮附件加载为 other',False)])
+def test_input_sequence_prefix_keeps_exact_alias_and_complete_prohibition(directive,expected):
+    from data_agent.agent.request_requirements import upload_input_requested
+    root={'original_text':directive,'request_upload_sources':{'source':{'filename':'source.csv'}}}
+    assert upload_input_requested(root,'source','load_data','fresh_alias') is expected
+
+
+@pytest.mark.parametrize('original,expected',[
+    ('问题1：将source.csv命名为q1，计算amount合计。',True),
+    ('问题1：将source.csv命名为q1，计算amount合计；不要读取source.csv。',False),
+    ('问题1：将source.csv命名为q1，计算amount合计；不要读取source。',False),
+    ('问题1：将source.csv命名为q1，计算amount合计；source仅备用。',False),
+    ('问题1：将source.csv命名为q1，计算amount合计；q1仅备用。',False),
+    ('问题1：将source.csv命名为q1，计算amount合计；只用other。',False),
+    ('问题1：不要将source.csv命名为q1，计算amount合计。',False),
+    ('问题1：将source.csv命名为q1，不要计算amount合计。',False),
+    ('问题1：将source.csv命名为q1。',False),
+    ('问题1：将unknown.csv命名为q1，计算amount合计。',False),
+    ('问题1：将source.csv命名为q1，计算amount合计；source.csv仅备用。',False),
+    ('问题1：将source.csv命名为q1，计算amount合计。问题2：将other.csv命名为q1，计算amount合计。',False)])
+def test_named_file_alias_measurement_cannot_borrow_another_ticket_or_prohibition(original,expected):
+    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+    root={'original_text':original,'request_upload_sources':{
+        'source':{'filename':'source.csv'},'other':{'filename':'other.csv'}}}
+    assert upload_input_requested(root,'source','load_data','q1') is expected
+    assert bool(original_analysis_clauses(root,'q1')) is expected
+
+
+@pytest.mark.parametrize('case',['no_load','current_load','old_raw_alias','old_file_alias','intake_collision','same_name'])
+def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_path,case):
+    import io
+    from data_agent.web.app import create_app
+    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from data_agent.tools.data_io import load_data
+    loop,cfg=engine
+    if case=='old_file_alias':
+        path=tmp_path/'unrelated.csv';path.write_bytes(b'amount\n999\n')
+        assert 'Error' not in str(load_data(str(path),'old_alias'))
+    with create_app().test_client() as http:
+        references=[http.post('/api/upload',data={'file':(io.BytesIO(f'amount\n{n}\n'.encode()),filename)},
+            content_type='multipart/form-data').get_json() for filename,n in [('source.csv',10),('other.csv',20)]]
+    tickets=bind_uploads_to_session(loop.session_id,references)
+    ingest_bound_uploads(loop,tickets)
+    alias={'old_raw_alias':'orders','old_file_alias':'old_alias','intake_collision':'other','same_name':'source'}.get(case,'q1')
+    original=f'问题1：将source.csv命名为{alias}，计算amount合计。'
+    root=native_operation_request(loop,original,['load_data','start_analysis'])
+    before=deepcopy(loop.context.workspace._publication_source_identities())
+    if case=='current_load':
+        receipt,result=native_tool_receipt(loop,'automatic','load_data',
+            {'source':'upload:'+tickets[0].upload_id,'name':alias})
+        assert receipt and result['status']=='loaded',result
+    if case in {'no_load','old_raw_alias','old_file_alias'}:
+        with pytest.raises(ContractError) as rejected:
+            bind_proposed_analysis_obligations(loop,root,{'datasets':[alias]})
+        assert rejected.value.code=='input_effect_pending'
+        assert loop.context.workspace._publication_source_identities()==before
+    else:
+        sources,bindings=bind_proposed_analysis_obligations(loop,root,{'datasets':[alias]})
+        if case=='intake_collision':
+            assert sources==bindings=={}
+            assert loop.context.workspace._publication_source_identities()==before
+        else:
+            assert sources=={alias:loop.context.workspace._publication_data_identity(alias)}
+            assert bindings[alias]['filename']=='source.csv'
+            assert sources[alias]['source_origins']==root['request_upload_sources']['source']['identity']['source_origins']
+    assert not root.get('business_request') and not root.get('local_analysis_binding')
+
+
+@pytest.mark.parametrize('alias',['q1','source1','source2'])
+def test_named_file_alias_never_selects_between_equal_filenames_by_output_name(alias):
+    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+    root={'original_text':f'问题1：将same.csv命名为{alias}，计算amount合计。',
+          'request_upload_sources':{'source1':{'filename':'same.csv'},'source2':{'filename':'same.csv'}}}
+    assert not any(upload_input_requested(root,source,'load_data',alias) for source in root['request_upload_sources'])
+    assert not original_analysis_clauses(root,alias)

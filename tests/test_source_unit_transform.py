@@ -300,7 +300,11 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
     from data_agent.tools.report import export_assistant_reply
     names=['sales'] if case=='sort' else ['sales_a','sales_b'];frames=[pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))]+([] if case=='sort' else [pd.DataFrame(dict(key=[1,2],cost=[2.,4.],cost_currency=['USD','CNY' if case=='merge_mixed' else 'USD']))]);args=dict(name=names[0],operation='sort',sort_by=['amount'],ascending=False,save_as='current_child') if case=='sort' else dict(name='sales_a',operation='merge',other_name='sales_b',merge_on='key',save_as='current_child');spec=dict(kind='operation',scope=dict(datasets=names,operation=dict(action='transform_data',arguments=args)));content=('加载附件将其命名为sales；' if case=='sort' else '加载两附件，将其命名为sales_a和将其命名为sales_b；')+'按明确参数生成current_child，先保留实际变换原件和来源。'
     if case=='sort':initial=_NativeProductModel(content,'sales','transform_data',args,[spec])
-    else:initial=_Ac25MultiInitial(content,[spec],tool='transform_data',args=args,preparatory_calls=[('describe_dataset',dict(name=n)) for n in names])
+    else:
+        # This prefix creates the actual child for the independent cold unit
+        # question below. It requests no parent descriptive measurements.
+        content='加载两份附件，将其命名为sales_a和将其命名为sales_b；按key合并保存current_child；先保留实际变换原件和来源。'
+        initial=_Ac25MultiInitial(content,[spec],tool='transform_data',args=args,preparatory_calls=[])
     loop,first=_joint_http_answer(engine,tmp_path,initial,names,frames,'other_child_'+case);_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}};pairs=[('amount','currency')]+([] if case=='sort' else [('cost','cost_currency')])
     class Child(_NativeProductModel):
         def __init__(self):super().__init__('仅核当前current_child的amount，单位字段currency；'+('同时独立核cost，单位字段cost_currency，不合并两种金额。' if case!='sort' else '不借父范围或父合同替代。'),'','describe_dataset',dict(name='current_child'),[dict(kind='measurement',scope=dict(datasets=['current_child'],metrics=[metric],quantity='sum',parameters=dict(source_unit_columns={metric:unit}))) for metric,unit in pairs],expected_result_available=case!='merge_mixed');self.public_results=[]
