@@ -59,10 +59,10 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    transport = M05Transport(fault='split_calls')
+    original = '请计算记录数与amount总额，并给出证据限制。'
+    transport = M05Transport(fault='split_calls', original_calculation=original)
     loop.client = LLMClient(model_id='private/ownership-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
-    original = '请计算记录数与amount总额，并给出证据限制。'
     def run(text):
         return list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
     run(original)
@@ -86,6 +86,8 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
         assert 'goal_refs' not in view['request_source'] and 'id' not in view['request_source']
     assert {p['text'] for p in FIRST_CONTENT} <= {p['rendered_text'] for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     run('面向业务负责人表达，保持数字、范围与重要限制。')
+    assert len(state.accepted_answers)==2
+    assert len(transport.authorization_requests)==len(transport.audit_requests)==len(host_reviews)==2
     second = read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in second['requirement_outcomes'])
     baseline, = {r['answer_baseline']['answer_id']: r['answer_baseline']
