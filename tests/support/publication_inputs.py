@@ -7,7 +7,7 @@ from copy import deepcopy
 import hashlib
 
 from data_agent.agent.publication.contracts import encode
-from data_agent.agent.request_requirements import ORIGIN
+from data_agent.agent.request_context import ORIGIN
 
 
 def requirement_fixture(session_id, history, source_ref, original_text, *,

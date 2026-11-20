@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
@@ -68,7 +69,7 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
         trust_checks.append({'scope':deepcopy(delivery['scope']),'gap':deepcopy(gap)})
         return gap
     monkeypatch.setattr(trust_owner,'trust_delivery_gap',observe_gap)
-    snap=_publication_owner.snapshot_for_turn(loop);host=snap.as_dict()
+    snap=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snap.as_dict()
     parts=[{'kind':'claim','ref':cid} for r in host['requirements'] for cid in r.get('product_claim_ids',[])]
     diagnostic_names=(['sales'] if form=='blocked_target' else [])+(['other'] if form!='ready_dependent' else [])
     limitation='程序输出与真实读取保留；来源质量和方法证明未齐时，原业务结果仍未完成。'

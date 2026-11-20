@@ -2,7 +2,7 @@
 from importlib.resources import files
 import json
 
-from .publication.contracts import ContractError, digest
+from data_agent.agent.publication.contracts import ContractError, digest
 from data_agent.agent.request_requirements import analysis_obligation_sources, _restricted, _confirmed_restriction_deliveries, request_analysis_delivery_bindings, upload_input_requested, withdrawal_directive
 
 _PREVIEW_APPROVALS = json.loads(files(__package__).joinpath('approved_preview_scope.json').read_text(encoding='utf-8'))
@@ -38,7 +38,7 @@ def approved_preview_reservation(loop, root, arguments, approval):
             or approval['requires_registration'] and analysis_obligation_sources(root).get(name) != identity
             or root.get('business_requirement_id') and root.get('source_data_identities', {}).get(name) != identity
             or len(uploads) != 1 or any(uploads[0].get(key) != value for key, value in expected.items())
-            or verified_upload_sources(loop, uploads).get(name) != identity
+            or _owned_uploads.verified_upload_sources(loop, uploads).get(name) != identity
             or set(loop.context.workspace._native_input_schema(name) or {}) != set(approval['columns'])):
         deny_action()
     resolve_upload_source_reference(loop.context, uploads[0]['upload_id'])
@@ -75,7 +75,7 @@ def _approved_preview_marker(session_id, approval, upload_id):
 def approved_preview_completed(loop, root, approval):
     """Release the existing C14 only after the bounded preview actually closed."""
     from data_agent.session.uploads import current_request_uploads
-    from .publication.facts import load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
 
     dataset = approval['source']['dataset']
     identity = analysis_obligation_sources(root).get(dataset)
@@ -106,25 +106,6 @@ def approved_preview_completed(loop, root, approval):
                 and result.get('observation', {}).get('preview_limit') == approval['max_rows'])
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         return False
-
-
-def verified_upload_sources(loop, uploads):
-    """Verify request tickets against the actual current source objects."""
-    workspace = loop.context.workspace
-    sources = workspace._publication_source_identities()
-    verified = {}
-    for upload in uploads:
-        name = upload['dataset']
-        identity = sources.get(name)
-        origins = (identity or {}).get('source_origins', [])
-        if (not identity or workspace.get_metadata(name, '_upload_id') != upload['upload_id']
-                or workspace.get_metadata(name, '_source_sha256') != upload['sha256']
-                or len(origins) != 1 or origins[0].get('kind') != 'uploaded_file'
-                or origins[0].get('file_sha256') != upload['sha256']
-                or origins[0].get('session_id') != loop.session_id):
-            continue
-        verified[name] = identity
-    return verified
 
 
 def bound_analysis_sources(root):
@@ -167,7 +148,7 @@ def scoped_child_permission(loop, root, name, arguments):
     parents = {dataset for dataset in restricted if bound[dataset].get('version_id') in ancestors}
     if not parents:
         return None
-    from .artifact_refs import verified_filter_scope
+    from data_agent.agent.artifact_refs import verified_filter_scope
     _, proof = verified_filter_scope(loop.context, child, [root['id']], request_requirement_id=root['id'])
     if (proof is None or parents != {proof['source_dataset']}
             or bound[proof['source_dataset']] != proof['source_data_identity']):
@@ -339,7 +320,7 @@ def current_analysis_sources(loop, bound):
 
 
 def awaiting_explicit_scope_selection(loop, root):
-    from .confirmation.runtime import necessary_scope_pending
+    from data_agent.agent.confirmation.runtime import necessary_scope_pending
 
     return necessary_scope_pending(loop, root)
 
@@ -486,7 +467,8 @@ def replacement_analysis_sources(loop, root):
 
 def staged_replacement_input(loop, root, history, arguments):
     """Identify a verified upload already present for C14 input binding."""
-    from data_agent.agent.request_requirements import business_task_binding, selected_business_task
+    from data_agent.agent.publication.answer_source import business_task_binding
+    from data_agent.agent.request_requirements import selected_business_task
 
     old, new = arguments['data'], arguments['replacement']
     ticket = root.get('request_upload_sources', {}).get(new)
@@ -524,7 +506,8 @@ def local_action_allowed(loop, root, name, args, sources, replaced):
         scope = args.get('scope') if isinstance(args, dict) else None
         if withdrawal_directive(root, scope) is not True:
             return False
-        from data_agent.agent.request_requirements import business_task_binding, selected_business_task, analysis_obligation_sources
+        from data_agent.agent.publication.answer_source import business_task_binding
+        from data_agent.agent.request_requirements import selected_business_task, analysis_obligation_sources
         state = loop.context.analysis_state
         owner_id, _ = selected_business_task(root, business_task_binding(loop.context))
         if owner_id is None:
@@ -601,7 +584,8 @@ def _confirmed_comparison_scope(loop, dataset, args):
 
 def request_loaded_sources(loop, root):
     """Datasets actually loaded from this request's verified upload tickets."""
-    from data_agent.agent.request_requirements import _positional_alias_binding, _without_upload_footer
+    from data_agent.agent.request_requirements import _positional_alias_binding
+    from data_agent.agent.request_context import _without_upload_footer
 
     uploads = root.get('request_upload_sources', {})
     if not uploads:
@@ -673,3 +657,5 @@ def deny_action():
     raise ContractError('execution_not_authorized',
         '该工具及其实际来源或参数没有本次独立执行许可。',
         fault_scope='call', recoverability='correct_proposal')
+
+import data_agent.session.uploads as _owned_uploads

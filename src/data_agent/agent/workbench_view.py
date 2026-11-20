@@ -192,7 +192,8 @@ def build_workbench_view(state, *, current_request=None):
                 source = part['source_data_identity']
                 current = bool(business and business.get('source_data_identities', {}).get(part['dataset']) == source
                     and identities_current({part['dataset']: source}) and artifact_identity_matches(state.session_id, part['source_artifact']))
-                fresh_snapshot = candidate_evidence_snapshot(state, part)
+                fresh_snapshot = candidate_evidence_snapshot(state, part,
+                    execution_contexts=host.get('hypothesis_execution_contexts', {}))
                 fresh = fresh_snapshot == part.get('evidence_snapshot')
                 execution_issue = next((row['execution_scope'].get('reason', '')
                     for row in fresh_snapshot if row.get('execution_scope', {}).get('state') == 'unassessed'), '')
@@ -231,7 +232,7 @@ def build_workbench_view(state, *, current_request=None):
                                 claim['target'].get('business_product',{}).get('parameters'),claim.get('scope')])
                     if key not in filter_scopes:
                         try:
-                            from data_agent.agent.publication.source_scope import revalidate_filter_source_scope
+                            from data_agent.agent.publication.source_archives import revalidate_filter_source_scope
                             revalidate_filter_source_scope(claim)
                             filter_scopes[key]=True
                         except (ValueError,OSError,KeyError,TypeError):

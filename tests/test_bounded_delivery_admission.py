@@ -33,6 +33,26 @@ def html_charts(monkeypatch):
     monkeypatch.setattr(Figure, 'to_image', unavailable)
 
 
+class _ChartCoverageReview(RemainingReview):
+    def __init__(self, original, missing):
+        super().__init__()
+        self.original, self.missing = original, tuple(missing)
+
+    def chat(self, messages, system='', **kwargs):
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        from data_agent.llm.client import Response
+        response = super().chat(messages, system=system, **kwargs)
+        if system != INSTRUCTIONS or not self.missing:
+            return response
+        body = json.loads(response.text)
+        requests = {slot: part for slot, part in self.wire[-1]['parts'].items() if part['kind']=='request'}
+        assert requests and any(self.original in part['text'] for part in requests.values())
+        for slot in requests:
+            body['decisions'][slot] = {'disposition':'gap',
+                'reason':'原问要求的逐源图表尚未交付：' + '、'.join(self.missing)}
+        return Response(text=json.dumps(body, ensure_ascii=False))
+
+
 def _upload(http, name):
     raw = sealed_file(name + '.csv')
     response = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')},
@@ -106,7 +126,7 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
         assert stitched not in M03_PROMPT
         author.actions[0][1]['obligations'] = [
             {'dataset': name, 'source_text': stitched} for name in M03_SOURCES]
-    review = RemainingReview()
+    review = _ChartCoverageReview(M03_PROMPT, M03_SOURCES if chart_mode=='missing' else ())
     review.authorization_permissions = 'all'
     with app.test_client() as http:
         tickets = {name: _upload(http, name) for name in M03_SOURCES}
@@ -138,8 +158,8 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
         if chart_mode == 'missing':
             assert not charts and not artifacts
             assert outcome['status'] == 'partial'
-            gaps = answer['source_snapshot']['requirements'][0]['pending_deliveries']
-            assert {d['datasets'][0] for d in gaps if d['kind'] == 'chart'} == set(M03_SOURCES)
+            assert all(name in outcome['reason'] for name in M03_SOURCES)
+            assert '逐源图表尚未交付' in outcome['reason']
         else:
             assert len(charts) == len(artifacts) == 6
             assert outcome['status'] == 'answered'
@@ -167,39 +187,16 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     model = _M03Author(M03_SOURCES, raw_scale=False, render_charts=mode != 'synonym_missing',
                        chart_request=chart_request if mode not in {'forbidden', 'forbidden_late'} else None)
     if mode == 'unproposed':
-        # Preserve the original missing-field refusal, then submit the legal
-        # structured duty after feedback. No chart is authored for this duty.
-        from copy import deepcopy
-        legal = deepcopy(model.actions[0])
+        # Missing optional registration cannot cancel the original chart duty.
+        # Preserve the full request in the independent semantic review; no
+        # obsolete second registration or keyword-based host duty is added.
         model.actions[0][1].pop('comparison_charts')
         model.charts = []
-        model.batch_actions = False
-        real_chat = model.chat
-        def after_feedback(messages, system='', tools=None, **kwargs):
-            if (getattr(model, '_reproposed', False) is False and model.actions
-                    and model.actions[0][0] == 'compare_periods'
-                    and any('comparison_charts_pending' in str(m.get('content', '')) for m in messages)):
-                model._reproposed = True
-                model.actions.insert(0, deepcopy(legal))
-                model.batch_actions = True
-            return real_chat(messages, system=system, tools=tools, **kwargs)
-        model.chat = after_feedback
     if mode in {'forbidden', 'forbidden_late', 'unproposed', 'partial_chart'}:
         model.charts = model.charts[:1]
-    class Review(RemainingReview):
-        def chat(self, messages, system='', **kwargs):
-            from data_agent.agent.publication.live_review import INSTRUCTIONS
-            from data_agent.llm.client import Response
-            response = super().chat(messages, system=system, **kwargs)
-            if mode not in {'unproposed', 'partial_chart'} or system != INSTRUCTIONS:
-                return response
-            body = json.loads(response.text)
-            for slot, part in self.wire[-1]['parts'].items():
-                if part['kind'] == 'request':
-                    body['decisions'][slot] = {'disposition': 'gap', 'reason': '原问要求的逐源图表尚未交付。'}
-            return Response(text=json.dumps(body, ensure_ascii=False))
-
-    reviewer = Review()
+    missing_original = (M03_SOURCES[1:] if mode=='partial_chart' else M03_SOURCES
+                        if mode in {'unproposed','synonym_missing'} else ())
+    reviewer = _ChartCoverageReview(request, missing_original)
     reviewer.authorization_permissions = 'all'
     app, manager = _app(model, reviewer)
     sid = 'm03_per_source_' + tmp_path.name
@@ -219,7 +216,7 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     assert len(comparisons) == 6
     c14, = reviewer.authorization_requests
     assert {slot['name'] for slot in c14['proposed_actions'].values()} == {'compare_periods'}
-    pending = answer['source_snapshot']['requirements'][0]['pending_deliveries']
+    pending = answer['source_snapshot']['requirements'][0].get('pending_deliveries', [])
     missing = {name for d in pending if d['kind'] == 'chart' for name in d['datasets']}
     accepted = [a for a in answer['source_snapshot']['artifacts'] if a['id'] in published_refs(answer, 'artifact')]
     outcome, = answer['requirement_outcomes']
@@ -234,11 +231,21 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
         chart, = charts
         artifact, = accepted
         assert chart['arguments']['data'] == artifact['target']['dataset'] == M03_SOURCES[0]
-        assert missing == set(M03_SOURCES[1:]) and outcome['status'] == 'partial'
+        assert not missing and outcome['status'] == 'partial'
+        assert all(name in outcome['reason'] for name in M03_SOURCES[1:])
     else:
         assert not charts and not accepted
-        if mode in {'synonym_missing', 'unproposed'}:
-            assert missing == set(M03_SOURCES) and outcome['status'] == 'partial'
+        if mode == 'synonym_missing':
+            assert not missing and outcome['status'] == 'partial'
+            assert all(name in outcome['reason'] for name in M03_SOURCES)
+        elif mode == 'unproposed':
+            assert not missing and outcome['status'] == 'partial'
+            reviewed = [part for wire in reviewer.wire for part in wire['parts'].values()
+                        if part['kind'] == 'request']
+            assert any(request in part['text'] for part in reviewed)
+            assert any('原问要求的逐源图表尚未交付' in (item.get('reason') or '')
+                       for item in answer['requirement_outcomes'])
+            assert all(name in answer['body'] for name in M03_SOURCES)
         else:
             assert not missing
             assert outcome['status'] == 'answered'
@@ -271,7 +278,7 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
     request = '先分别预览六个来源的前两行，然后再执行下面的比较。\n' + M03_PROMPT
     author = PreviewAfterFeedback(M03_SOURCES, chart_request=M03_PROMPT, render_charts=False)
     author.batch_actions = False
-    review = RemainingReview()
+    review = _ChartCoverageReview(request, M03_SOURCES)
     review.authorization_permissions = ('preview_data', 'compare_periods')
     app, manager = _app(author, review)
     sid = 'm03_preview_feedback'

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -75,7 +76,7 @@ def test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_
             continue
         parts.append({'requirement_ids': t['requirement_ids'], 'parts': [part]})
     seen = []
-    host = HostSnapshot(encode(old['source_snapshot']))
+    host = freeze_host_snapshot(**{key: value for key, value in old['source_snapshot'].items() if key != 'schema'})
     result = compose_component(PublicationService(host, auditor=fixed_review(seen)), sections=_component_json.loads(encode({
         'schema': CURRENT_ANSWER_SCHEMA, 'sections': parts})).get('sections', [])).as_dict()
     assert len(seen) == 1 and all(o['status'] == 'answered' for o in result['requirement_outcomes'])

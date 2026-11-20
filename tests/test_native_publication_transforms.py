@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.operation_effects as _owner_data_agent_agent_operation_effects
 import data_agent.agent.request_requirements as _owner_data_agent_agent_request_requirements
 from tests.support.component_drafts import component_candidate, component_snapshot
@@ -460,7 +461,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
         native_effect=effect,collected={'claims':collected[0],'artifacts':collected[1],
             'gaps':collected[2],'identities':collected[3],'effects':collected[4]})
     assert table['id'] in {c['id'] for c in collected[0]} and not collected[2]
-    host=_publication_owner.snapshot_for_turn(loop)
+    host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     _save_native_case_observation(tmp_path,loop,'resample-host',host=host.as_dict())
     req=next(r for r in host.as_dict()['requirements'] if r['id']==root['id'])
     # A genuine unconfirmed root exposes the actual selected partial products

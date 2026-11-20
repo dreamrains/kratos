@@ -45,6 +45,9 @@ def _assembly_origin(node):
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
                  prior_context=None, retained_text=()):
+        from .contracts import HostSnapshot
+        if not isinstance(snapshot, HostSnapshot):
+            raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
         self.snapshot = snapshot
         self.auditor = auditor
@@ -436,6 +439,9 @@ class PublicationService:
                 add_prior_links(candidate)
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
+                           "hypothesis_execution_contexts":{reference: deepcopy(host['hypothesis_execution_contexts'][reference])
+                               for reference in {p['execution_context_ref'] for p in hypothesis_parts
+                                                 if p.get('execution_context_ref') is not None}},
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
                            "claim_source_labels":{cid: sorted(source_version_labels(claim)) for cid,claim in claims.items()},
                            "reference_labels":labels,

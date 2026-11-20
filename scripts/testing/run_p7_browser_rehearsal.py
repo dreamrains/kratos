@@ -1830,6 +1830,11 @@ def main() -> None:
     parser.add_argument('--n2-terminal-probe', choices=('normal','read-set','wait-stop'), default='normal',
                         help='Provider-disabled N2 original-Q4 lifecycle stimulus only')
     parser.add_argument('--model-tokenizer', help='Explicit existing local tokenizer for this isolated replay')
+    parser.add_argument('--matrix-scenario', choices=('M01','M02','M03','M04','M05','M06'),
+                        help='Original matrix with the existing finite SDK author; never Provider acceptance')
+    parser.add_argument('--reuse-data', type=Path, help='Cold consumer of this owned matrix data directory')
+    parser.add_argument('--optional-png-unavailable', action='store_true',
+                        help='Exercise actual HTML delivery with an explicitly unavailable optional PNG renderer')
     args = parser.parse_args()
     n2_replay = args.model_replay == 'n2-composition'
     run_dir = args.run_dir.resolve()
@@ -1837,6 +1842,12 @@ def main() -> None:
         raise SystemExit(f"run directory must not exist: {run_dir}")
     run_dir.mkdir(parents=True)
     _configure_environment(run_dir)
+    if args.reuse_data:
+        data_root = args.reuse_data.resolve(strict=True)
+        workspace_root = Path(__file__).resolve().parents[2]
+        if not data_root.is_relative_to(workspace_root) or not args.matrix_scenario:
+            raise SystemExit('cold matrix data must stay in this workspace')
+        os.environ.update(WORKSPACE_DIR=str(data_root/'workspace'), SESSIONS_DIR=str(data_root/'sessions'))
     if args.model_tokenizer:
         tokenizer = Path(args.model_tokenizer).resolve(strict=True)
         os.environ['MODEL_TOKENIZER'] = str(tokenizer)
@@ -1849,10 +1860,23 @@ def main() -> None:
             'model_max_input_tokens':'MODEL_MAX_INPUT_TOKENS','model_max_output_tokens':'MODEL_MAX_OUTPUT_TOKENS',
             'max_tokens':'MAX_TOKENS','publication_soft_tokens':'PUBLICATION_SOFT_TOKENS','token_threshold':'TOKEN_THRESHOLD'}
         os.environ.update({env:str(frozen[key]) for key,env in budget_fields.items()})
-    _write_fixtures(run_dir)
-    _seed_legacy_confirmation_fixture()
+    if args.matrix_scenario:
+        from scripts.testing.run_p08_real_matrix import _write_fixtures as write_matrix_fixtures
+        fixtures = run_dir/'original-inputs'
+        fixtures.mkdir()
+        write_matrix_fixtures(fixtures)
+    else:
+        _write_fixtures(run_dir)
+        _seed_legacy_confirmation_fixture()
+    if args.optional_png_unavailable:
+        from plotly.graph_objects import Figure
+        def unavailable_png(*args, **kwargs):
+            raise OSError('Explicit offline optional PNG unavailable; actual HTML is required')
+        Figure.to_image = unavailable_png
     trace = RunTrace(run_dir)
-    trace.append("server_start", provider_enabled=False, port=args.port)
+    trace.append("server_start", provider_enabled=False, port=args.port,
+                 matrix_scenario=args.matrix_scenario, optional_png_unavailable=args.optional_png_unavailable,
+                 reuse_data=str(args.reuse_data.resolve()) if args.reuse_data else None)
 
     # Belt-and-braces: a default client or accidental direct LiteLLM call fails
     # closed and leaves an auditable trace rather than touching a Provider.
@@ -1938,7 +1962,50 @@ def main() -> None:
     # Explicit fixed-input authors in both actual service modes.
     quality_judge._judge_client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
     app = create_app()
-    if args.model_replay == "m05-prefix":
+    if args.matrix_scenario:
+        from data_agent.llm.client import LLMClient, _request_purpose
+        from data_agent.llm.request_policy import ONE_SHOT
+        from tests.test_unknown_first_answer_review import _sdk_transport
+        if args.matrix_scenario in {'M01','M02','M03'}:
+            from tests.support.n2_browser_author import N2BrowserAuthor
+            transport = _sdk_transport(N2BrowserAuthor(trace, terminal_probe=args.n2_terminal_probe))
+        elif args.matrix_scenario == 'M04':
+            from tests.test_native_source_catalog import original_m04_model
+            author = original_m04_model(trace)
+            author.prefix_used = True
+            transport = _sdk_transport(author)
+        elif args.matrix_scenario == 'M05':
+            from tests.support.m05_transport import M05Transport
+            transport = M05Transport(trace=trace)
+        else:
+            from tests.support.n2_browser_author import M06MatrixAuthor
+            transport = _sdk_transport(M06MatrixAuthor(trace))
+        def capture_matrix(**request):
+            purpose = _request_purpose.get()
+            trace.append('actual_sdk_request', purpose=purpose, provider_calls=0,
+                         request={k:v for k,v in request.items() if k not in {'api_key','api_base'}})
+            if purpose == 'context_compaction':
+                from litellm import ModelResponse
+                return ModelResponse(choices=[{'message':{'role':'assistant','content':
+                    '原问、来源版本、确认与正式答复须按准确原件读取；未决口径和限制继续保留。'},
+                    'finish_reason':'stop'}])
+            return transport(**request)
+        limit = 65536 if args.matrix_scenario in {'M01','M02','M03','M04'} else 4096
+        client = LLMClient(model_id='private/'+args.matrix_scenario.lower()+'-offline', max_tokens=limit,
+                           transport=capture_matrix, request_policy=ONE_SHOT)
+        app.config['agent_manager'] = AgentManager(client_factory=lambda **_:client,
+                                                  auxiliary_client_factory=client.for_purpose)
+        from data_agent.config import get_config
+        import hashlib
+        config = get_config().model_dump(mode='json')
+        config_digest = hashlib.sha256(json.dumps(config,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
+        public_config = {key:('<redacted>' if key in {'api_key','auxiliary_api_key'} else value)
+                         for key,value in config.items()}
+        (run_dir/'runtime-profile.json').write_text(json.dumps({'runtime_config':public_config,
+            'runtime_config_sha256':config_digest,'scenario':args.matrix_scenario,'provider_enabled':False,
+            'client_model':client.model_id,'client_max_tokens':limit,
+            'optional_png_unavailable':args.optional_png_unavailable},ensure_ascii=False,indent=2),encoding='utf-8')
+    elif args.model_replay == "m05-prefix":
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
         from tests.support.m05_transport import M05Transport
@@ -2002,6 +2069,8 @@ def main() -> None:
         from data_agent.agent import loop
         from data_agent.web import app as web_app
         return {"ok": True, "provider_enabled": False, "run_dir": str(run_dir),
+                "matrix_scenario": args.matrix_scenario,
+                "data_root": str(args.reuse_data.resolve() if args.reuse_data else run_dir),
                 "source": {"agent_loop": loop.__file__, "web_app": web_app.__file__}}
 
     @app.get("/__p7__/trace")

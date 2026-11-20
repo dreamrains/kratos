@@ -3,6 +3,7 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from copy import deepcopy
 import hashlib
@@ -38,7 +39,6 @@ def sealed_file(name):
 
 def comparison_registration(sources, original):
     return ('start_analysis', {'datasets': sources, 'comparison_charts': {
-        'comparison_text': original.partition('。')[0] + '。',
         'chart_text': original.rsplit('\n', 1)[-1],
     }})
 
@@ -482,7 +482,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
                 checking_terminal[0] = False
 
         monkeypatch.setattr(turns, '_prepare_terminal_draft', checked_terminal)
-        monkeypatch.setattr(runtime, 'snapshot_for_turn', watch(runtime.snapshot_for_turn))
+        monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', watch(_owner_data_agent_agent_publication_snapshots.snapshot_for_turn))
         monkeypatch.setattr(deliveries, 'catalogue', watch(deliveries.catalogue))
         monkeypatch.setattr(native, '_native_products', watch(native._native_products))
     partial_m03 = scenario == 'M03-partial'
@@ -976,13 +976,13 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
             (tmp_path/'retention-failure.txt').write_text(traceback.format_exc(),encoding='utf-8')
             raise
     monkeypatch.setattr(runtime,'_retain_unchanged_deliveries',observed_retention)
-    build_snapshot = runtime.snapshot_for_turn
+    build_snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn
     narrowed_refs = []
     def observe_snapshot(*args, **kwargs):
         if kwargs.get('excluded_artifacts'):
             narrowed_refs.append((kwargs['excluded_artifacts'], set(kwargs['issued_receipts'])))
         return build_snapshot(*args, **kwargs)
-    monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', observe_snapshot)
     changed=[]
     active = False
     collect = _owner_data_agent_agent_publication_products.collect_products

@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -58,7 +59,7 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
     assert fresh is not None, (record.resolution_params, loop.context.analysis_state.answer_requirements)
     assert resolve_confirmation(ConfirmationRequest.from_candidate(fresh))['response'] == scale
     original_files = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'confirmations').iterdir() if p.is_file()}
-    host = _publication_owner.snapshot_for_turn(loop).as_dict()
+    host = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     points, = [c for c in host['claims'] if c['basis_refs'][0]['receipt_id'] == rid
                and c['basis_refs'][0]['result_path'] == ['points']]
     assert points['value'][-1]['y']==.1 and points['target']['curve_scale_binding']['unit']==unit
@@ -88,7 +89,7 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
     from tests.test_trusted_publication_pipeline import accept_all
     loop, cfg, rid = declared_input(engine, declaration, column=column)
     assert not ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records
-    snapshot = _publication_owner.snapshot_for_turn(loop)
+    snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     points, = [c for c in snapshot.as_dict()['claims'] if c['basis_refs'][0]['receipt_id'] == rid
                and c['basis_refs'][0]['result_path'] == ['points']]
     assert points['unit'] is None and points['target']['curve_display']['source_unit_verified'] is False

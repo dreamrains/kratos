@@ -7,9 +7,6 @@ from data_agent.agent.publication.contracts import ContractError, fields, text, 
 
 KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap", "request"}
 
-ORIGIN = "canonical_requirement.v4"
-
-LOCAL_ANALYSIS_BINDING_VERSION = 5
 
 NECESSARY_SCOPE_SPEC = 'necessary_scope.v2'
 
@@ -522,7 +519,7 @@ def necessary_scope_binding(context, scope, payload, *, history=None, current_re
     choices=necessary_scope_choices(payload) if choices is None else choices
     for source in [payload['request_source'],*[r['source'] for c in choices for r in c['results']],
                    *[s for c in choices for s in c['explicit_limits']]]:
-        original = _source(history,source['source_message_ref'])
+        original = _owned_request_context._source(history,source['source_message_ref'])
         a,b=source['source_start'],source['source_end']
         if (source['source_message_ref'] != root['source_message_ref'] or type(a) is not int
                 or type(b) is not int or not 0<=a<b<=len(original) or original[a:b]!=source['original_text']):return None
@@ -590,7 +587,7 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
             raise ContractError('necessary_scope_origin','原范围确认与规范原请求不一致。')
         for source in [payload['request_source'],*[r['source'] for c in selected for r in c['results']],
                        *[s for c in selected for s in c['explicit_limits']]]:
-            original=_source(history,source['source_message_ref'])
+            original=_owned_request_context._source(history,source['source_message_ref'])
             if original[source['source_start']:source['source_end']]!=source['original_text']:
                 raise ContractError('necessary_scope_origin','原范围确认的原文字节不可核。')
         if root['id'] in chosen and chosen[root['id']] != binding['proposal_sha256']:
@@ -782,7 +779,7 @@ def validate_confirmed_necessary_scope(value):
 def register_rewrite_style(state, history, root, audience, scope):
     """Persist the style selected by the current typed rewrite transaction."""
     request_id = root['source_message_ref']
-    source = _source(history, request_id)
+    source = _owned_request_context._source(history, request_id)
     if (source != root['original_text'] or root['source_start'] != 0
             or root['source_end'] != len(source)):
         raise ContractError('requirement_origin', '当前改写的规范原问已变化。')
@@ -795,7 +792,7 @@ def register_rewrite_style(state, history, root, audience, scope):
         raise ContractError('requirement_revival', '旧输入不能复活已撤回需求。')
     if style is None:
         style = dict(id=rid, original_text=source, semantic_kind='presentation',
-            lifecycle_status='active', origin=ORIGIN, business_scope={}, source_message_ref=request_id,
+            lifecycle_status='active', origin=_owned_request_context.ORIGIN, business_scope={}, source_message_ref=request_id,
             source_start=0, source_end=len(source), source_history_revision=history.revision,
             source_history_digest=history.sha256)
         requirements.append(style)
@@ -838,41 +835,6 @@ def resolve_confirmation(current_request, *, records=None):
     del reference['status']
     return reference
 
-def business_task_binding(context, *, unfinished=False, data=None, history=None, verified_history=None):
-    """Fresh original task/versions for host-produced business choice cards."""
-    from data_agent.session.history import load_canonical_history
-    state=context.analysis_state
-    history = history if history is not None else load_canonical_history(context.session_id)
-    members = [r for r in state.answer_requirements
-               if r.get('request_root') and r.get('lifecycle_status') == 'active']
-    outcomes = {}
-    if unfinished:
-        from data_agent.config import get_config
-        from data_agent.session.public_messages import _expanded_public_history
-        from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
-        from data_agent.agent.publication.accepted_answers import read_answer
-
-        query = CanonicalAnswerOrigins(state, lambda ref: read_answer(context.session_id, ref),
-                                       sessions_root=get_config().sessions_resolved)
-        if verified_history is None:
-            verified_history = _expanded_public_history(history.messages, context.session_id, strict=True)
-        for origin in query.scan(verified_history, request_sources={row['source_message_ref'] for row in members}):
-            outcomes.update((row['requirement_id'], row['status']) for row in origin.answer['requirement_outcomes'])
-    roots = [r for r in members if r.get('business_requirement_id') == r['id']
-             and (not unfinished or any(outcomes.get(m['id']) not in {'answered','withdrawn'}
-                 for m in members if m.get('business_requirement_id') == r['id']))
-             and (data is None or any(data in target_datasets(m)
-                 for m in members if m.get('business_requirement_id') == r['id']))]
-    originals = canonical_request_sources(history, {r['source_message_ref'] for r in roots},
-                                          context.session_id, verified_history=verified_history)
-    for root in roots:
-        original=originals[root['source_message_ref']]
-        if original[root['source_start']:root['source_end']]!=root['original_text']:
-            raise ContractError('business_origin','原业务任务的规范原文不可核。')
-    return {'session_id':context.session_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
-        'tasks':[{k:deepcopy(r.get(k)) for k in ('id','original_text','source_message_ref','source_data_identities','business_changes')}
-            for r in sorted(roots,key=lambda r:r['id'])],
-        'sources':{n:context.workspace._publication_data_identity(n) for n in sorted({n for r in roots for n in target_datasets(r)})}}
 
 def selected_business_task(root, binding, task_id=None):
     """Resolve only the current task binding or the original card decision."""
@@ -1070,7 +1032,7 @@ def scope_amendment_schema():
 
 def _amendment_source(history, source):
     fields(source,{'source_message_ref','source_start','source_end','original_text'})
-    original=_source(history,source['source_message_ref'])
+    original=_owned_request_context._source(history,source['source_message_ref'])
     a,b=source['source_start'],source['source_end']
     if (type(a) is not int or type(b) is not int or not 0<=a<b<=len(original)
             or original[a:b]!=source['original_text']):
@@ -1099,7 +1061,7 @@ def _amendment_original_owner(requirements,history,original):
             or old.get('business_requirement_id')!=original['business_requirement_id']
             or any(old.get(k)!=source[k] for k in source)):
         raise ContractError('scope_amendment_owner','具名旧项不是同业务仍有效的规范原请求。')
-    canonical=_source(history,source['source_message_ref'])
+    canonical=_owned_request_context._source(history,source['source_message_ref'])
     if (type(source['source_start']) is not int or type(source['source_end']) is not int
             or source['source_start']!=0 or source['source_end']!=len(canonical)
             or source['original_text']!=canonical):
@@ -1433,7 +1395,7 @@ def missing_source_clauses(root, name):
     """Locate the exact named operand of a proposed or failed source operation."""
     from data_agent.agent.request_language import affirmative_directive
 
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    original = _owned_request_context._without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     operand = re.compile(r'(?<![A-Za-z0-9_.-])' + _source_operand(name))
     return [m[0].strip() for m in _DIRECTIVE_CLAUSES.finditer(original)
             if operand.search(m[0]) and affirmative_directive(m[0])]
@@ -1441,7 +1403,7 @@ def missing_source_clauses(root, name):
 def check_missing_source_proposal(loop, root, datasets, proposal):
     """Settle an attributed absence and a proposed next step without reading data."""
     fields(proposal, {'source_text'}, {'next_step_text'})
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    original = _owned_request_context._without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     quote = text(proposal['source_text'])
     invalid = ContractError('missing_source_origin', '缺失对象须对应本轮唯一具名原问和当前可核状态。',
                             path=['missing_source'], fault_scope='call', recoverability='correct_proposal')
@@ -1475,7 +1437,7 @@ def preview_forbidden(root):
     """An exact original directive can forbid the bounded exploration read."""
     from data_agent.agent.request_language import keyword_group_state
 
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    original = _owned_request_context._without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     if keyword_group_state(original, ('预览',)) == 'negated':
         return True
     # "先别预览" is an exact clause-level directive; a bare 别 inside another
@@ -1483,11 +1445,6 @@ def preview_forbidden(root):
     directive = re.compile(r'(?:^|[，,。；;！？!?\n])\s*(?:请\s*)?(?:这次\s*|本次\s*)?'
                            r'(?:先\s*)?(?:别|不用|无须)\s*(?:先\s*)?(?:分别\s*)?预览')
     return bool(directive.search(original))
-
-def comparison_chart_prohibited(root):
-    """Only the registered structured decision can decline the chart duty."""
-    return any((row.get('comparison_chart') or {}).get('declined')
-               for row in root.get('local_analysis_binding', {}).values())
 
 def original_comparison_windows(shared):
     """Resolve two exact calendar dates on a shared comparison operand."""
@@ -1513,10 +1470,9 @@ def original_comparison_windows(shared):
 def _comparison_chart_scope(comparison, request_text, proposal):
     """The typed proposal supplies per-source intent; the host verifies the quote.
 
-    The structured field, not a chart vocabulary, decides whether the request
-    carries a per-source duty: an object binds it, ``null`` declines it and an
-    omitted field is refused by the caller.  Exact comparison quote, source
-    spans, values and the later explicit cancellation still decide validity.
+    The structured proposal locates an open semantic duty. The host supplies
+    the already verified comparison binding. Missing/null proposals cannot
+    withdraw the full original or certify its unbound semantic remainder.
     """
     from data_agent.agent.request_language import affirmative_directive
 
@@ -1527,8 +1483,8 @@ def _comparison_chart_scope(comparison, request_text, proposal):
                                 recoverability='correct_proposal')
         return None
     if proposal is None:
-        return {'declined': True}
-    fields(proposal, {'comparison_text', 'chart_text'})
+        return None
+    fields(proposal, {'chart_text'})
     card = proposal['chart_text']
     span = _clause_span(request_text, card) if isinstance(card, str) and card else None
     clauses = [clause for clause in _DIRECTIVE_CLAUSES.finditer(request_text)
@@ -1537,16 +1493,7 @@ def _comparison_chart_scope(comparison, request_text, proposal):
                          if span and clause.start() >= span[1]
                          and _CHART_CANCELLATION.search(clause[0])), None)
     comparison_span = _clause_span(request_text, comparison['comparison_text'])
-    proposed_span = (_clause_span(request_text, proposal['comparison_text'])
-                     if isinstance(proposal['comparison_text'], str) and proposal['comparison_text'] else None)
-    # The canonical business/source/date binding owns the duty. A model quote
-    # only locates it; punctuation and an adjacent original sentence cannot
-    # create a different comparison or shorten its required measurements.
-    located = bool(comparison_span and proposed_span and (
-        proposed_span[0] <= comparison_span[0] < comparison_span[1] <= proposed_span[1]
-        or comparison_span[0] <= proposed_span[0] < proposed_span[1] <= comparison_span[1]
-        and all(day in proposal['comparison_text'] for day in comparison['dates'])))
-    if (not located
+    if (comparison_span is None
             or span is None or not clauses or later_cancel is not None
             or any(not affirmative_directive(clause[0].strip()) for clause in clauses)):
         raise ContractError('comparison_chart_origin',
@@ -1569,7 +1516,7 @@ def bound_comparison_preview(root):
     shared = set.intersection(*(set(original_analysis_clauses(root, name)) for name in sources))
     if not original_comparison_windows(shared):
         return {}
-    original = _without_upload_footer(root['original_text'], intake)
+    original = _owned_request_context._without_upload_footer(root['original_text'], intake)
     count = len(sources)
     cardinal = f'{count}|{"零一二三四五六七八九"[count]}' if count < 10 else str(count)
     requests = list(re.finditer(r'(?:^|[。；;！？!\n])\s*' + _REQUEST
@@ -1596,7 +1543,7 @@ def implicit_operand_clauses(root, known_names=(), *, request_text=None):
     intake = root.get('request_upload_sources', {})
     if len(intake) != 1:
         return []
-    original = request_text if request_text is not None else _without_upload_footer(root['original_text'], intake)
+    original = request_text if request_text is not None else _owned_request_context._without_upload_footer(root['original_text'], intake)
     clauses = []
     for match in _CLAUSES.finditer(original):
         clause = match[0].strip()
@@ -1663,7 +1610,7 @@ def _implicit_order_measurements(workspace, intake, request_text):
     source = uploaded_name if candidates == [uploaded_name] else None
     return source, anchor, measures
 
-def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_present=None):
+def bind_proposed_analysis_obligations(loop, root, arguments):
     """Check the actual start action against its proposed original source spans."""
     intake = root.get('request_upload_sources', {})
     datasets = arguments['datasets']
@@ -1671,7 +1618,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
     if proposals is not None and (not isinstance(proposals, list) or not 1 <= len(proposals) <= 32):
         raise ContractError('business_obligations', '原问义务提议必须为有界清单。', recoverability='correct_proposal')
     original = root['original_text']
-    request_text = _without_upload_footer(original, intake)
+    request_text = _owned_request_context._without_upload_footer(original, intake)
     export_span = None
     if (export_text := arguments.get('report_export_text')) is not None:
         export_span = _affirmative_clause_span(request_text, export_text, whole=True)
@@ -1821,16 +1768,9 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
                        if column.casefold() in {'amount', '金额'} and is_numeric_dtype(dtype)]
             if len(dates) == len(amounts) == 1:
                 binding['comparison'] = {'dates': comparison['dates'], 'date_column': dates[0], 'metric': amounts[0]}
-    chart = None
-    if comparison:
-        present = ('comparison_charts' in arguments if chart_field_present is None
-                   else chart_field_present)
-        if not present:
-            raise ContractError(
-                'comparison_charts_pending',
-                '多源比较请求须显式提交 comparison_charts：逐源制图对象，或 null 表示明确不要图。',
-                path=['comparison_charts'], fault_scope='call', recoverability='correct_proposal')
-        chart = _comparison_chart_scope(comparison, request_text, arguments.get('comparison_charts'))
+    chart = _comparison_chart_scope(comparison, request_text, arguments.get('comparison_charts'))
+    # Omission/null never withdraws the original request. An unbound semantic
+    # duty remains in the full original supplied to the existing single review.
     if chart:
         for binding in bindings.values():
             binding['comparison_chart'] = chart.copy()
@@ -1882,7 +1822,7 @@ def _verified_loaded_request_upload(loop, root, alias, identity, *, reload_recei
     return ticket
 
 def _loaded_request_measurements(loop, root, alias, identity, *, preserve_suffix, reloaded=False):
-    original = _without_upload_footer(root['original_text'], root['request_upload_sources'])
+    original = _owned_request_context._without_upload_footer(root['original_text'], root['request_upload_sources'])
     if _SCOPE_CLAUSE.search(original) or _INLINE_DAY.search(original):
         return None
     pattern = re.compile(r'(?:^|[，,。；;！？!\n])\s*(?:(?:并|并且|以及|同时)\s*)?(?P<text>' + _REQUEST
@@ -1934,17 +1874,9 @@ def bind_loaded_replacement_measurement(loop, root, owner, replacement, identity
     upload = _verified_loaded_request_upload(loop, root, replacement, identity, reload_receipt_id=reload_receipt_id)
     if upload and (measures := _loaded_request_measurements(loop, root, replacement, identity,
                                     preserve_suffix=not reload_receipt_id, reloaded=bool(reload_receipt_id))):
-        root.update(local_analysis_binding_version=LOCAL_ANALYSIS_BINDING_VERSION, local_analysis_sources={replacement: deepcopy(identity)},
+        root.update(local_analysis_binding_version=_owned_request_context.LOCAL_ANALYSIS_BINDING_VERSION, local_analysis_sources={replacement: deepcopy(identity)},
                     local_analysis_binding={replacement: {'filename': upload['filename'], 'measurements': measures}})
 
-def _upload_reference_lines(intake):
-    return {'分析文件: ' + ticket['filename'] for ticket in intake.values()}
-
-def _without_upload_footer(original, intake):
-    """Blank the browser's file annotations, preserving canonical offsets."""
-    footers = _upload_reference_lines(intake)
-    return ''.join(re.sub(r'[^\r\n]', ' ', line) if line.rstrip('\r\n') in footers else line
-                   for line in original.splitlines(keepends=True))
 
 _WITHDRAWAL = re.compile(_REQUEST + r'(?:只\s*)?(?:(?P<deny>先?不要|不得|禁止|不能|别|先别|无需)\s*)?'
                          r'(?:撤回|撤销|不再要求|不再需要|去掉|取消|删除|停止要求)\s*(?P<operand>.*)')
@@ -1957,7 +1889,7 @@ def withdrawal_directive(root, scope):
     """Resolve literal edits of a measured obligation against the proposed scope."""
     if scope is not None and not isinstance(scope, dict):
         return False
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    original = _owned_request_context._without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     allows, blocks = set(), set()
     for match in _DIRECTIVE_CLAUSES.finditer(original):
         clause = match[0].strip()
@@ -2000,7 +1932,7 @@ def withdrawal_directive(root, scope):
 
 def _uncovered_measurement_spans(root, measures):
     """Return exact original ranges outside the verified proposals."""
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    original = _owned_request_context._without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     covered = sorted((m['source_start'], m['source_start'] + len(m['original_text'])) for m in measures)
     uncovered = []
     end = 0
@@ -2070,7 +2002,7 @@ def original_analysis_clauses(root, name, *, request_text=None):
     """Positive original actions whose grammatical operand is this object."""
     intake = root.get('request_upload_sources', {})
     upload = intake.get(name)
-    original = request_text if request_text is not None else _without_upload_footer(root['original_text'], intake)
+    original = request_text if request_text is not None else _owned_request_context._without_upload_footer(root['original_text'], intake)
     from data_agent.agent.request_language import literal_business_title
 
     def matches(clause):
@@ -2107,7 +2039,7 @@ def original_analysis_clauses(root, name, *, request_text=None):
         counts.append('两')
     current_set = r'(?:当前|本轮)\s*(?:上传的|(?:' + '|'.join(counts) + r')个来源)'
     all_sources = re.compile(_REQUEST + r'(?:分别)?(?:分析|对比|比较)\s*' + current_set + r'(?P<detail>[^，,。；;\n]*)')
-    if not _upload_reference_lines(intake) <= set(root['original_text'].splitlines()):
+    if not _owned_request_context._upload_reference_lines(intake) <= set(root['original_text'].splitlines()):
         return []
     if any(re.search(_source_operand(upload['filename']), clause, re.IGNORECASE) for clause in clauses):
         return []  # A separate file mention must be resolved by its own clause.
@@ -2122,7 +2054,7 @@ def upload_input_requested(root, name, action, target=None):
     if action == 'read_file':
         return bool(original_analysis_clauses(root, name))
     operand = _attachment_operand(_source_operand(filename), implicit=len(uploads) == 1)
-    original = _without_upload_footer(root['original_text'], uploads)
+    original = _owned_request_context._without_upload_footer(root['original_text'], uploads)
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action == 'load_data':
@@ -2254,7 +2186,7 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     return [measure]
 
 def analysis_obligation_sources(root):
-    if not root or root.get('local_analysis_binding_version') != LOCAL_ANALYSIS_BINDING_VERSION:
+    if not root or root.get('local_analysis_binding_version') != _owned_request_context.LOCAL_ANALYSIS_BINDING_VERSION:
         return {}
     sources = root.get('local_analysis_sources', {})
     return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
@@ -2318,4 +2250,58 @@ def target_datasets(requirement):
     return sorted(set(requirement.get("business_scope",{}).get("datasets",[])) |
                   {n for d in requirement.get("necessary_deliveries",[]) for n in d["scope"].get("datasets",[])})
 
-from data_agent.agent.request_context import _source, canonical_request_sources
+import data_agent.agent.request_context as _owned_request_context
+
+
+from data_agent.agent.publication.contracts import ContractError
+
+def _prior_request_rows(state, current, *, selected=None):
+    roots={r['id']:r for r in state.answer_requirements if r.get('request_root')}
+    rows=[]
+    candidates = roots.values() if selected is None else [roots.get(selected)]
+    for req in candidates:
+        if req is None:
+            continue
+        business=req.get('business_requirement_id')
+        if (req.get('lifecycle_status')!='active' or not business or business==req['id']
+                or req.get('source_message_ref')==current or business not in roots
+                or roots[business].get('lifecycle_status')!='active' or req.get('source_answer_id')):
+            continue
+        rows.append({'id':req['id'],'business_id':business,'source_message_ref':req['source_message_ref'],
+            'source_start':req['source_start'],'source_end':req['source_end'],'text':req['original_text']})
+    return rows
+
+def _original_request_rows(state, root):
+    owners=selected_business_owners(state,[root['id']] if root else [])
+    if len(owners)!=1:return []
+    business=next(iter(owners))
+    rows=[]
+    for req in state.answer_requirements:
+        if (not req.get('request_root') or req.get('lifecycle_status')!='active'
+                or req.get('business_requirement_id')!=business or req['id']==root['id']
+                or req.get('source_answer_id')):continue
+        a,b=req['source_start'],req['source_end']
+        rows.append({'owner_requirement_id':req['id'],'business_requirement_id':business,
+            'source_message_ref':req['source_message_ref'],'source_start':a,'source_end':b,
+            'original_text':req['original_text']})
+    return rows
+
+def request_context_slots(state, history, request_id, root, *, verified_history=None):
+    """Project both exact-reference namespaces from one canonical history."""
+    prior = _prior_request_rows(state, request_id)
+    original = _original_request_rows(state, root)
+    _verify_request_spans(state.session_id, history, [*prior, *original], verified_history=verified_history)
+    return ({f'request_{i}': row for i, row in enumerate(prior)},
+            {f'original_{i}': row for i, row in enumerate(original)})
+
+def _verify_request_spans(session_id, history, rows, *, verified_history=None):
+    if not rows:
+        return
+    from data_agent.agent.request_context import canonical_request_sources
+    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows},
+                                        session_id, verified_history=verified_history)
+    for row in rows:
+        if sources[row['source_message_ref']][row['source_start']:row['source_end']] != row.get('text', row.get('original_text')):
+            raise ContractError('requirement_source', '旧原请求与规范历史不一致。')
+
+import data_agent.agent.request_context as _owned_request_context

@@ -467,12 +467,10 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
     return selections, claims, catalogs, read_paths, material
 
 
-from copy import deepcopy
 from data_agent.config import get_config
 from data_agent.session.history import load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from data_agent.agent.publication.contracts import ContractError, encode, digest, strict_loads, prior_delivery_records, prior_delivery_products
-from data_agent.agent.publication.renderer import accepted_render_rows
 from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
 from data_agent.agent.publication import accepted_answers
 from data_agent.agent.publication.products import _product_manifest_entry, _product_maps, _product_subject, _rebuild_product_view, collect_products
@@ -993,3 +991,44 @@ def _review_context(root, headers, prior, read, read_sources):
             row['body_omitted'] = True
         historical.append(row)
     return {'prior_requests': prior, 'accepted_answers': list(reversed(historical))} if prior or historical else {}
+
+
+from data_agent.agent.publication.contracts import ContractError
+from data_agent.agent.request_context import canonical_request_sources
+from data_agent.agent.request_requirements import target_datasets
+
+def business_task_binding(context, *, unfinished=False, data=None, history=None, verified_history=None):
+    """Fresh original task/versions for host-produced business choice cards."""
+    from data_agent.session.history import load_canonical_history
+    state=context.analysis_state
+    history = history if history is not None else load_canonical_history(context.session_id)
+    members = [r for r in state.answer_requirements
+               if r.get('request_root') and r.get('lifecycle_status') == 'active']
+    outcomes = {}
+    if unfinished:
+        from data_agent.config import get_config
+        from data_agent.session.public_messages import _expanded_public_history
+        from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
+        from data_agent.agent.publication.accepted_answers import read_answer
+
+        query = CanonicalAnswerOrigins(state, lambda ref: read_answer(context.session_id, ref),
+                                       sessions_root=get_config().sessions_resolved)
+        if verified_history is None:
+            verified_history = _expanded_public_history(history.messages, context.session_id, strict=True)
+        for origin in query.scan(verified_history, request_sources={row['source_message_ref'] for row in members}):
+            outcomes.update((row['requirement_id'], row['status']) for row in origin.answer['requirement_outcomes'])
+    roots = [r for r in members if r.get('business_requirement_id') == r['id']
+             and (not unfinished or any(outcomes.get(m['id']) not in {'answered','withdrawn'}
+                 for m in members if m.get('business_requirement_id') == r['id']))
+             and (data is None or any(data in target_datasets(m)
+                 for m in members if m.get('business_requirement_id') == r['id']))]
+    originals = canonical_request_sources(history, {r['source_message_ref'] for r in roots},
+                                          context.session_id, verified_history=verified_history)
+    for root in roots:
+        original=originals[root['source_message_ref']]
+        if original[root['source_start']:root['source_end']]!=root['original_text']:
+            raise ContractError('business_origin','原业务任务的规范原文不可核。')
+    return {'session_id':context.session_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
+        'tasks':[{k:deepcopy(r.get(k)) for k in ('id','original_text','source_message_ref','source_data_identities','business_changes')}
+            for r in sorted(roots,key=lambda r:r['id'])],
+        'sources':{n:context.workspace._publication_data_identity(n) for n in sorted({n for r in roots for n in target_datasets(r)})}}

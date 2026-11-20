@@ -241,7 +241,7 @@ _PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预
 
 def _native_products(context, receipt, result, binding, *, dependencies=None, effect=None):
     session_id, tool = context.session_id, receipt['tool_name']
-    if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
+    if receipt["tool_name"] in _owned_operation_effects.DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
     if dependencies is None:
@@ -250,7 +250,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     # Reject a mismatched execution dataset before accepting any field.
     _claim(receipt,binding,["dataset"],None,"范围")
     if tool == "transform_data" and effect is None:
-        _validate_transform_result(receipt,result,binding)
+        _owned_operation_effects._validate_transform_result(receipt,result,binding)
     if receipt["tool_name"]=="what_if_simulation":
         if result.get("mode")=="optimize":_validate_allocation_result(receipt,result)
         elif result.get("mode") in {"sensitivity","sensitivity_reverse"}:_validate_sensitivity_result(receipt,result)
@@ -449,8 +449,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             _validate_did_result(receipt,result)
         if receipt["tool_name"]=="correlation_analysis":
             _validate_correlation_result(receipt,result)
-        if tool in _EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
-            _validate_workspace_result(context, receipt, result)
+        if tool in _owned_operation_effects._EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
+            _owned_operation_effects._validate_workspace_result(context, receipt, result)
         if receipt["tool_name"]=="distribution_analysis":
             _validate_distribution_result(context,receipt,result)
             selected=[key for key in result if key!="_suggested_next"]
@@ -659,7 +659,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 add(path,_days(window["min"],window["max"]),"源观测日期含首尾日数","天",window["min"]+"/"+window["max"],
                     {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
         if result["operation"]=="resample":
-            details = effect if effect is not None else _resample_effect_details(context, receipt["arguments"], result)
+            details = effect if effect is not None else _owned_operation_effects._resample_effect_details(context, receipt["arguments"], result)
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"] in (["measurement_records"],["resample_audit"]):
                     claim["limitations"].append("空日期桶或全缺失 sum 为未知；真实观测零保留为零。")
@@ -1600,4 +1600,4 @@ def _confirmed_aggregate_claims(receipt, binding, result, inputs):
             continue
     return facts
 
-from data_agent.agent.operation_effects import DATASET_OPERATIONS, _EXACT_WORKSPACE_RESULTS, _resample_effect_details, _validate_transform_result, _validate_workspace_result
+import data_agent.agent.operation_effects as _owned_operation_effects

@@ -3,7 +3,6 @@
 from data_agent.agent.publication.contracts import ContractError
 
 
-from data_agent.agent.publication.contracts import ContractError
 
 AUDIT_REQUEST_SCHEMA = "publication_audit_request.v13"
 

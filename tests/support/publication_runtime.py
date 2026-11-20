@@ -85,8 +85,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
         from data_agent.agent.publication.turns import bind_start_obligations
         for call in proposed:
             if call.name=='start_analysis':
-                bind_start_obligations(loop,frame,call.arguments,
-                    chart_field_present='comparison_charts' in call.arguments)
+                bind_start_obligations(loop,frame,call.arguments)
         from data_agent.agent.execution_authorization import authorize_proposed_actions
         from tests.support.execution_authorization import FixedAuthorizationClient
         oracle=FixedAuthorizationClient(permitted='all')
@@ -223,6 +222,29 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
         # Fixed transport accepts wiring; each test retains its own original
         # numerical, scope, permission and missing-delivery oracle.
         loop.client = _NativeProductModel('', None, None, None, [])
+
+
+def native_terminal_draft(loop, *, product_refs=(), extra_slots=(), content=()):
+    """Submit explicitly selected kernel products through the current typed B.
+
+    This is an admission fixture, not a main-model or whole-chain witness.
+    It obtains the actual offered frame and never constructs a snapshot.
+    """
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.llm.client import Response, ToolCall
+    import json
+    runtime.publication_prompt(loop)
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    wanted = set(product_refs)
+    catalogue = json.loads(frame.view_json)['product_slots']
+    slots = [slot for slot, row in catalogue.items() if (row['kind'], row['ref']) in wanted]
+    assert {(catalogue[slot]['kind'], catalogue[slot]['ref']) for slot in slots} == wanted
+    response = Response(tool_calls=[ToolCall('native-kernel-terminal', 'submit_answer',
+        {'content': list(content), 'products': slots + list(extra_slots)})])
+    response.request_frame = frame
+    return prepare_terminal_draft(loop, response)
 
 
 def draft(snapshot):

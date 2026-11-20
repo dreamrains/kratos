@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_draft
 from data_agent.agent.publication import runtime as _publication_owner
@@ -512,7 +513,7 @@ def test_unverified_historical_evidence_and_report_never_become_current_facts(en
     if historical_report: state.verification_reports=[{"id":"old_failure","overall_status":"fail"}]
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,[],"计算当前留存")
-    snapshot=_publication_owner.snapshot_for_turn(loop)
+    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     assert snapshot.as_dict()["claims"]==[]
     assert "<accepted_answer_contract>" in _publication_owner.publication_prompt(loop)
     body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])))

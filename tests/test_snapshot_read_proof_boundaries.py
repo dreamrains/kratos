@@ -4,6 +4,7 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import runtime as _publication_owner
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
@@ -33,10 +34,16 @@ def _source(engine, tmp_path, *, formal=True):
     state = loop.context.analysis_state
     ref = next(r for r in state.cleaning_logs if r['dataset'] == 'orders')
     if formal:
-        request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。', [
-            {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}},
-            {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}])
-        execute(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+        from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+        from data_agent.llm.client import ToolCall
+        calls = [ToolCall('proof-start', 'start_analysis', {'datasets': ['orders']}),
+                 ToolCall('proof-describe', 'describe_dataset',
+                          {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})]
+        native_operation_request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。',
+                                 [call.name for call in calls], proposed=calls)
+        for call in calls:
+            receipt, result = native_tool_receipt(loop, 'automatic', call.name, call.arguments)
+            assert receipt, result
     return loop, cfg, ref
 
 
@@ -302,7 +309,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
             assert not _amounts(saved['source_snapshot']['claims'])
             assert all(outcome['status'] != 'answered' for outcome in saved['requirement_outcomes'])
         return
-    first = _publication_owner.snapshot_for_turn(loop)
+    first = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     assert [c['value'] for c in _amounts(first.as_dict()['claims'])] == [30.]
     _same_stat_change(ref['artifact_path'])
     if boundary == 'new_collect':
@@ -964,3 +971,9 @@ def test_native_historical_plan_locator_local_lookup_cost_is_attributable_not_ba
         'authority': 'Original fresh manifest, target double bytes/SHA and full validator; no proof stubs or cache.',
         'not_claimed': 'No elapsed-time speed assertion or whole-suite prediction; actual trace counts plus local observed time only.',
     }, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
+def test_current_snapshot_cannot_be_constructed_from_unchecked_encoded_bytes():
+    from data_agent.agent.publication.contracts import HostSnapshot
+    with pytest.raises(TypeError, match='freeze_host_snapshot'):
+        HostSnapshot('{"claims":[]}')

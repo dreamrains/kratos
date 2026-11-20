@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 import hashlib
 import json
 import re
@@ -26,10 +25,7 @@ from data_agent.agent.confirmation_policy import (
     OBSOLETE_CONFIRMATION_TYPES,
     is_obsolete_confirmation_record,
 )
-from data_agent.agent.confirmation.actions import (
-    ResolutionActionRegistry,
-    ResolutionContext,
-)
+from data_agent.agent.confirmation.actions import ResolutionActionRegistry
 
 
 def necessary_scope_pending(loop, root):
@@ -46,17 +42,6 @@ def necessary_scope_pending(loop, root):
         return True
     record = loop._confirmation_runtime().get(loop.session_id, scope['confirmation_id'])
     return not confirmation_binding_is_current(record, context=loop.context, scope=loop.context.workspace_scope)
-
-
-def confirmation_order(root):
-    """Anchor an explicit user-choice prerequisite in this canonical message."""
-    from data_agent.agent.request_requirements import _without_upload_footer
-
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    match = re.search(r'(?:^|[。；;！？!，,\n])\s*(?:请\s*)?先(?P<choice>[^。；;！？!]+)'
-                      r'[。；;！？!，,\n]+\s*(?:用户)?(?:选择|确认)后[，,\s]*再', original)
-    if match and re.search(r'(?:提出|确认|选择|询问)', match['choice']):
-        return {'start': match.start('choice'), 'end': match.end()}
 
 
 def _cost_option_operands(original, options):
@@ -96,7 +81,7 @@ def canonical_scope_question(loop, arguments):
                 'related_task_id', 'related_spec_id'))):
         return arguments
     from pandas.api.types import is_numeric_dtype
-    from data_agent.agent.request_requirements import _without_upload_footer
+    from data_agent.agent.request_context import _without_upload_footer
     from data_agent.agent.request_context import current_request_root
 
     root = current_request_root(loop.context.analysis_state, loop.messages)
@@ -384,7 +369,7 @@ def build_measurement_mapping_candidate(
     if type(source_declaration) is not bool:return None
     declaration = None
     if source_declaration:
-        from .declared_measurements import declaration_proof
+        from data_agent.agent.confirmation.declared_measurements import declaration_proof
         declaration = declaration_proof(session_id=session_id, canonical_history=canonical_history,
             source_message_ref=source_message_ref, dataset=dataset, column=column)
         if declaration is None or declaration['text'] != exact_span or cost_scopes is not None:
@@ -516,7 +501,6 @@ def _build_question_candidate(
         safe_default=str(_request_value(request, "safe_default", "") or "").strip(),
     )
     return _apply_stable_decision_key(candidate)
-
 
 
 _FALLBACK_OPERATIONS = ("agent_turn",)
@@ -660,7 +644,7 @@ def confirmation_record_belongs_to_request(record, *, session_id, root, associat
 
 def confirmation_reference(record):
     """Exact durable response identity shared by publication and replay."""
-    from .models import ConfirmationStatus
+    from data_agent.agent.confirmation.models import ConfirmationStatus
 
     if record is None or not record.response_id or record.status not in {
             ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
@@ -674,8 +658,8 @@ def confirmation_response_origin(raw, loaded, *, root, associated, sources, answ
     """Recognize a stored resume message through the card and the actual AA."""
     import ast
     import re
-    from .models import ConfirmationStatus
-    from .service import ConfirmationService, ConfirmationAnswerError
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.agent.confirmation.service import ConfirmationService, ConfirmationAnswerError
 
     if loaded.integrity_status != 'ok' or not isinstance(raw, str):
         return None
@@ -989,8 +973,6 @@ def _validate_stage_action(context: ResolutionContext, answer: Any) -> bool:
     return True
 
 
-
-
 def _question_identity(
     session_id: str,
     turn_id: str,
@@ -1127,10 +1109,9 @@ def metric_scope_formula_description(formula: dict[str, Any]) -> str:
             "所选列的业务对应关系由本次选择确认；文件列名不证明促销因果。")
 
 
-
 def _host_confirmation_binding(context, scope, requirement_ids=None):
     """Bind only uniquely declared current needs and existing read permissions."""
-    from data_agent.agent.request_requirements import ORIGIN
+    from data_agent.agent.request_context import ORIGIN
     from data_agent.agent.request_context import _source
     from data_agent.agent.request_requirements import target_datasets
     from data_agent.session.history import load_canonical_history
@@ -1304,8 +1285,6 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
     confirmation_id = candidate.confirmation_id.rsplit("_",1)[0]+"_"+hashlib.sha256(
         json.dumps([candidate.confirmation_id,version],separators=(",", ":")).encode()).hexdigest()[:24]
     return replace(candidate, confirmation_id=confirmation_id, data_version=version, resolution_params=params)
-
-
 
 
 def bind_referenced_decision(candidate, *, service, context, scope, request_id):
@@ -1492,7 +1471,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
         except (OSError, ValueError, KeyError, TypeError, PermissionError):
             return False
     if record.source=='native_business':
-        from data_agent.agent.request_requirements import business_task_binding
+        from data_agent.agent.publication.answer_source import business_task_binding
         binding=record.resolution_params.get('business_task_binding',{})
         return binding==business_task_binding(context,unfinished=binding.get('unfinished',False),data=binding.get('data'))
     binding = record.resolution_params.get("host_binding")
@@ -1522,7 +1501,6 @@ def _full_table_count_requirements(required, *, confirmed=False):
         and r["business_scope"]["quantity"] == "rows" and r.get("necessary_deliveries")
         and all(d.get("kind") == "measurement" and d.get("scope") == r["business_scope"]
                 for d in r["necessary_deliveries"]) for r in required)
-
 
 
 def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):

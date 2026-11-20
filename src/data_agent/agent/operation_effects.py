@@ -188,24 +188,23 @@ def _skill_state(name):
     if not any(path.is_relative_to(root.resolve()) for root in loader._dirs):raise ContractError("operation_permission","扩展对象不在配置目录内。")
     return {"exists":True,"enabled":skill.enabled,"loaded":name in loader._loaded,"path":str(path),"sha256":_file_state(path)["sha256"]}
 
-def capture_operation_binding(context,action,arguments, *, frame=None):
+def capture_operation_binding(context,action,arguments, *, frame=None, request_origin=None):
     if not operation_requested(action,arguments):return None
     spec=operation_spec(action,arguments);args=spec["arguments"]
     before={"session_id":context.session_id,"operation":spec}
+    if action in RECORD_OPERATIONS or action in BUSINESS_OPERATIONS:
+        from data_agent.agent.publication.contracts import fields, text, _require_digest
+        fields(request_origin, {'source_message_ref', 'source_request_sha256'})
+        text(request_origin['source_message_ref'], limit=128)
+        _require_digest(request_origin['source_request_sha256'], 'operation_record_origin', '原请求摘要须为准确 SHA。')
     if action in RECORD_OPERATIONS:
-        from data_agent.session.history import load_canonical_history
-        from data_agent.agent.request_context import current_request_message
-        current = current_request_message(context.session_id, load_canonical_history(context.session_id).messages)
-        before.update(source_message_ref=current['request_id'],source_request_sha256=digest(current['content']),
-            record_kind=RECORD_OPERATIONS[action][0],permission_scope='current_session_analysis_record')
+        before.update(request_origin, record_kind=RECORD_OPERATIONS[action][0],
+                      permission_scope='current_session_analysis_record')
     elif action in PROGRAM_OPERATIONS:
         before.update(code_sha256=digest(args['code']),permission_scope='current_session_python',
             source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
     elif action in BUSINESS_OPERATIONS:
-        from data_agent.session.history import load_canonical_history
-        from data_agent.agent.request_context import current_request_message
-        current = current_request_message(context.session_id, load_canonical_history(context.session_id).messages)
-        before.update(source_message_ref=current['request_id'],
+        before.update(source_message_ref=request_origin['source_message_ref'],
             business_ids=[r['id'] for r in context.analysis_state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'],
             requirement_hashes=[{'id':r['id'],'business':r.get('business_requirement_id'),
                 'source':r.get('source_message_ref'),'parent':r.get('parent_request_id'),'sha256':digest(encode(r))}
@@ -383,19 +382,15 @@ def _operation_effect(context, receipt, result, binding):
         import json
         from pathlib import Path
         from data_agent.config import get_config
-        from data_agent.session.history import list_artifacts,load_canonical_history
-        from data_agent.agent.request_context import _source
+        from data_agent.session.history import list_artifacts
+        from data_agent.agent.publication.facts import verify_record_request_origin
         kind,id_key=RECORD_OPERATIONS[action]
         prefix='sessions/'+session_id+'/'
         saved=result.get('saved','')
         if (before.get('permission_scope')!='current_session_analysis_record' or before.get('record_kind')!=kind
                 or result.get('type')!=kind or not isinstance(saved,str) or not saved.startswith(prefix+'analysis_flow/')):
             raise ContractError('operation_record','保存结果没有同会话、同类型的实际记录原件。')
-        origin=_source(load_canonical_history(session_id),before['source_message_ref'])
-        if digest(origin)!=before.get('source_request_sha256') or not any(
-                r['id'] in receipt.get('requirement_ids',[]) and r.get('source_message_ref')==before['source_message_ref']
-                for r in context.analysis_state.answer_requirements):
-            raise ContractError('operation_record_origin','记录保存不属于原规范请求。')
+        verify_record_request_origin(context, receipt, before)
         relative=saved[len(prefix):]
         own=(get_config().sessions_resolved/session_id).resolve();path=(own/relative).resolve()
         if not path.is_relative_to(own/'analysis_flow') or path.suffix!='.json' or not path.is_file():

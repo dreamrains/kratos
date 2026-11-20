@@ -104,7 +104,7 @@ def scoped_request(request):
     from data_agent.agent.publication.review_sources import mechanical_source_refs
     from data_agent.agent.publication.contracts import digest
     active = deepcopy(request)
-    active['wire_protocol'] = PROTOCOL
+    active['wire_protocol'] = _owned_review_contract.PROTOCOL
     claims = {claim['id']: claim for claim in active['claims']}
     context = active.setdefault('answer_context', {})
     retained = {p['ref'] for p in context.setdefault('selected_products', []) if p['kind'] == 'claim'}
@@ -253,7 +253,8 @@ def review_view(request):
     parts = {}
     for slot, part in decisions.items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
-                                         'limitations', 'measurement_scope', 'uncovered_request_spans') if key in part}
+                                         'limitations', 'measurement_scope', 'uncovered_request_spans',
+                                         'execution_context_ref') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
         row['return_contract'] = {disposition: {'required':sorted(required),'optional':sorted(optional)}
             for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))
@@ -294,9 +295,38 @@ def review_view(request):
     labels = request.get('claim_source_labels', {})
     claims = [_lean_claim(claim, slots[claim['id']], labels.get(claim['id'])) for claim in selected]
     from data_agent.agent.publication.review_contract import AUDIT_CHANNEL, RETURN_FIELDS
-    result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims,
+    result = {'protocol': _owned_review_contract.PROTOCOL, 'parts': parts, 'claims': claims,
               'response_contract': {'command': AUDIT_CHANNEL, 'keys': sorted(RETURN_FIELDS),
                                     'decision_slots': list(parts)}}
+    context_refs = {part['execution_context_ref'] for part in decisions.values()
+                    if part.get('execution_context_ref') is not None}
+    if context_refs:
+        from .contracts import hypothesis_execution_context
+        shared = request.get('hypothesis_execution_contexts', {})
+        contexts, context_keys = {}, {}
+        for slot, part in decisions.items():
+            if part.get('execution_context_ref') is None:
+                continue
+            value = deepcopy(hypothesis_execution_context(part, shared))
+            allowed = set(part.get('_model_claim_refs', part['claim_refs']))
+            # The existing grouped comparison is the transmitted complete
+            # product. Its omitted scalar duplicates confer no extra reads.
+            value['claim_bases'] = [basis for basis in value['claim_bases'] if basis['claim_id'] in allowed]
+            if {basis['claim_id'] for basis in value['claim_bases']} != allowed:
+                raise ContractError('hypothesis_execution_context', '审核候选的当前测量没有逐项原执行依据。')
+            used = {basis['receipt_id'] for row in value['claim_bases'] for basis in row['bases']}
+            value['executions'] = [row for row in value['executions'] if row['receipt_id'] in used]
+            for basis in value['claim_bases']:
+                if basis['claim_id'] not in slots:
+                    raise ContractError('hypothesis_execution_context', '审核未提供候选允许读取的完整测量集合。')
+                basis['claim_id'] = slots[basis['claim_id']]
+            key = encode(value)
+            if key not in context_keys:
+                reference = 'execution_context_' + str(len(context_keys))
+                context_keys[key] = reference
+                contexts[reference] = value
+            parts[slot]['execution_context_ref'] = context_keys[key]
+        result['hypothesis_execution_contexts'] = contexts
     products = {ref: {'kind': 'claim', 'source': slots[ref]} for ref in actual if ref in slots}
     for kind, key in (('artifact', 'artifacts'), ('effect', 'effects')):
         for product in context.get(key, ()):
@@ -445,7 +475,6 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
     return rows
 
 
-from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, digest, encode, fields
 from data_agent.agent.publication.numeric_literals import numeric_atoms
 
@@ -560,7 +589,7 @@ def compile_correction(request, part, runs, *, retained=None, knowledge_review=F
         raise ContractError('audit_correction_products', '审核纠偏不得移除或新增终稿选择的产品。')
     return corrected, evidence
 
-from data_agent.agent.publication.review_contract import PROTOCOL
+import data_agent.agent.publication.review_contract as _owned_review_contract
 
 
 from data_agent.agent.publication.contracts import ContractError

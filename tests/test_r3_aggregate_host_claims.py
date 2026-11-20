@@ -1,3 +1,5 @@
+import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, confirmed_component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -132,7 +134,7 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     forged={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':['rq_other'],'parts':[
         {'kind':'text','purpose':'interpretation','text':text,'claim_refs':published_refs(original,'claim')}]}]}
     with use_agent_context(loop.context):
-        body,error=_publication_owner.publish(loop,component_draft(_publication_owner.snapshot_for_turn(loop),sections=_component_json.loads(json.dumps(forged,ensure_ascii=False)).get('sections', [])));assert error is None
+        body,error=_publication_owner.publish(loop,component_draft(_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop),sections=_component_json.loads(json.dumps(forged,ensure_ascii=False)).get('sections', [])));assert error is None
     assert text not in body and has_number(body, 'amount_sum', 20.0)
     assert any(i['code']=='unknown_requirement_ref' for i in loop._accepted_answer['issues'])
 
@@ -274,7 +276,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     if fault=="missing_answer": (cfg.sessions_resolved/loop.session_id/ref["path"]).unlink()
     if fault in {"changed_source","missing_answer"}:
         with use_agent_context(loop.context),pytest.raises((ContractError,ValueError,OSError)):
-            runtime._baseline_product_views(loop,ref)
+            _owner_data_agent_agent_publication_answer_source._baseline_product_views(loop,ref)
         assert loop.context.analysis_state.tool_receipts==receipts
         assert len(loop.context.analysis_state.accepted_answers)==1
         return

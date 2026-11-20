@@ -1558,8 +1558,19 @@ class AgentLoop:
         mcp_binding=_capture_mcp_catalog_binding(self.context) if tool_name=="list_mcp_servers" else None
         inputs = {name: identity for name in names
                   if (identity := self.context.workspace.get_data_identity(name))}
-        from data_agent.agent.operation_effects import capture_operation_binding
+        from data_agent.agent.operation_effects import capture_operation_binding, RECORD_OPERATIONS, BUSINESS_OPERATIONS
         capture_options = {'frame': self._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
+        if capture_operation and tool_name in RECORD_OPERATIONS.keys() | BUSINESS_OPERATIONS:
+            from data_agent.agent.request_context import current_request_message
+            from data_agent.agent.publication.contracts import digest
+            frame = self._active_request_frame
+            if frame is not None:
+                original = {'request_id': frame.request_id, 'content': frame.source_span()['text']}
+            else:
+                from data_agent.session.history import load_canonical_history
+                original = current_request_message(self.session_id, load_canonical_history(self.session_id).messages)
+            capture_options['request_origin'] = {'source_message_ref': original['request_id'],
+                                                'source_request_sha256': digest(original['content'])}
         operation=capture_operation_binding(self.context,tool_name,arguments or {},**capture_options) if capture_operation else None
         if operation is not None and tool_name=='withdraw_current_analysis':
             from data_agent.tools.analysis_flow import _withdrawal
@@ -1965,7 +1976,7 @@ class AgentLoop:
         business_candidate=getattr(request,'business_candidate',None)
         if business_candidate is not None:
             from data_agent.agent.confirmation.models import QuestionCandidate
-            from data_agent.agent.request_requirements import business_task_binding
+            from data_agent.agent.publication.answer_source import business_task_binding
             if (not isinstance(business_candidate,QuestionCandidate) or business_candidate.source!='native_business'
                     or business_candidate.session_id!=self.session_id):
                 raise ValueError('Business confirmation does not match current original tasks.')
@@ -2287,7 +2298,7 @@ class AgentLoop:
         """
         from collections.abc import Mapping
         from data_agent.agent.publication.contracts import digest, encode
-        from data_agent.agent.request_requirements import ORIGIN
+        from data_agent.agent.request_context import ORIGIN
 
         prepared = record.continuation_context
         # ConfirmationRecord owns an outer MappingProxyType, not the JSON
@@ -3230,8 +3241,11 @@ class AgentLoop:
                         self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
                             'content': 'Suspended for user confirmation. confirmation_id=' + (suspension.confirmation_id or suspension.suspension_id)})
                         return events + [self._suspended_event(suspension)]
-                from data_agent.agent.publication.continuation_view import reject_repeated_calculation
-                reject_repeated_calculation(self, frame, definition, args)
+                from data_agent.agent.publication.continuation_view import repeated_calculation_scope, reject_repeated_calculation
+                repeated_scope = repeated_calculation_scope(self, frame, definition, args)
+                if repeated_scope is not None:
+                    from data_agent.agent.publication.snapshots import snapshot_for_turn
+                    reject_repeated_calculation(repeated_scope, snapshot_for_turn(self).as_dict())
                 if permission_error is not None:
                     raise permission_error
                 source_version = self._tool_source_version(tc.name, args)
@@ -3502,8 +3516,7 @@ class AgentLoop:
                 if (call.id not in proposal_errors
                         and not registry.get(call.name).argument_errors(call.arguments)):
                     try:
-                        bind_start_obligations(self, response.request_frame, call.arguments,
-                                               chart_field_present='comparison_charts' in call.arguments)
+                        bind_start_obligations(self, response.request_frame, call.arguments)
                         continue
                     except ContractError as exc:
                         proposal_errors[call.id] = exc

@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -77,13 +78,13 @@ def test_real_packet_builder_exposes_receipt_scope_to_existing_binding_prompt(en
     snapshot=component_snapshot(loop)
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,['curve_fitting'])
-    snapshot=_publication_owner.snapshot_for_turn(loop)
+    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     prompt=_publication_owner.publication_prompt(loop)
     assert "submit_answer" in prompt and "product_slots" in prompt and snapshot.digest not in prompt
     assert '"validation":"none"' in prompt and '"status":"unvalidated"' in prompt
     payload=draft(snapshot)
     loop.context.analysis_state.requirement_revision+=1
-    updated=_publication_owner.snapshot_for_turn(loop)
+    updated=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     assert updated.digest!=snapshot.digest
     from data_agent.agent.publication.contracts import PreparedDraft,ContractError
     with pytest.raises(ContractError,match='终稿'):

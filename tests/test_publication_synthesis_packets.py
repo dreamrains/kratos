@@ -1,4 +1,5 @@
 """Publication packet facts, omissions, original receipts, and rendered receipt summaries."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -218,7 +219,7 @@ class TestESeriesPacket:
             receipts.append(rid)
         from tests.support.publication_runtime import kernel_request_frame
         kernel_request_frame(loop,[])
-        host=_publication_owner.snapshot_for_turn(loop);answer=_host_answer(host)
+        host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);answer=_host_answer(host)
         assert {p['receipt_id'] for c in host.as_dict()['claims'] for p in c['basis_refs']}==set(receipts)
         assert len(host.as_dict()['claims'])==16 and answer['source_snapshot']['claims']==host.as_dict()['claims']
         from data_agent.llm.request_policy import resolve_request_budget

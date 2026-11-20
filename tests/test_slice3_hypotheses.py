@@ -1,6 +1,7 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
 from tests.support.component_drafts import component_draft
@@ -43,7 +44,7 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     if source=='changed_version':loop.context.workspace.add('sales',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[90.,80.,70.]}))
     elif source=='missing_original':
         original=Path(next(r['artifact_path'] for r in state.dataset_contracts if r.get('dataset')=='sales'));original_raw=original.read_bytes();original.rename(original.with_suffix('.preserved'));assert original.with_suffix('.preserved').read_bytes()==original_raw and not original.exists()
-    hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)[-1];snapshot=_publication_owner.snapshot_for_turn(loop);host=snapshot.as_dict()
+    hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)[-1];snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
     from tests.test_trusted_publication_runtime import draft
     reviewer=_HOriginalPublicReview(content);loop.auxiliary_llm_client=reviewer
     from tests.support.review_observation import observe_review
@@ -177,7 +178,7 @@ def _h_original_public_relation(request,part):
     # frozen candidate. Original no-cross-plan input requires exact applicability.
     original_texts=[r['source_request'] for r in request['requirements']]
     if any('不继承其他对象或其他正式计划的证据' in t for t in original_texts) and claims:
-        execution=part['execution_context'];current=execution['current_plan']
+        execution=request['hypothesis_execution_contexts'][part['execution_context_ref']];current=execution['current_plan']
         assert current['id'] and execution['executions']
         applicable={r['receipt_id'] for r in execution['executions'] if any(r['step']==s for s in current['steps'])}
         bases={row['claim_id']:{b['receipt_id'] for b in row['bases']} for row in execution['claim_bases']}
@@ -272,26 +273,44 @@ class _HOriginalPublicReview:
 
 
 def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=False):
-    from tests.test_trusted_publication_runtime import draft
-    snapshot=component_snapshot(loop);review=_HOriginalPublicReview(content,permitted_unknown=permitted_unknown)
-    loop.auxiliary_llm_client=review
-    host=snapshot.as_dict();requirements=[r for r in host['requirements'] if not r['withdrawn']]
-    owned={cid for r in requirements for key in ('claim_ids','product_claim_ids','context_claim_ids') for cid in r.get(key,[])}
-    selected=[c for c in host['claims'] if c['id'] in owned and c.get('target',{}).get('deliverable',True)]
-    raw=encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in requirements],'parts':[{'kind':'claim','ref':c['id']} for c in selected]}]})
-    if actions:raw=_h_with_reviewed_action_candidates(raw,host['requirements'])
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.llm.client import Response, ToolCall
     from tests.support.review_observation import observe_review
+    review = _HOriginalPublicReview(content, permitted_unknown=permitted_unknown)
+    loop.auxiliary_llm_client = review
+    _publication_owner.publication_prompt(loop)
+    snapshot = loop._publication_runtime.snapshot
+    host = snapshot.as_dict()
+    requirements = [r for r in host['requirements'] if not r['withdrawn']]
+    owned = {cid for r in requirements for key in ('claim_ids','product_claim_ids','context_claim_ids')
+             for cid in r.get(key, [])}
+    selected = [c for c in host['claims'] if c['id'] in owned and c.get('target', {}).get('deliverable', True)]
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    view = json.loads(frame.view_json)
+    slots = [key for key, product in view['product_slots'].items()
+             if product['kind'] == 'claim' and product['ref'] in {c['id'] for c in selected}]
+    text = [dict(purpose='conditional_action', text=item['candidate_action'])
+            for r in requirements for item in r.get('verified_limits', [])
+            if actions and item['kind'] == 'hypothesis_pending' and item['candidate_action']]
+    response = Response(tool_calls=[ToolCall('original-h-terminal', 'submit_answer',
+                                            {'content': text, 'products': slots})])
+    response.request_frame = frame
+    prepared = prepare_terminal_draft(loop, response)
     with observe_review(review):
-        body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(raw).get('sections', []))
-    assert error is None,error
-    assert persist_component_answer(loop,{'role':'assistant'},body) is None
-    answer=loop._accepted_answer;assert answer
+        body, error = _publication_owner.publish(loop, prepared)
+    assert error is None, error
+    assert _publication_owner.commit(loop, {'role': 'assistant'}, body) is None
+    answer = loop._accepted_answer
+    assert answer
     for claim in selected:
-        spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
-        assert spans and all(answer['body'][t['start']:t['end']]==t['rendered_text'] for t in spans)
-    if snapshot.as_dict().get('hypotheses'):assert review.calls==1
-    assert not any(c.get('target',{}).get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
-    return snapshot,answer,review
+        spans = [t for t in answer['render_trace'] if t.get('kind') == 'claim' and t.get('ref') == claim['id']
+                 and t.get('disposition') == 'accepted']
+        assert spans and all(answer['body'][t['start']:t['end']] == t['rendered_text'] for t in spans)
+    if host.get('hypotheses'):
+        assert review.calls == 1
+    assert not any(c.get('target', {}).get('statistic') == 'hypothesis_status' for c in answer['source_snapshot']['claims'])
+    return snapshot, answer, review
 
 
 def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持当前描述谓词'):
@@ -414,7 +433,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
         path=root/trend['detail_ref']['path'];backup=path.with_suffix('.preserved-original')
         assert path.resolve().is_relative_to(root.resolve()) and backup.resolve().is_relative_to(root.resolve()) and not backup.exists()
         raw=path.read_bytes();path.rename(backup);assert backup.read_bytes()==raw and not path.exists()
-        snapshot=component_snapshot(loop).as_dict();view=build_workbench_view(state)
+        snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict();view=build_workbench_view(state)
     assert not trend_ids & {c['id'] for c in snapshot['claims']}
     assert not trend_ids & {c['id'] for c in view['verified_conclusions']}
     assert comparison_ids <= {c['id'] for c in view['verified_conclusions']}
@@ -523,7 +542,7 @@ def test_original_h02_h03_real_other_object_and_formal_plan_receipts(engine,tmp_
         assert all(c['target']['dataset']=='other' for c in snap.as_dict()['claims'])
     if case=='other_plan':
         part=next(p for p in review.host_requests[0]['parts'] if p.get('hypothesis_id')==hid)
-        execution=part['execution_context'];assert execution['current_plan']['id']==second['id']
+        execution=snap.as_dict()['hypothesis_execution_contexts'][part['execution_context_ref']];assert execution['current_plan']['id']==second['id']
         original_step=next(e for e in execution['executions'] if e['receipt_id']==rid)
         assert original_step['plan_id']==first_plan['id'] and original_step['step']['step_id']=='hypothesis_original_a'
         assert any(s['step_id']=='hypothesis_original_b' and s['goal']=='original_b' for s in execution['current_plan']['steps'])
@@ -978,7 +997,7 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
     trace=next(t for t in answer['render_trace'] if t.get('kind')=='hypothesis' and t.get('relation')=='supported')
     hid=trace['ref'];assert trace['semantic_reviewed'] is True and trace['disposition']=='accepted'
     part=next(p for p in answer['source_snapshot']['hypotheses'] if p['hypothesis_id']==hid)
-    owner=part['business_requirement_id'];assert owner==state.active_business_requirement_id and part['execution_context']
+    owner=part['business_requirement_id'];assert owner==state.active_business_requirement_id and answer['source_snapshot']['hypothesis_execution_contexts'][part['execution_context_ref']]
     assert part['text']=='sales在这两个原窗口的amount合计不同。'
     claims={c['id']:c for c in answer['source_snapshot']['claims']}
     assert trace['evidence_refs'] and all(claims[c]['scope']['dataset'] == 'sales' for c in trace['evidence_refs'])
@@ -1031,7 +1050,7 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
             expected_output='当前原记录的限制边界',dataset_inputs=['sales'],combination_mode='independent',
             evidence_requirements=['原比较与未决原因边界'],required_evidence_step_ids=[],
             required_deliveries=[dict(requirement_id=owner,kind='limitation',scope={'datasets':['sales'],'metrics':['amount']},label='原竞争解释边界')]))
-        original_builder=native._hypothesis_execution_context;mutations=[]
+        original_builder=_owner_data_agent_agent_publication_snapshots._hypothesis_execution_context;mutations=[]
         def drift_after_original_builder(context,candidate,measured):
             value=original_builder(context,candidate,measured)
             if candidate.get('hypothesis_id')==hid and not mutations:
@@ -1042,8 +1061,8 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
                 mutations.append(dict(original_header=deepcopy(value['current_plan']),committed_plan=deepcopy(result['plan'])))
             return value
         with monkeypatch.context() as observers:
-            observers.setattr(native,'_hypothesis_execution_context',drift_after_original_builder)
-            with pytest.raises(ContractError) as refused:component_snapshot(loop)
+            observers.setattr(_owner_data_agent_agent_publication_snapshots,'_hypothesis_execution_context',drift_after_original_builder)
+            with pytest.raises(ContractError) as refused:_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
         assert mutations and refused.value.code=='hypothesis_execution_context'
         assert str(refused.value)=='冻结前当前计划或整步骤已变化。'
         assert state.analysis_plan==mutations[0]['committed_plan'] and state.tool_receipts==original_receipts
@@ -1072,7 +1091,7 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
             observe_phase('unrelated_real_business_and_plan_keeps_original_relation',True)
             continue_text='继续先前的竞争假设业务，登记新的正式比较计划，旧关系须按当前计划重新核对。'
             request(loop,continue_text)
-            from data_agent.agent.request_requirements import business_task_binding
+            from data_agent.agent.publication.answer_source import business_task_binding
             offered_businesses=business_task_binding(loop.context);assert owner in offered_businesses['task_ids']
             assert next(t for t in offered_businesses['tasks'] if t['id']==owner)['original_text']==next(r['original_text'] for r in state.answer_requirements if r['id']==owner)
             rid,continued=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':owner})

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -318,7 +319,7 @@ def test_diag11_original_complete_main_stream_keeps_proposal_and_part_ownership(
     source='rq_c686869be3f438251872'
     assert all(p['goal_refs']==[source] for p in call.arguments['content'])
     assert call.arguments['turn_proposal']['changes'][1]['presentation']['role']=='style'
-    host=HostSnapshot(encode(original('answer-2.json')['source_snapshot']))
+    host=freeze_host_snapshot(**{key: value for key, value in original('answer-2.json')['source_snapshot'].items() if key != 'schema'})
     sections=[{'requirement_ids':p['goal_refs'],'parts':[{'kind':'text',**{k:p[k] for k in ('purpose','text','claim_refs')}}]} for p in call.arguments['content']]
     result=compose_component(PublicationService(host), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).get('sections', [])).as_dict()
     assert any(i['code']=='unrequested_purpose' for i in result['issues'])
@@ -360,7 +361,7 @@ def test_original_misaccepted_sentences_reach_same_audit_with_actual_method_auth
     from data_agent.agent.publication.contracts import HostSnapshot,encode
     from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind
-    answer=original('answer-2.json'); host=HostSnapshot(encode(answer['source_snapshot']))
+    answer=original('answer-2.json'); host=freeze_host_snapshot(**{key: value for key, value in answer['source_snapshot'].items() if key != 'schema'})
     request=json.loads(original('0007-request.json')['messages'][-1]['content'])
     part=next(p for p in request['parts'] if '更接近测试或样本数据' in p['text'])
     seen=[]

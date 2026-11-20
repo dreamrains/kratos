@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import Any
 import hashlib
 import json
 import re
@@ -206,9 +207,26 @@ def validate_product_subject(subject):
     return subject
 
 
-@dataclass(frozen=True)
+def hypothesis_execution_context(part, contexts):
+    """Resolve only the current snapshot's exact host-issued context reference."""
+    if 'execution_context' in part:
+        raise ContractError('hypothesis_execution_context', '当前合同不接受候选内嵌执行上下文。')
+    reference = part.get('execution_context_ref')
+    if reference is None:
+        return None
+    if (not isinstance(contexts, dict) or not isinstance(reference, str)
+            or re.fullmatch(r'execution_context_(?:0|[1-9][0-9]*)', reference) is None
+            or reference not in contexts or not isinstance(contexts[reference], dict)):
+        raise ContractError('hypothesis_execution_context', '候选引用不属于同一快照的当前执行上下文。')
+    return contexts[reference]
+
+
+@dataclass(frozen=True, init=False)
 class HostSnapshot:
     _encoded: str
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError('Current snapshots must be constructed by freeze_host_snapshot.')
 
 
     @property
@@ -220,7 +238,11 @@ class HostSnapshot:
 
     def with_history_revision(self, revision):
         """Rebind only the journal revision after validating its exact extension."""
-        return HostSnapshot(encode(dict(self.as_dict(), history_revision=revision)))
+        if type(revision) is not int or revision < 0:
+            raise ContractError('invalid_revision', '宿主 revision 必须为非负整数。')
+        updated = object.__new__(HostSnapshot)
+        object.__setattr__(updated, '_encoded', encode(dict(self.as_dict(), history_revision=revision)))
+        return updated
 
 
 def text_unit_spans(original, units):

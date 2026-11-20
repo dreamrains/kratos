@@ -14,7 +14,8 @@ from .deliveries import chart_publication_gap
 
 def validate_prior_measurement(root, sources, proposal):
     """Verify the exact operand of a readback on the selected business."""
-    from data_agent.agent.request_requirements import _affirmative_clause_span, _literal_measurement, _without_upload_footer
+    from data_agent.agent.request_requirements import _affirmative_clause_span, _literal_measurement
+    from data_agent.agent.request_context import _without_upload_footer
 
     fields(proposal, {'dataset', 'source_text', 'quantity', 'metric'})
     dataset, quote = proposal['dataset'], proposal['source_text']
@@ -70,7 +71,7 @@ def bare_continuation_without_readback(root):
 
 def prior_measurement_demand(root):
     """The current request asks to read back a previously delivered statistic."""
-    from data_agent.agent.request_requirements import _without_upload_footer
+    from data_agent.agent.request_context import _without_upload_footer
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
     return bool(original and _OLD_MEASUREMENT_REFERENCE.search(original) and _MEASUREMENT_TERM.search(original))
@@ -78,7 +79,7 @@ def prior_measurement_demand(root):
 
 def explicit_cumulative_readback(root):
     """Only an explicit all/cumulative request may take several old members."""
-    from data_agent.agent.request_requirements import _without_upload_footer
+    from data_agent.agent.request_context import _without_upload_footer
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
     return bool(original and _CUMULATIVE_READBACK.search(original))
@@ -219,7 +220,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
     return result
 
 
-def reject_repeated_calculation(loop, frame, tool, arguments):
+def repeated_calculation_scope(loop, frame, tool, arguments):
     """Reuse an exact delivered product of the explicitly selected business."""
     if tool.name not in {'describe_dataset', 'compare_periods', 'curve_fitting'}:
         return
@@ -289,9 +290,14 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
             grouped.add(receipt['id'])
     if not (receipts or grouped):
         return
-    from data_agent.agent.publication.snapshots import snapshot_for_turn
-    snapshot = snapshot_for_turn(loop)
-    host = snapshot.as_dict()
+    return {'receipts': receipts, 'grouped': grouped, 'wanted': wanted,
+            'expected': expected, 'members': members}
+
+
+def reject_repeated_calculation(scope, host):
+    """Settle against the caller's one current snapshot, without assembling it."""
+    receipts, grouped, wanted = scope['receipts'], scope['grouped'], scope['wanted']
+    expected, members = scope['expected'], scope['members']
     current = {claim['id'] for claim in host['claims']
                if not claim.get('target', {}).get('completion_gap')
                and (any(proof['receipt_id'] in receipts for proof in claim['basis_refs'])

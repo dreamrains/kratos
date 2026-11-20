@@ -1,3 +1,4 @@
+import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.test_trusted_publication_semantics import engine
 
@@ -26,8 +27,8 @@ def test_expected_views_read_each_sealed_answer_once(engine):
 
     accepted_answer_owner.read_answer = counting
     try:
-        first = runtime._baseline_expected_views(loop, ref)
-        second = runtime._baseline_expected_views(loop, ref)
+        first = _owner_data_agent_agent_publication_answer_source._baseline_expected_views(loop, ref)
+        second = _owner_data_agent_agent_publication_answer_source._baseline_expected_views(loop, ref)
     finally:
         accepted_answer_owner.read_answer = original
     assert first == second

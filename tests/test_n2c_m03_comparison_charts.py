@@ -4,8 +4,8 @@ The comparison part is the sealed M03 original prompt.  Only the final chart
 sentence varies between the two original witnesses: the curve wording was
 saved ``answered`` with zero charts, while the "配一张" wording was ``partial``
 with one aggregate chart gap.  Both now carry the same structured proposal and
-must settle the same way; omitting the field must ask for it instead of
-completing without a chart decision.
+must retain the complete original and the same independently judged gap.
+A model omission or null cannot cancel the original request.
 """
 import io
 import json
@@ -45,7 +45,7 @@ def registration(proposal, wording='curve'):
     arguments = {'datasets': SOURCES}
     if proposal == 'object':
         arguments['comparison_charts'] = {
-            'comparison_text': COMPARISON_TEXT, 'chart_text': CHART_WORDINGS[wording]}
+            'chart_text': CHART_WORDINGS[wording]}
     elif proposal == 'null':
         arguments['comparison_charts'] = None
     return ('start_analysis', arguments)
@@ -65,7 +65,7 @@ def charts():
     }) for name in SOURCES]
 
 
-def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None):
+def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None, expected_missing_charts=None):
     actions = actions if actions is not None else [registration(proposal, wording), *comparisons()]
     if with_charts:
         actions += charts()
@@ -74,7 +74,26 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
                            [{'purpose': 'limitation', 'text': '两日样本仅作描述性比较；单位未声明。'}])
     if with_charts:
         author.coalesce_tools = {'compare_periods', 'create_chart'}
-    reviewer = RemainingReview()
+    expected_missing_charts = (tuple(SOURCES) if not with_charts and proposal in {'object','null','missing'}
+                               else ()) if expected_missing_charts is None else tuple(expected_missing_charts)
+    class OriginalChartReview(RemainingReview):
+        def chat(self, messages, system='', **kwargs):
+            from data_agent.agent.publication.live_review import INSTRUCTIONS
+            from data_agent.llm.client import Response
+            response = super().chat(messages, system=system, **kwargs)
+            if not expected_missing_charts or system != INSTRUCTIONS:
+                return response
+            # Independent original oracle: these six requested figures have
+            # no executed chart. A model null never changes that original.
+            body = json.loads(response.text)
+            pending = [slot for slot, part in self.wire[-1]['parts'].items() if part['kind'] == 'request']
+            assert pending and any((request or prompt(wording)) in self.wire[-1]['parts'][slot]['text'] for slot in pending)
+            for slot in pending:
+                body['decisions'][slot] = {'disposition': 'gap',
+                    'reason': '原问逐源图尚未交付：' + '、'.join(expected_missing_charts)}
+            return Response(text=json.dumps(body, ensure_ascii=False))
+
+    reviewer = OriginalChartReview()
     reviewer.authorization_permissions = 'all'
     app, manager = _app(author, reviewer)
     sid = 'm03_charts_' + wording + '_' + str(proposal) + '_' + tmp_path.name.replace('.', '_')
@@ -100,7 +119,7 @@ def _issues(events):
     return {value['tool_call_id']: value['code'] for kind, value in events if kind == 'tool_issue'}
 
 
-def test_sealed_m03_original_call_sequence_crosses_registration_only(tmp_path):
+def test_sealed_m03_original_protocol_is_strict_and_current_sequence_crosses_registration_only(tmp_path):
     from hashlib import sha256
     from pathlib import Path
     from zipfile import ZipFile
@@ -118,9 +137,18 @@ def test_sealed_m03_original_call_sequence_crosses_registration_only(tmp_path):
     actions = [(row['function']['name'], json.loads(row['function']['arguments'])) for row in calls]
     quote = actions[0][1]['comparison_charts']['comparison_text']
     assert len(quote) == 76 and request.count(quote) == 1
-    _, _, events, loop, answer = run_m03(tmp_path, 'sealed', actions=actions, request=request)
+    legacy_dir = tmp_path / 'original-protocol'
+    legacy_dir.mkdir()
+    _, _, legacy_events, legacy_loop, _ = run_m03(legacy_dir, 'original-protocol', actions=actions, request=request)
+    assert all(r['tool_name'] == 'tool_search' for r in legacy_loop.context.analysis_state.tool_receipts)
+    assert any(code in {'invalid_tool_arguments', 'operation_arguments'} for code in _issues(legacy_events).values())
+    # Current contract removes a mechanically supplied duplicate. This is an
+    # adapted fixed transport, never a claim that the old model passed it.
+    current = json.loads(json.dumps(actions))
+    current[0][1]['comparison_charts'].pop('comparison_text')
+    _, _, events, loop, answer = run_m03(tmp_path, 'current', actions=current, request=request)
     starts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
-    assert len(starts) == 1 and starts[0]['arguments'] == actions[0][1]
+    assert len(starts) == 1 and starts[0]['arguments'] == current[0][1]
     assert 'comparison_chart_origin' not in _issues(events).values()
     assert not [r for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] in {'compare_periods', 'create_chart'}]
@@ -129,7 +157,7 @@ def test_sealed_m03_original_call_sequence_crosses_registration_only(tmp_path):
 
 def test_failed_registration_pairs_dependencies_without_spending_six_error_allowances(tmp_path):
     action = registration('object')
-    action[1]['comparison_charts']['comparison_text'] = COMPARISON_TEXT + '拼造'
+    action[1]['comparison_charts']['chart_text'] = CHART_WORDINGS['curve'] + '拼造'
     _, reviewer, events, loop, _ = run_m03(tmp_path, 'invalid', actions=[action, *comparisons()])
     issues = list(_issues(events).values())
     assert issues.count('comparison_chart_origin') == 1
@@ -140,7 +168,11 @@ def test_failed_registration_pairs_dependencies_without_spending_six_error_allow
                    for kind, value in events)
 
 
-def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp_path):
+def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp_path, monkeypatch):
+    from plotly.graph_objects import Figure
+    def png_unavailable(*args, **kwargs):
+        raise OSError('Fixed unavailable optional PNG renderer; actual HTML and metadata are required.')
+    monkeypatch.setattr(Figure, 'to_image', png_unavailable)
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', with_charts=True)
 
     # One decision carries the comparisons first and the bound charts after
@@ -179,24 +211,39 @@ def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_
             if c['id'] in published_refs(answer, 'claim')} == set(SOURCES)
 
 
-def test_explicit_null_declines_charts_and_still_delivers_six_comparisons(tmp_path):
+def test_model_null_retains_original_chart_gap_and_delivers_six_comparisons(tmp_path):
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'null')
 
     assert not _issues(events)
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
-    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['requirement_outcomes']
-    assert not [g for g in answer['issues'] if g.get('code') == 'chart']
+    assert any(o['status'] != 'answered' for o in answer['requirement_outcomes']), answer['requirement_outcomes']
+    assert all(name in answer['body'] for name in SOURCES)
     assert {c['target']['dataset'] for c in answer['source_snapshot']['claims']
             if c['id'] in published_refs(answer, 'claim')} == set(SOURCES)
 
 
-def test_omitted_chart_field_is_refused_before_registration_and_comparisons(tmp_path):
+def test_omitted_chart_field_cannot_withdraw_the_original_duty_or_block_comparisons(tmp_path):
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'missing')
 
-    issues = _issues(events)
-    # The registration is refused first; every later comparison in that batch
-    # has no business binding and cannot complete the request.
-    assert 'comparison_charts_pending' in issues.values(), issues
-    assert not [r for r in loop.context.analysis_state.tool_receipts
-                if r['tool_name'] in {'start_analysis', 'compare_periods'}]
-    assert answer is None or all(o['status'] != 'answered' for o in answer['requirement_outcomes'])
+    assert not _issues(events)
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']) == 6
+    assert answer is not None and any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
+    assert all(name in answer['body'] for name in SOURCES)
+
+
+def test_erroneous_chart_proposal_cannot_enlarge_a_comparison_only_original(tmp_path):
+    # A real continuous comparison quote has no chart intent. The proposal may
+    # bind inputs, but it cannot turn six optional figures into mandatory work.
+    original = COMPARISON + ''.join('\n分析文件: ' + name + '.csv' for name in SOURCES)
+    start = registration('object')
+    start[1]['comparison_charts']['chart_text'] = COMPARISON_TEXT
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object',
+        actions=[start, *comparisons()], request=original, expected_missing_charts=())
+    assert not _issues(events)
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods']) == 6
+    assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+    assert not answer['source_snapshot']['requirements'][0].get('pending_deliveries')
+    reviewed = [part for wire in reviewer.wire for part in wire['parts'].values() if part['kind']=='request']
+    assert reviewed and any(original in part['text'] for part in reviewed)
+    assert len(reviewer.authorization_requests)==len(reviewer.wire)==1

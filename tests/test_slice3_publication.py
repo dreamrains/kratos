@@ -1,6 +1,7 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -80,7 +81,7 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
         and step['method_parameters']==described['arguments'] for step in plan['method_plan'])
     rid,result=native_tool_receipt(loop,route,'export_conversation',args)
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
-    snapshot=_publication_owner.snapshot_for_turn(loop);host=snapshot.as_dict()
+    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
     root=host['requirements'][0]
     parts=[{'kind':'claim','ref':cid} for cid in root.get('product_claim_ids',[])]
     body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})).get('sections', [])))
@@ -145,7 +146,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
         events=actual(call,round,frame,**kwargs)
         if call.name=='record_evidence_record':
             identity=call.arguments['record_json']['id']
-            snapshot=runtime.snapshot_for_turn(loop)
+            snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
             if identity=='early_original':
                 seen['early']=snapshot;seen['early_dict']=snapshot.as_dict()
                 (tmp_path/'early-current-boundary.json').write_text(json.dumps(dict(host=seen['early_dict'],messages=loop.messages,calls=model.calls),ensure_ascii=False),encoding='utf-8')

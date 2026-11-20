@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """diag19 originals across discovery, publication and canonical request ownership."""
@@ -269,7 +270,7 @@ def _assert_three_requirements_share_one_gap(source_snapshot, *, historical_layo
     from data_agent.agent.publication.contracts import HostSnapshot,encode
     from data_agent.agent.publication.service import PublicationService
     from tests.test_s5_retained_publication import fixed_review
-    host=HostSnapshot(encode(source_snapshot))
+    host=freeze_host_snapshot(**{key: value for key, value in source_snapshot.items() if key != 'schema'})
     root=next(r for r in source_snapshot['requirements'] if r.get('request_root'))
     sections=[dict(requirement_ids=[r['id']],parts=[dict(kind='claim',ref=c) for c in r['claim_ids']])
               for r in source_snapshot['requirements'] if not r['withdrawn']]

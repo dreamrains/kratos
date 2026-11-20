@@ -1,5 +1,6 @@
 """Observe host proof assertions separately from the actual SDK review view."""
 import data_agent.agent.publication.review_contract as _owner_data_agent_agent_publication_review_contract
+import data_agent.agent.publication.review_contract as _owner_data_agent_agent_publication_review_contract
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -32,7 +33,7 @@ def observe_review(client):
         active=current()
         if active is not None:active.review_failures.append(''.join(traceback.format_exception(error)))
         return failed(fallback,error,path)
-    with patch.object(PublicationService,'_evaluate_review',observe),patch.object(audit,'_failed',failure):
+    with patch.object(PublicationService,'_evaluate_review',observe),patch.object(_owner_data_agent_agent_publication_review_contract,'_failed',failure):
         yield
 
 

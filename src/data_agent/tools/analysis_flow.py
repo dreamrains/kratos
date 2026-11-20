@@ -62,7 +62,8 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     from data_agent.agent.publication.turns import current_turn_owner
     from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from data_agent.agent.request_requirements import business_task_binding, selected_business_task
+    from data_agent.agent.publication.answer_source import business_task_binding
+    from data_agent.agent.request_requirements import selected_business_task
     loop, frame = current_turn_owner()
     frame.validate_admission(loop)
     state=loop.context.analysis_state
@@ -165,13 +166,13 @@ def _business_obligations_schema(*, scope_required=False):
 _REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务。用 obligations 定位原问片段，comparison_charts 提交逐源制图的原比较句及制图句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务。用 obligations 定位原问片段，comparison_charts 只在需要定位制图语义时提交真实 chart_text；比较范围由宿主绑定，不重复抄写比较原句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
     declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
     schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
                       'obligations':_business_obligations_schema(),
                       'comparison_charts': {'type': ['object', 'null'], 'additionalProperties': False,
-                          'required': ['comparison_text', 'chart_text'],
-                          'properties': {'comparison_text': _REQUEST_QUOTE, 'chart_text': _REQUEST_QUOTE}},
+                          'required': ['chart_text'],
+                          'properties': {'chart_text': _REQUEST_QUOTE}},
                       'report_export_text': {**_REQUEST_QUOTE, 'type': ['string', 'null']},
                       'missing_source': {'type': ['object', 'null'], 'additionalProperties': False,
                           'required': ['source_text'], 'properties': {'source_text': _REQUEST_QUOTE,

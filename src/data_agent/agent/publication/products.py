@@ -84,7 +84,7 @@ def seal_products(loop, receipt):
     payload = {'schema': CONTRACT, 'implementation': _implementation(), 'session_id': loop.session_id,
         'receipt': deepcopy(receipt), 'claims': claims, 'gaps': gaps,
         'source_unit_binding': source_unit_binding(loop.context.analysis_state, receipt),
-        'input_binding': _input_binding(loop.context, receipt)}
+        'input_binding': _owned_facts._input_binding(loop.context, receipt)}
     path = persist_detail(loop.session_id, "receipt_" + receipt["id"], payload)
     receipt["product_ref"] = {"path": "tool_outputs/" + path.name,
         "sha256": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -246,7 +246,7 @@ def verify_product_seal(context, receipt):
     if not receipt.get("data_identities") or any(not persisted_receipt_identity_matches(state.session_id, n, identity)
                                                 for n, identity in receipt["data_identities"].items()):
         raise ContractError("product_source_stale", "原计算来源版本或权限已变化。")
-    if sealed.get('input_binding') != _input_binding(context, receipt):
+    if sealed.get('input_binding') != _owned_facts._input_binding(context, receipt):
         raise ContractError('product_input_binding', 'Original comparison metadata changed.')
     from data_agent.agent.publication.source_units import source_unit_binding
     if sealed['source_unit_binding'] != source_unit_binding(state, receipt):
@@ -254,10 +254,9 @@ def verify_product_seal(context, receipt):
     return sealed
 
 
-from data_agent.agent.publication.facts import _input_binding
+import data_agent.agent.publication.facts as _owned_facts
 
 
-from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode, digest
 from data_agent.agent.publication.facts import load_receipt_result
 from data_agent.agent.publication.native import resolve_hypothesis_claims

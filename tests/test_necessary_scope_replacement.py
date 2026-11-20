@@ -1,4 +1,5 @@
 """Confirmed changes retain the original necessary-result owner and history."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
 import json
 from copy import deepcopy
@@ -109,7 +110,7 @@ def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_aft
     assert {d['scope']['quantity']:d['id'] for d in original_root['necessary_deliveries']}=={'rows':ids['rows'],'max':ids['sum']}
     assert [c['confirmation_id'] for c in original_root['confirmed_necessary_scope']['scope_changes']]==[
         first.confirmation_id,second.confirmation_id]
-    host=_publication_owner.snapshot_for_turn(loop).as_dict()
+    host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     projected=next(r for r in host['requirements'] if r['id']==initial['id'])
     assert projected['necessary_scope']==original_root['confirmed_necessary_scope']
     assert json.dumps(loop._confirmation_runtime().get(loop.session_id,original.confirmation_id).to_dict(),

@@ -1,4 +1,5 @@
 """Original evidence references, cache revalidation, and tool budgets across sessions."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -98,7 +99,7 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  seed(loop)
  native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
  rid,_=native_tool_receipt(loop,'automatic','top_n',{'name':'orders','n':3000})
- host=_publication_owner.snapshot_for_turn(loop);before=host.as_dict();v=json.loads(_publication_owner.publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
+ host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);before=host.as_dict();v=json.loads(_publication_owner.publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
  d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
  if fault=='hash':args['expected_sha256']='0'*64
  if fault=='tail':fp.write_bytes(raw+b'changed')

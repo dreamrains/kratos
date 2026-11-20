@@ -21,6 +21,29 @@ from tests.support.publication_runtime import published_refs
 R4 = Path('artifacts/n2-natural-20261110-r4')
 
 
+def test_sdk_metadata_omits_host_dispatch_pointers_without_changing_any_argument_contract(engine):
+    from data_agent.tools.registry import registry
+
+    observed = []
+    for entry in registry.catalogue():
+        tool = registry.get(entry['name'])
+        capability = tool.capability
+        if capability is None or not capability.output_contract:
+            continue
+        original = deepcopy(capability.output_contract)
+        parameters = deepcopy(tool.argument_schema())
+        definition = tool.to_llm_schema()
+        metadata = json.loads(definition['description'].split('\n能力与前提：', 1)[1])
+        assert definition['parameters'] == parameters
+        assert 'adapter' not in metadata['output_contract'] and 'effect_adapter' not in metadata['output_contract']
+        for key, value in original.items():
+            if key not in {'adapter', 'effect_adapter'}:
+                assert metadata['output_contract'][key] == value
+        assert capability.output_contract == original
+        observed.append(tool.name)
+    assert {'compare_periods', 'describe_dataset', 'curve_fitting', 'derive_field'} <= set(observed)
+
+
 def original(name):
     with ZipFile(R4/'natural-run.zip') as z:
         raw = z.read('tmp/n2-real-1110-r4a/'+name)

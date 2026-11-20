@@ -31,9 +31,9 @@ class AuditSubmission:
 
     @cached_property
     def decisions(self):
-        value = strict_loads(self.arguments, max_bytes=MAX_AUDIT_BYTES)
-        fields(value, RETURN_FIELDS)
-        if value['command'] != AUDIT_CHANNEL:
+        value = strict_loads(self.arguments, max_bytes=_owned_review_contract.MAX_AUDIT_BYTES)
+        fields(value, _owned_review_contract.RETURN_FIELDS)
+        if value['command'] != _owned_review_contract.AUDIT_CHANNEL:
             raise ContractError('invalid_fields', '审核命令不符合预先声明。')
         if not isinstance(value['decisions'], dict):
             raise ContractError('audit_decisions', '审核须按本次宿主槽位分别返回裁决。')
@@ -47,7 +47,7 @@ class ReviewFrame:
 
 
 def review_frame(request):
-    if request.get('schema') != AUDIT_REQUEST_SCHEMA:
+    if request.get('schema') != _owned_review_contract.AUDIT_REQUEST_SCHEMA:
         raise ContractError('audit_request_version', '当前审核帧不接受历史请求。')
     return ReviewFrame(digest(encode(request)))
 
@@ -57,7 +57,7 @@ def admit_review(request, response, *, expected_frame=None):
     if request.get('wire_protocol') != PROTOCOL:
         raise ContractError('audit_request_version', '正式审核仅接收当前段裁决请求。')
     frame = expected_frame
-    if request.get('schema') != AUDIT_REQUEST_SCHEMA:
+    if request.get('schema') != _owned_review_contract.AUDIT_REQUEST_SCHEMA:
         raise ContractError('audit_request_version', '当前审核入口不接受历史请求版本。')
     if (type(frame) is not ReviewFrame or frame.purpose != 'publication_review'
             or frame.request_digest != digest(encode(request))
@@ -81,7 +81,7 @@ def review_parts(request, auditor):
     if auditor is None:
         return fallback, 'unavailable'
     try:
-        if request.get('schema') != AUDIT_REQUEST_SCHEMA or request.get('wire_protocol') != PROTOCOL:
+        if request.get('schema') != _owned_review_contract.AUDIT_REQUEST_SCHEMA or request.get('wire_protocol') != PROTOCOL:
             raise ContractError('audit_request_version', '正式审核仅接收当前段裁决请求。')
         if {p['part_id'] for p in request['parts'] if p['kind'] == 'request'} != {
                 row['part_id'] for row in request.get('_request_units', ())}:
@@ -93,10 +93,10 @@ def review_parts(request, auditor):
             raise ContractError('audit_identity', '审核快照或草案身份不一致。')
         decisions = response.decisions
     except Exception as exc:
-        return {pid: _failed(row, exc, getattr(exc, 'path', [])) for pid, row in fallback.items()}, 'unavailable'
+        return {pid: _owned_review_contract._failed(row, exc, getattr(exc, 'path', [])) for pid, row in fallback.items()}, 'unavailable'
 
     result = dict(fallback)
-    slots = decision_slots(request)
+    slots = _owned_review_contract.decision_slots(request)
     malformed = []
     intended = {}
     for slot, row in decisions.items():
@@ -115,7 +115,7 @@ def review_parts(request, auditor):
             if corrected is not None:
                 parts[pid] = corrected
         except (ValueError, TypeError, KeyError) as exc:
-            result[pid] = _failed(fallback[pid], exc, ['decisions', slot] + getattr(exc, 'path', []))
+            result[pid] = _owned_review_contract._failed(fallback[pid], exc, ['decisions', slot] + getattr(exc, 'path', []))
             result[pid]['issue']['submitted_decision'] = deepcopy(submitted)
     for pid, part in parts.items():
         if part['kind'] not in {'style', 'constraint'} or result[pid]['disposition'] != 'accept':
@@ -124,7 +124,7 @@ def review_parts(request, auditor):
             if ref not in parts or (result[ref]['disposition'] == 'accept' and not result[ref].get('coverage_excluded'))]
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
         if not support:
-            result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
+            result[pid] = _owned_review_contract._failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
     result.update(settle_reviewed_duties(request, result, parts, intended, malformed))
     if malformed and result:
         result[next(iter(result))]['issues'] = malformed
@@ -138,7 +138,7 @@ def review_parts(request, auditor):
 def _admit_segment(request, part, row, corrected, evidence):
     from data_agent.agent.publication.live_review import scoped_literal_evidence, unmeasured_knowledge_candidate
 
-    decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=MAX_REASON_CHARS),
+    decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=_owned_review_contract.MAX_REASON_CHARS),
                 'evidence_refs': row['evidence_refs']}
     if row.get('coverage_excluded'):
         decision['coverage_excluded'] = True
@@ -156,7 +156,7 @@ def _admit_segment(request, part, row, corrected, evidence):
                 'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])})}
     elif part['kind'] == 'hypothesis':
         _hypothesis_trace(part, row, decision)
-    if part['kind'] != 'text' and not set(decision['evidence_refs']).issubset(review_evidence_refs(request, part)):
+    if part['kind'] != 'text' and not set(decision['evidence_refs']).issubset(_owned_review_sources.review_evidence_refs(request, part)):
         raise ContractError('audit_evidence', '审核引用了当前片段以外的证据。')
     return decision
 
@@ -170,7 +170,7 @@ def _text_trace(request, part, decision, bindings, roles):
     mechanical = mechanical_source_refs(bindings) if decision['disposition'] == 'accept' else {
         'claims': [], 'requirements': [], 'rules': []}
     combined = list(dict.fromkeys(evidence + mechanical['claims'] + mechanical['requirements']))
-    if not set(combined).issubset(review_evidence_refs(request, part)):
+    if not set(combined).issubset(_owned_review_sources.review_evidence_refs(request, part)):
         raise ContractError('audit_evidence', '机械来源不属于当前片段。')
     status = 'semantic_only' if not proofs else 'bound_checks' if decision['disposition'] == 'accept' else 'unassessed'
     decision.update(host_bindings=bindings, semantic_sources=evidence, mechanical_sources=mechanical,
@@ -190,6 +190,6 @@ def _hypothesis_trace(part, row, decision):
     decision.update(relation=relation, limitations=deepcopy(limits))
 
 
-from data_agent.agent.publication.review_contract import AUDIT_CHANNEL, AUDIT_REQUEST_SCHEMA, MAX_AUDIT_BYTES, MAX_REASON_CHARS, RETURN_FIELDS, _failed, decision_slots
+import data_agent.agent.publication.review_contract as _owned_review_contract
 
-from data_agent.agent.publication.review_sources import review_evidence_refs
+import data_agent.agent.publication.review_sources as _owned_review_sources

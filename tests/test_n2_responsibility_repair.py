@@ -1,4 +1,5 @@
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.request_context as _owner_data_agent_agent_request_context
 from copy import deepcopy
 import json
@@ -404,7 +405,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     from data_agent.agent.publication import turns
     monkeypatch.setattr(_owner_data_agent_agent_request_context, 'ensure_request_root', keep_old_in_resumed_membership)
     original = loop._prepare_provider_request
-    snapshot = runtime.snapshot_for_turn
+    snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn
     refusals, rebuilt = [], []
 
     def observe_snapshot(*args, **kwargs):
@@ -412,7 +413,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
             rebuilt.append(kwargs)
         return snapshot(*args, **kwargs)
 
-    monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', observe_snapshot)
 
     def prepare():
         if loop._terminal_repair is not None:

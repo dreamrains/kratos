@@ -343,7 +343,7 @@ def receipt_verified_descriptive_directions(
     return {key: value for key, value in verified.items() if value}
 
 
-def _candidate_execution_scope(state, candidate):
+def _candidate_execution_scope(state, candidate, execution_contexts):
     """Identity/currentness of already reviewed scope; never a relation oracle.
 
     Called only by the existing candidate_evidence_snapshot owner. Original
@@ -353,6 +353,10 @@ def _candidate_execution_scope(state, candidate):
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import encode, ContractError
     from data_agent.agent.publication.facts import load_execution_plan
+    from data_agent.agent.publication.contracts import hypothesis_execution_context
+    meta = hypothesis_execution_context(candidate, execution_contexts)
+    if meta is None:
+        return {'state': 'unassessed', 'reason': '没有本快照的当前执行上下文。'}
     context = get_current_context()
     if (context is None or context.session_id != state.session_id
             or getattr(context, 'analysis_state', None) is None):
@@ -380,7 +384,7 @@ def _candidate_execution_scope(state, candidate):
             needed = {candidate['dataset']: candidate['source_data_identity']}
             if owner.get('source_data_identities',{}).get(candidate['dataset']) != needed[candidate['dataset']]:
                 raise ContractError('hypothesis_execution_context','冷读候选来源不属原业务当前版本。')
-            for execution in candidate['execution_context']['executions']:
+            for execution in meta['executions']:
                 matches = [r for r in state.tool_receipts if r.get('id') == execution['receipt_id']]
                 if len(matches) != 1 or matches[0].get('data_identities') != execution['data_identities']:
                     raise ContractError('hypothesis_execution_context','冷读原回执来源不符。')
@@ -401,11 +405,10 @@ def _candidate_execution_scope(state, candidate):
                 if trust_delivery_gap(cold.analysis_state,
                         {'kind':'hypothesis','scope':{'datasets':sorted(needed)}}):
                     raise ContractError('hypothesis_execution_context','冷读来源原件或权限尚未核定。')
-                return _candidate_execution_scope(state,candidate)
+                return _candidate_execution_scope(state,candidate,execution_contexts)
         except (ValueError,OSError,KeyError,TypeError):
             return {'state':'unassessed','reason':'原会话、计划、来源原件或权限不能完成冷核。'}
     live = context.analysis_state
-    meta = candidate['execution_context']
     before_plan = encode(live.analysis_plan or {})
     before_active = live.active_business_requirement_id
     owner_id = candidate['business_requirement_id']
@@ -477,7 +480,7 @@ def _candidate_execution_scope(state, candidate):
         return {'state':'unassessed','reason':'原计划、步骤或执行权限不能复核。'}
 
 
-def candidate_evidence_snapshot(state, candidate):
+def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
     """Identity of current measurements offered to one semantic decision."""
     from .publication.native import RESULT_FIELDS
     tools = set(RESULT_FIELDS) | {'describe_dataset', 'compare_periods'}
@@ -493,8 +496,8 @@ def candidate_evidence_snapshot(state, candidate):
             and owners.intersection(r.get('requirement_ids', []))
             and dataset in r.get('data_identities', {})
             and (not source or all(r['data_identities'][dataset].get(k) == source.get(k) for k in ('version_id', 'fingerprint')))]
-    if candidate.get('execution_context') is not None:
-        result.append({'execution_scope': _candidate_execution_scope(state, candidate)})
+    if candidate.get('execution_context_ref') is not None:
+        result.append({'execution_scope': _candidate_execution_scope(state, candidate, execution_contexts)})
     elif candidate.get('kind') == 'hypothesis' and candidate.get('part_id'):
         # Historical accepted semantic parts stay readable, but their absent
         # execution applicability is not reconstructed from a latest plan.

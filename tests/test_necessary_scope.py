@@ -1,4 +1,5 @@
 """Original intent through real tools, the original card and durable choices."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
 import json
 from copy import deepcopy
@@ -332,7 +333,7 @@ def test_durable_scope_reaches_real_host_snapshot_and_rejects_duplicate_need_ide
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='scope_snapshot',frame=frame)
     record=answer(loop,active,'confirm_scope')
-    snapshot=_publication_owner.snapshot_for_turn(loop).as_dict()
+    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     current=next(r for r in snapshot['requirements'] if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
     confirmed=current['necessary_scope']
     assert confirmed['confirmation_id']==record.confirmation_id

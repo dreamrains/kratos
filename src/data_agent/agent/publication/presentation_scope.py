@@ -10,7 +10,8 @@ _SOLE_DIFFERENCE = re.compile(r'(?:只|仅|只需|只要|仅需)\s*(?:报告|给
 
 def _sole_difference_scope(root, receipts):
     """The request asks only for the difference and one compare receipt proves it."""
-    from data_agent.agent.request_requirements import _without_upload_footer, analysis_obligation_sources, _DIRECTIVE_CLAUSES, _REQUEST
+    from data_agent.agent.request_context import _without_upload_footer
+    from data_agent.agent.request_requirements import analysis_obligation_sources, _DIRECTIVE_CLAUSES, _REQUEST
     from ..request_language import affirmative_directive
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))

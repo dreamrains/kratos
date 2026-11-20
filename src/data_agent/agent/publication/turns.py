@@ -70,7 +70,7 @@ def current_baseline_metadata_owner(context=None):
     state = ctx.analysis_state
     history = load_canonical_history(ctx.session_id)
     proxy = SimpleNamespace(session_id=ctx.session_id, context=ctx)
-    root = current_request_root(state, history.messages)
+    root = _owned_request_context.current_request_root(state, history.messages)
     if root is None:
         return None
     selection = _selected_rewrite_basis(proxy, history, state.answer_requirements)
@@ -213,7 +213,7 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
 
 
 def terminal_tool_definitions(loop=None):
-    root = current_request_root(loop.context.analysis_state, loop.messages) if loop is not None else None
+    root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages) if loop is not None else None
     if getattr(loop, '_terminal_repair', None) is not None or (
             root and root.get('execution_authorization', {}).get('status') in {'decided', 'rejected'}):
         return [terminal_tool_definition(loop)]
@@ -227,7 +227,7 @@ def terminal_recovery_checkpoint(loop):
     confirmation continuation also persists these fields in its turn tracking.
     """
     from data_agent.session.history import _read_meta_file, _session_dir
-    request_id = current_request_message(loop.session_id, loop.messages).get('request_id')
+    request_id = _owned_request_context.current_request_message(loop.session_id, loop.messages).get('request_id')
     saved = _read_meta_file(_session_dir(loop.session_id)).get('terminal_recovery', {})
     if (request_id and isinstance(saved, dict) and saved.get('request_id') == request_id
             and saved.get('used')):
@@ -357,11 +357,11 @@ class RequestFrame:
         history = load_canonical_history(loop.session_id)
         view = getattr(loop, "_publication_request_view", {})
         sources = loop.context.workspace._publication_source_identities()
-        source = request_source_view(loop, history)
+        source = _owned_request_context.request_source_view(loop, history)
         if tools is not None and source != getattr(loop, '_publication_request_source', None):
             raise ContractError('request_source_view', '实际请求原文视图与规范历史不一致。')
         if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v2'
-                or view.get('request_source') != public_request_source(source)):
+                or view.get('request_source') != _owned_request_context.public_request_source(source)):
             raise ContractError('request_source_view', '实际请求未提供本版完整原文与全部引用区间。')
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
         return cls(loop.session_id, loop._publication_turn_id, source["request_id"],
@@ -398,11 +398,11 @@ class RequestFrame:
         offered=json.loads(self.view_json).get('original_request_slots',{})
         row=offered.get(reference) if isinstance(reference,str) else None
         state = loop.context.analysis_state
-        original = _original_request_rows(state, current_request_root(state, loop.messages)) if row else []
+        original = _owned_request_requirements._original_request_rows(state, _owned_request_context.current_request_root(state, loop.messages)) if row else []
         if not any(reference == f'original_{i}' and row == candidate for i, candidate in enumerate(original)):
             raise ContractError('scope_amendment_origin','具名变更须选择本次实际提供的同业务旧原请求。',
                 path=['original_ref'],fault_scope='call',recoverability='correct_proposal')
-        _verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id), [row])
+        _owned_request_requirements._verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id), [row])
         return deepcopy(row)
 
     def visible_refs(self):
@@ -484,10 +484,10 @@ class RequestFrame:
             raise ContractError('request_scope_ref','撤回须选择本次实际提供的同业务原追问。',
                 path=['scope','source_request'],fault_scope='call',recoverability='correct_proposal')
         history = load_canonical_history(loop.session_id)
-        current = current_request_message(loop.session_id, history.messages).get('request_id')
-        if _prior_request_rows(loop.context.analysis_state, current, selected=row['id']) != [row]:
+        current = _owned_request_context.current_request_message(loop.session_id, history.messages).get('request_id')
+        if _owned_request_requirements._prior_request_rows(loop.context.analysis_state, current, selected=row['id']) != [row]:
             raise ContractError('stale_request_scope','原追问已变化、撤回或不再属于当前业务。')
-        _verify_request_spans(loop.session_id, history, [row])
+        _owned_request_requirements._verify_request_spans(loop.session_id, history, [row])
         return deepcopy(row)
 
     def require_offered_tool(self, loop, registry, name, *, _inspect=_inspect_permission,
@@ -595,17 +595,18 @@ def _admission_state(state):
 def current_business_owner(loop):
     """The selected business of this canonical request, independent of intent tags."""
     state = loop.context.analysis_state
-    root = current_request_root(state, loop.messages)
+    root = _owned_request_context.current_request_root(state, loop.messages)
     if root is None:return None
     from data_agent.agent.request_requirements import request_business_owners
     return next(iter(request_business_owners(state, root).values()), None)
 
 
-def bind_start_obligations(loop, frame, arguments, *, chart_field_present=None):
+def bind_start_obligations(loop, frame, arguments):
     """Retain the proposed original duties before independent action permission."""
-    from data_agent.agent.request_requirements import analysis_obligation_sources, bind_proposed_analysis_obligations, LOCAL_ANALYSIS_BINDING_VERSION
+    from data_agent.agent.request_requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
+    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
     frame.validate_admission(loop)
-    root = ensure_request_root(loop)
+    root = _owned_request_context.ensure_request_root(loop)
     # This binds original spans and current ticket metadata only. The actual
     # start/read guards still wait for the real choice; blocking this producer
     # would also prevent the existing record-only card from ever becoming ready.
@@ -615,7 +616,7 @@ def bind_start_obligations(loop, frame, arguments, *, chart_field_present=None):
     if key in frame.checked_starts:
         return
     sources, obligations = bind_proposed_analysis_obligations(
-        loop, root, arguments, chart_field_present=chart_field_present)
+        loop, root, arguments)
     if not sources:
         return
     if old:
@@ -662,14 +663,14 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     if tool.name == 'read_file' and arguments.get('view') == 'accepted_answer':
         from data_agent.agent.publication.answer_source import qualify_read
         qualify_read(loop, frame, arguments, fresh=True)
-        root = ensure_request_root(loop)
+        root = _owned_request_context.ensure_request_root(loop)
         # Exact expression-source access belongs to the current canonical
         # request, never to the previous calculation's active execution cursor.
         return {'requirement_ids': [root['id']], 'required_delivery_ids': [],
                 'execution_deliveries': [], 'input_data_identities': {}}
     if tool.name == 'preview_data':
         from data_agent.agent.local_analysis_permission import approved_preview_scope, approved_preview_reservation
-        root = ensure_request_root(loop)
+        root = _owned_request_context.ensure_request_root(loop)
         if approval := approved_preview_scope(root):
             _, identity = approved_preview_reservation(loop, root, arguments, approval)
             return {'requirement_ids': [root['id']], 'required_delivery_ids': [], 'execution_deliveries': [],
@@ -681,11 +682,10 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     empty_exploration = not declarations and tool.name in EXPLORATION_TOOLS
     if not declarations and not empty_exploration:
         return False
-    root = ensure_request_root(loop)
+    root = _owned_request_context.ensure_request_root(loop)
     state = loop.context.analysis_state
     if tool.name == 'start_analysis':
-        bind_start_obligations(loop, frame, arguments,
-                               chart_field_present='comparison_charts' in (call.arguments or {}))
+        bind_start_obligations(loop, frame, arguments)
     from data_agent.agent.request_requirements import business_input_current, independent_continuation, request_business_owners
     owners = request_business_owners(state, root)
     before = deepcopy(state.__dict__)
@@ -1007,7 +1007,7 @@ def _select_rewrite_source(loop, response):
         from data_agent.agent.publication.answer_source import build_rewrite_choice
 
         frame = response.request_frame
-        root = current_request_root(loop.context.analysis_state, loop.messages)
+        root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
         if not root or root.get('request_upload_sources') or root.get('execution_authorization'):
             raise ContractError('execution_rewrite_scope', '本次请求还有独立来源或已裁定的执行范围。')
         candidate = build_rewrite_choice(loop, frame, arguments,
@@ -1161,7 +1161,7 @@ def _prepare_terminal_draft(loop, response):
     rewrite = view.get('rewrite_material')
     if not rewrite:
         from data_agent.agent.execution_authorization import verified_rewrite_selection
-        root = current_request_root(loop.context.analysis_state, loop.messages)
+        root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
         if root and verified_rewrite_selection(loop, root):
             raise ContractError('stale_answer_baseline', '本轮所选原答的准确材料不可核。')
     if rewrite:
@@ -1260,7 +1260,7 @@ def _prepare_terminal_draft(loop, response):
     offered_context = {'text':offered_owner['source_request'],
                        'claim_refs':[ref for ref in offered_owner.get('context_claim_ids',offered_owner['claim_ids'])
                                      if ref in frame.visible_refs()['claim']]}
-    actual_context = {'text': answer_request_text(view), 'claim_refs': view['answer_request']['claim_refs']}
+    actual_context = {'text': _owned_request_context.answer_request_text(view), 'claim_refs': view['answer_request']['claim_refs']}
     if actual_context != offered_context:
         raise ContractError('request_context_view', '实际投递的原请求回答范围与宿主冻结绑定不一致。')
     supported = ([] if view.get('model_view_issue') else [ref for ref in
@@ -1340,4 +1340,5 @@ def _prepare_terminal_draft(loop, response):
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared
 
-from data_agent.agent.request_context import _original_request_rows, _prior_request_rows, _verify_request_spans, answer_request_text, current_request_message, current_request_root, ensure_request_root, public_request_source, request_source_view
+import data_agent.agent.request_requirements as _owned_request_requirements
+import data_agent.agent.request_context as _owned_request_context

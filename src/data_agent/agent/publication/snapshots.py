@@ -4,25 +4,31 @@ from data_agent.session.artifact_paths import ARTIFACT_DIRS
 from data_agent.agent.publication.contracts import ContractError, GAP_STATUSES, HostSnapshot, PURPOSES, _require_digest, _unique, _validate_gap, encode, fields, prior_delivery_records, refs, source_gap_id, text
 from data_agent.agent.publication.source_scope import retained_use_claims, validate_catalog_binding, validate_file_binding, validate_mcp_catalog_binding, validate_skills_binding
 
-def validate_hypothesis_execution_context(part, claims, plan_id):
+def validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_sha256):
     """Check the host projection shape and its exact same-snapshot claim bases.
 
     Original plan authenticity remains the existing native plan loader's duty.
     """
-    value = part.get('execution_context')
+    from .contracts import hypothesis_execution_context
+    value = hypothesis_execution_context(part, contexts)
     if value is None:
+        if part['claim_refs']:
+            raise ContractError('hypothesis_execution_context', '当前候选测量缺少同一快照的执行上下文。')
         return
     from data_agent.agent.analysis_plan_contracts import MAX_EXECUTABLE_STEPS_PER_BATCH
     fields(value, {'current_plan', 'candidate_plan_id', 'executions', 'claim_bases'})
     if not isinstance(value['candidate_plan_id'], str):
         raise ContractError('hypothesis_execution_context', '原候选计划身份类型无效。')
+    if value['candidate_plan_id'] != part.get('candidate_plan_id', ''):
+        raise ContractError('hypothesis_execution_context', '共享执行上下文不属于本候选的原计划。')
     if value['candidate_plan_id']:
         text(value['candidate_plan_id'])
     current = value['current_plan']
     fields(current, {'id', 'plan_sha256', 'steps'})
-    if current['id'] != plan_id:
+    if current['id'] != plan_id or current['plan_sha256'] != plan_sha256:
         raise ContractError('hypothesis_execution_context', '当前计划投影不属于同一冻结快照。')
     text(current['id']);text(current['plan_sha256'])
+    _require_digest(current['plan_sha256'], 'hypothesis_execution_context', '当前计划摘要无效。')
     if (not isinstance(current['steps'], list)
             or len(current['steps']) > MAX_EXECUTABLE_STEPS_PER_BATCH):
         raise ContractError('hypothesis_execution_context', '当前步骤投影必须沿原计划上限。')
@@ -42,10 +48,15 @@ def validate_hypothesis_execution_context(part, claims, plan_id):
     for row in value['executions']:
         fields(row, {'receipt_id','plan_id','plan_sha256','step','method','arguments','result_sha256','data_identities'})
         for key in ('receipt_id','plan_id','plan_sha256','method','result_sha256'):text(row[key])
+        for key in ('plan_sha256', 'result_sha256'):
+            _require_digest(row[key], 'hypothesis_execution_context', '原执行摘要无效。')
         if row['receipt_id'] in executions or not isinstance(row['step'],dict):
             raise ContractError('hypothesis_execution_context', '原执行身份重复或缺整步骤。')
         if not isinstance(row['step'].get('step_id'),str) or not isinstance(row['arguments'],dict) or not isinstance(row['data_identities'],dict):
             raise ContractError('hypothesis_execution_context', '原执行方法或来源结构无效。')
+        if (row['plan_id'] == current['id'] and row['plan_sha256'] == current['plan_sha256']
+                and row['step'] not in current['steps']):
+            raise ContractError('hypothesis_execution_context', '同一计划的摘要或原整步骤不一致。')
         executions[row['receipt_id']] = row
     host = {claim['id']: claim for claim in claims}
     used = set()
@@ -71,8 +82,12 @@ def validate_hypothesis_execution_context(part, claims, plan_id):
 def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_revision,
            mode, requirements, claims, artifacts, data_identities, plan_id="",
            uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(), current_use_views=(),
-           current_use_requirements=None):
+           current_use_requirements=None, hypothesis_execution_contexts=None, plan_sha256=''):
     if effects is None:effects=[]
+    contexts = {} if hypothesis_execution_contexts is None else hypothesis_execution_contexts
+    if (not isinstance(contexts, dict) or len(contexts) > 128
+            or any(not isinstance(key, str) or not isinstance(value, dict) for key, value in contexts.items())):
+        raise ContractError('hypothesis_execution_context', '共享执行上下文必须为当前有界映射。')
     if not isinstance(current_use_views, (list, tuple)) or len(current_use_views) > 2048:
         raise ContractError('current_use_view', '必要用途视图须为有界清单。')
     text(session_id, limit=128)
@@ -614,7 +629,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     payload = dict(session_id=session_id,turn_id=turn_id,history_revision=history_revision,
         requirement_revision=requirement_revision,mode=mode,requirements=requirements,claims=claims,
         artifacts=artifacts,effects=list(effects),data_identities=data_identities,plan_id=plan_id,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs),
-        current_use_views=list(current_use_views))
+        current_use_views=list(current_use_views), hypothesis_execution_contexts=contexts, plan_sha256=plan_sha256)
     if current_use_views:
         use_claims = retained_use_claims(claims, current_use_views)
         requirements_by_id = {r['id']: r for r in requirements}
@@ -644,12 +659,18 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 raise ContractError('hypothesis_binding', '候选必须引用同一快照的当前测量。')
             if part.get('source_artifact', {}).get('session_id') != session_id:
                 raise ContractError('hypothesis_binding', '候选原件不属于当前会话。')
-            validate_hypothesis_execution_context(part, claims, plan_id)
+            validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_sha256)
         payload['hypotheses'] = list(hypotheses)
+    if set(contexts) != {p['execution_context_ref'] for p in hypotheses if p.get('execution_context_ref') is not None}:
+        raise ContractError('hypothesis_execution_context', '共享映射不能夹带无当前候选引用的其他执行。')
     encoded = encode(payload)
     if len(encoded.encode("utf-8")) > 2_000_000:
         raise ContractError("snapshot_size", "宿主快照超过大小上限。")
-    return HostSnapshot(encoded)
+    # This is the single domain construction boundary. The representation
+    # deliberately has no public encoded-bytes constructor.
+    snapshot = object.__new__(HostSnapshot)
+    object.__setattr__(snapshot, '_encoded', encoded)
+    return snapshot
 
 
 from copy import deepcopy
@@ -793,7 +814,6 @@ def _hypothesis_execution_context(context, hypothesis_set, measured):
                 executions=list(execution.values()), claim_bases=claim_bases)
 
 
-from copy import deepcopy
 from contextlib import contextmanager
 import logging
 from time import monotonic
@@ -809,8 +829,10 @@ from data_agent.agent.publication.requirements import bind_requirements, project
 from data_agent.agent.publication.presentation_scope import current_publication_requirement, presentation_applies
 from data_agent.agent.request_requirements import target_datasets
 from data_agent.agent.publication.facts import verify_publication_artifacts, verify_publication_source_trust
-from data_agent.agent.publication.products import _product_identities, _product_maps, _product_subject, _restrict_catalogue, collect_products
-from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _host_settlement_current, _review_context, _rewrite_candidates, _selected_rewrite_basis, _verify_carried_checks, answer_baselines, source_lookups
+from data_agent.agent.publication import products as product_owner
+from data_agent.agent.publication.products import _product_identities, _product_maps, _product_subject, _restrict_catalogue
+from data_agent.agent.publication import answer_source
+from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _host_settlement_current, _review_context, _rewrite_candidates, _selected_rewrite_basis, _verify_carried_checks, source_lookups
 
 class _PublicationRead(NamedTuple):
     projection: dict
@@ -1006,7 +1028,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     from data_agent.agent.publication.deliveries import catalogue, formal_product_owners, product_admissions, project_deliveries
     hypotheses = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') in owners]
     if issued_products is None:
-        issued_products = collect_products(state, loop.session_id, receipt_ids=relevant,
+        issued_products = product_owner.collect_products(state, loop.session_id, receipt_ids=relevant,
             hypothesis_refs=hypotheses, _with_rows=True,
             previous_checks=previous_read.native_checks if previous_read else None)
     all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = issued_products
@@ -1113,7 +1135,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                                       {row['request_id'] for row in prior_requests})
                   if offer_rewrites and root else {})
     reused = {rewrite_source[2]['answer_id']: rewrite_source[2]} if rewrite_source is not None else {}
-    baselines = {b['answer_id']: b for b in answer_baselines(loop, answers=related, settlement=settled, reused=reused)}
+    baselines = {b['answer_id']: b for b in answer_source.answer_baselines(loop, answers=related, settlement=settled, reused=reused)}
 
     completed_changes = _completed_source_change_requests(root, owners, scoped.answer_requirements,
                                                            projected, inherited_origins)
@@ -1214,27 +1236,36 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     from data_agent.agent.hypotheses import candidate_evidence_snapshot
     host_claims = {claim['id']: claim for claim in claims}
     execution_plan = encode(state.analysis_plan) if hypothesis_parts else None
+    execution_contexts, context_refs = {}, {}
     for part in hypothesis_parts:
         part['claim_refs'] = [cid for cid in part['claim_refs'] if cid in host_claims]
+        execution = None
         if part['claim_refs']:
             context = get_current_context()
             if context is None or context.session_id != loop.session_id or context.analysis_state is not state:
                 raise ContractError('hypothesis_execution_context', '冻结前没有同一真实执行所有者。')
             candidate = dict(part, plan_id=part.get('candidate_plan_id', ''))
-            part['execution_context'] = _hypothesis_execution_context(context, candidate,
+            execution = _hypothesis_execution_context(context, candidate,
                 [host_claims[cid] for cid in part['claim_refs']])
-        if part.get('execution_context') is not None and encode(state.analysis_plan) != execution_plan:
+            if execution is not None:
+                key = encode(execution)
+                if key not in context_refs:
+                    reference = 'execution_context_' + str(len(context_refs))
+                    context_refs[key] = reference
+                    execution_contexts[reference] = execution
+                part['execution_context_ref'] = context_refs[key]
+        if execution is not None and encode(state.analysis_plan) != execution_plan:
             raise ContractError('hypothesis_execution_context', '冻结前当前计划或整步骤已变化。')
-        part['evidence_snapshot'] = candidate_evidence_snapshot(state, part)
+        part['evidence_snapshot'] = candidate_evidence_snapshot(state, part, execution_contexts=execution_contexts)
         if part['claim_refs']:
-            if part['execution_context'] is None:
+            if execution is None:
                 # Preserve the candidate, evidence records and historical facts,
                 # but offer no current measurement binding for a closed relation.
                 # The existing audit_hypothesis_evidence guard still owns refusal.
                 part['claim_refs'] = []
             elif part['evidence_snapshot'][-1].get('execution_scope', {}).get('state') != 'current':
                 raise ContractError('hypothesis_execution_context', '冻结前原计划执行适用性未核。')
-    if any(part.get('execution_context') is not None for part in hypothesis_parts) and encode(state.analysis_plan) != execution_plan:
+    if execution_contexts and encode(state.analysis_plan) != execution_plan:
         raise ContractError('hypothesis_execution_context', '冻结前当前计划或整步骤已变化。')
     from data_agent.agent.publication.continuation_view import bare_continuation_without_readback, explicit_cumulative_readback, partial_delivery_refs, prior_measurement_operand
     delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
@@ -1310,8 +1341,9 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         requirements=projected, claims=claims, artifacts=artifacts, effects=effects,
         data_identities=_product_identities(claims, artifacts, effects),
         plan_id=(state.analysis_plan or {}).get("id", ""),uses_result_context=mode=="result_followup",confirmation_refs=confirmations,
+        plan_sha256=(state.analysis_plan or {}).get('plan_sha256', ''),
         current_use_views=current_use_views, current_use_requirements=scoped.answer_requirements,
-        hypotheses=hypothesis_parts)
+        hypotheses=hypothesis_parts, hypothesis_execution_contexts=execution_contexts)
     receipt_ids = _snapshot_receipt_ids({'claims': claims, 'artifacts': artifacts, 'effects': effects})
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
@@ -1429,7 +1461,8 @@ def _verify_publication_origins(loop, host, messages, read_sources):
     for part in host.get('hypotheses', []):
         source = part['source_artifact']
         refs = [ref for ref in state.hypothesis_sets if ref.get('id') == source['id'] and ref.get('sha256') == source['sha256']]
-        if len(refs) != 1 or candidate_evidence_snapshot(state, part) != part.get('evidence_snapshot'):
+        if len(refs) != 1 or candidate_evidence_snapshot(state, part,
+                execution_contexts=host.get('hypothesis_execution_contexts', {})) != part.get('evidence_snapshot'):
             raise ContractError('publication_hypothesis', '终局生成后假设原件或当前证据已变化。')
         resolve_artifact(session_id=loop.session_id, artifact_id=source['id'], path=source['path'],
                          kind=source['type'], description=source['description'], expected_sha256=source['sha256'])
@@ -1440,7 +1473,7 @@ class _PublicationArtifactsChanged(ContractError):
         self.invalid = invalid
 
 def _verify_publication_products(loop, host, read):
-    from data_agent.agent.publication.facts import load_filter_historical_basis
+    from data_agent.agent.publication.source_archives import load_filter_historical_basis
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.products import verify_product_receipts
 

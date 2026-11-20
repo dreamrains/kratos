@@ -12,9 +12,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import threading
-import uuid
 
 
 from data_agent.config import get_config
@@ -366,13 +364,6 @@ def ingest_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
     return "\n".join(lines)
 
 
-
-
-
-
-
-
-
 UPLOAD_OBJECT_BINDING_SOURCE = "host_upload_object_binding.v1"
 UPLOAD_OBJECT_BINDING_SPEC = "upload_object_binding.v1"
 
@@ -550,7 +541,7 @@ def _named_historical_upload(context, original):
 def historical_reload_offer(loop, root, scope):
     """Offer only the old ticket and target named by this terminal-phase request."""
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.request_requirements import business_task_binding
+    from data_agent.agent.publication.answer_source import business_task_binding
     from data_agent.session.task_manager import task_manager
 
     if (not root or scope is None or scope.phase != 'synthesis' or not scope.plan_id
@@ -630,7 +621,8 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
     from data_agent.agent.operation_effects import _input_effect, historical_source_operation, source_change_effect_matches
     from data_agent.agent.request_context import canonical_request_sources
-    from data_agent.agent.request_requirements import business_task_binding, selected_business_owners
+    from data_agent.agent.publication.answer_source import business_task_binding
+    from data_agent.agent.request_requirements import selected_business_owners
     from data_agent.agent.request_requirements import target_datasets
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
     from data_agent.agent.publication.accepted_answers import _parse_accepted_answer
@@ -960,7 +952,6 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
         return slot
     except (ValueError, OSError, KeyError, TypeError, AttributeError, PermissionError):
         return None
-
 
 
 def build_upload_object_binding_candidate(loop, frame, proposal, *, turn_id):
@@ -1402,10 +1393,20 @@ def guard_upload_object_business_replacement(context, *, data, replacement, owne
             # now consumes the genuine choice under its own C14 permission.
 
 
-
-
-
-
-
-
-
+def verified_upload_sources(loop, uploads):
+    """Verify request tickets against the actual current source objects."""
+    workspace = loop.context.workspace
+    sources = workspace._publication_source_identities()
+    verified = {}
+    for upload in uploads:
+        name = upload['dataset']
+        identity = sources.get(name)
+        origins = (identity or {}).get('source_origins', [])
+        if (not identity or workspace.get_metadata(name, '_upload_id') != upload['upload_id']
+                or workspace.get_metadata(name, '_source_sha256') != upload['sha256']
+                or len(origins) != 1 or origins[0].get('kind') != 'uploaded_file'
+                or origins[0].get('file_sha256') != upload['sha256']
+                or origins[0].get('session_id') != loop.session_id):
+            continue
+        verified[name] = identity
+    return verified

@@ -1,4 +1,5 @@
 """Verified retention curve claims, original unit evidence, and bound chart rendering."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
@@ -125,7 +126,7 @@ def test_host_keeps_current_curve_facts_when_other_receipts_fill_prompt_budget(e
         _v2_execute(loop,'run_python',{'code':"df=get_dataset('渠道 A'); result={'context':"+repr([f'source {index} detail {item}' for item in range(20)])+"}",'purpose':f'background {index}','inputs':['渠道 A'],'outputs':[{'key':'context','kind':'table'}]})
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,[])
-    host=_publication_owner.snapshot_for_turn(loop);answer=_host_answer(host)
+    host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);answer=_host_answer(host)
     assert any(c['basis_refs'][0]['receipt_id']==rid and c['value']==.2296 for c in host.as_dict()['claims'])
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     prompt=_publication_owner.publication_prompt(loop)

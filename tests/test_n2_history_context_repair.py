@@ -133,8 +133,7 @@ def _six_source_author(*, charts, prompt=None):
     # The structured field states the chart decision even when it declines.
     proposal = None
     if charts and prompt:
-        proposal = {'comparison_text': prompt.partition('。')[0] + '。',
-                    'chart_text': prompt.rsplit('\n', 1)[-1]}
+        proposal = {'chart_text': prompt.rsplit('\n', 1)[-1]}
     actions = [('start_analysis', {'datasets': names, 'comparison_charts': proposal})]
     actions.extend(('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'],
         'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for name in names)

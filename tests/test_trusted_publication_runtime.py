@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -268,7 +269,7 @@ def _current_evidence_chart(loop):
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,['create_chart'])
     execute(loop,'describe_dataset',{'name':'orders','record_count':True})
-    claims=_publication_owner.snapshot_for_turn(loop).as_dict()['claims']
+    claims=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()['claims']
     row,=[c for c in claims if c['target'].get('tool')=='describe_dataset' and c['target'].get('statistic')=='rows']
     _publication_owner.publication_prompt(loop)
     frame=kernel_request_frame(loop,['create_chart'])
@@ -284,7 +285,7 @@ def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engin
     request(loop,"画当前金额趋势",{'kind': 'chart', 'scope': {'datasets': ['orders']}},kind="result")
     rid,result=_current_evidence_chart(loop)
     assert rid,result
-    snapshot=_publication_owner.snapshot_for_turn(loop);host=snapshot.as_dict()
+    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
     assert len(host["artifacts"])==1 and host["requirements"][0]["artifact_ids"]==[host["artifacts"][0]["id"]]
     body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])));assert error is None and "charts/" in body
     before=load_canonical_history(loop.session_id)
@@ -748,7 +749,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     request(loop, '画当前金额趋势', {'kind':'chart', 'scope':{'datasets':['orders']}}, kind='result')
     rid,result=_current_evidence_chart(loop)
     assert rid,result
-    snapshot = _publication_owner.snapshot_for_turn(loop)
+    snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     body, error = _publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])))
     assert error is None and _publication_owner.commit(loop, {'role':'assistant'}, body) is None
     saved = load_session(sid)

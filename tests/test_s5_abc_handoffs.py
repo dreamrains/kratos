@@ -1,4 +1,5 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
@@ -13,14 +14,14 @@ from tests.test_trusted_publication_semantics import engine
 
 
 @pytest.mark.parametrize('selection', ['omitted', 'empty', 'explicit'])
-def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, selection):
+def test_required_slot_defaults_preserve_original_outputs_for_every_terminal_selection(engine, selection):
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
     loop, _ = engine
     frame = _computed(loop)
     slots = json.loads(frame.view_json)['product_slots']
     assert slots and all(type(p['included_by_default']) is bool for p in slots.values())
-    assert not any(p['included_by_default'] for p in slots.values())
+    assert {p['target'].get('statistic') for p in slots.values() if p['included_by_default']} == {'rows', 'sum'}
     selected = [slot for slot, p in slots.items()
                 if p.get('target', {}).get('statistic') in {'rows', 'sum'}]
     payload = {'content': []}
@@ -28,28 +29,24 @@ def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, sel
         payload['products'] = selected if selection == 'explicit' else []
     prepared = prepare_terminal_draft(loop, _submission(frame, payload)).as_dict()
     refs = [p['ref'] for section in prepared['sections'] for p in section['parts'] if p['kind'] == 'claim']
-    claims = {c['id']: c for c in component_snapshot(loop).as_dict()['claims']}
-    if selection == 'explicit':
-        assert {claims[ref]['target']['statistic']: claims[ref]['value'] for ref in refs} == {'rows': 12, 'sum': 120}
-    else:
-        assert refs == []  # No automatic all-selection or prose-to-product fill.
+    claims = {c['id']: c for c in loop._publication_runtime.snapshot.as_dict()['claims']}
+    assert {claims[ref]['target']['statistic']: claims[ref]['value'] for ref in refs} == {'rows': 12, 'sum': 120}
     terminal = next(d for d in json.loads(frame.tools_json) if d['name'] == 'submit_answer')
     assert 'products' not in terminal['parameters']['required']
 
 
 def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp_path):
     from tests.test_snapshot_read_proof_boundaries import _source
-    loop, _, _ = _source(engine, tmp_path)
-    from data_agent.agent.request_context import ensure_request_root
-    from data_agent.agent.execution_authorization import authorize_once
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    ensure_request_root(loop)
-    auxiliary = loop.auxiliary_llm_client
-    try:
-        loop.auxiliary_llm_client = FixedAuthorizationClient(permitted='none')
-        authorize_once(loop)
-    finally:
-        loop.auxiliary_llm_client = auxiliary
+    loop, _, _ = _source(engine, tmp_path, formal=False)
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from data_agent.llm.client import ToolCall
+    proposals = [ToolCall('start', 'start_analysis', {'datasets': ['orders']}),
+        ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})]
+    native_operation_request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。',
+                             [p.name for p in proposals], proposed=proposals)
+    for call in proposals:
+        receipt, result = native_tool_receipt(loop, 'automatic', call.name, call.arguments)
+        assert receipt, result
     _publication_owner.publication_prompt(loop)
     slots = loop._publication_request_view['product_slots']
     defaults = [p for p in slots.values() if p['included_by_default']]
@@ -162,7 +159,15 @@ def _measured_candidate(loop, tmp_path):
     loop.context.workspace.get('orders').to_csv(source, index=False)
     loaded = json.loads(reload_data(str(source), 'orders'))
     assert loaded.get('status') == 'loaded' and 'error' not in loaded
-    kernel_request_frame(loop, ['start_analysis'], '基于orders记录两个竞争解释并报告amount合计，保持描述性边界。')
+    from data_agent.llm.client import ToolCall
+    candidates = [
+        {'statement': 'orders的amount合计为180。', 'claim_type': 'descriptive', 'target_metrics': ['amount']},
+        {'statement': 'orders的amount合计为0。', 'claim_type': 'descriptive', 'target_metrics': ['amount']}]
+    proposals = [ToolCall('start', 'start_analysis', {'datasets': ['orders']}),
+        ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
+        ToolCall('candidates', 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})]
+    kernel_request_frame(loop, [p.name for p in proposals],
+        '基于orders记录两个竞争解释并报告amount合计，保持描述性边界。', proposed=proposals)
     _, started = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['orders']})
     assert started['status'] == 'started'
     _, described = native_tool_receipt(loop, 'automatic', 'describe_dataset', {
@@ -170,17 +175,66 @@ def _measured_candidate(loop, tmp_path):
     assert 'error' not in described, described
     assert described['shape']['rows'] == 12
     assert next(c for c in described['field_statistics'] if c['name'] == 'amount')['stats']['sum'] == 180
-    _, proposed = native_tool_receipt(loop, 'automatic', 'propose_hypotheses', {'data': 'orders', 'candidates': [
-        {'statement': 'orders的amount合计为180。', 'claim_type': 'descriptive', 'target_metrics': ['amount']},
-        {'statement': 'orders的amount合计为0。', 'claim_type': 'descriptive', 'target_metrics': ['amount']}]})
+    _, proposed = native_tool_receipt(loop, 'automatic', 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})
     assert proposed['status'] == 'registered'
-    snapshot = _publication_owner.snapshot_for_turn(loop).as_dict()
+    snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     assert len(snapshot['hypotheses']) == 2
     part = snapshot['hypotheses'][0]
-    assert part['execution_context'] and part['claim_refs']
+    assert 'execution_context' not in part and part['claim_refs']
+    assert snapshot['hypothesis_execution_contexts'][part['execution_context_ref']]
     assert part['evidence_snapshot'][-1]['execution_scope']['state'] == 'current'
     claims = [c for c in snapshot['claims'] if c['id'] in part['claim_refs']]
     return snapshot, part, claims
+
+
+def test_shared_hypothesis_context_keeps_each_candidates_exact_execution_bounds(engine, tmp_path):
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    from data_agent.agent.publication.contracts import ContractError
+
+    loop, _ = engine
+    host, part, _ = _measured_candidate(loop, tmp_path)
+    assert len(host['hypotheses']) == 2 and len(host['hypothesis_execution_contexts']) == 1
+    reference = part['execution_context_ref']
+    assert {p['execution_context_ref'] for p in host['hypotheses']} == {reference}
+    assert all('execution_context' not in p for p in host['hypotheses'])
+    assert freeze_host_snapshot(**host).as_dict() == host
+
+    def changed(kind):
+        value = deepcopy(host)
+        candidate = value['hypotheses'][0]
+        context = value['hypothesis_execution_contexts'][reference]
+        if kind == 'missing_ref':
+            candidate['execution_context_ref'] = 'execution_context_99'
+        elif kind == 'bool_ref':
+            candidate['execution_context_ref'] = True
+        elif kind == 'embedded':
+            candidate['execution_context'] = context
+        elif kind == 'candidate_plan':
+            context['candidate_plan_id'] += '_other'
+        elif kind == 'current_plan':
+            context['current_plan']['id'] += '_other'
+        elif kind == 'plan_sha':
+            context['current_plan']['plan_sha256'] = 'sha256:' + '0' * 64
+        elif kind == 'source_version':
+            identity = next(iter(context['executions'][0]['data_identities'].values()))
+            identity['version_id'] += '_other'
+        elif kind == 'result_sha':
+            context['executions'][0]['result_sha256'] = 'sha256:' + '0' * 64
+        elif kind == 'basis_path':
+            context['claim_bases'][0]['bases'][0]['result_path'] = ['invented']
+        elif kind == 'candidate_subset':
+            candidate['claim_refs'] = candidate['claim_refs'][:-1]
+        elif kind == 'extra_field':
+            context['unverified'] = True
+        else:
+            value['hypothesis_execution_contexts']['execution_context_99'] = deepcopy(context)
+        return value
+
+    for kind in ('missing_ref', 'bool_ref', 'embedded', 'candidate_plan', 'current_plan', 'plan_sha',
+                 'source_version', 'result_sha', 'basis_path', 'candidate_subset', 'extra_field', 'unused_context'):
+        with pytest.raises(ContractError) as refused:
+            freeze_host_snapshot(**changed(kind))
+        assert refused.value.code in {'hypothesis_execution_context', 'invalid_fields'}, kind
 
 
 def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relation(engine, tmp_path):
@@ -207,10 +261,10 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     _, continued = native_tool_receipt(loop, 'automatic', 'continue_analysis', {'task_id': owner})
     assert continued['status'] == 'continued'
     assert state.analysis_plan is None and state.hypothesis_sets == candidate_files
-    now = _publication_owner.snapshot_for_turn(loop).as_dict()
+    now = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     assert len(now['hypotheses']) == 2
     for candidate in now['hypotheses']:
-        assert candidate['execution_context'] is None and candidate['claim_refs'] == []
+        assert 'execution_context' not in candidate and candidate.get('execution_context_ref') is None and candidate['claim_refs'] == []
         marker = candidate['evidence_snapshot'][-1]['execution_scope']
         assert marker['state'] == 'unassessed' and '当前执行计划尚未建立' in marker['reason']
     assert {c['id'] for c in old['claims']} <= {c['id'] for c in now['claims']}

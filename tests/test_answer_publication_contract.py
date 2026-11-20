@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -232,7 +233,7 @@ def test_ac38_small_medium_large_fixtures_stay_bounded_without_provider_calls(en
         execute(loop,"run_python",{"code":code,'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
         from tests.support.publication_runtime import kernel_request_frame
         kernel_request_frame(loop,[])
-        current=_publication_owner.snapshot_for_turn(loop)
+        current=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
         groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
         assert len(groups)==case["group_count"] and groups[-1]["count"]==(case["group_count"]-1)*10
         assert len(_publication_owner.publication_prompt(loop))<=manifest["prompt_max_chars"]

@@ -1,4 +1,5 @@
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
@@ -242,7 +243,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
         loop.prepare_for_bound_upload()
         loop.context.workspace.add("orders",pd.DataFrame({"amount":[20,20]}))
         second=loop.run_turn_structured(text).content
-        assert "180块钱" not in second and not _publication_owner.snapshot_for_turn(loop).as_dict()["claims"]
+        assert "180块钱" not in second and not _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()["claims"]
 
 
 def _income_actual(engine):

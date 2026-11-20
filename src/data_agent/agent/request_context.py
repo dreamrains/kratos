@@ -106,59 +106,9 @@ def prior_request_context(session_id, history, request_id, *, strict=False, expa
             break
     return list(reversed(context))
 
-def _prior_request_rows(state, current, *, selected=None):
-    roots={r['id']:r for r in state.answer_requirements if r.get('request_root')}
-    rows=[]
-    candidates = roots.values() if selected is None else [roots.get(selected)]
-    for req in candidates:
-        if req is None:
-            continue
-        business=req.get('business_requirement_id')
-        if (req.get('lifecycle_status')!='active' or not business or business==req['id']
-                or req.get('source_message_ref')==current or business not in roots
-                or roots[business].get('lifecycle_status')!='active' or req.get('source_answer_id')):
-            continue
-        rows.append({'id':req['id'],'business_id':business,'source_message_ref':req['source_message_ref'],
-            'source_start':req['source_start'],'source_end':req['source_end'],'text':req['original_text']})
-    return rows
-
-def _original_request_rows(state, root):
-    from data_agent.agent.request_requirements import selected_business_owners
-    owners=selected_business_owners(state,[root['id']] if root else [])
-    if len(owners)!=1:return []
-    business=next(iter(owners))
-    rows=[]
-    for req in state.answer_requirements:
-        if (not req.get('request_root') or req.get('lifecycle_status')!='active'
-                or req.get('business_requirement_id')!=business or req['id']==root['id']
-                or req.get('source_answer_id')):continue
-        a,b=req['source_start'],req['source_end']
-        rows.append({'owner_requirement_id':req['id'],'business_requirement_id':business,
-            'source_message_ref':req['source_message_ref'],'source_start':a,'source_end':b,
-            'original_text':req['original_text']})
-    return rows
-
-def request_context_slots(state, history, request_id, root, *, verified_history=None):
-    """Project both exact-reference namespaces from one canonical history."""
-    prior = _prior_request_rows(state, request_id)
-    original = _original_request_rows(state, root)
-    _verify_request_spans(state.session_id, history, [*prior, *original], verified_history=verified_history)
-    return ({f'request_{i}': row for i, row in enumerate(prior)},
-            {f'original_{i}': row for i, row in enumerate(original)})
-
-def _verify_request_spans(session_id, history, rows, *, verified_history=None):
-    if not rows:
-        return
-    from data_agent.agent.request_context import canonical_request_sources
-    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows},
-                                        session_id, verified_history=verified_history)
-    for row in rows:
-        if sources[row['source_message_ref']][row['source_start']:row['source_end']] != row.get('text', row.get('original_text')):
-            raise ContractError('requirement_source', '旧原请求与规范历史不一致。')
 
 def ensure_request_root(loop):
     """Retain the original request before any selected child or model call."""
-    from data_agent.agent.request_requirements import ORIGIN
     from data_agent.agent.publication.contracts import digest
     history = load_canonical_history(loop.session_id)
     message = current_request_message(loop.session_id, history.messages)
@@ -183,12 +133,11 @@ def ensure_request_root(loop):
             source_message_ref=message['request_id'], source_start=0, source_end=len(message['content']),
             source_history_revision=history.revision, source_history_digest=history.sha256)
         if data_context:
-            from data_agent.agent.local_analysis_permission import verified_upload_sources
+            from data_agent.session.uploads import verified_upload_sources
             identities = verified_upload_sources(loop, bound_uploads['uploads'])
             existing['request_upload_sources'] = {
                 u['dataset']: {'filename': u['filename'], 'identity': identities[u['dataset']]}
                 for u in bound_uploads['uploads'] if u['dataset'] in identities}
-        from data_agent.agent.confirmation.runtime import confirmation_order
         if order := confirmation_order(existing):
             existing['confirmation_order'] = order
         state.answer_requirements.append(existing)
@@ -232,7 +181,6 @@ def current_request_message(session_id, messages):
 
 def current_request_root(state, messages):
     """Pure canonical ownership, also used by cold session projections."""
-    from data_agent.agent.request_requirements import LOCAL_ANALYSIS_BINDING_VERSION
     message = current_request_message(state.session_id, messages)
     if not message:
         return None
@@ -296,3 +244,30 @@ def _request_source_reader(snapshot, session_id, *, verified_history=None):
 def canonical_request_sources(snapshot, refs, session_id, *, verified_history=None):
     resolve = _request_source_reader(snapshot, session_id, verified_history=verified_history)
     return {ref: resolve(ref) for ref in refs}
+
+
+import re
+
+ORIGIN = "canonical_requirement.v4"
+
+LOCAL_ANALYSIS_BINDING_VERSION = 6
+
+def _upload_reference_lines(intake):
+    return {'分析文件: ' + ticket['filename'] for ticket in intake.values()}
+
+def _without_upload_footer(original, intake):
+    """Blank the browser's file annotations, preserving canonical offsets."""
+    footers = _upload_reference_lines(intake)
+    return ''.join(re.sub(r'[^\r\n]', ' ', line) if line.rstrip('\r\n') in footers else line
+                   for line in original.splitlines(keepends=True))
+
+
+
+def confirmation_order(root):
+    """Anchor an explicit user-choice prerequisite in this canonical message."""
+
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    match = re.search(r'(?:^|[。；;！？!，,\n])\s*(?:请\s*)?先(?P<choice>[^。；;！？!]+)'
+                      r'[。；;！？!，,\n]+\s*(?:用户)?(?:选择|确认)后[，,\s]*再', original)
+    if match and re.search(r'(?:提出|确认|选择|询问)', match['choice']):
+        return {'start': match.start('choice'), 'end': match.end()}

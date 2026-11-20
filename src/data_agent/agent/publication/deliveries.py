@@ -48,10 +48,8 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
     parameters["comparison_formulas"]={"type":"object","maxProperties":32,"additionalProperties":{"type":"object","required":["operator","numerator","denominator"],"additionalProperties":False,"properties":{"operator":{"enum":["ratio_of_sums"]},"numerator":_bounded_text(),"denominator":_bounded_text()}}}
     parameters["catalog_output"]={"enum":["datasets","transform_history","skills","mcp_servers","mcp_health"]}
     parameters["catalog_scope"]={"const":"current_visible"}
-    parameters.update({"file_scope":{"const":"current_readable"},"file_output":{"enum":["content","entries"]},
-        "file_path":_bounded_text(2048),"file_pattern":_bounded_text(2048),"file_offset":{"type":"integer","minimum":0},
-        "file_limit":{"type":["integer","null"],"minimum":1},"file_max_chars":{"type":"integer","minimum":1,"maximum":2000},
-        "file_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}})
+    from .source_scope import file_parameter_schema
+    parameters.update(file_parameter_schema())
     parameters["readiness_intent"]={"type":"string","maxLength":512}
     parameters["interpret_output"]={"enum":["columns_classified","column_role_basis","grain_basis","theme_basis","date_observation","time_range","analysis_signals","data_shape","suggested_analyses","cross_dataset_hints"]}
     parameters["type_advice_output"]={"enum":["suggestions","observation"]}
@@ -793,20 +791,11 @@ def project_comparison_charts(root, artifacts, receipts):
         if comparison_chart_input(context, root, receipt['arguments'], producer_id=producer) is None:
             continue
         qualified.setdefault(name, []).append(artifact['id'])
-    missing = [comparison_chart_gap(root['id'], name, 'evidence_insufficient' if name in qualified else 'not_computed')
-               for name in duties if len(qualified.get(name, ())) != 1]
-    if not duties and sources and any(row.get('comparison_chart', {}).get('scope_pending')
-                                      for row in root['local_analysis_binding'].values()):
-        gap = comparison_chart_gap(root['id'], '', 'evidence_insufficient')
-        missing.append({**gap, 'datasets': sorted(sources)})
-    return [refs[0] for refs in qualified.values() if len(refs) == 1], missing
-
-
-def comparison_chart_gap(requirement_id, dataset, status):
-    from .contracts import digest
-
-    return {'id': requirement_id + '-chart-' + digest(dataset)[7:19], 'kind': 'chart', 'datasets': [dataset],
-            'metrics': [], 'quantity': None, 'status': status, 'hypothesis_ids': []}
+    # A main-model proposal supplies chart inputs and unique produced members;
+    # it cannot create a mandatory business duty. The full original still goes
+    # to the existing one semantic review. Explicit/confirmed chart deliveries
+    # continue through project_deliveries and their original hard denominator.
+    return [refs[0] for refs in qualified.values() if len(refs) == 1]
 
 
 def claim_is_result_product(claim, requirement=None):

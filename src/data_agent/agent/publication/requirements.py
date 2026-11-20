@@ -12,12 +12,12 @@ from data_agent.agent.publication.renderer import rendered_product_refs
 def project_requirements(state, snapshot, bindings, *, verified_history=None):
     from data_agent.agent.context import get_current_context
     context = get_current_context()
-    resolve = _request_source_reader(snapshot, context.session_id if context else None, verified_history=verified_history)
+    resolve = _owned_request_context._request_source_reader(snapshot, context.session_id if context else None, verified_history=verified_history)
     if not isinstance(bindings, dict) or set(bindings) - {r.get("id") for r in state.answer_requirements}:
         raise ContractError("requirement_binding", "绑定包含未知需求。")
     result = []
     for req in state.answer_requirements:
-        if req.get("origin") != ORIGIN:
+        if req.get("origin") != _owned_request_context.ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
         fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context","pending_deliveries","uncovered_request_spans"})
@@ -149,7 +149,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         if req.get('request_root') and not req.get('source_answer_id'):
             business = req.get('business_requirement_id', req['id'])
             original = next((r for r in state.answer_requirements if r['id'] == business), req)
-            owned = admitted_business_receipts(state, req, original)
+            owned = _owned_request_requirements.admitted_business_receipts(state, req, original)
             owner_receipts = [r for r, _ in owned.values()]
             receipt_owners = {rid: owners for rid, (_, owners) in owned.items()}
             unavailable = [g for g in product_gaps if g.get('code') == 'source_trust' and g.get('receipt_id') in owned]
@@ -206,11 +206,8 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                     binding.setdefault('pending_deliveries', []).extend(comparison_gaps)
                     binding['gap'] = binding.get('gap') or {
                         'status': 'not_computed', 'reason': '原问要求的逐源比较尚有未交付项。'}
-                chart_refs, chart_gaps = project_comparison_charts(req, artifacts, owned)
+                chart_refs = project_comparison_charts(req, artifacts, owned)
                 binding['artifact_ids'].extend(ref for ref in chart_refs if ref not in binding['artifact_ids'])
-                if chart_gaps:
-                    binding.setdefault('pending_deliveries', []).extend(chart_gaps)
-                    binding.setdefault('gap', {'status': 'not_computed', 'reason': '原问要求的正式比较图未全部取得。'})
             # Same-owner verified products may be selected for the body even
             # when a producer declared a larger compound output. Neither step
             # deliveries nor the original necessary denominator filters these
@@ -265,7 +262,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
              if r.get('request_root') and r.get('lifecycle_status') == 'active'}
     for req in state.answer_requirements:
         aid = req.get('source_answer_id')
-        if req.get('lifecycle_status') != 'active' or not aid or not current_publication_requirement(req):
+        if req.get('lifecycle_status') != 'active' or not aid or not _owned_presentation_scope.current_publication_requirement(req):
             continue
         binding = bindings[req['id']]
         answer = source_answers.get(aid)
@@ -306,7 +303,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
 # create or remove a chart duty; the structured proposal owns that decision.
 
 
-from data_agent.agent.request_requirements import ORIGIN, admitted_business_receipts
-from data_agent.agent.request_context import _request_source_reader
+import data_agent.agent.request_context as _owned_request_context
+import data_agent.agent.request_requirements as _owned_request_requirements
 
-from data_agent.agent.publication.presentation_scope import current_publication_requirement
+import data_agent.agent.publication.presentation_scope as _owned_presentation_scope

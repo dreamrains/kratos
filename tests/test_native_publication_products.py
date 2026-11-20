@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -211,7 +212,7 @@ def _oversized_program_output_case(engine,tmp_path):
     _save_native_case_observation(tmp_path,loop,'python-effect',effect=effect)
     assert effect['object']['kind']=='program_output' and not effect.get('completion_gap')
     assert effect['details']['outputs']['report']==result['result_data']['report']
-    host=_publication_owner.snapshot_for_turn(loop)
+    host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     _save_native_case_observation(tmp_path,loop,'python-host',host=host.as_dict())
     claim=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid
         and c['basis_refs'][0]['result_path']==['result_data','report'])

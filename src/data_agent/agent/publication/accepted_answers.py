@@ -128,7 +128,7 @@ def _parse_accepted_answer(session_id, reference, raw):
 
 def _revalidate_filter_scopes(claims, *, loop=None, snapshot=None):
     """Fresh bounded proof checks within this one original output fence."""
-    from data_agent.agent.publication.source_scope import revalidate_filter_source_scope
+    from data_agent.agent.publication.source_archives import revalidate_filter_source_scope
     seen=set()
     for claim in claims:
         proof=claim.get('target',{}).get('source_scope')

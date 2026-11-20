@@ -474,6 +474,11 @@ class ToolDefinition:
                 'problem_types': cap.problem_types, 'input_contract': cap.input_contract,
                 'output_contract': cap.output_contract, 'evidence_fields': cap.evidence_fields,
                 'dependencies': cap.dependencies}.items() if v}
+            if 'output_contract' in meaning:
+                # Dispatch pointers belong to the host Registry. The model
+                # still sees every output kind, parameter, proof and boundary.
+                meaning['output_contract'] = {key: value for key, value in cap.output_contract.items()
+                                              if key not in {'adapter', 'effect_adapter'}}
             meaning.update(requires_confirmation=cap.requires_confirmation, risk_level=cap.risk_level)
             desc += '\n能力与前提：' + json.dumps(meaning,ensure_ascii=False,separators=(',',':'))
         return desc

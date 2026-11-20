@@ -602,16 +602,126 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
     _record(evidence,{"scenario":scenario,"session_id":session_id,"action":"visual_checkpoint_result",**reply})
 
 
+def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
+    """Current local matrix through the existing HTTP/SSE driver and SDK authors.
+
+    The Provider launcher/ledger and natural acceptance route are unchanged.
+    Each request retains its original prompt, upload and confirmation identity.
+    """
+    global _HTTP_ORIGINALS_ROOT
+    destination = urlsplit(base)
+    if (destination.scheme != 'http' or destination.hostname != '127.0.0.1'
+            or destination.username or destination.password or destination.path
+            or destination.query or destination.fragment or destination.port is None
+            or not run_dir.is_relative_to(root/'tmp')):
+        raise RuntimeError('offline original requires an owned tmp directory and loopback HTTP server')
+    candidate = json.loads(candidate_path.read_bytes())
+    def current_candidate():
+        for name, expected in candidate['files'].items():
+            if hashlib.sha256((root/name).read_bytes()).hexdigest() != expected:
+                raise RuntimeError('local candidate drift: '+name)
+    current_candidate()
+    health = _json('GET', base+'/__p7__/health')
+    if (health.get('provider_enabled') is not False or health.get('matrix_scenario') != scenario
+            or Path(health['run_dir']).resolve() != run_dir
+            or Path(health['data_root']).resolve() != run_dir
+            or Path(health['source']['agent_loop']).resolve() != root/'src/data_agent/agent/loop.py'):
+        raise RuntimeError('local matrix server identity differs from candidate')
+    if (run_dir/'result.json').exists() or (run_dir/'qualification.jsonl').exists():
+        raise RuntimeError('local matrix requires a fresh run identity')
+    fixtures = run_dir/'original-inputs'
+    if {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.glob('*.csv')} != candidate['original_inputs']:
+        raise RuntimeError('original thirteen CSV identities differ')
+    spec = json.loads((root/'scripts/testing/p08_real_matrix_contract.json').read_bytes())['scenario_inputs'][scenario]
+    if [hashlib.sha256(p.encode()).hexdigest() for p in spec['prompts']] != candidate['prompts'][scenario]:
+        raise RuntimeError('original prompts differ')
+    _HTTP_ORIGINALS_ROOT = run_dir
+    sid = 'local_'+scenario.lower()+'_'+run_dir.name
+    journal = run_dir/'qualification.jsonl'
+    stages = {stage['before_prompt']:stage['fixtures'] for stage in spec.get(
+        'upload_stages', [{'before_prompt':1,'fixtures':spec['fixtures']}])}
+    scores, prior_files, completed = [], {}, {}
+    for number, prompt in enumerate(spec['prompts'], 1):
+        current_candidate()
+        tickets = [_upload(base, fixtures/name, 'sha256:'+candidate['original_inputs'][name])
+                   for name in stages.get(number, [])]
+        body = {'session_id':sid,'message':prompt}
+        if tickets:body['uploads'] = tickets
+        result = _chat(base, '/api/chat', body)
+        snapshot = _snapshot(base, run_dir, sid)
+        _record(journal, {'turn':number,'request':body,'result':result,'snapshot':snapshot})
+        selection = spec.get('confirmations', {}).get(str(number))
+        if selection:
+            if result['terminal'] != 'suspended':raise RuntimeError('original confirmation missing')
+            card = result['suspended']
+            chosen = _choice(card, selection)
+            if chosen is None:raise RuntimeError('original confirmation choice unavailable')
+            _json('GET', base+'/api/sessions/'+sid)
+            resume = {'session_id':sid,'confirmation_id':card['confirmation_id'],
+                      'expected_version':card['version'],'idempotency_key':sid+'-'+str(number),
+                      'user_response':chosen}
+            result = _chat(base, '/api/chat/resume', resume)
+            snapshot = _snapshot(base, run_dir, sid)
+            _record(journal, {'turn':number,'action':'http_confirmation_resume',
+                              'request':resume,'result':result,'snapshot':snapshot})
+        if result['terminal'] != 'completed':raise RuntimeError('original turn did not complete')
+        score = _check_turn_publication(result, snapshot, 'missing_orders' if scenario=='M06' and number==1 else None)
+        answer = snapshot['accepted_answers'][score['answer_id']]
+        if answer['audit_status'] != 'reviewed':raise RuntimeError('original one review not observed')
+        if scenario=='M06' and number==2:
+            if (score['status']!='failed' or len(score['unfinished'])!=1 or score['host_execution_failures']
+                    or not all(text in answer['body'] for text in ('120（单位未知）','尚未计算','缺反事实证据'))
+                    or any(c['target'].get('statistic')=='accounting_net' for c in answer['source_snapshot']['claims'])):
+                raise RuntimeError('unconfirmed cost evidence boundary changed')
+            score = {**score,'status':'prescribed_partial','original_response_obligations':'verified_cost_evidence_gap'}
+        elif score['status']!='passed':
+            raise RuntimeError('original publication incomplete: '+json.dumps(score,ensure_ascii=False))
+        if any(snapshot['owned_file_digests'].get(path)!=expected for path,expected in prior_files.items()):
+            raise RuntimeError('original immutable bytes changed')
+        prior_files = {path:expected for path,expected in snapshot['owned_file_digests'].items()
+                       if path not in ('conversation.json','conversation.jsonl')}
+        scores.append({'turn':number,**score})
+        completed[number] = snapshot
+        print(json.dumps({'scenario':scenario,'turn':number,'score':score},ensure_ascii=False),flush=True)
+    if scenario=='M05':
+        original = completed[1]['analysis']['state']['tool_receipts']
+        if any(s['analysis']['state']['tool_receipts']!=original for s in completed.values()):
+            raise RuntimeError('rewrite recalculated original results')
+    if scenario=='M06':
+        for number, expected in ((3,'86'),(4,'86'),(5,'96')):
+            current = completed[number]
+            aa = current['accepted_answers'][current['analysis']['state']['accepted_answers'][-1]['answer_id']]
+            refs = {t['ref'] for t in aa['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+            values = {c['value'] for c in aa['source_snapshot']['claims'] if c['id'] in refs
+                      and c['target'].get('statistic')=='accounting_net' and c['target'].get('dataset')=='m06_promo'}
+            if values!={expected}:raise RuntimeError('original confirmed/versioned net result differs')
+    exported = _export_evidence(base, run_dir, sid, snapshot)
+    if not exported['content_verified']:raise RuntimeError('original export content differs')
+    _record(journal, {'action':'actual_http_download',**exported})
+    current_candidate()
+    (run_dir/'result.json').write_text(json.dumps({'status':'passed_local_http','scenario':scenario,
+        'session_id':sid,'scores':scores,'export':exported,'provider_calls':0,'browser_status':'unassessed',
+        'candidate_sha256':hashlib.sha256(candidate_path.read_bytes()).hexdigest()},ensure_ascii=False,indent=2),encoding='utf-8')
+
+
 def main() -> None:
     global _STREAM_READ_TIMEOUT_SECONDS, _HTTP_ORIGINALS_ROOT
     _HTTP_ORIGINALS_ROOT = None
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument('--offline-scenario', choices=('M01','M02','M03','M04','M05','M06'),
+                        help='Provider-disabled local original; not natural acceptance')
+    parser.add_argument('--candidate', type=Path, help='Exact local source/input manifest for --offline-scenario')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     run_dir = args.run_dir.resolve()
     base = args.base_url.rstrip("/")
+    if args.offline_scenario:
+        if args.candidate is None:raise RuntimeError('offline original requires a candidate manifest')
+        _offline_original_scenario(root,base,run_dir,args.offline_scenario,args.candidate.resolve(strict=True))
+        return
+    if args.candidate is not None:raise RuntimeError('--candidate is only for the offline original route')
     freeze = _preflight(root, run_dir, base)
     if freeze.get('operator_protocol', {}).get('control_route') == 'combined_http_api_browser' and not sys.stdin.isatty():
         raise RuntimeError('combined visual route requires retained PTY stdin before any upload or Provider activity')

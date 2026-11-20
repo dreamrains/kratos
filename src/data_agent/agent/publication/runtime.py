@@ -15,7 +15,7 @@ from data_agent.agent.publication.service import PublicationService
 
 
 def publication_prompt(loop, *, base_prompt=""):
-    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
+    snapshot, baselines = _owned_snapshots.snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
     return _publication_prompt(loop, snapshot, baselines, base_prompt)
 
 
@@ -35,7 +35,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     output = getattr(loop.client, "max_tokens", None)
     if type(output) is not int: output = cfg.max_tokens
     policy = resolve_request_budget(model, cfg, output)
-    from data_agent.agent.request_context import current_request_root, request_context_slots, request_source_view
+    from data_agent.agent.request_context import current_request_root, request_source_view
+    from data_agent.agent.request_requirements import request_context_slots
     read = loop._publication_runtime
     source = request_source_view(loop, read.history)
     host = snapshot.as_dict()
@@ -67,7 +68,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['reusable_answers'] = [answer_summary(b) if 'requirements' in b else b for b in baselines]
     context['answer_slots'] = {'answer_'+str(i):b['answer_id'] for i,b in enumerate(baselines)}
     loop._publication_terminal_requirements = host['requirements']
-    available = _product_maps(host['claims'], host['artifacts'], host['effects'])
+    available = _owned_products._product_maps(host['claims'], host['artifacts'], host['effects'])
     from data_agent.session.uploads import current_request_uploads
     uploads = current_request_uploads(loop, source['request_id'])
     context['current_uploads'] = {k:v for k,v in uploads.items() if k != 'request_id'}
@@ -93,7 +94,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             for rid, rows in carried.items()}
         context['reusable_answer_policy'] += ('prior_deliveries 是仍有效且已实际写入旧答的产品。'
             '原问可仍有未完成的表达或解释，按真实缺口继续；这些已交付产品无需搜索工具或再计算。')
-    from data_agent.agent.request_requirements import business_task_binding
+    from data_agent.agent.publication.answer_source import business_task_binding
     verified_history = read.messages if read.archive_digests is not None else None
     context['business_tasks'] = business_task_binding(loop.context, history=read.history,
                                                       verified_history=verified_history)
@@ -342,15 +343,15 @@ def _review_once(loop, request):
     from data_agent.agent.publication.live_review import INSTRUCTIONS, review_view, output_reserve, fix_scope
     from data_agent.llm.client import bind_request_purpose, bind_request_frame
     frame = review_frame(request)
-    with _publication_phase(loop, 'review_view', draft_digest=request['draft_digest']):
+    with _owned_snapshots._publication_phase(loop, 'review_view', draft_digest=request['draft_digest']):
         view = review_view(request)
-    with _publication_phase(loop, 'wire_encode', draft_digest=request['draft_digest']):
+    with _owned_snapshots._publication_phase(loop, 'wire_encode', draft_digest=request['draft_digest']):
         encoded = encode(view)
     if isinstance(client, LLMClient):
         client = client.for_purpose(max_tokens=output_reserve(view,client),timeout=timeout)
     started = monotonic()
     # SDK/network/queue/service waiting is inclusive wall time, not model CPU.
-    with _publication_phase(loop, 'sdk_wait', draft_digest=request['draft_digest'], inclusive=True):
+    with _owned_snapshots._publication_phase(loop, 'sdk_wait', draft_digest=request['draft_digest'], inclusive=True):
         loop._publication_review_client = client
         response = None
         try:
@@ -367,7 +368,7 @@ def _review_once(loop, request):
                     'prompt_tokens':None,'completion_tokens':None,'reasoning_tokens':None,
                     'fix_scope':None,'independent_quality':'unassessed'}
                 logging.getLogger(__name__).info('publication_review_baseline %s',encode(loop._publication_review_metrics))
-    with _publication_phase(loop, 'frame_admission', draft_digest=request['draft_digest']):
+    with _owned_snapshots._publication_phase(loop, 'frame_admission', draft_digest=request['draft_digest']):
         metrics={'request_digest':digest(encoded),'draft_digest':request['draft_digest'],
             'sdk_wall_seconds':monotonic()-started,'request_bytes':len(encoded.encode('utf-8')),
             'response_bytes':len(response.text.encode('utf-8')),
@@ -384,11 +385,11 @@ def _review_once(loop, request):
 def publish(loop, draft):
     if not isinstance(draft, PreparedDraft) or draft.snapshot is None:
         raise ContractError('request_terminal_draft', '新请求须经规范终稿准入。')
-    if _publication_root(loop, draft.snapshot.as_dict()) is None:
+    if _owned_snapshots._publication_root(loop, draft.snapshot.as_dict()) is None:
         raise ContractError('request_origin', '当前请求没有唯一规范原问，不能发布。')
-    with _publication_phase(loop, 'publish_total', inclusive=True):
+    with _owned_snapshots._publication_phase(loop, 'publish_total', inclusive=True):
         service = _publication_service_for(loop, draft)
-        with _publication_phase(loop, 'service_publish', inclusive=True):
+        with _owned_snapshots._publication_phase(loop, 'service_publish', inclusive=True):
             answer = service.publish(draft)
         return _record_candidate(loop, draft, answer)
 
@@ -458,7 +459,7 @@ def _commit_retained_repair(loop, code, pending):
             state = loop.context.analysis_state
             state.answer_requirements, state.requirement_revision, loop.context.turn_requirement_ids = scope
             loop.context.requirement_revision = state.requirement_revision
-        issued = recheck_publication(loop, read, history, expanded=current, retain_gaps=True)
+        issued = _owned_snapshots.recheck_publication(loop, read, history, expanded=current, retain_gaps=True)
         if issued is None:
             raise ContractError('publication_receipt', '预算阻断后原回执范围已变化。')
     except (ValueError, OSError, KeyError, TypeError) as exc:
@@ -476,9 +477,9 @@ def _commit_retained_repair(loop, code, pending):
 
 def commit(loop,assistant_msg,final_text):
     service = getattr(loop, '_publication_service', None)
-    if service is not None and _publication_root(loop, service.snapshot.as_dict()) is None:
+    if service is not None and _owned_snapshots._publication_root(loop, service.snapshot.as_dict()) is None:
         return '最终回答未能可靠保存，未发布成功结果：request_origin。'
-    with _publication_phase(loop, 'commit_total',
+    with _owned_snapshots._publication_phase(loop, 'commit_total',
             draft_digest=(getattr(loop, '_accepted_answer', None) or {}).get('draft_digest', ''), inclusive=True):
         return _commit(loop, assistant_msg, final_text)
 
@@ -583,7 +584,7 @@ def retain_verified_results(loop, reason, *, frame=None):
         if frame is not None:
             frame.validate(loop)
             pinned = strict_loads(frame.products_json)
-            pinned_receipts = _snapshot_receipt_ids({
+            pinned_receipts = _owned_facts._snapshot_receipt_ids({
                 'claims': pinned['claim'].values(), 'artifacts': pinned['artifact'].values(),
                 'effects': pinned['effect'].values()})
         read = getattr(loop, '_publication_runtime', None)
@@ -593,10 +594,10 @@ def retain_verified_results(loop, reason, *, frame=None):
             history = load_canonical_history(loop.session_id)
         # An unchanged canonical journal can retain the issued product owners.
         # Tool errors or an authorization transition use the new request facts.
-        snapshot = (recheck_publication(loop, read, history) if history is not None
+        snapshot = (_owned_snapshots.recheck_publication(loop, read, history) if history is not None
                     and history.sha256 == read.history.sha256 else None)
         if snapshot is None:
-            snapshot = snapshot_for_turn(loop, previous_read=read,
+            snapshot = _owned_snapshots.snapshot_for_turn(loop, previous_read=read,
                 issued_receipts=pinned_receipts if frame is not None else None)
         if frame is not None:
             for kind, key in [('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects')]:
@@ -641,12 +642,12 @@ def _commit(loop,assistant_msg,final_text):
             raise ContractError('publication_snapshot', '终局没有同一原发布快照。')
         if read.history.sha256 != current.sha256 or current.revision != host['history_revision']:
             raise ContractError("publication_revision","终局生成后规范历史或需求已变化。")
-        _verify_publication_state(loop, host, read)
-        _verify_publication_origins(loop, host, read.messages, read.read_sources)
+        _owned_snapshots._verify_publication_state(loop, host, read)
+        _owned_snapshots._verify_publication_origins(loop, host, read.messages, read.read_sources)
         try:
-            _verify_publication_products(loop, host, read)
+            _owned_snapshots._verify_publication_products(loop, host, read)
         except (ValueError, OSError, KeyError, TypeError) as exc:
-            invalid_artifacts = exc.invalid if isinstance(exc, _PublicationArtifactsChanged) else {}
+            invalid_artifacts = exc.invalid if isinstance(exc, _owned_snapshots._PublicationArtifactsChanged) else {}
             if invalid_artifacts:
                 try:
                     accepted_answers._archive_candidate(loop, snapshot, encode(answer),
@@ -654,16 +655,16 @@ def _commit(loop,assistant_msg,final_text):
                         diagnostic={'stage': 'commit'})
                 except (ValueError, OSError, KeyError, TypeError):
                     pass
-            fresh = snapshot_for_turn(loop, _save=False, previous_read=read,
+            fresh = _owned_snapshots.snapshot_for_turn(loop, _save=False, previous_read=read,
                 verify_read_sources=read.read_sources, issued_receipts=read.receipt_digests,
                 excluded_artifacts=set(invalid_artifacts))
             narrowed = loop._publication_runtime
             host = fresh.as_dict()
-            _verify_publication_state(loop, host, narrowed)
-            _verify_publication_origins(loop, host, narrowed.messages, narrowed.read_sources)
+            _owned_snapshots._verify_publication_state(loop, host, narrowed)
+            _owned_snapshots._verify_publication_origins(loop, host, narrowed.messages, narrowed.read_sources)
             # Recheck the narrowed composition before replacing the candidate;
             # failure leaves the original service and pending answer in place.
-            _verify_publication_products(loop, host, narrowed)
+            _owned_snapshots._verify_publication_products(loop, host, narrowed)
             answer = _retain_unchanged_deliveries(loop, snapshot, fresh, answer)
             assistant_msg['content'] = answer['body']
         if host["mode"]=="consultation" and not host["uses_result_context"]:
@@ -822,13 +823,13 @@ def resumed_answer(loop,confirmation_id):
     """Resolved replay cannot execute another continuation or reinterpret a choice."""
     from data_agent.agent.confirmation.runtime import confirmation_reference
 
-    records = _read_confirmation_records(loop)
+    records = _owned_snapshots._read_confirmation_records(loop)
     record = records.records.get(confirmation_id)
     if record is None:
         return None
     current = confirmation_reference(record) if records.integrity_status == 'ok' else None
     messages = _expanded_public_history(load_canonical_history(loop.session_id).messages, loop.session_id)
-    query = _answer_origins(loop, confirmations=records)
+    query = _owned_answer_source._answer_origins(loop, confirmations=records)
     turn_id = record.continuation_context.get('turn_id')
     request_id = (record.continuation_context.get('request_id')
         or record.resolution_params.get('measurement_mapping', {}).get('source_message_ref'))
@@ -854,9 +855,9 @@ def resumed_answer(loop,confirmation_id):
 del _require_execution_permission
 
 
-from data_agent.agent.publication.products import _product_maps
+import data_agent.agent.publication.products as _owned_products
 
-from data_agent.agent.publication.answer_source import _answer_origins
+import data_agent.agent.publication.answer_source as _owned_answer_source
 
-from data_agent.agent.publication.snapshots import _PublicationArtifactsChanged, _publication_phase, _publication_root, _read_confirmation_records, _verify_publication_origins, _verify_publication_products, _verify_publication_state, recheck_publication, snapshot_for_turn
-from data_agent.agent.publication.facts import _snapshot_receipt_ids
+import data_agent.agent.publication.snapshots as _owned_snapshots
+import data_agent.agent.publication.facts as _owned_facts

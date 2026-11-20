@@ -466,7 +466,7 @@ def validate_analysis_plan_contract(
 
     staged = None
     if answer_requirements is not None:
-        from data_agent.agent.request_requirements import ORIGIN
+        from data_agent.agent.request_context import ORIGIN
         from data_agent.agent.request_context import _source
         from data_agent.agent.publication.contracts import ContractError
         staged = deepcopy(answer_requirements)

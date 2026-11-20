@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """diag20 originals and business completion across SDK, publisher and App.
@@ -65,7 +66,7 @@ def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract()
     def original_review(request):
         from tests.support.audit_return import admit_review
         return admit_review(request,response)
-    answer=compose_component(PublicationService(HostSnapshot(encode(old['source_snapshot'])),auditor=original_review), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).get('sections', [])).as_dict()
+    answer=compose_component(PublicationService(freeze_host_snapshot(**{key: value for key, value in old['source_snapshot'].items() if key != 'schema'}),auditor=original_review), sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).get('sections', [])).as_dict()
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
 
 def replacement_review(request):

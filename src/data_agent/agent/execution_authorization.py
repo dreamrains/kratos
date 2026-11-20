@@ -1037,7 +1037,8 @@ def _create_execution_authorization_owner():
 
 
     def _continuation_target(loop, root, arguments, *, history=None, verified_history=None):
-        from data_agent.agent.request_requirements import business_task_binding, selected_business_task
+        from data_agent.agent.publication.answer_source import business_task_binding
+        from data_agent.agent.request_requirements import selected_business_task
 
         binding = business_task_binding(loop.context, history=history, verified_history=verified_history)
         task, confirmed = selected_business_task(root, binding, arguments.get('task_id'))
@@ -1452,12 +1453,10 @@ def _create_execution_authorization_owner():
     def _bounded_chart_license(loop, root, arguments, record):
         """Recheck the product of the exact comparison approved in this request."""
         from .local_analysis_permission import deny_action
-        from data_agent.agent.request_requirements import bound_comparison_charts, comparison_chart_prohibited
+        from data_agent.agent.request_requirements import bound_comparison_charts
         from data_agent.tools.registry import registry
         from data_agent.tools.visualization import comparison_chart_input
 
-        if comparison_chart_prohibited(root):
-            deny_action()
         if not bound_comparison_charts(root) or arguments.get('purpose') != 'evidence':
             return False
         if not record or record['status'] != 'decided':
@@ -1577,10 +1576,8 @@ def _create_execution_authorization_owner():
 
     def _bound_chart_proposal(loop, root, arguments):
         """Pre-receipt check for a chart proposed with its bound comparison."""
-        from data_agent.agent.request_requirements import bound_comparison_charts, comparison_chart_prohibited
+        from data_agent.agent.request_requirements import bound_comparison_charts
 
-        if comparison_chart_prohibited(root):
-            return False
         name = arguments.get('data')
         comparison = (root.get('local_analysis_binding', {}).get(name) or {}).get('comparison') or {}
         return bool(name in bound_comparison_charts(root)

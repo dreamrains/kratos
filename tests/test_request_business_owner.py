@@ -1,3 +1,4 @@
+import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -268,7 +269,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
         source_observations.append((snapshot == answer['source_snapshot'], result))
         return result
     monkeypatch.setattr(accepted_answer_owner, 'answer_sources_current', observe_sources_current)
-    assert not any(publication._baseline_product_views(loop, baseline_ref).values())
+    assert not any(_owner_data_agent_agent_publication_answer_source._baseline_product_views(loop, baseline_ref).values())
     assert source_observations == [(True, True)]
     # Absence is a live storage observation; a later object is not still absent.
     import pandas as pd
@@ -280,7 +281,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     assert len(sealed) == 1 and sealed[0]['body'] == answer['body']
     source_observations.clear()
     with pytest.raises(ContractError) as rejected:
-        publication._baseline_product_views(loop, baseline_ref)
+        _owner_data_agent_agent_publication_answer_source._baseline_product_views(loop, baseline_ref)
     assert rejected.value.code == 'stale_answer_baseline'
     assert source_observations == [(True, False)], 'Reach the actual absence-currentness guard, not another earlier error.'
     assert state.accepted_answers == [baseline_ref] and not state.tool_receipts

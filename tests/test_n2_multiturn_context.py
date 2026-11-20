@@ -1,4 +1,5 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.request_context as _owner_data_agent_agent_request_context
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
@@ -726,7 +727,7 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
     assert len(long['body'].encode('utf-8')) > 12_000
 
     reads = []
-    review_context = runtime._review_context
+    review_context = _owner_data_agent_agent_publication_answer_source._review_context
 
     def measure(root, headers, prior, read, sources):
         def observe(ref):
@@ -735,7 +736,7 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
 
         return review_context(root, headers, prior, observe, sources)
 
-    monkeypatch.setattr(runtime, '_review_context', measure)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_answer_source, '_review_context', measure)
     offset = len(sdk)
     answer = run(loop, ReturnAuthor(final_question, [], 'none',
         [{'purpose': 'knowledge', 'text': '中位数是排在数据中间的值。'}]), sdk, streaming=True)

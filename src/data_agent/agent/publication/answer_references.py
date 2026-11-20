@@ -90,7 +90,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     def add_quantity(claim, path, value, *, coordinate=None, curve=False):
         if value is None or type(value) not in (int, float):
             return
-        _number(value)
+        _owned_numeric_literals._number(value)
         if claim['id'] not in claim_digests:
             try:
                 claim_digests[claim['id']] = digest(encode(claim))
@@ -107,7 +107,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         catalog[key]['producer_role'] = _producer_role(claim, path, coordinate, curve)
         catalog[key]['arithmetic_group'] = claim['id'] + ':curve_value' if curve else None
         if coordinate is not None and type(coordinate.get('x')) in (int, float):
-            _number(coordinate['x'])
+            _owned_numeric_literals._number(coordinate['x'])
             xkey = _handle('coordinate', [claim['id'], path, sha])
             catalog[xkey] = dict(catalog[key], kind='coordinate', value=coordinate['x'])
 
@@ -148,7 +148,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     for original_claim in sorted(claims, key=lambda c: c['id']):
         claim = _public_claim(original_claim)
         target = claim.get('target', {})
-        if not literal_source_available(claim):
+        if not _owned_numeric_literals.literal_source_available(claim):
             continue
         dataset = claim.get('scope', {}).get('dataset')
         if isinstance(dataset, str) and dataset:
@@ -211,7 +211,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
                 if (type(value) in (int, float) or isinstance(value, list) and len(value) == 2
                         and all(type(item) in (int, float) for item in value)):
                     for item in value if isinstance(value, list) else [value]:
-                        _number(item)
+                        _owned_numeric_literals._number(item)
                     handle = _handle('confirmed_scope', [requirement['id'], path, sha])
                     catalog[handle] = {'kind': 'confirmed_scope', 'requirement_id': requirement['id'],
                         'path': deepcopy(path), 'value': deepcopy(value), 'scope_sha256': sha,
@@ -440,7 +440,7 @@ def _render_evaluated(evaluated, style, decimals):
         with localcontext() as context:
             context.prec = 90
             value *= 100
-    literal, _ = _format(value, decimals, style)
+    literal, _ = _owned_numeric_literals._format(value, decimals, style)
     assertion = check_assertion(evaluated, {'relation': 'eq'}, literal_spec(literal))
     return literal, assertion
 
@@ -479,10 +479,10 @@ def _compile_run(run, catalog):
         from data_agent.agent.publication.numeric_literals import numeric_atoms
         if style not in {'raw', 'percent'}:
             _fail('kind', '规范不能充当来源标签、数据尺度或坐标。')
-        value = _number(row['value'])
+        value = _owned_numeric_literals._number(row['value'])
         if style == 'percent' and row['unit'] in {'alpha', 'probability', 'proportion', 'fraction', 'ratio'}:
             value *= 100
-        literal, _ = _format(value, decimals, style)
+        literal, _ = _owned_numeric_literals._format(value, decimals, style)
         verify_rule_literal(row['rule'], numeric_atoms(literal)[0])
         return literal, 'rule', deepcopy(row), [], []
     if row['kind'] in {'identifier', 'date', 'version'}:
@@ -492,8 +492,8 @@ def _compile_run(run, catalog):
     if row['kind'] == 'coordinate':
         if style not in {'raw', 'coordinate'}:
             _fail('kind', '坐标引用不能作为测量值或变换单位。')
-        value = _number(row['value'])
-        literal, rounded = _format(value, decimals, 'raw')
+        value = _owned_numeric_literals._number(row['value'])
+        literal, rounded = _owned_numeric_literals._format(value, decimals, 'raw')
         if rounded != value:
             _fail('precision', '坐标显示不能改变原坐标。')
         return literal, 'coordinate', {k: deepcopy(v) for k, v in row.items() if k != '_claim'}, [row['claim_id']], []
@@ -507,7 +507,7 @@ def _compile_run(run, catalog):
         literal, assertion = _render_evaluated(evaluated, style, decimals)
         proof = _expression_proof(converted, evaluated, assertion)
     else:
-        literal, _ = _format(_number(row['value']), decimals, style)
+        literal, _ = _owned_numeric_literals._format(_owned_numeric_literals._number(row['value']), decimals, style)
         check_assertion(_evaluate_run(run, catalog), {'relation': 'eq'}, literal_spec(literal))
         proof = {k: deepcopy(v) for k, v in row.items() if k != '_claim'}
         proof['authority'] = 'original_producer_value_only'
@@ -684,7 +684,7 @@ def verify_literal(run, catalog, literal, *, context_text=None):
         row = _lookup(catalog, run['ref'])
         kind = row['kind']
         if kind == 'coordinate':
-            if spec['unit'] != 'raw' or spec['value'] != _number(row['value']):
+            if spec['unit'] != 'raw' or spec['value'] != _owned_numeric_literals._number(row['value']):
                 _fail('literal', '坐标只能绑定原坐标值，不能作为测量或变换单位。')
             proof = {key: deepcopy(value) for key, value in row.items() if key != '_claim'}
         elif kind == 'quantity':
@@ -812,4 +812,4 @@ def literal_roles(request, part):
                 'kind': 'list_marker', 'proof': {'authority': 'syntax_only'}})
     return sorted(safe, key=lambda r: (r['source']['start'], r['source']['end']))
 
-from data_agent.agent.publication.numeric_literals import _format, _number, literal_source_available
+import data_agent.agent.publication.numeric_literals as _owned_numeric_literals

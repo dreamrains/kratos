@@ -1,4 +1,6 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
@@ -57,7 +59,7 @@ def test_normal_terminal_rechecks_original_without_rebuilding_catalogue(engine, 
     author = ReturnAuthor(C, [('continue_analysis', {}), SUM],
                           ('continue_analysis', 'describe_dataset'), [], statistic='sum')
     checked, repeated = [], []
-    read_receipt, snapshot, catalogue = runtime.load_receipt_result, runtime.snapshot_for_turn, deliveries.catalogue
+    read_receipt, snapshot, catalogue = _owner_data_agent_agent_publication_snapshots.load_receipt_result, _owner_data_agent_agent_publication_snapshots.snapshot_for_turn, deliveries.catalogue
 
     def observe_receipt(*args, **kwargs):
         if getattr(loop, '_terminal_origin_state', None) is not None:
@@ -74,8 +76,8 @@ def test_normal_terminal_rechecks_original_without_rebuilding_catalogue(engine, 
             repeated.append('catalogue')
         return catalogue(*args, **kwargs)
 
-    monkeypatch.setattr(runtime, 'load_receipt_result', observe_receipt)
-    monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'load_receipt_result', observe_receipt)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', observe_snapshot)
     monkeypatch.setattr(deliveries, 'catalogue', observe_catalogue)
     run(loop, author, [], streaming=True)
     state = loop.context.analysis_state
@@ -105,7 +107,7 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
         return fingerprint(frame)
 
     checking, projections, checks = [], [], []
-    native_products, verify, commit = native._native_products, runtime._verify_publication_products, runtime._commit
+    native_products, verify, commit = native._native_products, _owner_data_agent_agent_publication_snapshots._verify_publication_products, runtime._commit
 
     def check(loop, host, read):
         checking.append('fence')
@@ -130,7 +132,7 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
 
     monkeypatch.setattr(Workspace, '_frame_fingerprint', staticmethod(observe_frame))
     monkeypatch.setattr(native, '_native_products', observe_projection)
-    monkeypatch.setattr(runtime, '_verify_publication_products', check)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, '_verify_publication_products', check)
     monkeypatch.setattr(runtime, '_commit', before_commit)
     author = ReceiptAuthor([('start_analysis', {'datasets': ['orders']}),
                             ('preview_data', {'name': 'orders', 'n': 2})],
@@ -166,7 +168,7 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
         mode='consultation',requirements=[],claims=[],artifacts=[],data_identities={})
     raw = encode({'schema': SCHEMA, 'sections': []})
     with pytest.raises(ContractError, match='规范原问'):
-        runtime.snapshot_for_turn(loop, _save=False)
+        _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop, _save=False)
     with pytest.raises(ContractError) as refused:
         runtime.publish(loop, raw)
     assert refused.value.code == 'request_terminal_draft'
@@ -623,11 +625,11 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions}))
     model = Rewrite()
     loop.client = loop.auxiliary_llm_client = model
-    snapshot = runtime.snapshot_for_turn
+    snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn
     in_commit, commit_projections, selected_baselines = [], [], []
     commit = runtime._commit
     catalogue = deliveries.catalogue
-    baselines = runtime.answer_baselines
+    baselines = _owner_data_agent_agent_publication_answer_source.answer_baselines
 
     def observed_baselines(*args, **kwargs):
         if kwargs.get('answer_id') == old['answer_id']:
@@ -655,8 +657,8 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
         return catalogue(*args, **kwargs)
 
     monkeypatch.setattr(runtime, '_commit', observed_commit)
-    monkeypatch.setattr(runtime, 'answer_baselines', observed_baselines)
-    monkeypatch.setattr(runtime, 'snapshot_for_turn', observed_snapshot)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_answer_source, 'answer_baselines', observed_baselines)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', observed_snapshot)
     monkeypatch.setattr(deliveries, 'catalogue', observed_catalogue)
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
     assert not commit_projections

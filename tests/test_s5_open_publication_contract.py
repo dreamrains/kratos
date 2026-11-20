@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -144,7 +145,7 @@ def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
     from data_agent.agent.publication.service import PublicationService
     answer=json.loads((FIXTURE/'answer-two.json').read_text('utf-8'))
-    host=HostSnapshot(encode(answer['source_snapshot']))  # Historical scope replay, no fresh proof grant.
+    host=freeze_host_snapshot(**{key: value for key, value in answer['source_snapshot'].items() if key != 'schema'})  # Historical scope replay, no fresh proof grant.
     active=host.as_dict()['requirements']
     source=next(r for r in active if not r['open_purposes'])
     style=next(r for r in active if 'conditional_action' in r['open_purposes'])

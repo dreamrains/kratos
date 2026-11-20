@@ -3,6 +3,7 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
@@ -236,7 +237,7 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert latest['artifact_refs'] == []  # inheritance never silently reselects products
     new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
     assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)
-    from data_agent.agent.request_requirements import business_task_binding
+    from data_agent.agent.publication.answer_source import business_task_binding
     unfinished = business_task_binding(loop.context, unfinished=True)
     assert (owner in unfinished['task_ids']) == (followup != 'same_completed')
     if followup == 'rejected_prose':
@@ -272,7 +273,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     model = ContentOnlyContinuation('原合计为180；原请求已完成。')
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop,'好的，继续。')
-    before = _publication_owner.snapshot_for_turn(loop)
+    before = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     assert next(r for r in before.as_dict()['requirements'] if r['id'] == owner).get('prior_deliveries')
     session = cfg.sessions_resolved / loop.session_id
     backups = [path for path in (session/'data/orders.parquet', session/'data/orders.pkl') if path.is_file()]
@@ -308,7 +309,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
         cold = manager.get_or_create(loop.session_id)
         with use_agent_context(cold.context):
             assert not cold.context.workspace._publication_dataset_exists('orders')
-            snapshot = _publication_owner.snapshot_for_turn(cold)
+            snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(cold)
             assert not cold._publication_runtime.read_sources and not cold._publication_runtime.source_catalog
             return snapshot
 
@@ -650,7 +651,7 @@ def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(en
         {'datasets':['orders'],'metrics':['amount'],'quantity':'mean'},
         '把原 amount 合计必要项替换为 amount 均值，尚未补算。', turn_id='replace_completed_original_scope')
     select_scope(loop,active,'confirm_scope')
-    current = next(r for r in _publication_owner.snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==owner)
+    current = next(r for r in _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==owner)
     assert current['required_delivery_contracts'][0]['id']==prior['required_delivery_contracts'][0]['id']
     assert current['required_delivery_contracts'][0]['scope']['quantity']=='mean'
     assert continuation_requirement_identity(current)!=continuation_requirement_identity(prior)

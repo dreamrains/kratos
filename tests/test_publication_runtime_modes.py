@@ -1,3 +1,4 @@
+import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -307,7 +308,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
         receipt["structured_result_sha256"] = "sha256:" + hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
         with pytest.raises(ValueError, match="分子合计"): resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
         return
-    snap = _publication_owner.snapshot_for_turn(loop); host = snap.as_dict()
+    snap = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop); host = snap.as_dict()
     facts = [c for c in host["claims"] if c.get("target", {}).get("statistic") == "ratio_of_sums"]
     values = {c["label"]: c["value"] for c in facts}
     assert values["cost_per_order：后期"] == pytest.approx(25 / 11)
@@ -550,7 +551,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     with observe_review(client):
         events = list(loop.stream_turn(original))
     assert not [e for e in events if e["type"] in {"error", "suspended"}]
-    host = _publication_owner.snapshot_for_turn(loop); state = loop.context.analysis_state
+    host = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop); state = loop.context.analysis_state
     assert len(client.host_review_requests)==1 and len(client.original_oracle)==6+int(charts)
     assert len(client.authorization_requests)==len(client.audit_requests)==1
     assert client.authorization_requests[0]['current_request']['text']==original

@@ -1,7 +1,15 @@
 """Exact source/version/range proofs shared by facts and current domain validation."""
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode, digest, fields, text
-from data_agent.agent.publication.facts import load_receipt_result
+
+def file_parameter_schema():
+    """The same pure file-range parameter types for declarations and receipts."""
+    bounded = {'type': 'string', 'minLength': 1, 'maxLength': 2048, 'pattern': r'\S'}
+    return {'file_scope': {'const': 'current_readable'}, 'file_output': {'enum': ['content', 'entries']},
+        'file_path': dict(bounded), 'file_pattern': dict(bounded), 'file_offset': {'type': 'integer', 'minimum': 0},
+        'file_limit': {'type': ['integer', 'null'], 'minimum': 1},
+        'file_max_chars': {'type': 'integer', 'minimum': 1, 'maximum': 2000},
+        'file_sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}}
 
 def validate_filter_source_scope(claim):
     """Pure structural validation; actual originals are re-read at fresh fences."""
@@ -85,40 +93,6 @@ def project_filter_claim_subject(claim, scope, expected):
                               time_scope=encode({'parameters': deepcopy(proof['parameters'])}))
     return projected
 
-def revalidate_filter_source_scope(claim):
-    """Fresh original receipt, permission, full source/child and predicate fence."""
-    proof = validate_filter_source_scope(claim)
-    if proof is None:
-        return None
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.artifact_refs import verified_filter_scope_producer
-    context = get_current_context()
-    if context is None or context.session_id != proof['session_id']:
-        raise ContractError('filter_scope_current', '筛选证明没有本次真实会话上下文。')
-    receipts = [r for r in context.analysis_state.tool_receipts if r.get('id') == claim['basis_refs'][0]['receipt_id']]
-    if (len(receipts) != 1 or receipts[0].get('tool_name') != 'describe_dataset'
-            or receipts[0].get('arguments') != claim['target']['parameters']):
-        raise ContractError('filter_scope_current', '描述原回执不再唯一可核。')
-    _, _, _, binding = load_receipt_result(session_id=context.session_id, receipt_id=receipts[0]['id'])
-    if (binding['data_identities'].get(proof['child_dataset']) != proof['child_data_identity']
-            or binding['result_sha256'] != claim['basis_refs'][0]['result_sha256']):
-        raise ContractError('filter_scope_current', '描述来源版本或实际原件已经变化。')
-    child = proof['child_dataset']
-    current_identities = filter_claim_current_identities(claim)
-    if current_identities == {child: proof['child_data_identity']}:
-        # A genuine child whole-table request does not assert that its parent
-        # is still the current source/window. Retain its original own-source
-        # fresh guarantees; this branch returns no parent range authority.
-        if (not context.workspace._receipt_identity_matches(child, proof['child_data_identity'])
-                or not context.workspace._publication_persisted_identity_matches(child, proof['child_data_identity'])):
-            raise ContractError('filter_scope_current', '子表自身版本或持久原件无法重新核定。')
-        from data_agent.agent.publication.facts import load_filter_historical_basis
-        load_filter_historical_basis(claim, proof['producer_receipt_id'])
-        return None
-    filtered, actual = verified_filter_scope_producer(context, proof['child_dataset'], receipts[0])
-    if not filtered or actual != proof:
-        raise ContractError('filter_scope_current', '原筛选条件、完整来源/子表、原件或权限无法重新核定。')
-    return actual
 
 def filter_claim_current_identities(claim):
     """Actual host-selected subject, never a caller-supplied freshness flag."""
@@ -140,7 +114,6 @@ def filter_claim_current_identities(claim):
     raise ContractError('filter_scope_subject', '筛选事实没有精确的实际子表或原来源闭区间对象。')
 
 
-from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, _require_digest, digest, encode, fields, text, validate_product_subject
 
 def retained_use_claims(claims, current_use_views):
@@ -214,8 +187,13 @@ def validate_file_binding(value,session_id):
     params=_file_parameters(value["tool"],args)
     if value["tool"]=="read_file":params["file_sha256"]=value["parameters"].get("file_sha256")
     if params!=value["parameters"]:raise ContractError("file_scope","文件交付范围与调用不一致。")
-    from data_agent.agent.publication.deliveries import validate_business_scope
-    validate_business_scope({"datasets":[],"parameters":params},required=True,metadata=True)
+    from jsonschema import Draft7Validator
+    errors = list(Draft7Validator({'type': 'object', 'additionalProperties': False,
+                                  'properties': file_parameter_schema()}).iter_errors(params))
+    if errors:
+        error = errors[0]
+        raise ContractError('business_parameters', '/'.join(map(str, error.path)) + ': ' + error.message,
+                            path=['parameters', *error.path])
     permission=value["permission_scope"];fields(permission,{"session_id","project_root","sessions_root","artifact_dirs"})
     if permission["session_id"]!=session_id or not isinstance(permission["artifact_dirs"],list) or any(not isinstance(v,str) for v in permission["artifact_dirs"]):raise ContractError("file_scope","文件权限不属于当前会话。")
     for k in ("project_root","sessions_root"):text(permission[k],limit=4096)
