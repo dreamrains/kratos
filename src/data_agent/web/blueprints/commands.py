@@ -43,6 +43,7 @@ def compact_context():
     from data_agent.session.history import (
         CanonicalHistoryConflict,
         load_canonical_history,
+        load_session,
         save_session,
     )
 
@@ -56,7 +57,9 @@ def compact_context():
     manager = current_app.config["agent_manager"]
     agent_loop = manager.get(session_id)
     if not agent_loop:
-        return jsonify({"error": f"Session {session_id} not found"}), 404
+        if not load_session(session_id):
+            return jsonify({"error": f"Session {session_id} not found"}), 404
+        agent_loop = manager.get_or_create(session_id=session_id)
 
     snapshot = load_canonical_history(session_id)
     if snapshot.message_count == 0 and agent_loop.messages:
@@ -100,15 +103,17 @@ def compact_context():
         })
 
     try:
-        save_session(
-            compacted,
-            session_id,
-            data_file=agent_loop._last_data_file,
-            extra_meta=agent_loop._build_session_meta(),
-            merge_protect=False,
-            expected_history_revision=snapshot.revision,
-            expected_history_sha256=snapshot.sha256,
-        )
+        from data_agent.agent.context import use_agent_context
+        with use_agent_context(agent_loop.context):
+            save_session(
+                compacted,
+                session_id,
+                data_file=agent_loop._last_data_file,
+                extra_meta=agent_loop._build_session_meta(),
+                merge_protect=False,
+                expected_history_revision=snapshot.revision,
+                expected_history_sha256=snapshot.sha256,
+            )
     except CanonicalHistoryConflict:
         return jsonify({
             "error": "canonical_history_conflict",

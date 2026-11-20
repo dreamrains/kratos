@@ -84,6 +84,7 @@ class AgentManager:
             sdata = load_session(sid)
             if sdata and sdata.get("messages"):
                 loop.messages = sdata["messages"]
+                loop._last_data_file = sdata.get("data_file") or ""
                 loop._last_jsonl_idx = len(loop.messages)
                 if restore_workspace:
                     loop.restore_object_context()

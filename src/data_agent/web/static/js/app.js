@@ -875,9 +875,10 @@ function chatApp() {
         async doCompact() {
             this.compactDialog.loading = true;
             this.isCompact = true;
-            const state = this._getSessionState(this.currentSessionId);
+            const sessionId = this.currentSessionId;
+            const state = this._getSessionState(sessionId);
             try {
-                const body = { session_id: this.currentSessionId };
+                const body = { session_id: sessionId };
                 if (this.compactDialog.focus.trim()) body.focus = this.compactDialog.focus.trim();
                 const res = await fetch('/api/compact', {
                     method: 'POST',
@@ -905,6 +906,7 @@ function chatApp() {
                     ts: Date.now(),
                 });
             }
+            if (this.currentSessionId === sessionId) this.turns = [...state.turns];
             this.isCompact = false;
             this.compactDialog.show = false;
         },

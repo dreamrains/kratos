@@ -257,6 +257,103 @@ def test_web_compact_reads_canonical_snapshot_not_stale_cache(tmp_path, monkeypa
     assert response.get_json()["history_revision"] == written.revision
 
 
+@pytest.mark.parametrize('message_count', [2, 16])
+def test_cold_web_compact_restores_saved_session_and_preserves_sources(tmp_path, monkeypatch, message_count):
+    import pandas as pd
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.config import get_config
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    cfg = get_config()
+    monkeypatch.setattr(cfg, 'sessions_dir', sessions)
+    monkeypatch.setattr(cfg, 'workspace_dir', tmp_path / 'workspace')
+    client = MagicMock()
+    client.chat.return_value = SimpleNamespace(text='Earlier answers remain in their original transcript.')
+    original = AgentLoop(client=client, session_id='cold_compact')
+    original.messages = _multi_turn_messages()[:message_count]
+    original._last_data_file = 'original-orders.csv'
+    original.context.workspace.add('orders', pd.DataFrame({'amount': [10, 20]}))
+    with use_agent_context(original.context):
+        original._auto_save()
+    directory = sessions / original.session_id
+    source_bytes = {p.relative_to(directory): p.read_bytes() for p in (directory / 'data').rglob('*') if p.is_file()}
+    metadata = json.loads((directory / 'meta.json').read_bytes())
+    workspace_meta = (directory / 'workspace_meta.json').read_bytes()
+    identity = original.context.workspace.get_data_identity('orders')
+
+    manager = AgentManager(client_factory=lambda **_: client)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    browser = app.test_client()
+    before = browser.get('/api/sessions/' + original.session_id)
+    assert before.status_code == 200 and manager.get(original.session_id) is None
+
+    response = browser.post('/api/compact', json={'session_id': original.session_id})
+
+    assert response.status_code == 200
+    restored = manager.get(original.session_id)
+    written = history.load_canonical_history(original.session_id)
+    if message_count == 2:
+        assert response.get_json()['message'] == '对话历史较短，无需压缩。'
+        assert written.messages == original.messages
+        client.chat.assert_not_called()
+    else:
+        assert len(written.messages) < message_count
+        assert restored._compact_state.has_compacted
+        assert client.chat.call_count == 1
+    after = browser.get('/api/sessions/' + original.session_id)
+    assert after.get_json()['messages'] == before.get_json()['messages']
+    saved_meta = json.loads((directory / 'meta.json').read_bytes())
+    assert saved_meta['data_file'] == metadata['data_file']
+    assert saved_meta['datasets'] == metadata['datasets']
+    assert (directory / 'workspace_meta.json').read_bytes() == workspace_meta
+    assert restored.context.workspace.get_data_identity('orders') == identity
+    assert {p: (directory / p).read_bytes() for p in source_bytes} == source_bytes
+
+
+def test_cold_web_compact_does_not_create_an_unknown_session(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    monkeypatch.setattr(get_config(), 'sessions_dir', sessions)
+    client = MagicMock()
+    manager = AgentManager(client_factory=lambda **_: client)
+    app = create_app()
+    app.config['agent_manager'] = manager
+
+    response = app.test_client().post('/api/compact', json={'session_id': 'missing'})
+
+    assert response.status_code == 404 and manager.get('missing') is None
+    assert history.load_session('missing') is None
+    client.chat.assert_not_called()
+
+
+def test_cold_web_compact_preserves_read_only_history(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    monkeypatch.setattr(get_config(), 'sessions_dir', sessions)
+    history.save_session(_multi_turn_messages(), 'read_only')
+    original = (sessions / 'read_only' / 'conversation.json').read_bytes()
+    manager = AgentManager(client_factory=lambda **_: pytest.fail('Read-only history must not create an execution client'))
+    app = create_app()
+    app.config['agent_manager'] = manager
+
+    response = app.test_client().post('/api/compact', json={'session_id': 'read_only'})
+
+    assert response.status_code == 409
+    assert response.get_json()['error_type'] == 'legacy_session_readonly'
+    assert manager.get('read_only') is None
+    assert (sessions / 'read_only' / 'conversation.json').read_bytes() == original
+
+
 def test_web_compact_cas_conflict_preserves_new_message_and_cache_state(tmp_path, monkeypatch):
     _use_session_root(monkeypatch, tmp_path)
     messages = _multi_turn_messages()

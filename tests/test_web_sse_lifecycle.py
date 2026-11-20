@@ -960,7 +960,43 @@ async function exactSessionInitialization(available) {
   }
 }
 
+async function compactNotificationsStayWithTheirOriginalSession() {
+  for (const ok of [true,false]) {
+    for (const switchSession of [false,true]) {
+      const app = makeApp();
+      app.currentSessionId = 'session-a';
+      const state = app._getSessionState('session-a');
+      state.turns = [{role:'assistant',content:'原正式答复',replyId:'original'}];
+      app.turns = [...state.turns];
+      app.compactDialog = {show:true,focus:'',loading:false};
+      let release, calls = 0;
+      fetchImpl = async (url, options) => {
+        calls += 1;
+        assert.strictEqual(url,'/api/compact');
+        assert.deepStrictEqual(JSON.parse(options.body),{session_id:'session-a'});
+        return await new Promise(resolve => { release = resolve; });
+      };
+      const pending = app.doCompact();
+      const other = [{role:'assistant',content:'另一个会话',replyId:'other'}];
+      if (switchSession) {
+        app.currentSessionId = 'session-b';
+        app.turns = other;
+      }
+      release({ok,async json() { return ok ? {message:'上下文已压缩'} : {error:'canonical_history_conflict'}; }});
+      await pending;
+      const expected = ok ? '上下文已压缩' : '压缩失败：canonical_history_conflict';
+      assert.strictEqual(state.turns.at(-1).content,expected);
+      assert.strictEqual(state.turns[0].replyId,'original');
+      assert.strictEqual(app.turns.at(-1).content,switchSession ? '另一个会话' : expected);
+      assert.strictEqual(calls,1);
+      assert.strictEqual(app.isCompact,false);
+      assert.strictEqual(app.compactDialog.show,false);
+    }
+  }
+}
+
 const scenarios = {
+  compact_notifications: compactNotificationsStayWithTheirOriginalSession,
   missing_session_link:()=>exactSessionInitialization(false),
   unlisted_valid_session_link:()=>exactSessionInitialization(true),
   exact_reply_navigation: exactReplyNavigationSurvivesSuccessfulSessionRefresh,
@@ -1026,6 +1062,7 @@ const scenarios = {
 @pytest.mark.parametrize(
     "scenario",
     [
+        "compact_notifications",
         "missing_session_link",
         "unlisted_valid_session_link",
         "exact_reply_navigation",
