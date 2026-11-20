@@ -255,6 +255,7 @@ def test_confirmed_result_cannot_borrow_same_source_product_from_other_business(
     native_operation_request(loop,'另建业务计算orders记录数，原任务不执行。',[call.name for call in actions], proposed=actions)
     rid,started=native_tool_receipt(loop,'registry','start_analysis',start)
     assert rid and started['status']=='started'
+    kernel_request_frame(loop,['quick_profile','describe_dataset'],proposed=actions[1:])
     profiled,profile=native_tool_receipt(loop,'registry','quick_profile',profile_args)
     assert profiled,profile
     rid,actual=native_tool_receipt(loop,'registry','describe_dataset',measure)

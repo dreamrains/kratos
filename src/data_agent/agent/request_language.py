@@ -45,6 +45,16 @@ def affirmative_directive(clause: str) -> bool:
     return not (_NEGATION.search(clause) or re.match(r'(?:请\s*)?(?:先)?(?:别|不用|无须)', clause))
 
 
+def affirmative_operation(prefix: str, operation: str) -> bool:
+    """Keep an operation's negation on its own side of a contrast."""
+    contrasts = [match.end() for match in _BOUNDARY.finditer(prefix) if match[0].isalnum()]
+    if contrasts:
+        prefix = prefix[contrasts[-1]:]
+    if re.search(r'但\s*$', prefix):
+        prefix = ''
+    return not prefix.rstrip().endswith('不') and affirmative_directive(prefix + operation)
+
+
 def has_affirmative_keyword(text: str, keywords) -> bool:
     for keyword in keywords:
         pattern = re.escape(keyword)

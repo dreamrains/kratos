@@ -743,7 +743,8 @@ class PublicationService:
                 status,reason=(preserved_outcomes[rid][key] for key in ('status','reason'))
                 public_gaps=[(shown,status,missing,unreviewed,reason) if shown['id']==rid
                     else (shown,old_status,missing,unreviewed,old_reason)
-                    for shown,old_status,missing,unreviewed,old_reason in public_gaps]
+                    for shown,old_status,missing,unreviewed,old_reason in public_gaps
+                    if shown['id']!=rid or status!='answered']
             outcomes.append({"requirement_id":rid,"source_turn":req["source_turn"],"status":status,"reason":reason})
         by_id={o['requirement_id']:o for o in outcomes}
         for rid,req in active.items():

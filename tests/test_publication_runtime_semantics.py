@@ -1058,7 +1058,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             actions=_accounting_actions('m06_promo',source='upload:' + ticket,reload=bool(index))
             if index == 0:
                 actions.insert(1, ('start_analysis', {'datasets': ['m06_promo']}))
-            object_choice=bool(index and not explicit)
+            object_choice=bool(index and not explicit and ambiguous)
             def new_model():
                 model_type=_UploadObjectAccountingModel if object_choice else _AccountingModel
                 author = model_type('m06_promo',net=None if rejected else expected,costs=['coupon_cost','channel_cost'],
