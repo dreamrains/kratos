@@ -220,6 +220,28 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
     return result
 
 
+def preserve_rewrite_gaps(requirements, request_id):
+    """Expression alone cannot complete the exact selected answer's old work.
+
+    Product ancestors locate immutable members; only the selected answer owns
+    its outcome. New work uses normal submit_answer before a later exact rewrite.
+    """
+    current = {r['id']: r for r in requirements if not r['withdrawn']}
+    for style in current.values():
+        baseline = style.get('answer_baseline')
+        if not baseline or style['source_turn'] != request_id:
+            continue
+        for outcome in baseline['requirement_outcomes']:
+            rid = outcome['requirement_id']
+            requirement = current.get(rid)
+            if (outcome['status'] != 'partial' or requirement is None or requirement.get('answer_style')
+                    or rid not in style['answer_style']['source_requirement_ids']
+                    or outcome['source_turn'] != requirement['source_turn'] or requirement['gap']):
+                continue
+            requirement['gap'] = {'status':'not_computed',
+                'reason':'原答仍有未完成项；本次改写保留原缺口，未补齐必要交付。'}
+
+
 def repeated_calculation_scope(loop, frame, tool, arguments):
     """Reuse an exact delivered product of the explicitly selected business."""
     if tool.name not in {'describe_dataset', 'compare_periods', 'curve_fitting'}:

@@ -142,24 +142,33 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     prior_answer=read_answer(loop.session_id,state.accepted_answers[-1])
     path=cfg.workspace_resolved/'new.csv';path.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[10,10,10]}).to_csv(path,index=False)
-    model,result=run(loop,'当前业务A改用新数据，先查看新表，再完成换源。',[
+    from tests.test_n2_multiturn_context import ReturnAuthor
+    prompt='当前业务A改用新数据，先查看新表，再完成换源。'
+    actions=[('continue_analysis',{}),
         ('load_data',{'source':str(path),'name':'orders_v2'}),
         ('preview_data',{'name':'orders_v2','n':3}),
         ('describe_dataset',dict(args,name='orders_v2')),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
         ('preview_data',{'name':'orders_v2','n':3}),
-        ('describe_dataset',dict(args,name='orders_v2'))])
+        ('describe_dataset',dict(args,name='orders_v2'))]
+    model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
+        select='当前业务A查看orders前三行并计算总额。')
+    loop.client=loop.auxiliary_llm_client=model
+    result=loop.run_turn_structured(prompt)
     changed=next(r for r in state.answer_requirements if r['id']==owner)
     assert changed.get('business_changes'),result
     assert all(next(r for r in state.answer_requirements if r['id']==old['id'])==old for old in other)
     assert len(state.accepted_answers)==3,result
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status'] in {'answered','withdrawn'} for o in answer['requirement_outcomes']),answer['requirement_outcomes']
-    history=model.audit_requests[-1]['answer_context']['business_history']
-    assert len(history)==1 and history[0]['answer_id']==prior_answer['answer_id']
-    assert history[0]['body']==prior_answer['body'] and history[0]['data_identities']==prior_answer['source_snapshot']['data_identities']
+    history=model.audit_requests[-1]['historical_delivery']
+    assert not history, 'The replaced old source is readable history, not current review evidence.'
+    assert read_answer(loop.session_id,state.accepted_answers[-2])==prior_answer
+    assert prior_answer['source_snapshot']['data_identities']!=answer['source_snapshot']['data_identities']
     from data_agent.agent.execution_control import BudgetExceeded
-    duplicate={'name':'orders_v2','n':3}
+    previews=[r for r in state.tool_receipts if r['tool_name']=='preview_data' and r['arguments']['name']=='orders_v2']
+    assert previews
+    duplicate=deepcopy(previews[-1]['arguments'])
     with pytest.raises(BudgetExceeded,match='Low-value duplicate'):
         loop.context.turn_state.ensure_can_call('preview_data',duplicate,source_version=loop._tool_source_version('preview_data',duplicate))
 

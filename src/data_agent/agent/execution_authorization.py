@@ -1857,7 +1857,38 @@ def _create_execution_authorization_owner():
         registration_pending = False
         for call in calls:
             tool = registry.get(call.name)
-            arguments = canonical_action_arguments(loop, call.name, call.arguments)
+            supplied = call.arguments
+            if (call.name == 'create_chart' and isinstance(supplied, dict)
+                    and tool is not None and not tool.argument_errors(supplied)
+                    and supplied.get('data', '') == ''
+                    and not supplied.get('data_json') and not supplied.get('result_ref')):
+                sources = None
+                for row in [*retained, *proposed]:
+                    if row['name'] == 'continue_analysis' and row.get('business_target'):
+                        sources = set(row['business_target']['source_data_identities'])
+                    elif row['name'] == 'replace_current_analysis_source':
+                        change = row['action']['arguments']
+                        if sources is None:
+                            from .publication.answer_source import business_task_binding
+                            from .request_requirements import selected_business_task
+                            try:
+                                tasks = business_task_binding(loop.context, data=change['data'], history=history)
+                                selected, _ = selected_business_task(root, tasks)
+                                if selected is not None:
+                                    target, _ = _continuation_target(loop, root, {'task_id':selected}, history=history)
+                                    if target is not None:
+                                        sources = set(target['source_data_identities'])
+                            except ContractError:
+                                pass  # Actual dispatch retains its precise target/source refusal.
+                        if sources is not None and change['data'] in sources:
+                            sources.remove(change['data']); sources.add(change['replacement'])
+                if sources is not None and len(sources) == 1:
+                    # The default after this exact proposed transition differs
+                    # from the pre-execution workspace default. Freeze that
+                    # operand in the sole authorization; dispatch still needs
+                    # the successful approved replacement and exact identity.
+                    supplied = {**supplied, 'data': next(iter(sources))}
+            arguments = canonical_action_arguments(loop, call.name, supplied)
             if tool is None or tool.argument_errors(arguments):
                 continue
             try:

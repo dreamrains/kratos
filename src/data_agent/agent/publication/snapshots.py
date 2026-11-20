@@ -1276,6 +1276,13 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         delivery_baselines,
         rule_context=getattr(loop,'_effective_rule_context',{}), requested_measurement=requested_measurement,
         rewrite_origins=rewrite_origins_by_requirement)
+    from .requirements import continued_original_bindings
+    continued = continued_original_bindings(state, root, projected, delivery_baselines,
+        rows, delivery_projection, gaps, canonical)
+    for requirement in projected:
+        requirement.update(continued.get(requirement['id'], {}))
+    from .continuation_view import preserve_rewrite_gaps
+    preserve_rewrite_gaps(projected, last_request)
     if missing_readback:
         # No structured readback means no old member is read.  Keep a named
         # gap with the legal shape instead of expanding the full prior

@@ -43,7 +43,7 @@ def current_baseline_metadata_selection(context=None):
             or id(ctx.analysis_state) != binding['state_identity']):
         return None
     loop, frame = binding['loop'], binding['frame']
-    _validate_terminal_origin(loop, frame)
+    _validate_baseline_metadata_origin(loop, frame, native_read=binding['native_read'])
     if load_canonical_history(ctx.session_id).sha256 != binding['history_digest']:
         raise ContractError('stale_answer_baseline', '选择期间原规范请求已变化。')
     return deepcopy(binding['proof'])
@@ -101,28 +101,30 @@ def current_baseline_metadata_owner(context=None):
 
 
 @contextmanager
-def selected_baseline_metadata(loop, frame, baseline, answer_ref):
+def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read=False):
     """Associate only this selected historical source; never grant raw access."""
     import asyncio
     import threading
-    _validate_terminal_origin(loop, frame)
+    _validate_baseline_metadata_origin(loop, frame, native_read=native_read)
     import json
     pinned = json.loads(frame.products_json).get('baseline_views', {}).get(baseline['answer_id'])
     if not pinned or pinned['answer_ref'] != answer_ref:
         raise ContractError('stale_answer_baseline', '选择的原答案期望与冻结原件不一致。')
     state = loop.context.analysis_state
     from data_agent.agent.publication.answer_source import rewrite_original_targets
-    roots = rewrite_original_targets(loop, load_canonical_history(loop.session_id), baseline['source_requirement_ids'])
+    history = load_canonical_history(loop.session_id)
+    roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
+    history_digest = history.sha256 if native_read else frame.history_digest
     try:
         task = asyncio.current_task()
     except RuntimeError:
         task = None
     proof = {'selection_kind': 'response', 'session_id': loop.session_id, 'request_id': frame.request_id,
              'answer_ref': deepcopy(answer_ref), 'root_ids': [r['id'] for r in roots],
-             'data_identities': deepcopy(baseline['data_identities']), 'history_digest': frame.history_digest}
+             'data_identities': deepcopy(baseline['data_identities']), 'history_digest': history_digest}
     token = _baseline_metadata_owner.set({'context_identity': id(loop.context), 'state_identity': id(state),
         'thread_identity': threading.get_ident(), 'task_identity': id(task), 'session_id': loop.session_id,
-        'loop': loop, 'frame': frame, 'history_digest': frame.history_digest, 'proof': proof})
+        'loop': loop, 'frame': frame, 'history_digest': history_digest, 'proof': proof,'native_read':native_read})
     try:
         yield deepcopy(proof)
     except ContractError as error:
@@ -137,6 +139,15 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
         raise
     finally:
         _baseline_metadata_owner.reset(token)
+
+
+def _validate_baseline_metadata_origin(loop, frame, *, native_read):
+    if native_read:
+        frame.validate_admission(loop)
+        if encode(getattr(loop,'_effective_rule_context',{})) != frame.rules_json:
+            raise ContractError('stale_request_rules','主请求实际规则上下文发生变化。')
+    else:
+        _validate_terminal_origin(loop, frame)
 
 
 TERMINAL_CHANNEL = 'submit_answer'
@@ -415,10 +426,10 @@ class RequestFrame:
                 visible[row['kind']].append(row['ref'])
         return visible
 
-    def answer_baseline(self, loop, answer_slot, *, with_products=False):
-        return self._read_baseline(loop, answer_slot, with_products=with_products)[2]
+    def answer_baseline(self, loop, answer_slot, *, with_products=False, native_read=False):
+        return self._read_baseline(loop, answer_slot, with_products=with_products,native_read=native_read)[2]
 
-    def _read_baseline(self, loop, answer_slot, *, with_products=False):
+    def _read_baseline(self, loop, answer_slot, *, with_products=False, native_read=False):
         import json
         from data_agent.agent.publication.answer_source import answer_baselines, _baseline_product_views
         from data_agent.agent.publication.accepted_answers import _archive_product_failure, read_answer
@@ -461,7 +472,7 @@ class RequestFrame:
                 raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
             baseline = exact[0]
             if with_products:
-                with selected_baseline_metadata(loop, self, baseline, ref):
+                with selected_baseline_metadata(loop, self, baseline, ref,native_read=native_read):
                     products = _baseline_product_views(loop, ref, answer=original)
                 baseline = (baseline, products)
         except (ValueError, OSError, KeyError, TypeError) as cause:

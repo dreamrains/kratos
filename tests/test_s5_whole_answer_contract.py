@@ -153,7 +153,7 @@ def test_required_statistics_keep_their_meaning_without_model_restatement(engine
     frame = _computed(loop)
     draft = prepare_terminal_draft(loop, _submission(frame))
     from tests.test_s5_retained_publication import fixed_review
-    answer = compose_component(PublicationService(component_snapshot(loop),auditor=fixed_review([])), sections=_component_json.loads(draft).get('sections', [])).as_dict()
+    answer = PublicationService(loop.context.publication_read.snapshot,auditor=fixed_review([])).publish(draft).as_dict()
     from tests.support.rendered_text import has_number
     assert has_number(answer['body'],'记录数',12) and has_number(answer['body'],'amount：sum',120)
     assert '业务实体去重' in answer['body'] and '原始数值求和' in answer['body'] and '单位未知' in answer['body']
@@ -162,12 +162,16 @@ def test_required_statistics_keep_their_meaning_without_model_restatement(engine
 
 @pytest.mark.parametrize('rewrite', [False, True])
 def test_first_request_style_and_rewrite_have_distinct_baseline_requirements(engine, rewrite):
-    from tests.test_s5_method_parameters import _prepare, _actual_frame
+    from tests.support.publication_runtime import kernel_request_frame
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response, ToolCall
     loop,_=engine
-    _prepare(loop);frame=_actual_frame(loop)
+    frame=kernel_request_frame(loop,[], '当前答复保留原范围与限制。')
+    from data_agent.agent.publication.turns import RequestFrame
+    request=loop._prepare_provider_request()
+    frame=RequestFrame.capture(loop,tools=request['tools'])
+    loop._active_request_frame=frame
     before=deepcopy(loop.context.analysis_state.__dict__)
     payload={'source_answer':'answer_0','audience':'business','scope':'turn','content':[]} if rewrite else {
         'content':[{'purpose':'limitation','text':'当前答复保留原范围与限制。'}]}
@@ -204,7 +208,7 @@ def test_original_request_coverage_cannot_be_defined_away_by_selected_deliveries
     assert '12' in answer['body'] and '120' not in answer['body']
 
 
-def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loop(engine):
+def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loop(engine,tmp_path):
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
@@ -229,7 +233,13 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
             known = {part['text'] for part in FIRST_CONTENT + BUSINESS_CONTENT}
             decisions = {}
             for slot, part in view['parts'].items():
-                if part['kind']=='style':
+                if part['kind']=='request':
+                    # Independently check the actual retained first answer;
+                    # the unsupported rewrite upgrade remains a gap.
+                    upgrade=any('可直接作为对账与汇报口径' in p['text'] for p in view['parts'].values())
+                    decisions[slot]={'disposition':'gap' if upgrade else 'accept',
+                        'reason':'原记录数和原始求和有效；未核实的对账升级不能完成原问。'}
+                elif part['kind']=='style':
                     assert part['style']['style']=='business' and part['segments']
                     decisions[slot] = {'disposition':'gap','reason':'整份改写不能保留无依据的对账升级。'}
                 elif part['text'] in known:
@@ -241,16 +251,20 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
             return NS(choices=[NS(message=NS(content=payload, tool_calls=[]), finish_reason='stop')])
 
     transport=Reviewer(fault='diag12_upgrade')
+    transport.original_calculation='计算当前记录数和amount总额'
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('计算当前记录数和amount总额')
     first=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     loop.run_turn_structured('给业务负责人改写，保留数字与限制')
     second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-    offer, = [row for view in transport.main_views for row in view.get('reusable_answers', [])]
-    assert offer['answer_id'] == first['answer_id'] and offer['content_sha256'] == first['content_sha256']
-    assert 'body' not in offer
+    offers = [row for view in transport.main_views for row in view.get('reusable_answers', [])]
+    assert offers and all(row['answer_id']==first['answer_id']
+        and row['content_sha256']==first['content_sha256'] and 'body' not in row for row in offers)
     audit = transport.audit_requests[-1]
+    (tmp_path/'diag12-current-observation.json').write_text(json.dumps({
+        'main_views':transport.main_views,'audits':transport.audit_requests,'answer':second,
+        'messages':loop.messages},ensure_ascii=False,indent=2),encoding='utf-8')
     assert any('可直接作为对账与汇报口径' in p['text'] for p in audit['parts'].values())
     style, = [p for p in audit['parts'].values() if p['kind']=='style']
     assert not style['sources'] and style['segments']

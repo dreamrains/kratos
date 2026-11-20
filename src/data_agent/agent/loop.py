@@ -3576,7 +3576,10 @@ class AgentLoop:
         state = self.context.analysis_state
         request_root = next((row for row in state.answer_requirements if row.get('request_root')
                              and row.get('source_message_ref') == response.request_frame.request_id), None)
-        if request_root is not None:
+        def receipt_identities():
+            result = set()
+            if request_root is None:
+                return result
             sources = self.context.workspace._publication_source_identities()
             for receipt in state.tool_receipts:
                 if (receipt.get('request_requirement_id') != request_root['id']
@@ -3585,9 +3588,13 @@ class AgentLoop:
                 identities = receipt.get('data_identities') or {}
                 if any(sources.get(name) != identity for name, identity in identities.items()):
                     continue  # A changed source version is a new action.
-                executed.add((receipt['tool_name'], _encode(receipt['arguments'])))
+                result.add((receipt['tool_name'], _encode(receipt['arguments'])))
+            return result
+        executed.update(receipt_identities())
+        from data_agent.agent.operation_effects import INPUT_OPERATIONS, DATASET_OPERATIONS
+        changing_sources = any(call.name in INPUT_OPERATIONS | DATASET_OPERATIONS for call in calls)
         duplicates = {}
-        for call in calls:
+        for call in (() if changing_sources else calls):
             identity = _call_identity(call)
             if identity in executed:
                 duplicates[call.id] = identity
@@ -3614,7 +3621,7 @@ class AgentLoop:
                     yield from (event for event in future.result() if event['type']!='tool_call')
         else:
             for index, tc in enumerate(calls):
-                if tc.id in duplicates:
+                if tc.id in duplicates or changing_sources and _call_identity(tc) in receipt_identities():
                     yield duplicate_event(tc)
                     continue
                 yield self._tool_progress_event(tc, round_num)

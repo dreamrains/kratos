@@ -250,7 +250,7 @@ def qualify_read(loop, frame, arguments, *, fresh=False):
         # One full private freshness qualification in this invocation's native
         # admission. Other guard/reader checks repeat identity and permission;
         # no successful proof is cached across calls or requests.
-        frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
+        frame.answer_baseline(loop, arguments['source_answer'], with_products=True,native_read=True)
 
 
 def _page(content):
@@ -685,6 +685,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                 published.append(row)
             origins = []
             source_requirements = {r['id']:r for r in source['requirements']}
+            completed = {row['requirement_id'] for row in answer['requirement_outcomes']
+                         if row['status'] == 'answered'}
             for trace in answer['render_trace']:
                 if trace['kind'] != 'request' or trace.get('semantic_reviewed') is not True and not any(
                         settlement(source_requirements[rid], answer, trace) for rid in trace['requirement_ids']
@@ -695,6 +697,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                     if rid not in ids or not original.get('request_root'):
                         continue
                     for check in trace.get('obligation_checks', []):
+                        if rid not in completed and check['source'] == {'start':0,'end':len(original.get('source_request', original['text']))}:
+                            continue
                         row = {'requirement_id':rid, 'source_turn':original['source_turn'],
                                'source_request': original.get('source_request', original['text']),
                                'source':deepcopy(check['source']), 'kind':check['kind']}
@@ -721,6 +725,9 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
 
 def _published_obligation_checks(answer, requirement, visible, *, settlement=None):
     """Historical span checks need original review and actual visible support."""
+    completed = any(row['requirement_id'] == requirement['id']
+               and row['source_turn'] == requirement['source_turn'] and row['status'] == 'answered'
+               for row in answer['requirement_outcomes'])
     settlement = settlement or _host_settlement_current
     checks = []
     for trace in answer['render_trace']:
@@ -730,6 +737,9 @@ def _published_obligation_checks(answer, requirement, visible, *, settlement=Non
                 if (check['outcome'] == 'satisfied' and check['support_refs']
                         and set(check['support_refs']) <= visible and check not in checks):
                     checks.append(deepcopy(check))
+    from .continuation_view import remaining_request_ranges
+    if not completed and not remaining_request_ranges(requirement.get('source_request', requirement['text']), checks):
+        return []  # A semantic accept cannot supersede the host's final gap.
     return checks
 
 def _verify_carried_checks(answer, requirement_id, prior):

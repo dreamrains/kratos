@@ -613,14 +613,15 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     return rows,result
 
 
-def project_original_measurements(root, receipts, products, deliveries, gaps):
+def project_original_measurements(root, receipts, products, deliveries, gaps, *, receipt_ids=None):
     """Match original unconfirmed measurements against the same receipt catalogue."""
     from data_agent.agent.request_requirements import analysis_obligation_sources, request_analysis_delivery_bindings, _confirmed_restriction_deliveries, _restricted, request_measurement_scope, _uncovered_measurement_spans
 
     bound, bindings = request_analysis_delivery_bindings(root)
     if not bound:
         return
-    current = {r['id']:r for r in receipts if r.get('request_requirement_id') == root['id']
+    current = {r['id']:r for r in receipts if (r.get('request_requirement_id') == root['id']
+               if receipt_ids is None else r['id'] in receipt_ids)
                and not r.get('exploration_only')}
     by_source = {name:[] for name in bound}
     for row in products:

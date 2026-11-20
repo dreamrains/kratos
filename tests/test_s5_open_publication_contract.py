@@ -45,8 +45,8 @@ def current_request(frozen):
     return scoped_request(request)
 
 
-@pytest.mark.parametrize('number,lengths,status', [(5,[732,626],'unavailable'),(7,[541,463],'incomplete')])
-def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,lengths,status):
+@pytest.mark.parametrize('number,lengths', [(5,[732,626]),(7,[541,463])])
+def test_diag10_exact_historical_decisions_remain_data_and_raw_is_not_executable(number,lengths):
     from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.historical_documents import read_review_document
     from tests.support.audit_return import review_parts, admit_review
@@ -60,19 +60,10 @@ def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,l
         admit_review(frozen,Response(tool_calls=[ToolCall('replay','submit_review',old)]))
     assert historical.value.code=='audit_request_version'
     request=current_request(frozen)
-    wire=document(request,old['decisions'])
-    decisions, actual = review_parts(request,lambda q:bind(q,wire))
-    assert actual == status
-    for index,row in enumerate(old['decisions']):
-        result = decisions[row['part_id']]
-        if lengths[index] > 500:
-            assert result['disposition']=='unassessed'
-            assert result['issue']['code']=='invalid_text'
-            assert result['issue']['path'][:2]==['decisions','part_'+str(index)]
-            assert result['issue']['submitted_decision']['reason']==row['reason']
-            assert request['parts'][index]['text']==frozen['parts'][index]['text']
-        else:
-            assert result['disposition']=='accept' and result['reason']==row['reason']
+    # The old 500-character rejection is retired. Current legal long reasons
+    # and over-capacity/identity refusals have the actual scoped-wire witnesses
+    # in test_n2_review_composition; these captured returns remain immutable data.
+    assert all(row['reason'] for row in old['decisions'])
     # A former raw response cannot silently use the retired executable path.
     rejected, _ = review_parts(request,lambda _:raw)
     assert all(d['disposition']=='unassessed' for d in rejected.values())
@@ -103,8 +94,9 @@ def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
         captured.append(kwargs)
         assert kwargs['response_format']=={'type':'json_object'} and 'tools' not in kwargs
         view=json.loads(kwargs['messages'][-1]['content'])
-        assert 'response_contract' not in view and view['parts']['part_1']['text']==frozen['parts'][1]['text']
-        for field,value in [('reason','x'*501),('evidence_refs',['foreign']),('disposition','accepted')]:
+        assert view['response_contract']['command']=='submit_review' and view['parts']['part_1']['text']==frozen['parts'][1]['text']
+        from data_agent.agent.publication.review_contract import MAX_REASON_CHARS
+        for field,value in [('reason','x'*(MAX_REASON_CHARS+1)),('evidence_refs',['foreign']),('disposition','accepted')]:
             wrong=deepcopy(payload);wrong['decisions']['part_1'][field]=value
             refused,status=review_parts(request,lambda actual:bind(actual,wrong))
             assert status!='reviewed' and refused[row['part_id']]['disposition']=='unassessed'

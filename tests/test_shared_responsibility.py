@@ -79,7 +79,8 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
     result=loop.run_turn_structured('只报告当前orders记录数。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
-    assert root['claim_ids']==[] and set(root['product_claim_ids'])<=set(root['context_claim_ids'])
+    assert set(root['claim_ids'])==set(published_refs(answer,'claim'))
+    assert set(root['product_claim_ids'])<=set(root['context_claim_ids'])
     assert '12 条' in answer['body'],result
     assert 'missing_count' not in answer['body'] and 'top_values' not in answer['body']
     assert len(root['product_claim_ids'])>len(published_refs(answer,'claim'))==1
@@ -193,7 +194,15 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     result = list(loop.stream_turn('以简明方式保留原结果。')) if streaming else loop.run_turn_structured('以简明方式保留原结果。')
     assert len(state.accepted_answers) == 2, result
     current = read_answer(loop.session_id, state.accepted_answers[-1])
-    assert all(r['status']=='answered' for r in current['requirement_outcomes']), current
+    if tool=='create_chart':
+        # The original exploratory chart is not formal evidence. A rewrite
+        # cannot promote it merely because its HTML exists.
+        assert not original['artifact_refs'] and not current['artifact_refs']
+        old_ids={r['requirement_id'] for r in original['requirement_outcomes']}
+        assert all(r['status']!='answered' for r in current['requirement_outcomes']
+                   if r['requirement_id'] in old_ids),current
+    else:
+        assert all(r['status']=='answered' for r in current['requirement_outcomes']), current
     for kind in ['claim', 'artifact', 'effect']:
         refs = {t['ref'] for t in original['render_trace'] if t['kind']==kind and t['disposition']=='accepted'}
         assert refs <= {t['ref'] for t in current['render_trace'] if t['kind']==kind and t['disposition']=='accepted'}
@@ -224,8 +233,6 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
 
     # Additional kernel reader qualification reuses this real original child;
     # no new upload, numerical execution, user prompt or semantic audit.
-    import json,hashlib
-    from pathlib import Path
     from data_agent.agent.publication.snapshots import _hypothesis_execution_context
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
@@ -241,11 +248,14 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     main=loop.client;audits=len(main.audit_requests);calls=list(main.calls)
     hid,registered=native_tool_receipt(loop,'automatic','propose_hypotheses',{'data':'orders','candidates':[
         {'statement':'orders原分组amount合计为180。','claim_type':'descriptive','target_metrics':['amount']}]})
-    assert hid and registered['status']=='registered'
-    reference=registered['reference'];candidate_path=Path(reference['artifact_path']);candidate_raw=candidate_path.read_bytes()
-    assert 'sha256:'+hashlib.sha256(candidate_raw).hexdigest()==reference['sha256']
-    candidate=json.loads(candidate_raw)
-    assert candidate['business_requirement_id']==original_source['id'] and candidate['dataset']=='orders'
+    assert not hid and registered['code']=='execution_not_authorized'
+    assert not state.hypothesis_sets
+    # Read-only owner metadata for the kernel reader, not a registered
+    # candidate or a fabricated candidate artifact. Normal M04/ABC paths own
+    # candidate production and SHA qualification.
+    candidate={'business_requirement_id':original_source['id'],'dataset':'orders',
+        'source_data_identity':deepcopy(original_source['source_data_identities']['orders']),
+        'plan_id':state.analysis_plan['id']}
     table,=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])[0]
         if any(b['result_path']==['measurement_records'] for b in c['basis_refs'])]
     assert table['value'][0]['amount_sum']==180
@@ -287,6 +297,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     pd.DataFrame({'amount':[3,4]}).to_csv(new_file,index=False)
     run(loop,'分析账本：报告book记录数和amount合计。',[
         ('load_data',{'source':str(first_file),'name':'book'}),
+        ('start_analysis',{'datasets':['book']}),
         ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     original=read_answer(loop.session_id,state.accepted_answers[-1])

@@ -299,6 +299,47 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
     return bindings
 
 
+def continued_original_bindings(state, root, projected, baselines, rows, projection, gaps, canonical):
+    """Rebind the latest unfinished literal duty through the same proof matcher."""
+    from .contracts import continuation_requirement_identity
+    from .deliveries import project_original_measurements
+    transition = root.get('business_request', root.get('business_continuation', {}))
+    if (transition.get('action') != 'continue_analysis'
+            or transition.get('source_message_ref') != root['source_message_ref']):
+        return {}
+    current = {r['id']:r for r in projected}
+    order = {ref['answer_id']:i for i,ref in enumerate(state.accepted_answers)}
+    latest = {}
+    for baseline in sorted(baselines,key=lambda b:order[b['answer_id']]):
+        outcomes = {o['requirement_id']:o for o in baseline['requirement_outcomes']}
+        for previous in baseline['requirements']:
+            if previous['id'] in outcomes:
+                latest[previous['id']] = previous,outcomes[previous['id']]
+    result = {}
+    for rid,(previous,outcome) in latest.items():
+        pending = [need for need in previous.get('pending_deliveries', ())
+                   if need['kind'] == 'measurement' and need['id'] not in projection]
+        original,requirement = canonical.get(rid),current.get(rid)
+        if (outcome['status'] != 'partial' or not pending or original is None or requirement is None
+                or requirement['withdrawn'] or continuation_requirement_identity(previous) != continuation_requirement_identity(requirement)):
+            continue
+        business = original.get('business_requirement_id')
+        if transition.get('owner_id') != business:
+            continue
+        owned = _owned_request_requirements.admitted_business_receipts(state, original, canonical.get(business, original))
+        proof = project_original_measurements(original, [r for r,_ in owned.values()], rows,
+            projection, gaps, receipt_ids=set(owned))
+        if proof and not proof['gap'] and not proof['pending_deliveries'] and not proof['uncovered_request_spans']:
+            result[rid] = {'claim_ids':list(dict.fromkeys([*requirement['claim_ids'], *proof['claim_ids']]))}
+        else:
+            result[rid] = {'pending_deliveries':list({need['id']:need for need in [
+                *requirement.get('pending_deliveries', ()), *((proof or {}).get('pending_deliveries') or pending)]}.values())}
+            if requirement['gap'] is None:
+                result[rid]['gap'] = (proof or {}).get('gap') or {
+                    'status':'not_computed','reason':'原问仍缺少同一必要测量的完整交付。'}
+    return result
+
+
 # Only a later explicit cancellation matters.  The words themselves never
 # create or remove a chart duty; the structured proposal owns that decision.
 
