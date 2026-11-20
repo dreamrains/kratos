@@ -57,7 +57,7 @@ def test_relationship_and_condition_counterexamples_reach_one_narrow_review(bad,
     # This authored rejection is an independent counterexample of the semantic
     # responsibility. It is not evidence that a natural reviewer detects it.
     q=source();q['parts'][0]['text']=bad;q=scoped_request(q)
-    assert '整句关系' in INSTRUCTIONS and 'AND' in INSTRUCTIONS and '不复算或重新选源' in INSTRUCTIONS
+    assert '整句关系' in INSTRUCTIONS and 'AND' in INSTRUCTIONS and '宿主证明事实并固定实际产品' in INSTRUCTIONS
     raw=verdict(q);raw['decisions']['part_0']={'disposition':'fix','fixed_text':good,'reason':'纠正原关系或条件，不改变产品或来源。'}
     out,status=review_parts(q,lambda actual:bind(actual,raw))
     assert status=='reviewed' and out['p']['correction']['text']==good

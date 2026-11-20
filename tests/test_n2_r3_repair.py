@@ -67,7 +67,7 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
     main=ReceiptAuthor(chart_actions(purpose),lambda r: bool(r.get('members')) or r['kind']=='artifact',
         [{'purpose':'limitation','text':'仅比较当前两个单日观测，单位未知；不作因果或预测验证。'}])
-    main.batch_actions=False
+    main.batch_actions=True
     class Review(RemainingReview):
         def chat(self,messages,system='',**kw):
             if system!=INSTRUCTIONS:return super().chat(messages,system=system,**kw)
@@ -155,7 +155,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
     loop,cfg=engine;two_days(loop)
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
     main=ReceiptAuthor(chart_actions('evidence'),lambda r:bool(r.get('members')) or r['kind']=='artifact')
-    main.batch_actions=False
+    main.batch_actions=True
     class Change(RemainingReview):
         def chat(self,messages,system='',**kw):
             response=super().chat(messages,system=system,**kw)
@@ -215,6 +215,7 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
         for ref in loop.context.analysis_state.accepted_answers:
             assert read_answer(sid,ref)['answer_id']==ref['answer_id']
         before=deepcopy(loop.context.analysis_state.tool_receipts)
+        prior_roots={r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('request_root')}
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':'好的，继续。'}))
         assert not main.errors,main.errors
         _,_,answer=_answer(http,manager,sid,events)
@@ -225,11 +226,17 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
         # Moving storage without migrating every original permission proof is
         # not an unchanged-source continuation. The boundary must reject it.
         assert not answer['source_snapshot']['claims']
-        assert any(o['status']=='evidence_insufficient' for o in answer['requirement_outcomes'])
+        outcomes={o['requirement_id']:o['status'] for o in answer['requirement_outcomes']}
+        assert all(outcomes[rid]=='failed' for rid in prior_roots)
+        unavailable=[r for r in answer['source_snapshot']['requirements']
+                     if r.get('gap_context',{}).get('code')=='source_trust_unavailable']
+        assert prior_roots <= {r['id'] for r in unavailable}
+        assert all(set(r['gap_context']['datasets'])=={f'M03-source-{i}' for i in range(1,7)}
+                   and r['gap_context']['products'] for r in unavailable)
     assert all((root/'analyses'/name).read_bytes()==raw for name,raw in original.items())
 
 
-def test_sealed_r3_retired_schema_is_not_decoded_by_current_answer_reader(engine, monkeypatch):
+def test_sealed_r3_same_schema_answer_remains_exact_read_only_data(engine, monkeypatch):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import SCHEMA, ContractError
     _, cfg = engine
@@ -242,8 +249,7 @@ def test_sealed_r3_retired_schema_is_not_decoded_by_current_answer_reader(engine
     state = json.loads((root / 'analysis_state.json').read_bytes())
     reference = state['accepted_answers'][0]
     original = json.loads((root / reference['path']).read_bytes())
-    assert original['schema'] != SCHEMA
-    with pytest.raises(ContractError):
-        read_answer(sid, reference)
+    assert original['schema'] == SCHEMA
+    assert read_answer(sid, reference) == original
     assert before == {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
                       for p in root.rglob('*') if p.is_file()}

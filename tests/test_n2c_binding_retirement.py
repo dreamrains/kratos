@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -17,8 +18,14 @@ CARD = {'question': 'amount代表销售金额还是退款金额？', 'confirmati
         'options': [{'label': '销售金额', 'value': 'sales'}, {'label': '退款金额', 'value': 'refunds'}]}
 
 
-@pytest.mark.parametrize('proposal', ['sum', 'terminal', 'current'])
-def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engine, tmp_path, proposal):
+@pytest.mark.parametrize('proposal,retired_version', [
+    pytest.param('sum', 4, id='sum'),
+    pytest.param('terminal', 4, id='terminal'),
+    pytest.param('current', None, id='current'),
+    pytest.param('sum', 5, id='sum-v5'),
+    pytest.param('terminal', 5, id='terminal-v5'),
+])
+def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engine, tmp_path, proposal, retired_version):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel, published_refs
@@ -39,11 +46,11 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     suspended, = [d for n, d in events if n == 'suspended']
     original = manager.get(sid)
     root = next(r for r in original.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert root['local_analysis_binding_version'] == 5
+    assert root['local_analysis_binding_version'] == LOCAL_ANALYSIS_BINDING_VERSION
     if proposal != 'current':
         # Data-only adversarial persisted fixture: the old shared-tail defect
         # stored one unbounded SUM beside a restricted count. No old parser.
-        root['local_analysis_binding_version'] = 4
+        root['local_analysis_binding_version'] = retired_version
         root['local_analysis_binding']['orders']['measurements'] = [
             {'quantity': 'sum', 'metrics': ['amount']},
             {'quantity': 'rows', 'metrics': [], 'restriction': '只统计2026-09-01', 'day': '2026-09-01'}]
@@ -147,7 +154,7 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     Context().run(rewrite_historical)
 
 
-@pytest.mark.parametrize('version,expected_c14', [(4, 1), (5, 0)])
+@pytest.mark.parametrize('version,expected_c14', [(4, 1), (5, 1), (LOCAL_ANALYSIS_BINDING_VERSION, 0)])
 def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine, version, expected_c14):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed, run
@@ -161,7 +168,7 @@ def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine
     ref = deepcopy(state.accepted_answers[-1])
     original = read_answer(loop.session_id, ref)
     owner = next(r for r in state.answer_requirements if r.get('request_root'))
-    assert owner['local_analysis_binding_version'] == 5
+    assert owner['local_analysis_binding_version'] == LOCAL_ANALYSIS_BINDING_VERSION
     assert owner['local_analysis_binding']['orders']['measurements'][0]['quantity'] == 'sum'
     owner['local_analysis_binding_version'] = version
     state.save()

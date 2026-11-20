@@ -60,7 +60,7 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire) == 1, result
     slot_row, = [row for row in reviewer.wire[0]['parts'].values() if row.get('kind') == 'request']
-    assert slot_row.get('duties'), reviewer.wire[0]['parts']
+    assert slot_row['text'] == original and slot_row['products'] and not slot_row['segments']
     assert answer['audit_status'] == 'reviewed', answer.get('issues')
     assert answer['issues'] == []
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']) is (outcome == 'satisfied'), answer['issues']
@@ -71,7 +71,7 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
         assert support <= {row['id'] for row in answer['source_snapshot']['claims']}
 
 
-def test_unsupported_duty_stays_a_named_gap_without_a_review_call(engine):
+def test_unsupported_original_is_reviewed_once_and_cannot_claim_a_result(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel
     loop, _ = engine
@@ -81,6 +81,8 @@ def test_unsupported_duty_stays_a_named_gap_without_a_review_call(engine):
     loop.auxiliary_llm_client = reviewer
     loop.run_turn_structured('评估当前订单规模。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert reviewer.wire == []
+    request, = reviewer.wire
+    assert request['current_candidate']['products'] == []
+    assert [p['text'] for p in request['parts'].values() if p['kind']=='request'] == ['评估当前订单规模。']
     assert any(row['status'] != 'answered' for row in answer['requirement_outcomes'])
     assert answer['audit_status'] in ('incomplete', 'not_applicable')

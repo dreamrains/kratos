@@ -2,7 +2,6 @@
 
 Fixed authors establish host boundaries; natural semantic acceptance is separate.
 """
-import data_agent.agent.workbench_view as _owner_data_agent_agent_workbench_view
 from copy import deepcopy
 import json
 
@@ -71,7 +70,7 @@ def test_default_host_products_honor_the_authored_position(engine, position):
     assert '180' in answer['body'] and len(reviewer.wire)==1
 
 
-def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
+def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.trust_view import build_trust_view
@@ -79,12 +78,22 @@ def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
     seed(loop)
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     main.actions.insert(0,('preview_data',{'name':'orders','n':12}))
+    main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
+    main.bind_new_business=False
     loop.client=loop.auxiliary_llm_client=main
-    loop.run_turn_structured('报告orders记录数和amount合计。')
+    result=loop.run_turn_structured('报告orders记录数和amount合计。')
     state=loop.context.analysis_state
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert any('源表当前顺序前行预览' in g['rendered_content'] for g in main.live)
+    (tmp_path/'preview-events.json').write_text(json.dumps({'calls':main.calls,
+        'authorizations':main.authorization_requests,'messages':loop.messages,
+        'receipts':state.tool_receipts,'live':main.live},ensure_ascii=False),encoding='utf-8')
+    previews = [r for r in state.tool_receipts if r['tool_name']=='preview_data']
+    assert previews == []
+    preview_error, = [json.JSONDecoder().raw_decode(m['content'])[0]
+        for m in loop.messages if m.get('role')=='tool' and m.get('name')=='preview_data']
+    assert preview_error['code']=='execution_not_authorized'
+    assert not main.authorization_requests
     assert build_workbench_view(state)['current_results']==[]
     view=build_trust_view(state,session_id=loop.session_id)
     assert not view['workbench']['current_results']
@@ -194,8 +203,9 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
             choices = {slot:{'disposition':'accept','reason':'Source spread checked.'}
                        for slot in q['parts']}
             if not constant:
-                for choice in choices.values():
-                    choice.update(disposition='fix', fixed_text='当前数值列存在变异，应保留观测分布。')
+                for slot, choice in choices.items():
+                    if q['parts'][slot]['kind']=='text':
+                        choice.update(disposition='fix', fixed_text='当前数值列存在变异，应保留观测分布。')
             return Response(text=json.dumps({'command':'submit_review','decisions':choices}))
     main = DirectMain('describe_dataset', {'name':'orders'}, content=[
         {'purpose':'interpretation','text':'amount列所有取值相同、无变异。'}])
@@ -210,7 +220,7 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
 
 
 @pytest.mark.parametrize('tool', ['read_file', 'list_files'])
-def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_reply(engine, tool):
+def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_reply(engine, tool, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg = engine
     cfg.project_resolved.mkdir(parents=True, exist_ok=True)
@@ -218,12 +228,28 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     path = cfg.project_resolved/'internal-diagnostic.json'
     path.write_bytes(original)
     seed(loop)
-    main = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    class AnalysisProducts(DirectMain):
+        def chat(self, messages, system='', **kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            for call in response.tool_calls:
+                if call.name=='submit_answer':
+                    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                        if row['kind']=='claim' and row['target'].get('tool')=='describe_dataset'
+                        and row['target'].get('statistic') in {'rows','sum'}]
+            return response
+    main = AnalysisProducts('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     main.actions.insert(0, (tool, {'path':path.name} if tool=='read_file' else {'pattern':'*.json'}))
+    main.actions.insert(0, ('start_analysis', {'datasets':['orders'], 'obligations':[
+        {'dataset':'orders','source_text':'报告记录数和amount合计'}]}))
+    main.bind_new_business=False
     loop.client = loop.auxiliary_llm_client = main
     loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    (tmp_path/'supporting-read.json').write_text(json.dumps({'calls':main.calls,
+        'authorizations':main.authorization_requests,'messages':loop.messages,
+        'answer':answer},ensure_ascii=False),encoding='utf-8')
     supporting = [c for c in answer['source_snapshot']['claims'] if c['target'].get('tool')==tool]
     assert supporting and any(r['tool_name']==tool for r in state.tool_receipts)
     assert not set(published_refs(answer,'claim')).intersection(c['id'] for c in supporting)
@@ -231,60 +257,79 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     for body in [answer['body'], *[g['rendered_content'] for g in main.live]]:
         assert 'internal_diagnostic_marker' not in body and path.name not in body
     assert '180' in answer['body'] and path.read_bytes()==original
+    authorization, = main.authorization_requests
+    assert {row['name'] for row in authorization['proposed_actions'].values()} == {tool,'describe_dataset'}
 
 
-def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(engine, monkeypatch):
-    from data_agent.agent.publication import native, products
-    from data_agent.session.task_manager import task_manager
-
+def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(engine, monkeypatch):
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
+    from data_agent.agent import workbench_view
+    from data_agent.agent.publication import native
+    from data_agent.session.task_manager import task_manager
     preview_reads, task_reads = [], []
-    render = _owner_data_agent_agent_workbench_view.current_results
-    project = native._native_products
-    task_inputs = task_manager._task_delivery_inputs
+    render, project, inputs = workbench_view.current_results, native._native_products, task_manager._task_delivery_inputs
     in_workbench = False
-
     def observe_workbench(*args, **kwargs):
         nonlocal in_workbench
         in_workbench = True
-        try:
-            return render(*args, **kwargs)
-        finally:
-            in_workbench = False
-
+        try:return render(*args,**kwargs)
+        finally:in_workbench = False
     def observe_product(context, receipt, *args, **kwargs):
-        if in_workbench:
-            preview_reads.append(receipt['id'])
-        return project(context, receipt, *args, **kwargs)
-
-    def observe_task(task):
-        inputs = task_inputs(task)
-        if inputs is not None:
-            state, _, _, originals = inputs
-            task_reads.append((task['id'], set(originals), {r['id'] for r in state.tool_receipts}))
-        return inputs
-
-    monkeypatch.setattr(_owner_data_agent_agent_workbench_view, 'current_results', observe_workbench)
-    monkeypatch.setattr(native, '_native_products', observe_product)
-    monkeypatch.setattr(task_manager, '_task_delivery_inputs', observe_task)
+        if in_workbench:preview_reads.append(receipt['id'])
+        return project(context,receipt,*args,**kwargs)
+    def observe_inputs(task):
+        value=inputs(task)
+        if value is not None:
+            state,_,_,originals=value
+            task_reads.append((task['id'],set(originals),{r['id'] for r in state.tool_receipts}))
+        return value
+    monkeypatch.setattr(workbench_view,'current_results',observe_workbench)
+    monkeypatch.setattr(native,'_native_products',observe_product)
+    monkeypatch.setattr(task_manager,'_task_delivery_inputs',observe_inputs)
     main = DirectMain('preview_data', {'name':'orders', 'n':12})
+    main.actions.append(('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}))
     main.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = main
-    loop.run_turn_structured('分析orders，先预览原始记录；本轮不把预览作为完整分析结论。')
-    preview, = [g for g in main.live if '源表当前顺序前行预览' in g['rendered_content']]
-    assert 'reply_content' not in preview and preview['receipt_id'] not in preview_reads
-    task, = [task for task in task_manager.list_active_for_scope(session_id=loop.session_id)
-             if task['completed_by'] == 'verified_deliveries']
-    assert any(tid == task['id'] and receipts == {preview['receipt_id']} and receipts < catalogue
-               for tid, receipts, catalogue in task_reads)
-    body = preview['rendered_content']
-    assert body.count('来源与口径：orders；') == 1
-    assert body.count('仅源表当前顺序前行预览；不表示全表交付、随机样本或总体推断。') == 1
-    for date in range(1,13):
-        assert '2026-09-' + str(date).zfill(2) in body
-    assert all(label.replace('_', '\\_') in body for label in ['amount','day','requested_rows','returned_rows','source_rows','preview_limit','row_order','first_rows','columns'])
+    from tests.support.review_observation import observed_turn
+    result=observed_turn(loop,'分析orders，先预览原始记录；本轮不把预览作为完整分析结论。')
+    assert not result.content.startswith('⚠'), result.content
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='preview_data']
+    _, actual, original, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
+    assert actual == receipt
+    wire, = [m['content'] for m in loop.messages
+             if m.get('role')=='tool' and m.get('name')=='preview_data']
+    assert wire.startswith('前行预览：请求 12 行，实际返回 12 行，源表共 12 行。')
+    assert receipt['detail_ref']['path'] in wire
+    assert original['columns'] == ['day','amount'] and original['shape'] == {'rows':12,'columns':2}
+    assert original['observation'] == {'requested_rows':12,'returned_rows':12,'source_rows':12,
+        'preview_limit':50,'row_order':'current_dataset_order','scope':'first_rows'}
+    assert [row['amount'] for row in original['data']] == [10]*6+[20]*6
+    assert [str(row['day'])[:10] for row in original['data']] == [f'2026-09-{day:02}' for day in range(1,13)]
+    import re
+    for day, amount in enumerate([10]*6+[20]*6,1):
+        assert re.search(rf'2026-09-{day:02}\s+{amount}\b',wire)
+    preview, = [g for g in main.live if g['receipt_id']==receipt['id']]
+    assert preview['status']=='ready' and 'reply_content' not in preview
+    assert receipt['id'] not in preview_reads
+    body=preview['rendered_content']
+    for day in range(1,13):assert f'2026-09-{day:02}' in body
+    assert all(label.replace('_','\\_') in body for label in [
+        'amount','day','requested_rows','returned_rows','source_rows','preview_limit','row_order','first_rows','columns'])
     assert '| 12 |' in body and '| 50 |' in body
+    measured, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
+    task_ids={task['id'] for task in task_manager.list_active_for_scope(session_id=loop.session_id)
+              if task['completed_by']=='verified_deliveries'}
+    assert any(tid in task_ids and refs=={measured['id']} and receipt['id'] in catalogue and refs<catalogue
+               for tid,refs,catalogue in task_reads)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    retained=set(published_refs(answer,'claim'))
+    assert not any(c['id'] in retained and any(b['receipt_id']==receipt['id'] for b in c['basis_refs'])
+                   for c in answer['source_snapshot']['claims'])
+    authorization, = main.authorization_requests
+    assert {'preview_data','describe_dataset'} <= {r['name'] for r in authorization['proposed_actions'].values()}
 
 
 def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
@@ -313,13 +358,14 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
     assert len(reviewer.wire)==1
-    assert len(reviewer.wire[0]['claims'])==len(answer['source_snapshot']['claims'])
+    from tests.test_native_source_catalog import _assert_review_wire_matches_answer
+    _assert_review_wire_matches_answer(answer, reviewer.wire[0], set())
     text, = [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
     assert {b['kind'] for b in text['host_bindings']} == {'identifier','date','quantity'}
 
 
 @pytest.mark.parametrize('kind', ['rows', 'sum', 'mixed'])
-def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(engine, kind):
+def test_original_exact_quantity_uses_one_review_and_only_its_required_product(engine, kind):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
@@ -330,31 +376,30 @@ def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(e
     if kind == 'mixed':
         text += '解释比较前应固定什么口径。'
         content = [{'purpose': 'interpretation', 'text': '比较前应固定来源、字段与统计口径。'}]
-    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':['amount']}, content=content)
+    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':kind!='sum',
+        'sum_columns':['amount'] if kind=='sum' else []}, content=content)
     reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
     result = loop.run_turn_structured(text)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']), (result, answer['issues'])
-    assert len(reviewer.wire) == (1 if kind == 'mixed' else 0)
-    assert answer['audit_status'] == ('reviewed' if kind == 'mixed' else 'not_applicable')
+    assert len(reviewer.wire) == 1
+    assert answer['audit_status'] == 'reviewed'
     refs = published_refs(answer, 'claim')
     assert len(refs) == 1
     claim, = [c for c in answer['source_snapshot']['claims'] if c['id'] in refs]
     assert claim['value'] == (180 if kind == 'sum' else 12)
     assert claim['target']['statistic'] == ('sum' if kind == 'sum' else 'rows')
     trace, = [t for t in answer['render_trace'] if t['kind'] == 'request']
-    assert trace['host_obligation_checks'][0]['support_refs'] == refs
-    assert trace['semantic_reviewed'] is (kind == 'mixed')
-    if kind == 'mixed':
-        q, = reviewer.wire
-        assert 'requests' not in q
-        assert list(q['duties'].values()) == [
-            '解释比较前应固定什么口径。']
+    assert trace['semantic_reviewed'] is True
+    q, = reviewer.wire
+    assert [p['text'] for p in q['parts'].values() if p['kind']=='request'] == [text]
+    assert len(q['current_candidate']['products']) == 1
     from data_agent.agent.publication.renderer import claim_text
-    extra, = [c for c in answer['source_snapshot']['claims']
-              if c['target'].get('statistic') == ('rows' if kind == 'sum' else 'sum')]
-    assert extra['value'] == (12 if kind == 'sum' else 180)
+    extras = [c for c in answer['source_snapshot']['claims'] if c['id'] not in refs
+              and type(c['value']) in {int,float}]
+    assert extras
+    extra = extras[0]
     # Workbench may group scalars in a table; scope/limitations need not be
     # repeated after every cell. The unrequested fact remains inspectable there.
     from data_agent.agent.publication.renderer import _shown_claim_value
@@ -452,7 +497,16 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
     text='请分析当前orders记录数。'
     if scope=='all':text+='请报告全部结果。'
     if scope=='negated_all':text+='不要全部结果。'
-    main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
+    class SelectedResults(DirectMain):
+        def chat(self, messages, system='', **kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            for call in response.tool_calls:
+                if call.name=='submit_answer':
+                    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                        if row['kind']=='claim' and (scope=='all' or row['target'].get('statistic')=='rows')]
+            return response
+    main=SelectedResults('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client=loop.auxiliary_llm_client=main
     result=loop.run_turn_structured(text)
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
@@ -466,4 +520,4 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
     assert (total['id'] in refs)==(scope=='all'),result
     assert (mean['id'] in refs)==(scope=='all'),result
     if scope!='all':assert refs=={rows['id']}
-    assert {row['ref'] for row in main.offered.values() if row['included_by_default']}==refs
+    assert {row['ref'] for row in main.offered.values() if row['included_by_default']}<=refs

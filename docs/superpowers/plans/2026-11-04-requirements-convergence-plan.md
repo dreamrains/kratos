@@ -136,6 +136,16 @@ S4 当前补证：tmp/s4m 操作效果／ABC／原件边界 71／71；原件边�
 
 用户已授权最终候选由独立子代理评审。开发期两次只读反证不替代最终评审；tmp/s4core2 完整结束为 216 过／7 败，启动后发生源码漂移，不签最终资格：前四个属主观察点已迁移，第五个 collect 消费已限定到产品属主，第六个 M01 提交失败的首围栏异常未单列，不能断言由漂移造成；固定源码原三问与精确改写 tmp/s4r 2／2。第七个保留错引文根拒绝、零 C14／零读取，只是判据仍要求旧 execution_not_authorized；现迁为真实 registration_dependency_pending 并核各一次。仍须冻结联合复验。完整原 13 CSV／20 问／3 卡、SDK 全用途重取、同会话实际浏览器／冷压缩／六图／下载和最终独立评审仍须同一冻结候选具证。S0 符号／调用链、SDK 和原件证据在 artifacts/n2c-refactor-20261120，该目录不另持当前状态或下一步。整包出口及 P2／N2／N3／N4 继续未签。
 
+首个冻结候选为 9fd7d03939bbd70de6a1718e6a003475c6bb0a2d；730 个源码／测试／驱动／配置及原输入／依赖／索引具名冻结。tmp/final-local 已正常退出：1729 过／9 败，2973.02 秒；不签通过。首偏离为一个审核历史观察点仍注入 answer_source 而非实际 snapshots 消费者，及八个现行绑定正控仍写旧版 5。当前只迁移四个测试文件：实际消费点观察、当前绑定正控、退休 4／5 的冷恢复及撤回反例，并补有效 root／来源前提，防止退休拒绝让负例空过；tmp/fix-tests-positive 15／15、tmp/fix-review-observer 1／1，实际审核出站已落盘。生产字节与前冻结相同。
+
+补漏 tmp/final-extra 核 106 个开发失败见证为 31 过／75 败；隔离 worktree D:/Project/Daily/data-agent/.worktrees/n2c-refactor-baseline-ca06675 的指定生产基线同名 75 项也全部失败，独立复核正逐项比较首偏离，不以数量代签。17 个缺失原件（diag20 14、diag16 3）及旧审核／组件／工作台判据具名保留，未宣称通过；其余 31 个可执行正反例加入下一联合清单。五个旧测试名的现行替代另核，不删除历史失败。该补漏不把既有 N3／N4 缺口重列为新生产实现。
+
+首冻结的原 13 CSV／20 问／3 卡已核固定 SDK、实际公开与持久身份及独立数值：M03 六份 HTML 图均在页面核实；M06 三卡通过实际页面提交，第三问冷启动前后同卡身份／版本／选项及前两答原件相同，净收益 86／86／96。六组 MD 实际下载含准确 AA 原文，HTML 文件已下载及内容核查；浏览器直接打开本地文件受工具协议限制，视觉打开未验，不绕过。M03 冷压缩估算 9448→1811，101 份受保护原件字节未变；MD 正文相同，生成时间戳不同。附加停止见证只有一次 cancelled 终态、前三 AA／原件不变，按原问完成驱动报未完成，未计入20问通过。原件封存 joint-9fd7-browser-originals.zip（908文件）。独立终审未发现阻断 P1／P2，范围及轻量反证见 independent-final-review.md；不代联合完成。当前测试修正须新冻结并复验受影响和联合出口，原拟 1773 节点尚未作为最终候选签收，后续补测见下段。
+
+补漏继续核到八个当前审核／交付消费者套件未纳入首批；开发合批 tmp/current-review-consumers 为 96 过／27 败，运行期间测试有修改，不能作冻结证据。已按实际首偏离逐节点比 ca06675；75 项对照及27项差异（含原件可得性和未到达前缀）保 existing artifacts/n2c-refactor-20261120/extra-failure-first-deviation-review.*、current-review-consumer-first-deviation-review.json，不以基线同败代验收。当前只迁移现行作者及旧判断，生产仍无新改动：原一次 C14 提议完整动作、原完整请求的一次审核、当前产品／未选证据槽、先行与完成投影分开。tmp/current-review-shapes 17／17；tmp/current-call-proposals 的图级别及提交复核 5 项通过，两个辅助文件病例仍未交付180，已定位到旧作者未实际选择分析产品，后续 tmp/supporting-read-current 2／2。工作台六个原负例现保提交前真实ready、完成后准确AA及全目录可读，6／6；不新增完成后未选产品继续显示current的政策。普通额外preview按原问无许可，保零回执负例；原 M04 真正批准的3行预览承接合法预览完成后不复活的正控。旧通用预览全字段、R3来源迁址及同schema原答读取继续具名迁移／复验。当前下一出口是完成这些作者／独有判据迁移后再冻结联合，不签整包本地或自然阶段。
+
+当前作者迁移补证：辅助读取的实际 C14 已同时包含文件动作与 describe，B 显式选择原 rows／sum，tmp/supporting-read-current 2／2；不是把读取当计算。旧“新首答无审核／duties／500字理由／全部host证据出站”判断按当前完整原问一次审核、response_contract、64000字节容量和实际必要证据组迁移，保错槽／身份／容量／开放语义反例。tmp/current-contracts-round2 为52过／1个预览病例未到B，已定位真实全量描述的字段确认，随后收窄为无歧义rows诊断；tmp/preview-sdk-and-workbench 1／1，实际同C14预览12行原值／全部列／50行限额、SDK明文及原件SHA、先行工作台完整字段、无重复适配均具证，TaskManager仅结算真实rows诊断回执，不把预览当正式分析。封存R3迁址保两旧根failed及六源source_trust_unavailable、零新事实／图、旧字节；同schema的真实旧AA仍精确只读，不按年代伪称退休schema，两例tmp/preview-and-historical已过。尚未把这些开发批拼成冻结联合通过；75补漏中剩余独有条件继续按逐节点原件迁移，原件缺失17项仍单列，生产未加改动。
+
 | 当前证据 | 实际观察及允许结论 |
 | --- | --- |
 | R10 本地闭合 | 同一 ca06675 的完整控制批 223／223、462／462、1029／1029，并集 1621 唯一节点通过。原 m32／n32 分别有 1 个 Kaleido 环境阻塞和未到达项；原中断批保留，不能拼为通过。见[闭合](../../../artifacts/n2c-closure-20261119/r10-control-closure.json)、[核心阻塞](../../../artifacts/n2c-closure-20261119/r10-core-environment-block/assessment.json)、[相邻阻塞](../../../artifacts/n2c-closure-20261119/r10-adjacent-environment-block/assessment.json)。 |

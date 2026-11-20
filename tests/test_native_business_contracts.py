@@ -719,6 +719,20 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             assert [str(row['date'])[:10] for row in original['data']] == [f'2026-09-0{i}' for i in range(1, 4)]
             trace_ids = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
             rendered = [c for c in answer['source_snapshot']['claims'] if c['id'] in trace_ids]
+            # A legitimately issued M04 preview remains an original receipt,
+            # while completed public views keep the exact accepted members.
+            from data_agent.agent.workbench_view import build_workbench_view
+            with use_agent_context(loop.context):
+                workbench = build_workbench_view(loop.context.analysis_state)
+            closed = all(row['status'] in {'answered','withdrawn'} for row in answer['requirement_outcomes'])
+            if index == 1:
+                assert closed
+            if closed:
+                assert all(row['receipt_id'] != preview['id'] for row in workbench['current_results'])
+            accepted_refs = {trace['ref'] for saved in answers for trace in saved['render_trace']
+                             if trace['kind'] in {'claim','hypothesis'} and trace['disposition']=='accepted'}
+            assert {row['id'] for row in workbench['verified_conclusions']} <= accepted_refs
+            assert read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]) == answer
             if index == 1:
                 assert preview['exploration_only'] is True
                 assert all(basis['receipt_id'] != preview['id'] for claim in rendered for basis in claim['basis_refs'])

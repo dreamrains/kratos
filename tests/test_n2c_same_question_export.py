@@ -148,7 +148,8 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     quote = '报告orders的' + quotes[0] + 'A合计和B' + quotes[1] + '合计'
     measures = _verify_source_measurements(quote, 'orders.csv', False, dataset='orders')
     assert measures == [{'quantity': 'sum', 'metrics': ['A合计和B']}]
-    root = {'local_analysis_binding_version': 5,
+    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
+    root = {'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION,
             'local_analysis_sources': {'orders': loop.context.workspace._publication_data_identity('orders')},
             'local_analysis_binding': {'orders': {'measurements': measures}}}
     sources = bound_analysis_sources(root)
@@ -191,15 +192,17 @@ def test_quoted_measurement_keeps_the_real_column_in_the_saved_answer(engine, tm
     '只统计2026-09-01',
 ])
 def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffix):
-    from data_agent.agent.request_requirements import _verify_source_measurements, _restricted
+    from data_agent.agent.request_requirements import _verify_source_measurements, _restricted, analysis_obligation_sources
     from data_agent.agent.local_analysis_permission import bound_analysis_sources, local_action_allowed
     loop, _ = engine
     seed(loop)
     identity = loop.context.workspace._publication_data_identity('orders')
     measures = _verify_source_measurements(
         '报告orders的amount合计和记录数' + suffix, 'orders.csv', False, dataset='orders')
-    root = {'local_analysis_binding_version': 5, 'local_analysis_sources': {'orders': identity},
+    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
+    root = {'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION, 'local_analysis_sources': {'orders': identity},
             'local_analysis_binding': {'orders': {'measurements': measures}}}
+    assert analysis_obligation_sources(root) == {'orders': identity}
     assert measures and all(_restricted(m) for m in measures)
     assert bound_analysis_sources(root) == {}
     assert not local_action_allowed(None, root, 'describe_dataset',

@@ -100,6 +100,9 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
         def chat(self,messages,system='',tools=None,**kw):
             response=super().chat(messages,system,tools,**kw)
             if 'accepted_answer_contract' in system and response.tool_calls[0].name=='submit_answer':
+                from data_agent.agent.request_context import current_request_root
+                self.before_submit = build_workbench_view(loop.context.analysis_state,
+                    current_request=current_request_root(loop.context.analysis_state, loop.messages))
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slots=view['product_slots']
                 chosen=[slot for slot,p in slots.items() if p['kind']=='claim' and
@@ -126,11 +129,20 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
     products,_=read_products(state,receipt)
     assert set(root['product_claim_ids'])<={c['id'] for c in products} and len(root['product_claim_ids'])>1
     assert any(p['receipt_id']==receipt['id'] and p['status']=='ready' and p['rendered_content']
-        for p in workbench['current_results'])
+        for p in model.before_submit['current_results'])
+    # Current results precede publication. Once complete, the workbench reads
+    # the exact accepted members; unselected products remain in the catalogue.
+    assert workbench['current_results'] == []
     request=model.audit_requests[-1]
     retained=set(published_refs(answer,'claim'))
-    for part in request['parts']:
-        assert not (set(root['product_claim_ids'])-retained).intersection(part.get('support_refs',[]))
+    selected_claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in retained]
+    assert len(request['current_candidate']['products']) == 1
+    product, = [request['products'][slot] for slot in request['current_candidate']['products']]
+    source, = [c for c in request['claims'] if c['id']==product['source']]
+    assert (source['label'],source['value']) == (selected_claims[0]['label'],selected_claims[0]['value'])
+    assert set(request['unselected_evidence']) == {c['id'] for c in request['claims']} - {source['id']}
+    assert all(set(part.get('products',[])) <= set(request['current_candidate']['products'])
+               for part in request['parts'].values())
     receipts=deepcopy(state.tool_receipts)
     loop.client=loop.auxiliary_llm_client=NativeRewriteModel()
     result=loop.run_turn_structured('以大白话保持原答案。')
