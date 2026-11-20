@@ -178,7 +178,7 @@ def test_ac13_detail_reader_checks_session_path_hash_and_missing_file(engine):
 def test_ac14_compaction_appendix_preserves_publication_and_detail_refs(engine):
     from types import SimpleNamespace
     from data_agent.agent.compact import CompactState, compact_history
-    from data_agent.agent.publication.turns import canonical_request_message
+    from data_agent.agent.request_context import canonical_request_message
 
     loop, _ = engine
     reference={"answer_id":"ans_123","path":"analyses/answer_123.json","sha256":"sha256:original","snapshot_digest":"sha256:snapshot","content_sha256":"sha256:body"}

@@ -1,4 +1,5 @@
 """Duty bindings are computed once at dispatch and consumed post-return."""
+import data_agent.agent.publication.review_contract as _owner_data_agent_agent_publication_review_contract
 from copy import deepcopy
 import io
 import json
@@ -15,7 +16,7 @@ from tests.test_trusted_publication_semantics import engine
 def _wire(q):
     q = deepcopy(q)
     q.setdefault('answer_context', {})['nodes'] = []
-    q['wire_protocol'] = live_review.PROTOCOL
+    q['wire_protocol'] = _owner_data_agent_agent_publication_review_contract.PROTOCOL
     return live_review.scoped_request(q)
 
 
@@ -36,7 +37,7 @@ def test_duty_bindings_derive_once_per_review(monkeypatch):
 
 @pytest.fixture
 def curve_review(engine, monkeypatch):
-    from data_agent.agent.publication.audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_n2_publication_simplification import ReceiptAuthor, sealed_file, MATRIX
     from tests.test_n2_request_delivery import RemainingReview

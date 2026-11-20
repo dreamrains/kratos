@@ -1,6 +1,7 @@
 """Evidence records must bind to successful tool receipts from the current turn."""
 
 from __future__ import annotations
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 
 import json
 
@@ -292,7 +293,7 @@ def test_publication_boundary_verifies_current_receipted_evidence():
         result = json.loads(record_evidence_record(json.dumps(payload)))
         assert result["evidence_id"] == "ev_publish"
         assert state.evidence_records[0]["tool_receipt_ids"] == [receipt_id]
-        from data_agent.agent.publication.runtime import collect_products
+        from data_agent.agent.publication.products import collect_products
         claims,_,_,_,_=collect_products(state,loop.session_id)
         assert not claims
 
@@ -362,7 +363,8 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
         loop._reset_turn_tracking()
         loop.messages.append({'role':'user','request_id':'receipt-original-'+route,'content':raw_plan['goal']})
         loop._auto_save()
-        from data_agent.agent.publication.turns import ensure_request_root,RequestFrame,request_source_view
+        from data_agent.agent.request_context import ensure_request_root, request_source_view
+        from data_agent.agent.publication.turns import RequestFrame
         from tests.support.execution_authorization import authorize_existing_request
         root=ensure_request_root(loop)
         permission=authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'))
@@ -485,7 +487,8 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
     call = ToolCall(id="step-call", name="describe_dataset", arguments={"name": "sales",'record_count':True,'sum_columns':[]})
     with use_agent_context(loop.context):
         from data_agent.agent.publication.contracts import ContractError
-        from data_agent.agent.publication.turns import RequestFrame,request_source_view
+        from data_agent.agent.publication.turns import RequestFrame
+        from data_agent.agent.request_context import request_source_view
         from data_agent.llm.client import bind_request_frame
         # Dispatch owns the authoritative refresh after the real plan commit.
         # A fixture must not expand its previous producer's immutable scope.
@@ -505,7 +508,7 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
         # merely ending on explain would conceal a dropped prerequisite.
         assert observed[0]['dependencies']==[producing['step_id']]
         assert observed[0]['upstream']==[step['step_id'] for step in upstream_steps]
-        from data_agent.agent.publication.runtime import collect_products
+        from data_agent.agent.publication.products import collect_products
         dispatch_projection=manager._task_delivery_projection(producing)
         dispatch_gaps=collect_products(state,loop.session_id)[2]
     assert state.tool_receipts, loop.messages
@@ -554,7 +557,7 @@ def _qualify_original_task_method_matching_guards(loop, manager, prior_task, pri
     from copy import deepcopy
     from data_agent.tools.analysis_flow import commit_analysis_plan
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.requirements import business_receipt_current,receipt_input_identities
+    from data_agent.agent.request_requirements import business_receipt_current, receipt_input_identities
     from data_agent.agent.publication import runtime as publication_runtime
     from data_agent.tools.registry import registry
     import json
@@ -576,7 +579,7 @@ def _qualify_original_task_method_matching_guards(loop, manager, prior_task, pri
         definition=registry.get(original_step['method'])
         assert definition is not None and not definition.argument_errors(original_step['method_parameters'])
         actual_projection=manager._task_delivery_projection
-        actual_collect=publication_runtime.collect_products
+        actual_collect=_owner_data_agent_agent_publication_products.collect_products
         offered_products=[];target_calls=[]
         def observe_products(*args,**kwargs):
             result=actual_collect(*args,**kwargs)
@@ -618,7 +621,7 @@ def _qualify_original_task_method_matching_guards(loop, manager, prior_task, pri
                 step=deepcopy(step),actual_receipt_id=prior_receipt['id'],projection=result))
             return result
         with monkeypatch.context() as observers:
-            observers.setattr(publication_runtime,'collect_products',observe_products)
+            observers.setattr(_owner_data_agent_agent_publication_products,'collect_products',observe_products)
             observers.setattr(manager,'_task_delivery_projection',observe_projector)
             with pytest.raises(ContractError) as caught:
                 commit_analysis_plan(candidate)

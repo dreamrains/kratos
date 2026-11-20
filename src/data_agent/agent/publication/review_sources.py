@@ -18,3 +18,17 @@ def mechanical_source_refs(bindings):
             else:
                 claims.update(dict.fromkeys(row['claim_id'] for row in proof['bindings']))
     return {'claims': list(claims), 'requirements': list(requests), 'rules': list(rules)}
+
+
+from data_agent.agent.publication.review_contract import AGGREGATE_KINDS
+
+def review_evidence_refs(request, part):
+    """The host requirement owns evidence; a prose citation is not a grant."""
+    if 'review_claim_refs' in part:
+        return list(dict.fromkeys(part['requirement_ids'] + part['review_claim_refs']
+            + (part.get('support_refs', []) if part.get('kind') in AGGREGATE_KINDS else [])))
+    visible = {claim['id'] for claim in request['claims']}
+    owned = [cid for req in request['requirements'] if req['id'] in part['requirement_ids']
+             for cid in req.get('context_claim_ids', req['claim_ids']) if cid in visible]
+    return list(dict.fromkeys(part['requirement_ids'] + part['claim_refs'] + owned
+        + (part.get('support_refs', []) if part.get('kind') in AGGREGATE_KINDS else [])))

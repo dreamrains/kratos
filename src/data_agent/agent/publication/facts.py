@@ -127,7 +127,7 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
     detail = receipt.get("detail_ref")
     if not isinstance(detail,dict) or not detail.get("path") or not detail.get("sha256"):
         raise ContractError("result_detail", "回执缺少精确结果文件及内容摘要。")
-    from .native import OPERATION_TOOLS
+    from data_agent.agent.operation_effects import OPERATION_TOOLS
     nondata=operation and receipt.get("tool_name") in OPERATION_TOOLS and not receipt.get("data_identities") and not receipt.get("dataset_refs")
     nondata = nondata or isinstance(receipt.get(METADATA_RECEIPT_BINDINGS.get(receipt.get('tool_name'), '')), dict)
     identities = receipt.get("data_identities")
@@ -168,9 +168,10 @@ def load_filter_historical_basis(claim, receipt_id):
     Default fresh result loading and all other proof kinds remain unchanged.
     """
     import json
-    from .native import validate_filter_source_scope, filter_claim_current_identities, _validate_transform_result, operation_spec
+    from data_agent.agent.publication.source_scope import validate_filter_source_scope, filter_claim_current_identities
+    from data_agent.agent.operation_effects import _validate_transform_result, operation_spec
     from data_agent.session.history import load_canonical_history
-    from .requirements import _source
+    from data_agent.agent.request_context import _source
     proof = validate_filter_source_scope(claim)
     child = proof['child_dataset'] if proof else None
     if (proof is None or receipt_id != proof['producer_receipt_id']
@@ -275,3 +276,164 @@ def artifact_identity_matches(session_id,reference):
         read_artifact_bytes(session_id, reference['path'], reference['sha256'])
         return True
     except (OSError,ValueError,KeyError,TypeError): return False
+
+
+def _input_binding(context, receipt):
+    if receipt['tool_name'] != 'compare_periods':
+        return None
+    name = receipt['arguments']['name']
+    return context.workspace._publication_comparison_input_binding(
+        name, receipt['data_identities'][name])
+
+
+from copy import deepcopy
+from pathlib import Path
+from data_agent.config import get_config
+from data_agent.agent.publication.contracts import ContractError
+
+def _chart_completion_binding(session_id, receipt, result, binding, *, producer_products=None):
+    ref = result.get('chart_metadata_ref')
+    if receipt.get('tool_name') != 'create_chart' or not ref:
+        return {}
+    sha = result.get('chart_metadata_sha256')
+    metadata, full = read_chart_metadata(session_id, ref, sha)
+    if any(metadata.get(key) != result.get(key) for key in ("correlation_audit", "observation_audit", "aggregation_audit", "completion_gap")):
+        raise ContractError("chart_metadata", "图表范围与原回执不一致。")
+    if result.get("artifact_path") != f"sessions/{session_id}/charts/{full.stem}.html":
+        raise ContractError("chart_metadata", "图表回执与元数据文件不一致。")
+    if metadata.get("filename") != full.with_suffix(".html").name:
+        raise ContractError("chart_metadata", "图表元数据与图文件不一致。")
+    identity = binding.get("data_identities", {}).get(metadata.get("dataset"), {})
+    if identity and any(metadata.get("data_identity", {}).get(k) != identity.get(k) for k in ("version_id", "fingerprint")):
+        raise ContractError("chart_metadata", "图表来源版本与回执不一致。")
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.visualization import verify_chart_product_evidence, _chart_source_matches
+    context = get_current_context()
+    level = metadata.get('publication_level')
+    purpose = metadata.get('purpose')
+    if (level not in {'exploratory', 'result_bound'}
+            or 'publication_level' in result and result['publication_level'] != level
+            or level != ('exploratory' if purpose == 'exploratory' else 'result_bound')
+            or purpose not in {'exploratory', 'evidence', 'insight'}):
+        raise ContractError('chart_evidence_binding_mismatch', '图表证据等级与原用途失配。')
+    if level == 'result_bound':
+        ids = metadata.get('evidence_ids', [])
+        if not ids or context is None:
+            raise ContractError('chart_evidence_binding_mismatch', '正式图缺少原证据绑定。')
+        verify_chart_product_evidence(context, metadata, producer_products=producer_products)
+        native = metadata.get('evidence_products', {})
+        records = {r['id']: r for r in context.analysis_state.evidence_records}
+        receipts = {r['id']: r for r in context.analysis_state.tool_receipts}
+        if any(ref not in native and not any(_chart_source_matches(p, receipts.get(p.get('receipt_id'), {}),
+                metadata.get('dataset'), identity, metadata.get('result_binding'))
+                for p in records.get(ref, {}).get('result_bindings', [])) for ref in ids):
+            raise ContractError('chart_evidence_binding_mismatch', '正式图的原证据与当前来源或结果失配。')
+    args=receipt.get('arguments',{})
+    # Preserve the existing raw nonmissing-column count proof in the original
+    # chart verifier. A generic quality flag must not decide whether it runs.
+    if (metadata.get('aggregation_audit',{}).get('method')=='count'
+            and args.get('aggregation')=='count' and args.get('chart_type') in {'bar','line','stacked_bar','pie'}
+            and args.get('scale_mode','') in {'','raw'}
+            and not any(args.get(key) for key in ('result_ref','data_json','label_columns'))):
+        name=args.get('data') or metadata.get('dataset')
+        source=binding['data_identities'].get(name)
+        if (context is None or context.session_id!=session_id or not source
+                or not context.workspace._publication_chart_count_matches(name,source,args,metadata)):
+            raise ContractError('chart_count_contract','原计数图的分组、有效计数或实际图值与原输入不一致。')
+    return {"completion_gap": deepcopy(metadata.get("completion_gap")),
+            "chart_binding": {"metadata_ref": ref, "metadata_sha256": sha, "result_sha256": binding["result_sha256"],
+                              "publication_level": level}}
+
+def _artifact_target(session_id, receipt, result, binding, *, producer_products=None):
+    args = receipt.get('arguments', {})
+    return {'dataset': args.get('name') or next(iter(binding['data_identities'])),
+            'tool': receipt['tool_name'], 'parameters': deepcopy(args),
+            'data_identities': deepcopy(binding['data_identities']), 'receipt_id': receipt['id'],
+            **_chart_completion_binding(session_id, receipt, result, binding, producer_products=producer_products)}
+
+def _registered_artifact(session_id, reference):
+    root = (get_config().sessions_resolved / session_id).resolve()
+    path = reference['path']
+    parts = Path(path.replace("\\", "/")).parts
+    full = root.joinpath(*parts[2:]) if parts[:2] == ('sessions', session_id) else get_config().sessions_resolved.parent / path
+    relative = full.resolve().relative_to(root).as_posix()
+    return resolve_artifact(session_id=session_id, artifact_id=reference['id'], path=relative,
+        kind=reference.get('type', 'artifact'), description=reference.get('description') or full.name,
+        expected_sha256=reference['sha256'])
+
+def _product_trust_gaps(state, rows, *, read_proof):
+    from data_agent.agent.artifact_refs import trust_delivery_gap
+
+    for row in rows:
+        if not row['data_identities'] or row.get('effect_ids'):
+            continue
+        scope = {'datasets': sorted(row['data_identities'])}
+        for key in ('parameters', 'metrics'):
+            if row[key]:
+                scope[key] = row[key]
+        if row['quantity'] is not None:
+            scope['quantity'] = row['quantity']
+        if gap := trust_delivery_gap(state, {'kind': row['kind'], 'scope': scope}, read_proof=read_proof):
+            yield row, gap, scope
+
+def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None, producer_products=None,
+                                 invalid=None):
+    from data_agent.session.history import list_artifacts
+
+    manifest = {}
+    for row in list_artifacts(session_id) if artifacts else ():
+        if row.get('source') != 'publication':
+            manifest.setdefault(row['id'], []).append(row)
+    checked_sources=set()
+    for artifact in artifacts:
+        try:
+            records = manifest.get(artifact['id'], ())
+            if len(records) != 1 or _registered_artifact(session_id, records[0]) != {
+                    k: v for k, v in artifact.items() if k != 'target'}:
+                raise ContractError('publication_artifact', '原产物登记已变化。')
+            if target := artifact.get('target'):
+                rid = target['receipt_id']
+                context, receipt, result, binding = (receipt_original(rid) if receipt_original else
+                                               load_receipt_result(session_id=session_id, receipt_id=rid))
+                if rid not in (producer_products or {}):
+                    for name,identity in binding['data_identities'].items():
+                        key=(name,identity['version_id'],identity['fingerprint'])
+                        if key not in checked_sources:
+                            if not context.workspace._publication_persisted_identity_matches(name,identity):
+                                raise ContractError('publication_artifact','产物的原数据内容或持久版本已变化。')
+                            checked_sources.add(key)
+                if result.get('artifact_path') != records[0]['path'] or target != _artifact_target(
+                        session_id, receipt, result, binding, producer_products=producer_products):
+                    raise ContractError('publication_artifact', '原产物的工具、参数、范围或路径已变化。')
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            if invalid is None:
+                raise
+            invalid[artifact['id']] = {'code': getattr(exc, 'code', 'publication_artifact'), 'reason': str(exc)}
+
+def verify_publication_source_trust(state, rows):
+    from data_agent.agent.artifact_refs import begin_collect_read_proof
+
+    proof = begin_collect_read_proof(state, state.session_id)
+    try:
+        if next(_product_trust_gaps(state, rows, read_proof=proof), None) or not proof.finish():
+            raise ContractError('source_trust_changed', '当前来源证明无法复核。')
+    finally:
+        proof.close()
+
+def _filter_historical_producer_receipts(claims):
+    """Only the added producer basis with no other current consumer qualifies."""
+    from data_agent.agent.publication.source_scope import filter_claim_current_identities
+    historical={};current=set()
+    for claim in claims:
+        selected = filter_claim_current_identities(claim)
+        producer = claim['target']['source_scope']['producer_receipt_id'] if selected and len(selected) == 1 else None
+        for basis in claim['basis_refs']:
+            if basis['receipt_id']==producer:historical.setdefault(producer,claim)
+            else:current.add(basis['receipt_id'])
+    return {rid:claim for rid,claim in historical.items() if rid not in current}
+
+
+def _snapshot_receipt_ids(host):
+    return ({basis['receipt_id'] for claim in host['claims'] for basis in claim['basis_refs']}
+            | {a['target']['receipt_id'] for a in host['artifacts'] if a.get('target', {}).get('receipt_id')}
+            | {e['receipt_id'] for e in host.get('effects', [])})

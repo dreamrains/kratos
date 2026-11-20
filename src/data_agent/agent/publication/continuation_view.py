@@ -14,7 +14,7 @@ from .deliveries import chart_publication_gap
 
 def validate_prior_measurement(root, sources, proposal):
     """Verify the exact operand of a readback on the selected business."""
-    from .requirements import _affirmative_clause_span, _literal_measurement, _without_upload_footer
+    from data_agent.agent.request_requirements import _affirmative_clause_span, _literal_measurement, _without_upload_footer
 
     fields(proposal, {'dataset', 'source_text', 'quantity', 'metric'})
     dataset, quote = proposal['dataset'], proposal['source_text']
@@ -32,7 +32,7 @@ def validate_prior_measurement(root, sources, proposal):
 def qualify_prior_readback(root, owner, arguments):
     if (proposal := arguments.get('readback')) is None:
         return
-    from .requirements import independent_continuation
+    from data_agent.agent.request_requirements import independent_continuation
 
     if arguments.get('obligations') is not None or independent_continuation(root, owner):
         raise ContractError('prior_measurement_scope', '单项读回与待办计算须分别声明。',
@@ -70,7 +70,7 @@ def bare_continuation_without_readback(root):
 
 def prior_measurement_demand(root):
     """The current request asks to read back a previously delivered statistic."""
-    from .requirements import _without_upload_footer
+    from data_agent.agent.request_requirements import _without_upload_footer
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
     return bool(original and _OLD_MEASUREMENT_REFERENCE.search(original) and _MEASUREMENT_TERM.search(original))
@@ -78,7 +78,7 @@ def prior_measurement_demand(root):
 
 def explicit_cumulative_readback(root):
     """Only an explicit all/cumulative request may take several old members."""
-    from .requirements import _without_upload_footer
+    from data_agent.agent.request_requirements import _without_upload_footer
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
     return bool(original and _CUMULATIVE_READBACK.search(original))
@@ -223,7 +223,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     """Reuse an exact delivered product of the explicitly selected business."""
     if tool.name not in {'describe_dataset', 'compare_periods', 'curve_fitting'}:
         return
-    from .turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     state = loop.context.analysis_state
     root = current_request_root(state, loop.messages)
     if (root is None or root.get('business_request', {}).get('action') != 'continue_analysis'
@@ -254,7 +254,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
         return  # The original producer owns malformed parameter diagnostics.
     wanted = set()
     if tool.name == 'describe_dataset':
-        from .requirements import request_analysis_delivery_bindings, _restricted
+        from data_agent.agent.request_requirements import request_analysis_delivery_bindings, _restricted
 
         # The legacy full profile is also proposed by an omitted sum_columns.
         # On a selected continuation, an explicit count in that broad proposal
@@ -289,7 +289,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
             grouped.add(receipt['id'])
     if not (receipts or grouped):
         return
-    from .runtime import snapshot_for_turn
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
     snapshot = snapshot_for_turn(loop)
     host = snapshot.as_dict()
     current = {claim['id'] for claim in host['claims']

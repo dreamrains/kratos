@@ -1,4 +1,5 @@
 """Unique named-delta guards; original v2, numerical and app matrices remain."""
+import data_agent.agent.request_requirements as _owner_data_agent_agent_request_requirements
 from data_agent.agent.publication import runtime as _publication_owner
 import json
 from copy import deepcopy
@@ -64,7 +65,7 @@ def _entries(loop):
 
 def test_named_delta_real_choice_preserves_unclosed_original_siblings_and_cold_replay(engine):
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
     loop,_,frame,proposal,initial=_setup(engine)
     raw=deepcopy(loop.context.analysis_state.answer_requirements)
@@ -226,7 +227,7 @@ def test_actual_resolved_write_failure_and_corrupt_event_order_never_grant_after
 
 def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_real_choice(engine):
     from types import SimpleNamespace
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements, _project_scope_amendments
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements, _project_scope_amendments
     from data_agent.session.history import load_canonical_history
     from tests.support.plan_inputs import declare_goal_deliveries
     loop,cfg,frame,proposal,_=_setup(engine)
@@ -258,7 +259,7 @@ def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_
         ['withdraw_current_analysis'])
     rid,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{'scope':deepcopy(_AFTER)})
     assert rid and result['status']=='withdrawn',result
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     assert current_request_root(loop.context.analysis_state,loop.messages)['execution_authorization']['allowed_contracts']
     history=load_canonical_history(loop.session_id)
     projected=effective(loop)
@@ -336,7 +337,8 @@ def test_amendment_whole_original_owner_keeps_legitimate_partial_citations(engin
 
 def _selected_amendment_native_mean(engine):
     """One real selected delta and its actual formal filter/describe products."""
-    from data_agent.agent.publication.native import resolve_native_products,resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_filter_scope_proof import _run_filter_actions
     loop,cfg,frame,proposal,_=_setup(engine)
     active=_suspend(loop,frame,proposal)
@@ -367,7 +369,7 @@ def _selected_amendment_native_mean(engine):
 
 
 def _read_amendment_ownership(state, history):
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     ownership = {}
     load_confirmed_scope_requirements(state, history, amendment_ownership=ownership)
     return ownership
@@ -393,7 +395,7 @@ def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope
             'explicit':explicit,'matched':result})
         return result
     with monkeypatch.context() as patch:
-        patch.setattr(requirements,'load_confirmed_scope_requirements',reopened)
+        patch.setattr(_owner_data_agent_agent_request_requirements,'load_confirmed_scope_requirements',reopened)
         patch.setattr(deliveries,'matches',match)
         rows,projection=deliveries.project_deliveries([requirement],[mean],state=state,amendment_ownership=ownership)
     return {'rows':rows,'projection':projection,'matches':calls,'owner_proof_reads':proof_reads}

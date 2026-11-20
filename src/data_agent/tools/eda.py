@@ -304,7 +304,7 @@ def eda_deliveries(context, arguments, tool):
             # JSON keys absent for this method variant are not new obligations.
             'parameters':dict(parameters,**({parameter:output} if output!='tables' else {}))}} for output in outputs]
     if tool=='top_n' and arguments.get('save_as'):
-        from data_agent.agent.publication.native import operation_deliveries
+        from data_agent.agent.operation_effects import operation_deliveries
         deliveries+=operation_deliveries(context,arguments,tool)
     if tool=='contribute_decomposition' and arguments.get('source_unit_columns'):
         from data_agent.agent.publication.contracts import ContractError

@@ -60,7 +60,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
         assert len(req["artifact_ids"]) == index + 1
         assert bool(req["gap"]) == (index < 5)
     from tests.test_trusted_publication_pipeline import accept_all
-    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES
+    from data_agent.agent.publication.review_contract import MAX_AUDIT_BYTES
     calls=[]
     def audit(payload):
         calls.append(payload)
@@ -241,7 +241,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     from io import StringIO
     import pandas as pd
     from data_agent.agent.publication.native import resolve_native_products
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     from tests.support.publication_runtime import native_tool_receipt
     from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine

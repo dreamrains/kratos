@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from data_agent.agent.publication.native import operation_deliveries
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 
@@ -16,7 +16,7 @@ def _loader():
 
 
 def _operate(name,action):
-    from data_agent.agent.publication.native import _skill_state
+    from data_agent.agent.operation_effects import _skill_state
     loader=_loader()
     if loader.get(name) is None:return json.dumps({"error":"Unknown skill: "+name})
     if action=="load_skill":summary=loader.load(name)
@@ -33,7 +33,7 @@ def _operate(name,action):
     name="load_skill",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"load_skill"),
     capability={"capability_id":"system.load_skill","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Load an enabled global skill into the current agent context.",
     parameters={
         "type": "object",
@@ -49,7 +49,7 @@ def load_skill(name: str) -> str:
     name="unload_skill",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"unload_skill"),
     capability={"capability_id":"system.unload_skill","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Unload a skill from the current agent context without deleting it.",
     parameters={
         "type": "object",
@@ -127,7 +127,8 @@ def _capture_skills_binding(context):
 
 
 def _verify_skills_binding(context,receipt,result):
-    from data_agent.agent.publication.contracts import validate_skills_binding,encode
+    from data_agent.agent.publication.source_scope import validate_skills_binding
+    from data_agent.agent.publication.contracts import encode
     binding=receipt.get("skills_binding");validate_skills_binding(binding,context.session_id)
     if receipt["tool_name"]!="list_skills" or receipt["arguments"] or receipt.get("data_identities") or receipt.get("dataset_refs"):
         raise ValueError("Skills catalogue invocation or source scope changed")
@@ -156,7 +157,7 @@ def list_skills() -> str:
     name="enable_skill",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"enable_skill"),
     capability={"capability_id":"system.enable_skill","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Enable an installed global skill.",
     parameters={
         "type": "object",
@@ -172,7 +173,7 @@ def enable_skill(name: str) -> str:
     name="disable_skill",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"disable_skill"),
     capability={"capability_id":"system.disable_skill","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Disable an installed global skill and unload it if active.",
     parameters={
         "type": "object",
@@ -188,7 +189,7 @@ def disable_skill(name: str) -> str:
     name="delete_skill",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"delete_skill"),
     capability={"capability_id":"system.delete_skill","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Delete an installed global skill.",
     parameters={
         "type": "object",

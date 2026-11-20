@@ -139,7 +139,7 @@ def synthesis_deliveries(context, arguments):
             'parameters':{'synthesis_date_col':arguments['date_col'],'synthesis_metrics':metrics,'synthesis_output':output}}}
         for output in ('aligned_data','aligned_rows','coverage','observation','missing_aligned_dates')]
     if arguments.get('save_as'):
-        from data_agent.agent.publication.native import operation_deliveries
+        from data_agent.agent.operation_effects import operation_deliveries
         deliveries+=operation_deliveries(context,arguments,'synthesize_time_series')
     return deliveries
 

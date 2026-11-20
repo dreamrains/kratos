@@ -192,7 +192,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
 
 def test_derived_output_identity_is_not_an_extra_original_input_obligation(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.requirements import business_receipt_current
+    from data_agent.agent.request_requirements import business_receipt_current
     from data_agent.agent.workbench_view import build_workbench_view
     loop, _ = engine
     frame = loop.context.workspace.get('orders').copy(); frame['group'] = 'all'
@@ -214,7 +214,8 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     # no new upload, numerical execution, user prompt or semantic audit.
     import json,hashlib
     from pathlib import Path
-    from data_agent.agent.publication.native import _hypothesis_execution_context,resolve_native_products
+    from data_agent.agent.publication.snapshots import _hypothesis_execution_context
+    from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.artifact_refs import verified_child_contract_producer
     from tests.support.publication_runtime import native_tool_receipt

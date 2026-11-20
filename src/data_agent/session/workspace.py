@@ -786,7 +786,7 @@ def _create_workspace_registry(
             binding=args[0]
             if binding is None:
                 return catalog_snapshot(storage,owner,scope)
-            from data_agent.agent.publication.contracts import validate_catalog_binding
+            from data_agent.agent.publication.source_scope import validate_catalog_binding
             captured=validate_catalog_binding(binding,owner.session_id if owner is not None else "")
             return catalog_snapshot(storage,owner,captured)
         if operation == "publication_identity":

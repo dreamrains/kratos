@@ -184,7 +184,7 @@ def test_actual_preview_preserves_original_integer_float_and_null(engine):
 def _oversized_program_output_case(engine,tmp_path):
     # One canonical business root; actual native admission owns execution.
     import hashlib
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_native_business_contracts import seed
     loop,cfg=engine;seed(loop)
     original='保留超大分组及最后必答组'
@@ -249,7 +249,8 @@ def _oversized_program_review(request,original,*,professional=False):
         # The current reviewer cannot classify an original duty as a result.
         # Also challenge the independent result owner with the same raw output
         # so this is more than a retired-field protocol test.
-        from data_agent.agent.publication.audit import require_obligation_checks, decision_slots
+        from data_agent.agent.publication.live_review import require_obligation_checks
+        from data_agent.agent.publication.review_contract import decision_slots
         from data_agent.agent.publication.contracts import ContractError
         root=deepcopy(part);root.pop('unsettled_ranges',None)
         with pytest.raises(ContractError) as refused:
@@ -435,7 +436,7 @@ def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engi
     from copy import deepcopy
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.session.task_manager import task_manager
     loop,_=engine
     _s1_register(loop,"amount均值及必要原表",[{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}])
@@ -544,7 +545,8 @@ def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_trun
 
 def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import model_publication_context, collect_products
+    from data_agent.agent.publication.runtime import model_publication_context
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.deliveries import project_deliveries
     loop,_=engine
     request(loop,"报告当前合计并解释",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}},purposes=["interpretation"])

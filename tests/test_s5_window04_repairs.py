@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """Window04 failures at their existing interfaces; all transport is offline."""
@@ -58,7 +59,8 @@ def test_same_archived_early_range_is_not_summarized_again(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("envelope", ["bare", "fence", "crlf", "oversize", "prose", "two_fences", "duplicate", "wrong_digest"])
 def test_audit_accepts_only_one_whole_json_envelope(envelope):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.audit import review_frame
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.historical_documents import read_review_document
     from data_agent.agent.publication.contracts import ContractError
@@ -131,7 +133,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
     if support_case=='foreign_request':
         rows[1]['source_turn']='other_original_request'
         rows[1]['source_request']='另一次原请求：只给一个补证动作'
-    snap = HostSnapshot.freeze(session_id="offline",turn_id="t",history_revision=4,requirement_revision=1,
+    snap = freeze_host_snapshot(session_id="offline",turn_id="t",history_revision=4,requirement_revision=1,
         mode="analysis",requirements=rows,claims=[],artifacts=[],data_identities={})
     draft = encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[
         {"requirement_ids":[ids[0]],"parts":[{"kind":"text","purpose":"limitation","text":"当前缺少原始文件。","claim_refs":[]}]},
@@ -151,7 +153,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
                 row['obligation_checks']=[{'source':{'start':0,'end':len(part['text'])},'kind':'explanation',
                     'outcome':'satisfied','support_refs':part.get('support_refs') or part['requirement_ids'],'reason':'The original request asks for an explained gap and an unexecuted next step.'}]
         wire = document(req,rows)
-        from data_agent.agent.publication.audit import decision_slots
+        from data_agent.agent.publication.review_contract import decision_slots
         slots = decision_slots(req)
         constraint_slot, = [key for key, p in slots.items() if p['kind']=='constraint']
         if support_case == 'rejected_action':

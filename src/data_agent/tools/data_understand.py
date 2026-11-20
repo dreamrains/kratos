@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from data_agent.agent.publication.native import operation_deliveries
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 import warnings as py_warnings
@@ -34,7 +34,7 @@ def understanding_deliveries(context, arguments, tool):
     if tool=='assess_readiness':parameters['readiness_intent']=arguments.get('intent','')
     datasets=[arguments['name']]
     if tool=='interpret_dataset' and context.analysis_state is not None:
-        from data_agent.agent.publication.requirements import selected_business_owners
+        from data_agent.agent.request_requirements import selected_business_owners
         owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
         if len(owners)==1:
             selected=next(iter(owners.values())).get('business_scope',{}).get('datasets',[])
@@ -307,7 +307,8 @@ def preview_data(name: str, n: int = 10) -> ToolResult | str:
     if type(n) is not int or not 1 <= n <= 50:
         return ToolResult(summary="预览行数 n 必须是 1—50 的整数。", data={"error": "unsupported_preview_rows"})
     from data_agent.agent.publication.contracts import ContractError, encode
-    from data_agent.agent.publication.turns import current_request_root, current_turn_owner
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.publication.turns import current_turn_owner
     from data_agent.agent.local_analysis_permission import approved_preview_scope, approved_preview_reservation
 
     try:

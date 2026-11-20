@@ -182,7 +182,7 @@ def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(
 def test_partial_scope_requires_resolved_same_session_business_confirmation(engine,fault):
     from dataclasses import replace
     from data_agent.agent.confirmation.models import ConfirmationRequest
-    from data_agent.agent.publication.requirements import resolve_confirmation
+    from data_agent.agent.request_requirements import resolve_confirmation
     loop,cfg,candidate,service,rid,result=_formula(engine,choice=None if fault=="pending" else "skipped" if fault=="skipped" else "both")
     current=ConfirmationRequest.from_candidate(candidate)
     if fault=="foreign_session": current=replace(current,session_id="foreign_session")
@@ -216,7 +216,7 @@ def test_partial_scope_requires_resolved_same_session_business_confirmation(engi
 def test_selected_formula_is_visible_in_the_real_business_choice(engine,fault):
     from dataclasses import replace
     from data_agent.agent.confirmation.models import ConfirmationRequest
-    from data_agent.agent.publication.requirements import resolve_confirmation
+    from data_agent.agent.request_requirements import resolve_confirmation
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both")
     option=candidate.options[1]
     assert 'SUM("increment") - SUM("coupon") - SUM("channel_cost")' in option.description

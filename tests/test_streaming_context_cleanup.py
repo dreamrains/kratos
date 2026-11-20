@@ -70,7 +70,7 @@ def configure_resume(monkeypatch,loop):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate
     from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     from tests.support.publication_runtime import kernel_request_frame
     # Kernel lifecycle fixture, separate from the ordinary knowledge-turn
     # question policy. The existing loop owner binds and suspends the one card.

@@ -243,7 +243,7 @@ def python_deliveries(context, arguments):
         keys.append(item['key'])
     if len(set(keys))!=len(keys):raise ContractError('python_outputs','Python结果键不能重复。',recoverability='correct_proposal')
     parameters = _python_parameters(arguments.get('business_parameters'))
-    from data_agent.agent.publication.native import operation_deliveries
+    from data_agent.agent.operation_effects import operation_deliveries
     effects=operation_deliveries(context,arguments,'run_python')
     if not inputs:return effects
     return effects+[{'kind':item['kind'],'scope':validate_business_scope({'datasets':list(inputs),'quantity':'value',

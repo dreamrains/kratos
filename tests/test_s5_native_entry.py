@@ -59,7 +59,7 @@ def test_complete_diag13_originals_remain_invalid_not_repaired(engine):
 
 
 def test_original_request_exists_before_any_model_selected_business_child(engine):
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     loop, _ = engine
     loop.messages = [{'role':'user','content':'请计算记录数、amount总额并按渠道比较。','request_id':'original'}]
     loop._reset_turn_tracking()
@@ -77,7 +77,8 @@ def test_original_request_exists_before_any_model_selected_business_child(engine
     {'name':'orders','record_count':True,'sum_columns':['amount'],'plan':{}},
 ])
 def test_bad_native_arguments_leave_no_executable_half_plan(engine, args):
-    from data_agent.agent.publication.turns import ensure_request_root, admit_native_call, RequestFrame
+    from data_agent.agent.request_context import ensure_request_root
+    from data_agent.agent.publication.turns import admit_native_call, RequestFrame
     from data_agent.tools.registry import registry
     from types import SimpleNamespace
     loop, _ = engine
@@ -162,7 +163,8 @@ def test_frame_change_cannot_create_native_step_or_execute(engine, fault):
     from types import SimpleNamespace
     from dataclasses import replace
     import pandas as pd
-    from data_agent.agent.publication.turns import ensure_request_root, RequestFrame, request_source_view
+    from data_agent.agent.request_context import ensure_request_root, request_source_view
+    from data_agent.agent.publication.turns import RequestFrame
     loop, _ = engine
     loop.messages = [{'role':'user','content':'计算记录数及amount合计','request_id':'original'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
@@ -182,7 +184,8 @@ def test_frame_change_cannot_create_native_step_or_execute(engine, fault):
 def test_native_domain_transaction_rolls_back_after_artifact_failure(engine, monkeypatch, fault):
     from types import SimpleNamespace
     from copy import deepcopy
-    from data_agent.agent.publication.turns import ensure_request_root, RequestFrame, request_source_view, admit_native_call
+    from data_agent.agent.request_context import ensure_request_root, request_source_view
+    from data_agent.agent.publication.turns import RequestFrame, admit_native_call
     from data_agent.tools.registry import registry
     from data_agent.tools.data_io import _record_trust_workflow
     import data_agent.tools.analysis_flow as plans

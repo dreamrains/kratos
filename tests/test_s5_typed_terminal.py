@@ -215,7 +215,7 @@ def test_terminal_json_duplicate_keys_are_rejected_in_actual_sdk_adapter(engine,
 def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_binding(engine, select):
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry

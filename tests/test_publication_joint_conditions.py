@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Finite C/B/AC25 joint conditions; frozen semantic decisions are not model acceptance."""
 import json as _component_json
@@ -161,7 +162,7 @@ def test_original_c04_large_selected_sample_never_grants_population_authority(en
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess);snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0];payload=json.loads(draft(snap));payload['sections'][0]['parts'].append(dict(kind='text',purpose='interpretation',text=text,claim_refs=req['claim_ids']))
     from data_agent.agent.publication.contracts import HostSnapshot
     req['context_claim_ids']=list(req['claim_ids'])
-    snap=HostSnapshot.freeze(**host)
+    snap=freeze_host_snapshot(**host)
     body,error=component_candidate(loop,snapshot=snap,sections=json.loads(encode(payload))['sections']);answer=loop._accepted_answer
     (tmp_path/'c04-selection.json').write_text(json.dumps(dict(route=route,audit_state=audit_state,actual=actual,answer=answer,audits=audits,semantic_model='unassessed;frozen or unavailable'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and len(audits)==1 and text not in body

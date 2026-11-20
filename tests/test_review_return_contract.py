@@ -299,7 +299,7 @@ def test_first_question_tools_carry_on_demand_contracts(engine):
     from tests.test_trusted_publication_runtime import request as _request
     loop, _ = engine
     _request(loop, '请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。')
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     ensure_request_root(loop)
     tools = loop._tools_for_current_round()
     by_name = {t['name']: t for t in tools}
@@ -322,7 +322,7 @@ def test_first_question_tools_carry_on_demand_contracts(engine):
 def test_scope_card_and_continuation_expand_when_context_exists(engine):
     from tests.test_trusted_publication_runtime import request as _request
     loop, _ = engine
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     _request(loop, '请单独计算现有 orders 表在 2026-01-01 当天的 amount 合计。')
     ensure_request_root(loop)
     _request(loop, '请继续按同一口径计算。')

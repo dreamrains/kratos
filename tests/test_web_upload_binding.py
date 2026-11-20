@@ -568,7 +568,7 @@ def _upload_native_request(loop, user, *, permissions=("tool_search", "load_data
 
 def _upload_native_input(loop, ticket, target, *, replace=False, user=None, select=False):
     from tests.support.publication_runtime import native_tool_receipt
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.uploads import build_upload_object_binding_candidate
     from tests.test_upload_object_binding import select_binding
     action="reload_data" if replace else "load_data"

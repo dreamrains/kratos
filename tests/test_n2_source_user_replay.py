@@ -54,7 +54,7 @@ def current_request(text):
                    'claim_ids': [], 'context_claim_ids': ids}
     part = {'part_id': 'p', 'kind': 'text', 'purpose': 'interpretation', 'text': text,
             'requirement_ids': ['r'], 'claim_refs': ids}
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     request = {'schema': AUDIT_REQUEST_SCHEMA, 'snapshot_digest': digest('original-public-products-component'),
                'draft_digest': digest(text), 'requirements': [requirement], 'claims': claims, 'parts': [part]}
     return request

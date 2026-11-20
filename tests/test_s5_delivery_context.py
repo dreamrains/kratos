@@ -73,7 +73,8 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
         # host-ownership negative instead of inventing a current permission.
         # Parse its unchanged original bytes via the real sync/stream SDK seam;
         # it is not a normal AgentLoop turn or semantic authorization test.
-        from data_agent.agent.publication.turns import RequestFrame,terminal_tool_definitions,request_source_view
+        from data_agent.agent.publication.turns import RequestFrame, terminal_tool_definitions
+        from data_agent.agent.request_context import request_source_view
         from data_agent.llm.client import bind_request_frame,StreamComplete
         # The explicit offered archive view was already supplied above. Bind
         # actual canonical offsets and current read-only snapshot correlation;

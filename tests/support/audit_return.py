@@ -19,7 +19,7 @@ def document(request, decisions):
     tests submit their raw document to bind without this author. Unknown and
     duplicate identities stay invalid instead of disappearing.
     """
-    from data_agent.agent.publication.audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
     from tests.support.review_contract_author import live_verdict,segment_verdict
     if not live_verdict(request):
         raise ValueError('Historical review requests are read-only; author a current scoped request.')

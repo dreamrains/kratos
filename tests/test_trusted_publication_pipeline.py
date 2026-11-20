@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """New publication behavior: model text cannot own host facts or coverage."""
@@ -33,7 +34,7 @@ def claim(cid="total", value=120):
 def snapshot(*, requirements=(), claims=(), mode="analysis", uses_result_context=False,
              data_identities=None, turn="t1", artifacts=()):
     from data_agent.agent.publication.contracts import HostSnapshot
-    return HostSnapshot.freeze(session_id="s1", turn_id=turn, history_revision=4,
+    return freeze_host_snapshot(session_id="s1", turn_id=turn, history_revision=4,
         requirement_revision=1, mode=mode, requirements=list(requirements), claims=list(claims),
         artifacts=list(artifacts), data_identities=deepcopy(IDENTITY if data_identities is None else data_identities),
         plan_id="" if mode == "consultation" else "plan1", uses_result_context=uses_result_context)
@@ -477,7 +478,7 @@ def test_audit_whole_answer_context_has_current_facts_and_limits_but_no_invalid_
 
 def test_audit_projection_omits_unrequested_proof_graph_and_keeps_full_snapshot():
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES
+    from data_agent.agent.publication.review_contract import MAX_AUDIT_BYTES
     facts=[claim("fact"+str(i),i) for i in range(122)]
     for fact in facts:
         fact["basis_refs"][0]["result_path"]=["internal_"+"x"*1000]
@@ -519,7 +520,7 @@ def test_local_protocol_fault_preserves_independent_explanation(bad):
 
 @pytest.mark.parametrize("mode", ["accept", "capacity", "oversized_response"])
 def test_audit_large_required_input_uses_client_capacity_and_keeps_parse_bound(mode):
-    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES, AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import MAX_AUDIT_BYTES, AUDIT_REQUEST_SCHEMA
     from tests.support.audit_return import review_parts
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.request_policy import RequestCapacityError

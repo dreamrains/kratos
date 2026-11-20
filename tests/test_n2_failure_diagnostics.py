@@ -75,7 +75,7 @@ def test_compiled_quantity_survives_actual_scope_but_cannot_survive_discarded_in
 
 @pytest.mark.parametrize('fault',['none','source_map','invented_kind','old_proof'])
 def test_current_original_segment_replaces_retired_duties_without_accepting_old_fields(tmp_path,fault):
-    from data_agent.agent.publication.audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
     from tests.support.publication_runtime import reference_slots
     q=scoped_request(dict(request('比较之前应先核对分组和观察口径。',curve=False,root=True),answer_context={'nodes':[]}))
     view=review_view(q)
@@ -116,7 +116,7 @@ def test_original_unbound_ratio_is_refused_without_inventing_its_missing_binding
         assert decisions['p']['host_bindings'][-1]['literal']=='18.2%'
     else:
         assert decisions['p']['issue']['code']=='audit_numeric_coverage'
-        from data_agent.agent.publication.review_contract import quantity_atoms
+        from data_agent.agent.publication.live_review import quantity_atoms
         assert '18.2%' in [a['literal'] for a in quantity_atoms(q,q['parts'][0])]
         assert 'host_issues' not in review_view(q)['parts']['part_0']
         assert len(q['parts'][0]['host_bindings'])==1
@@ -194,7 +194,7 @@ def test_real_upload_continuation_reaches_hypothesis_guard_after_current_request
 
 def test_captured_real_q1_rules_examples_and_denials_keep_bytes_with_explicit_original_vote(tmp_path,monkeypatch):
     from tests.test_s5_r2_m01_feedback import test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_valid as original,FIXTURE
-    from data_agent.agent.publication.audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
     original_bytes={n:(FIXTURE/n).read_bytes() for n in ('q1-audit-request.json','q1-audit-arguments.json')}
     calls=observe_current_review(monkeypatch,original,(tmp_path,),tmp_path)
     assert [row['status'] for row in calls]==['incomplete','incomplete','reviewed']

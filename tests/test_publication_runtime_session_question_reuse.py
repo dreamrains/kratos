@@ -425,7 +425,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
         assert payload_scope['business_requirement_id']==payload_scope['requirement_id']
         assert not original_loop.context.analysis_state.active_business_requirement_id and not original_loop.context.analysis_state.analysis_plan
         assert all(not r.get('business_requirement_id') for r in original_loop.context.analysis_state.answer_requirements if r.get('request_root'))
-        from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+        from data_agent.agent.request_requirements import load_confirmed_scope_requirements
         from data_agent.session.history import load_canonical_history
         assert not any(r.get('confirmed_necessary_scope') for r in load_confirmed_scope_requirements(original_loop.context.analysis_state,load_canonical_history(sid)))
         if restart:manager=factory();app.config["agent_manager"]=manager

@@ -32,7 +32,7 @@ class AuditClient:
         from data_agent.llm.client import Response
         data=decode_review_request(messages);self.calls.append(deepcopy(data))
         assert is_publication_review(kwargs.get('system', '')), "Auxiliary author received an unexpected purpose."
-        from data_agent.agent.publication.live_review import PROTOCOL
+        from data_agent.agent.publication.review_contract import PROTOCOL
         assert data.get('protocol') == PROTOCOL, 'Retired review requests cannot reach this current author.'
         content = [(slot, p) for slot, p in data['parts'].items() if p['kind'] == 'text']
         chosen = {slot: self.dispositions[i] if i < len(self.dispositions) else 'reject'

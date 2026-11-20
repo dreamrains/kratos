@@ -11,7 +11,7 @@ from copy import deepcopy
 
 import pytest
 
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from tests.support.audit_return import review_parts
 from data_agent.agent.publication.answer_references import part_reference_catalog
 from data_agent.agent.publication.contracts import digest, encode
@@ -39,7 +39,7 @@ def scoped(q):
 @pytest.mark.parametrize('cycle', ['self', 'two_parents'])
 def test_cyclic_original_parent_is_a_contract_refusal(cycle):
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     q = request('原记录数7。')
     first = q['parts'][0]
     second = deepcopy(first)
@@ -66,7 +66,7 @@ def test_complete_current_identifier_with_numeric_suffix_is_not_a_scientific_cla
     label grants no extra quantity or semantic authority.
     """
     from data_agent.agent.publication.answer_references import compile_runs, literal_roles
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     q = request('使用的数据集：sku1e')
     q['claims'][0]['scope']['dataset'] = 'sku1e'
     part = q['parts'][0]
@@ -84,7 +84,7 @@ def test_complete_current_identifier_with_numeric_suffix_is_not_a_scientific_cla
 
 
 def test_malformed_curve_quantity_is_local_and_has_no_usable_numeric_prefix():
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     from tests.support.audit_return import bind, document
     q = request('SSE=8.51e−。')
     q['claims'][0].update(value=[{'x': 1, 'y': .55}], unit=None,

@@ -813,7 +813,7 @@ class TaskManager:
     def _task_delivery_projection(self, task):
         """Complete one task projection using a fresh read proof."""
         from data_agent.agent.publication.contracts import ContractError
-        from data_agent.agent.publication.runtime import collect_products
+        from data_agent.agent.publication.products import collect_products
 
         for read_attempt in (0, 1):
             inputs = self._task_delivery_inputs(task)
@@ -843,7 +843,7 @@ class TaskManager:
     def _task_delivery_inputs(self, task):
         from data_agent.agent.context import get_current_context
         from data_agent.agent.publication.deliveries import OPEN_KINDS
-        from data_agent.agent.publication.requirements import _source
+        from data_agent.agent.request_context import _source
         from data_agent.session.history import load_canonical_history
         ctx=get_current_context()
         if ctx is None or ctx.session_id!=task.get("session_id"): return None
@@ -865,8 +865,8 @@ class TaskManager:
         # the original necessary-result sources. Never overwrite the business
         # root with a produced child's identity or trust a current alias alone.
         from data_agent.agent.publication.facts import load_receipt_result, load_execution_plan
-        from data_agent.agent.publication.requirements import receipt_input_identities, business_receipt_current
-        from data_agent.agent.publication.native import operation_requested
+        from data_agent.agent.request_requirements import receipt_input_identities, business_receipt_current
+        from data_agent.agent.operation_effects import operation_requested
         from data_agent.agent.publication.contracts import encode
         inputs = set(step.get('dataset_inputs', []))
         step_identities = {}

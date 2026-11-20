@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from data_agent.agent.publication.native import operation_deliveries
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 
@@ -56,7 +56,7 @@ def feature_input_fields(context, arguments):
     input_fields=feature_input_fields,
     declare=lambda context,arguments:operation_deliveries(context,arguments,"derive_features"),
     capability={"capability_id":"data.derive_features","category":"data_transform"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description=(
         "从原始数据自动派生新特征。feature_type 可选: "
         "time_features（从日期列提取年/月/日/周几/季度/是否周末），"

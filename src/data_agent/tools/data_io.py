@@ -1,4 +1,5 @@
 from __future__ import annotations
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 import hashlib
@@ -443,7 +444,7 @@ def _validate_native_input_commit(action, arguments):
     binding = admission[2] if admission and len(admission) > 2 and admission[0] is frame else None
     if not isinstance(binding, dict) or binding.get('method') != action:
         raise ContractError('input_admission', 'Input producer has no matching original action admission.')
-    from data_agent.agent.publication.native import operation_spec
+    from data_agent.agent.operation_effects import operation_spec
     if operation_spec(action, arguments) != operation_spec(action, binding.get('method_parameters')):
         raise ContractError('input_admission', 'Input producer parameters differ from the original admitted operation.')
     from data_agent.agent.execution_authorization import require_tool_permission
@@ -798,7 +799,7 @@ def _load_data(
 
 @registry.register(
     name="load_data",
-    declare=lambda context,arguments:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,arguments,'load_data'),
+    declare=lambda context,arguments:operation_deliveries(context,arguments,'load_data'),
     description=(
         "加载数据文件到工作空间，自动执行类型清洗、数据概览和洞察扫描。"
         "使用场景：分析流程的起点，所有数据必须先加载后才能分析。"
@@ -821,7 +822,7 @@ def load_data(source: str, name: str = "main", fmt: str = "", context: str = "")
 
 @registry.register(
     name="reload_data",
-    declare=lambda context,arguments:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,arguments,'reload_data'),
+    declare=lambda context,arguments:operation_deliveries(context,arguments,'reload_data'),
     description=(
         "以新文件创建同名数据集的新活动版本。旧活动版本会归档为 "
         "<name>__history，保留原 fingerprint、血缘和会话备份；既有证据不会被改写，"
@@ -839,7 +840,7 @@ def reload_data(source: str, name: str = "main", fmt: str = "", context: str = "
 
 @registry.register(
     name="load_sql",
-    declare=lambda context,arguments:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,arguments,'load_sql'),
+    declare=lambda context,arguments:operation_deliveries(context,arguments,'load_sql'),
     description=("从 SQL 数据库读取查询结果，保留查询返回类型及原始快照。"
                  "当前只支持SQLite，执行前强制核验禁止数据变更的只读设置；其他后端未支持。"
                  "connection_string 为SQLite连接串，query 为 SELECT/WITH 查询。"

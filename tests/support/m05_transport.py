@@ -169,7 +169,7 @@ class M05Transport:
             audience = styles.get(original, 'business')
             expected = REWRITE_CONTENT[audience] if any(p['kind'] == 'style' for p in parts.values()) else FIRST_CONTENT
             known = {p['text'] for p in expected}
-            from data_agent.agent.publication.live_review import PROTOCOL
+            from data_agent.agent.publication.review_contract import PROTOCOL
             assert request['protocol'] == PROTOCOL
             # Products are observed in the actual public main view. The live
             # reviewer receives only segment-scoped evidence and never grants

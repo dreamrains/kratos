@@ -1,4 +1,5 @@
 """Source-backed fixtures shared by publication synthesis and native curve tests."""
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 
 import json
 
@@ -59,7 +60,7 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,expect_error=
     from data_agent.agent.publication.contracts import HostSnapshot
     source=host.as_dict();source['requirements']=requirements
     source.pop('schema',None)
-    scoped=HostSnapshot.freeze(**source)
+    scoped=freeze_host_snapshot(**source)
     refs=claim_refs if claim_refs is not None else request['claim_ids']
     raw={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
     if runs is not None:

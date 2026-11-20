@@ -294,7 +294,7 @@ def test_cold_checkpoint_budget_drift_reaches_budget_guard_before_restoring_or_a
 def test_direct_host_without_turn_budget_uses_exact_v1_and_old_checkpoint_not_new_choice(engine):
     from data_agent.agent.execution_authorization import authorize_once, authorization_needed, validate_execution_budget
     from data_agent.agent.execution_control import ToolExecutionBudget, TurnExecutionState
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.session.history import save_session
     loop, cfg = engine
     assert loop.context.turn_state is None
@@ -340,7 +340,7 @@ def test_normal_model_entry_with_lost_budget_stops_before_front_or_main(engine):
 def test_legacy_v1_unsolicited_profile_stays_an_unknown_field_rejection(engine):
     from data_agent.agent.execution_authorization import authorize_once, authorization_needed
     from data_agent.agent.execution_control import ToolExecutionBudget, TurnExecutionState
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.session.history import save_session
     loop, cfg = engine
     loop._reset_turn_tracking()

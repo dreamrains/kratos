@@ -80,7 +80,7 @@ def test_no_conditional_arithmetic_authority_for_incomplete_or_unbound_inputs(fa
 
 def _live_request(text=GOOD_GATE):
     """The current scoped v6 request carrying the same original fixture facts."""
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.contracts import digest
     from data_agent.agent.publication.live_review import scoped_request
     return scoped_request({
@@ -246,7 +246,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
         math_trace=next(t for t in a['render_trace'] if t.get('rendered_text')==GOOD_MATH)
         assert math_trace['semantic_reviewed'] and not math_trace['professional_proofs']
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
-        from data_agent.agent.publication.live_review import PROTOCOL
+        from data_agent.agent.publication.review_contract import PROTOCOL
         assert reviewer.audit_requests[0]['protocol']==PROTOCOL
         assert sum(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)==1
     _cold_refresh_export(cfg,sid,saved,a)

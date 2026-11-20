@@ -41,7 +41,7 @@ def schema():
 def compile_example(example):
     """Return exact text and reproducible proof; no I/O or real-data namespace."""
     from jsonschema import Draft7Validator
-    from .answer_references import _format
+    from data_agent.agent.publication.numeric_literals import _format
     from .numeric_literals import numeric_atoms
 
     def fail(reason):

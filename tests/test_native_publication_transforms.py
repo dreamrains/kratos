@@ -1,3 +1,5 @@
+import data_agent.agent.operation_effects as _owner_data_agent_agent_operation_effects
+import data_agent.agent.request_requirements as _owner_data_agent_agent_request_requirements
 from tests.support.component_drafts import component_candidate, component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -103,7 +105,7 @@ def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monke
         elif fault=="before":result["missing_handling"]["columns"][0]["missing_before"]+=1
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):_owner_data_agent_agent_operation_effects.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
 
 
 def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
@@ -148,7 +150,7 @@ def test_cleaning_nullable_integer_fraction_does_not_round_or_change_strategy(en
 
 
 def test_cleaning_dedup_then_fill_counts_and_outlier_drop_are_distinct(engine):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,_=engine;frame=pd.DataFrame({"amount":[1.,1.,1.,2.,3.,4.,1000.,None,None],"text":["a"]*6+[None,"b","b"]})
     loop.context.workspace.add("orders",frame)
     args={"name":"orders","deduplicate":True,"missing_strategy":"fill_mean","outlier_strategy":"drop"}
@@ -226,7 +228,7 @@ def test_type_conversion_auto_audits_applied_and_retains_skipped_original_policy
     args={"name":"orders","auto":True}
     _s1_register(loop,"应用已有自动转换策略",[_operation_spec("apply_type_conversion",args,["orders"])])
     rid,result=execute(loop,"apply_type_conversion",args)
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
     audits={r["column"]:r for r in result["conversion_audit"]}
     assert set(audits)=={"number","percent","suffix","flag"}
@@ -253,7 +255,7 @@ def test_type_conversion_effect_rejects_audit_not_matching_actual_object(engine,
         else:result["conversion_audit"][0]["new_missing"]=0
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):_owner_data_agent_agent_operation_effects.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
 
 
 @pytest.mark.parametrize("case",["filter","sort","aggregate","merge"])
@@ -297,7 +299,7 @@ def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
 
 @pytest.mark.parametrize("wire",["structured","legacy"])
 def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engine,wire):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,_=engine;loop.context.workspace.add("second",pd.DataFrame({"amount":[10,20],"extra":[100,200]}))
     args={"name":"orders","operation":"merge"}
     if wire=="legacy":args["params"]='{"other_name":"second","on":"amount","how":"left"}'
@@ -320,7 +322,8 @@ def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engi
     ("resample",{"date_col":"day","freq":"W","resample_agg":{"amount":"sum"}},["day","amount"]),
 ])
 def test_transform_remaining_modes_have_actual_operation_effect_and_original_values(engine,operation,args,expected):
-    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     if "pivot_values" in args:loop.context.workspace.add("orders",pd.DataFrame({"amount":[1,2],"day":["D1","D2"],"other":[10,20]}))
     args=dict(args,name="orders",operation=operation)
@@ -362,7 +365,7 @@ def test_transform_facts_and_effect_use_same_closed_source_and_parameter_validat
         else:binding["data_identities"][result["dataset"]]["parent_version_ids"]=["wrong"]
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    for resolver in [native.resolve_native_products,native.resolve_operation_effect]:
+    for resolver in [native.resolve_native_products,_owner_data_agent_agent_operation_effects.resolve_operation_effect]:
         with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
 
 
@@ -406,9 +409,10 @@ def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine
 def test_transform_resample_partial_effect_and_fact_keep_original_known_results(engine,delivery,tmp_path):
     import hashlib
     from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
-    from data_agent.agent.publication.requirements import selected_business_owners,business_receipt_current
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.request_requirements import selected_business_owners, business_receipt_current
     from data_agent.agent.publication.service import PublicationService
     from tests.test_native_business_contracts import seed
     from tests.support.audit_return import document
@@ -499,8 +503,9 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
 
 def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_policy(engine,tmp_path):
     from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
     args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
@@ -554,7 +559,7 @@ def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(eng
         else:result["status"]="partial"
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    for resolver in [native.resolve_native_products,native.resolve_operation_effect]:
+    for resolver in [native.resolve_native_products,_owner_data_agent_agent_operation_effects.resolve_operation_effect]:
         with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
 
 
@@ -646,7 +651,8 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         _publish_real_product_view, _confirm_real_product_scope)
     from tests.test_native_business_contracts import seed
     from data_agent.agent.publication import runtime, requirements, deliveries
-    from data_agent.agent.publication.native import resolve_native_products, resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent import artifact_refs
     from data_agent.session.history import load_canonical_history
     loop, cfg = engine
@@ -793,7 +799,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
                           raw_owner=next(r for r in state.answer_requirements if r['id'] == current_root['id']), traces=traces)
         scoped = {r['id']: r for r in third['source_snapshot']['requirements']}
         if current_root['id'] not in scoped:
-            effective = requirements.load_confirmed_scope_requirements(state, load_canonical_history(loop.session_id))
+            effective = _owner_data_agent_agent_request_requirements.load_confirmed_scope_requirements(state, load_canonical_history(loop.session_id))
             raw = next(r for r in effective if r['id'] == current_root['id'])
             observations.save('new-coverage-branch-NOT_REACHED', owner=raw, need=need,
                               qualification='Raw active-owner protection does not qualify the changed coverage branch; package BLOCKED.')

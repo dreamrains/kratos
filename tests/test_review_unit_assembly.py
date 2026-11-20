@@ -3,7 +3,8 @@ from copy import deepcopy
 
 import pytest
 
-from data_agent.agent.publication.contracts import ContractError, claim_is_result_product, digest
+from data_agent.agent.publication.contracts import ContractError, digest
+from data_agent.agent.publication.deliveries import claim_is_result_product
 from data_agent.agent.publication.renderer import Renderer
 from data_agent.agent.publication.service import _assembly_origin
 

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import compose_component
 """Real original negative cases. Fixed gap is a stimulus, not a semantic pass oracle."""
 from copy import deepcopy
@@ -38,7 +39,7 @@ def test_archived_answer_component_excludes_old_products_and_preserves_originals
         # a new request or a runtime snapshot of that historical session.
         from data_agent.agent.publication.contracts import HostSnapshot
         host=original['source_snapshot']
-        snapshot=HostSnapshot.freeze(session_id=sid,turn_id='archived_missing_chart_probe',
+        snapshot=freeze_host_snapshot(session_id=sid,turn_id='archived_missing_chart_probe',
             history_revision=host['history_revision'],requirement_revision=host['requirement_revision'],
             mode='result_followup',requirements=[{
                 'id':'missing_original_charts','text':'本候选排除原六张独立图，不继承旧完整交付段落。',

@@ -31,7 +31,7 @@ def test_normal_request_does_not_hide_the_actual_registry_capability(engine):
 
 
 def test_explicit_specification_is_saved_without_creating_execution_tasks(engine):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.task_manager import task_manager
     from tests.support.publication_runtime import prepare_original_request, native_tool_receipt
     loop, _ = engine

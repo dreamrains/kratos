@@ -1187,7 +1187,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
 def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monkeypatch):
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.requirements import business_input_current
+    from data_agent.agent.request_requirements import business_input_current
     from data_agent.session.history import load_session
     loop,_=engine;first="计算均值并解释限制"
     AppClient(loop,authorization_permissions=())  # Qualify the preloaded original through the shared fixture owner.
@@ -1331,7 +1331,7 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert answer['body']==body
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
-    from data_agent.agent.publication.turns import request_source_view
+    from data_agent.agent.request_context import request_source_view
     canonical=request_source_view(loop)
     assert root['source_turn']==canonical['request_id'] and root['text']==user
     assert issued[-1]['message_ref']==canonical['message_ref']
@@ -1531,7 +1531,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
         assert set(proof['data_identities'])=={'presentation_sales'}
         assert result[proof['result_path'][0]][proof['result_path'][1]]==claim['value']==expected[key]
         assert claim['target']['completion_gap']['status']=='evidence_insufficient'
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     replayed,_,_,_,_=collect_products(loop.context.analysis_state,loop.session_id)
     assert {c['id']:c for c in replayed if c['id'] in {p['id'] for p in program.values()}}=={p['id']:p for p in program.values()}
     assert all(o["status"]=="answered" for o in answer["requirement_outcomes"])
@@ -1591,7 +1591,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
 
 @pytest.mark.parametrize("new_target",[False,True])
 def test_knowledge_with_registered_data_example_uses_audit_but_cannot_acquire_new_target(engine,new_target):
-    from data_agent.agent.publication.runtime import current_request_uses_data, snapshot_for_turn
+    from data_agent.agent.publication.snapshots import current_request_uses_data, snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine

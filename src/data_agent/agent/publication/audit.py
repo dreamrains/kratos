@@ -3,19 +3,13 @@ from copy import deepcopy
 from dataclasses import dataclass
 from functools import cached_property
 
-from .contracts import ContractError, digest, encode, fields, strict_loads, text
+from data_agent.agent.publication.contracts import ContractError, digest, encode, fields, strict_loads, text
 
 # Host-owned runtime version, never negotiated from a model response. Older
 # captured tuples can be evaluated statelessly for read-only diagnosis; their
 # digest cannot bind the current publisher's request.
-AUDIT_REQUEST_SCHEMA = "publication_audit_request.v13"
-MAX_AUDIT_BYTES = 64_000  # Response parser bound; request capacity is enforced by LLMClient.
 # The strict UTF-8 response decoder already bounds the entire document. A
 # display summary is not an additional validity condition on a legal verdict.
-MAX_REASON_CHARS = MAX_AUDIT_BYTES
-AUDIT_CHANNEL = 'submit_review'
-RETURN_FIELDS = frozenset({'command', 'decisions'})
-AGGREGATE_KINDS = frozenset({'request', 'style', 'constraint'})
 def source_gap_products(requirement):
     """Closed intent bounds missing-proof references, without creating needs."""
     context=requirement.get('gap_context',{})
@@ -23,22 +17,10 @@ def source_gap_products(requirement):
     products=context.get('products',[])
     confirmed=requirement.get('necessary_scope')
     if not confirmed:return products
-    from .requirements import _scope_subset
+    from data_agent.agent.request_requirements import _scope_subset
     return [product for product in products if any(
         _scope_subset(product['scope'],result['scope']) is not None
         for result in confirmed['results'])]
-
-
-def review_evidence_refs(request, part):
-    """The host requirement owns evidence; a prose citation is not a grant."""
-    if 'review_claim_refs' in part:
-        return list(dict.fromkeys(part['requirement_ids'] + part['review_claim_refs']
-            + (part.get('support_refs', []) if part.get('kind') in AGGREGATE_KINDS else [])))
-    visible = {claim['id'] for claim in request['claims']}
-    owned = [cid for req in request['requirements'] if req['id'] in part['requirement_ids']
-             for cid in req.get('context_claim_ids', req['claim_ids']) if cid in visible]
-    return list(dict.fromkeys(part['requirement_ids'] + part['claim_refs'] + owned
-        + (part.get('support_refs', []) if part.get('kind') in AGGREGATE_KINDS else [])))
 
 
 @dataclass(frozen=True)
@@ -58,66 +40,6 @@ class AuditSubmission:
         return value['decisions']
 
 
-def decision_slots(request):
-    return {'part_'+str(i):p for i,p in enumerate(request['parts'])}
-
-
-def require_obligation_checks(request, part, decision, parts, decisions):
-    if decision['disposition'] != 'accept':
-        return
-    checks = decision['obligation_checks']
-    if not checks:
-        raise ContractError('audit_obligations', '原请求覆盖缺少原义务核对。')
-    for check in checks:
-        start, end = check['source']['start'], check['source']['end']
-        if not 0 <= start < end <= len(part['text']):
-            raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')
-        support = check['support_refs']
-        if check['outcome'] == 'missing' or not support:
-            raise ContractError('audit_obligation_missing', '原必要义务仍有缺失或没有保留交付支持。')
-        if any(ref in parts and (parts[ref]['kind'] not in {'text', 'hypothesis'}
-                or decisions[ref]['disposition'] != 'accept') for ref in support):
-            raise ContractError('audit_obligation_support', '原义务引用了被拒或未核内容。')
-        from .answer_references import selected_inline_claim_refs
-        inline_products = {cid for ref in support if ref in parts and parts[ref]['kind'] == 'text'
-                           for cid in selected_inline_claim_refs(decisions[ref].get('host_bindings', []))}
-        if not inline_products.issubset(set(review_evidence_refs(request, part))):
-            raise ContractError('audit_obligation_support', '正文引用的完整产品不属于该原义务允许范围。')
-        if check['kind'] == 'operation':
-            effects = [e for e in request.get('answer_context', {}).get('effects', []) if e['id'] in support]
-            if check['outcome'] != 'satisfied' or not effects or any(e.get('completion_gap') for e in effects):
-                raise ContractError('audit_obligation_operation', '必要操作须有当前已核完整效果；说明或建议不代替执行。')
-            continue
-        if check['kind'] != 'result' or check['outcome'] != 'satisfied':
-            continue
-        supported_products = [c for c in request['claims'] if c['id'] in set(support) | inline_products]
-        from .contracts import claim_is_result_product
-        owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
-        products = [c for c in supported_products if any(claim_is_result_product(c, r) for r in owners)]
-        unavailable = {product['id'] for requirement in request.get('requirements', [])
-            if requirement['id'] in part['requirement_ids']
-            for product in requirement.get('gap_context',{}).get('products',[])}
-        if unavailable.intersection(set(support) | inline_products):
-            raise ContractError('audit_obligation_result', '必要结果引用了不可核来源产品；辅助成功不能代替缺失证明。')
-        hypothesis_results = [parts[ref] for ref in support if ref in parts and parts[ref]['kind']=='hypothesis']
-        for hypothesis in hypothesis_results:
-            relation = decisions[hypothesis['part_id']]
-            evidence = set(relation['evidence_refs']) & set(hypothesis['claim_refs'])
-            measurements = [c for c in request['claims'] if c['id'] in evidence]
-            if (relation.get('relation') not in {'supported','refuted'} or not measurements
-                    or any(c.get('target',{}).get('completion_gap') or c.get('value') is None for c in measurements)):
-                raise ContractError('audit_obligation_result', '必要关系结果仍未决、无当前测量或引用了未完成方法；辅助事实不能提升其证明等级。')
-        if not (
-                products or hypothesis_results or any(artifact['id'] in support
-                    for artifact in request.get('answer_context', {}).get('artifacts', []))):
-            raise ContractError('audit_obligation_result', '必要结果须有实际发表的已核产品；解释或业务登记不代替计算结果。')
-        if (any(
-                c.get('target', {}).get('completion_gap') or c.get('value') is None for c in supported_products)
-                or any(a['id'] in support and a.get('target',{}).get('completion_gap')
-                    for a in request.get('answer_context',{}).get('artifacts',[]))):
-            raise ContractError('audit_obligation_result', '必要结果支持引用含未完成产品，其他辅助事实不能提升其证明等级。')
-
-
 @dataclass(frozen=True, eq=False)
 class ReviewFrame:
     request_digest: str
@@ -131,7 +53,7 @@ def review_frame(request):
 
 
 def admit_review(request, response, *, expected_frame=None):
-    from .live_review import PROTOCOL
+    from data_agent.agent.publication.review_contract import PROTOCOL
     if request.get('wire_protocol') != PROTOCOL:
         raise ContractError('audit_request_version', '正式审核仅接收当前段裁决请求。')
     frame = expected_frame
@@ -151,7 +73,8 @@ def admit_review(request, response, *, expected_frame=None):
 
 def review_parts(request, auditor):
     """Admit verdicts on this turn's segments, then settle the original duties."""
-    from .live_review import PROTOCOL, prepare_decision, settle_reviewed_duties
+    from data_agent.agent.publication.review_contract import PROTOCOL
+    from data_agent.agent.publication.live_review import prepare_decision, settle_reviewed_duties
 
     parts = {part['part_id']: part for part in request['parts']}
     fallback = {pid: {'disposition': 'unassessed', 'reason': '开放片段审核不可用。'} for pid in parts}
@@ -213,7 +136,7 @@ def review_parts(request, auditor):
 
 
 def _admit_segment(request, part, row, corrected, evidence):
-    from .review_contract import scoped_literal_evidence, unmeasured_knowledge_candidate
+    from data_agent.agent.publication.live_review import scoped_literal_evidence, unmeasured_knowledge_candidate
 
     decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=MAX_REASON_CHARS),
                 'evidence_refs': row['evidence_refs']}
@@ -239,7 +162,7 @@ def _admit_segment(request, part, row, corrected, evidence):
 
 
 def _text_trace(request, part, decision, bindings, roles):
-    from .review_sources import mechanical_source_refs
+    from data_agent.agent.publication.review_sources import mechanical_source_refs
 
     proofs = [dict(deepcopy(b), status='host_bound') for b in bindings]
     proofs.extend(dict(deepcopy(r), status='literal_bound', authority=r['proof']['authority']) for r in roles)
@@ -267,7 +190,6 @@ def _hypothesis_trace(part, row, decision):
     decision.update(relation=relation, limitations=deepcopy(limits))
 
 
-def _failed(fallback, exc, path):
-    code = getattr(exc, 'code', 'audit_transport')
-    reason = str(exc) if isinstance(exc,ContractError) else '审核传输失败：'+type(exc).__name__
-    return {**fallback, 'issue':{'code':code,'reason':reason,'path':path,'phase':'audit'}}
+from data_agent.agent.publication.review_contract import AUDIT_CHANNEL, AUDIT_REQUEST_SCHEMA, MAX_AUDIT_BYTES, MAX_REASON_CHARS, RETURN_FIELDS, _failed, decision_slots
+
+from data_agent.agent.publication.review_sources import review_evidence_refs

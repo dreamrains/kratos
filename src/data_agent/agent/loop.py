@@ -22,10 +22,8 @@ from data_agent.agent.execution_authorization import (
     prompt_hint as _execution_permission_hint,
     validate_execution_budget as _validate_execution_budget,
 )
-from data_agent.agent.publication.turns import (
-    current_request_message,
-    dispatch_guard_identity as _frame_guard_identity,
-)
+from data_agent.agent.request_context import current_request_message
+from data_agent.agent.publication.turns import dispatch_guard_identity as _frame_guard_identity
 
 from data_agent.skills.loader import SkillLoader
 from data_agent.tools.registry import registry
@@ -477,7 +475,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
             # Use the existing authoritative guard checkpoint. A second refresh
             # can erase its failure or observe a different task than the guard.
             scope = loop.context.workspace_scope
-            from data_agent.agent.publication.native import DATASET_OPERATIONS,direct_operation,operation_spec,operation_requested
+            from data_agent.agent.operation_effects import DATASET_OPERATIONS, direct_operation, operation_spec, operation_requested
             if (scope is not None and tool_name not in EXPLORATION_TOOLS and scope.phase in {"legacy","planning"}
                     and not direct_operation(tool_name,arguments)
                     and (tool_name=="run_python" or dataset_arguments_for_tool(tool_registry,tool_name,arguments))):
@@ -1005,7 +1003,7 @@ class AgentLoop:
         if self.context.user_proficiency == "auto":
             self.context.detected_proficiency = proficiency
         # Audience reads the actual registered presentation preference.
-        from data_agent.agent.publication.requirements import current_presentation_style
+        from data_agent.agent.publication.presentation_scope import current_presentation_style
         request_id=source_message.get("request_id")
         style=current_presentation_style(self.context.analysis_state.answer_requirements, request_id)
         audience=style if style in {"business","analyst","manager"} else "general"
@@ -1013,10 +1011,10 @@ class AgentLoop:
 
         # 判断任务级别
         datasets = workspace.list_datasets()
-        from data_agent.agent.publication.turns import current_request_root
+        from data_agent.agent.request_context import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
         from data_agent.agent.local_analysis_permission import current_analysis_sources
-        from data_agent.agent.publication.requirements import analysis_obligation_sources, original_analysis_clauses
+        from data_agent.agent.request_requirements import analysis_obligation_sources, original_analysis_clauses
         if bound := analysis_obligation_sources(root):
             sources = current_analysis_sources(self, bound)
             datasets = {name: info for name, info in datasets.items() if name in sources}
@@ -1054,7 +1052,7 @@ class AgentLoop:
         except Exception:
             pass
 
-        from data_agent.agent.publication.runtime import current_request_uses_data
+        from data_agent.agent.publication.snapshots import current_request_uses_data
         scope = self.context.workspace_scope or self.__context_operation("refresh")
         no_data_recovery = ""
         if not datasets and scope.phase not in {"synthesis", "error"} and current_request_uses_data(self):
@@ -1119,9 +1117,9 @@ class AgentLoop:
                 if validation.ok:
                     bundle_fingerprint = str(validation.thaw_bundle().get("data_fingerprint") or "")
                     break
-            from data_agent.agent.publication.turns import current_request_root
+            from data_agent.agent.request_context import current_request_root
             root = current_request_root(state, self.messages) if state is not None else None
-            from data_agent.agent.publication.requirements import analysis_obligation_sources
+            from data_agent.agent.request_requirements import analysis_obligation_sources
             local_sources = analysis_obligation_sources(root)
             cache_key = (scope.fingerprint, bundle_fingerprint, tuple(sorted(local_sources)))
             if self._prompt_cache_dirty or not self._prompt_cache or cache_key != self._prompt_cache_key:
@@ -1155,7 +1153,7 @@ class AgentLoop:
         if getattr(self.context.turn_state,'_budget_policy_origin',None)!=(self.session_id,current):
             self.context.turn_state = TurnExecutionState(ToolExecutionBudget(profile='analysis'))
         self._auto_save()
-        from data_agent.agent.publication.turns import ensure_request_root
+        from data_agent.agent.request_context import ensure_request_root
         root = ensure_request_root(self)
         self.context.turn_state._budget_policy_origin = (self.session_id, root['source_message_ref'])
         return set()
@@ -1412,7 +1410,8 @@ class AgentLoop:
             return compact_history(self.session_id, client, messages, state, **kwargs)
 
     def _tools_for_current_round(self):
-        from data_agent.agent.publication.turns import current_request_root, terminal_tool_definitions
+        from data_agent.agent.request_context import current_request_root
+        from data_agent.agent.publication.turns import terminal_tool_definitions
         terminal = terminal_tool_definitions(self)
         if getattr(self, '_turn_finalization_mode', False):
             return terminal
@@ -1441,14 +1440,14 @@ class AgentLoop:
 
     def _project_tool_definitions(self, names, *, detail_names=()):
         """One Registry/phase view shared by detail discovery and actual SDK."""
-        from data_agent.agent.publication.turns import current_request_root
+        from data_agent.agent.request_context import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
         # A fresh request with no registered business and no measurement
         # awaiting scope confirmation carries neither the continuation
         # contract nor the full necessary-scope card: both expand on demand
         # from the same Registry source when their context actually exists.
         if root is not None:
-            from data_agent.agent.publication.requirements import _restricted
+            from data_agent.agent.request_requirements import _restricted
             binding = root.get('local_analysis_binding', {})
             pending_scope = any(_restricted(m) or 'unresolved_operand' in m
                                 for measures in binding.values()
@@ -1559,7 +1558,7 @@ class AgentLoop:
         mcp_binding=_capture_mcp_catalog_binding(self.context) if tool_name=="list_mcp_servers" else None
         inputs = {name: identity for name in names
                   if (identity := self.context.workspace.get_data_identity(name))}
-        from data_agent.agent.publication.native import capture_operation_binding
+        from data_agent.agent.operation_effects import capture_operation_binding
         capture_options = {'frame': self._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
         operation=capture_operation_binding(self.context,tool_name,arguments or {},**capture_options) if capture_operation else None
         if operation is not None and tool_name=='withdraw_current_analysis':
@@ -1645,7 +1644,7 @@ class AgentLoop:
             # replacement even when a failure leaves the old identity intact.
             # This annotates the existing goal; it is not another receipt ledger.
             from copy import deepcopy
-            from data_agent.agent.publication.requirements import target_datasets
+            from data_agent.agent.request_requirements import target_datasets
             before_requirements = deepcopy(state.answer_requirements)
             for req in state.answer_requirements:
                 pending = req.get("source_binding", {})
@@ -1669,7 +1668,7 @@ class AgentLoop:
                     raise
         # A typed, predeclared configuration/export failure belongs to its necessary
         # delivery. It grants no successful receipt, effect or data claim.
-        from data_agent.agent.publication.native import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
+        from data_agent.agent.operation_effects import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
         if state is not None and execution_binding is not None and tool_name in MCP_CONFIG_OPERATIONS | CONVERSATION_OPERATIONS:
             before_requirements = copy.deepcopy(state.answer_requirements)
             spec = operation_spec(tool_name, tool_args or {})
@@ -1716,7 +1715,7 @@ class AgentLoop:
                                requirement_ids=[], required_delivery_ids=[])
             input_identities = binding.pop("input_data_identities", {})
             args = dict(tool_args or {})
-            from data_agent.agent.publication.native import OPERATION_TOOLS,DATASET_OPERATIONS
+            from data_agent.agent.operation_effects import OPERATION_TOOLS, DATASET_OPERATIONS
             nondata_operation=tool_name in OPERATION_TOOLS-DATASET_OPERATIONS
             dataset_refs = [
                 str(args[key])
@@ -1807,7 +1806,7 @@ class AgentLoop:
                     for req in state.answer_requirements:
                         pending=req.get("source_binding",{})
                         if req.get("lifecycle_status")!="active" or req["id"] not in self.context.turn_requirement_ids or pending.get("status")!="pending": continue
-                        from data_agent.agent.publication.requirements import target_datasets
+                        from data_agent.agent.request_requirements import target_datasets
                         for name in target_datasets(req):
                             identity=self.context.workspace._publication_data_identity(name)
                             if name==args.get("name","main") and identity and self.context.workspace._receipt_identity_matches(name,identities.get(name,{})):
@@ -1966,7 +1965,7 @@ class AgentLoop:
         business_candidate=getattr(request,'business_candidate',None)
         if business_candidate is not None:
             from data_agent.agent.confirmation.models import QuestionCandidate
-            from data_agent.agent.publication.requirements import business_task_binding
+            from data_agent.agent.request_requirements import business_task_binding
             if (not isinstance(business_candidate,QuestionCandidate) or business_candidate.source!='native_business'
                     or business_candidate.session_id!=self.session_id):
                 raise ValueError('Business confirmation does not match current original tasks.')
@@ -2288,7 +2287,7 @@ class AgentLoop:
         """
         from collections.abc import Mapping
         from data_agent.agent.publication.contracts import digest, encode
-        from data_agent.agent.publication.requirements import ORIGIN
+        from data_agent.agent.request_requirements import ORIGIN
 
         prepared = record.continuation_context
         # ConfirmationRecord owns an outer MappingProxyType, not the JSON
@@ -2684,7 +2683,7 @@ class AgentLoop:
 
         require_writable(self.session_id)
 
-        from data_agent.agent.publication.turns import bind_confirmation_request, current_request_root
+        from data_agent.agent.request_context import bind_confirmation_request, current_request_root
         from data_agent.agent.confirmation.runtime import original_confirmation_request
 
         record = self._load_confirmation_for_resume(confirmation_id)
@@ -3340,7 +3339,7 @@ class AgentLoop:
             data = result.data if isinstance(result.data, dict) else {}
             failed = result.is_error
             if failed:
-                if turn_state is not None:
+                if turn_state is not None and data.get('code') != 'registration_dependency_pending':
                     turn_state.record_tool_error(tc.name, args, data)
             receipt = self._record_turn_tool_result(tc.name, content, args, tc.id, result.data, execution_binding=binding)
             if not failed:

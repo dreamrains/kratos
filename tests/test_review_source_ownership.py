@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 
 from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from tests.support.publication_runtime import reference_slots
 from data_agent.agent.publication.contracts import ContractError, digest
 from data_agent.agent.publication.review_sources import mechanical_source_refs
@@ -132,7 +132,7 @@ def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_default
 
 
 def test_authored_coordinate_name_never_grants_observation_or_quantity():
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     from data_agent.agent.publication.answer_references import compile_runs
     from tests.test_single_review_v8 import request as empty_request
     q=empty_request('标签名称D7。',curve=False,root=True)
@@ -157,7 +157,7 @@ def test_authored_coordinate_name_never_grants_observation_or_quantity():
 
 
 def test_source_date_context_keeps_its_owner_without_granting_equal_numbers():
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     q=request('当前时间范围为2026-09-01至2026-09-12。')
     for claim in q['claims']:
         claim['scope']['time_scope']='2026-09-01/2026-09-12'

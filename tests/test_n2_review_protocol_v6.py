@@ -1,4 +1,5 @@
 """Provider-free witnesses for host-bound segment verdicts."""
+import data_agent.agent.publication.review_contract as _owner_data_agent_agent_publication_review_contract
 import pytest
 
 from data_agent.agent.publication import live_review
@@ -40,7 +41,7 @@ def test_review_has_only_assigned_duties_and_no_coverage_slots(engine):
                          'current_candidate', 'historical_delivery', 'rendered_candidate', 'response_contract'}
     assert view['historical_delivery']==[]
     assert view['current_candidate']=={'segments':['part_0'],'products':[]}
-    assert view['protocol'] == live_review.PROTOCOL
+    assert view['protocol'] == _owner_data_agent_agent_publication_review_contract.PROTOCOL
     assert 'duties' not in view and 'coverage' not in view
     assert view['response_contract'] == {'command': 'submit_review', 'keys': ['command', 'decisions'],
                                          'decision_slots': ['part_0', 'part_1']}
@@ -140,7 +141,7 @@ def test_scope_keeps_host_assigned_evidence_independently_of_prose_mentions_and_
 def test_host_numeric_gap_reaches_reviewer_and_one_fix_keeps_useful_prose():
     q = _scoped('建议1：先核对字段和适用限制；至少收集8周才可分析。')
     row = live_review.review_view(q)['parts']['part_0']
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     assert [a['literal'] for a in quantity_atoms(q,q['parts'][0])]==['1','8']
     assert 'host_issues' not in row  # Host diagnosis no longer delegates mechanical repair to audit.
     invalid = {'command':'submit_review','decisions':{'part_0':{'disposition':'accept','reason':'内容清楚。'}}}

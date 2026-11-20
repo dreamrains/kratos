@@ -60,7 +60,7 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
- from data_agent.agent.publication.runtime import collect_products
+ from data_agent.agent.publication.products import collect_products
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.agent.publication.facts import load_receipt_result
  from data_agent.agent.context import use_agent_context

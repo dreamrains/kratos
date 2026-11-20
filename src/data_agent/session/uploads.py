@@ -402,7 +402,7 @@ def _object_permission(context):
 
 
 def _object_root(context):
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
     history = load_canonical_history(context.session_id)
     root = current_request_root(context.analysis_state, history.messages)
@@ -550,7 +550,7 @@ def _named_historical_upload(context, original):
 def historical_reload_offer(loop, root, scope):
     """Offer only the old ticket and target named by this terminal-phase request."""
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.requirements import business_task_binding
+    from data_agent.agent.request_requirements import business_task_binding
     from data_agent.session.task_manager import task_manager
 
     if (not root or scope is None or scope.phase != 'synthesis' or not scope.plan_id
@@ -628,10 +628,10 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     import hashlib
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
-    from data_agent.agent.publication.native import _input_effect, historical_source_operation, source_change_effect_matches
-    from data_agent.agent.publication.requirements import (
-        canonical_request_sources, business_task_binding, selected_business_owners, target_datasets,
-    )
+    from data_agent.agent.operation_effects import _input_effect, historical_source_operation, source_change_effect_matches
+    from data_agent.agent.request_context import canonical_request_sources
+    from data_agent.agent.request_requirements import business_task_binding, selected_business_owners
+    from data_agent.agent.request_requirements import target_datasets
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
     from data_agent.agent.publication.accepted_answers import _parse_accepted_answer
     from data_agent.session.history import verify_canonical_transcript
@@ -1056,7 +1056,7 @@ def _object_proof_reference(record, row):
 
 def _object_verified_reload(context, record, row):
     """Only an original selected-card reference in a real receipt advances identity."""
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     payload = record.resolution_params["upload_object_binding"]
     ticket = payload["uploads"][row["upload_id"]]
     expected = _object_proof_reference(record, row)
@@ -1082,7 +1082,7 @@ def _object_verified_reload(context, record, row):
 
 def _object_validate(context, candidate, *, selected=None):
     from data_agent.agent.publication.contracts import digest, encode, fields, refs
-    from data_agent.agent.publication.requirements import _source
+    from data_agent.agent.request_context import _source
     payload = dict(candidate.resolution_params).get("upload_object_binding", {})
     fields(payload, {"schema", "request_id", "request_requirement_id", "permission", "source", "uploads", "targets", "relations"})
     fields(payload["source"], {"source_message_ref", "source_start", "source_end", "original_text", "request_sha256"})
@@ -1240,7 +1240,7 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
     offered = json.loads(frame.view_json).get("current_uploads", {})
     current = [u for u in offered.get("uploads", []) if _object_ticket(context, u["upload_id"])["source_id"] == input_file.get("source_id")]
     if not current:
-        from data_agent.agent.publication.requirements import upload_input_requested
+        from data_agent.agent.request_requirements import upload_input_requested
         if records or any(upload_input_requested(root, name, tool_name, target)
                           for name in root.get('request_upload_sources', {})):
             raise _object_contract("upload_object_ticket", "不能用另一票据替代本次要求换版的附件。")
@@ -1285,7 +1285,7 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
 
 def _object_actual_input(context, replacement, request_id, root_id):
     """Identify only this request's actual uploaded input effect, including a new alias."""
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.tools.data_io import _resolve_source
     from data_agent.agent.publication.contracts import digest
     own = (get_config().sessions_resolved / context.session_id / "uploads").resolve()

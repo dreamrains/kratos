@@ -269,7 +269,7 @@ def test_ac25_select_current_contract_requires_owned_originals_and_independent_q
 def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_scope(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
     from data_agent.agent.artifact_refs import hydrate_refs,verified_child_contract_producer
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine;names,frames,args,metric,unit=_ac25_remaining_transform_input(case)
     for name,frame in zip(names,frames):
         path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_data(str(path),name)
@@ -335,7 +335,7 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_ac25_actual_auto_named_transform_child_contract_uses_original_effect_target(engine,tmp_path,route):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine;path=tmp_path/'auto.csv';pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])).to_csv(path,index=False);load_data(str(path),'sales');args=dict(name='sales',operation='sort',sort_by=['amount'],ascending=False);request(loop,'排序并保留工具实际自动命名的新表，其后独立核当前子对象，不凭模型自报名字。',dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args))));rid,raw,_=_p1_original_call(loop,route,'transform_data',args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid);target=raw['dataset'];identity=loop.context.workspace.get_data_identity(target);assert effect['object']['name']==target and effect['object']['identity']==identity and loop.context.workspace._publication_persisted_identity_matches(target,identity)
     refs=[c for c in loop.context.analysis_state.dataset_contracts if c.get('dataset')==target];(tmp_path/'auto-child-contract.json').write_text(json.dumps(dict(route=route,target=target,receipt_id=rid,effect=effect,contracts=refs,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8');assert len(refs)==1 and refs[0]['source_binding']['producer_receipt_id']==rid
 

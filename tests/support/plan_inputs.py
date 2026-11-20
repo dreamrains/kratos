@@ -8,7 +8,7 @@ from data_agent.session.history import push_message, load_canonical_history
 def component_record(loop, source_ref, *, source_start, source_end, semantic_kind,
                      business_scope, attributes=None):
     """Construct one explicit component input from canonical original bytes."""
-    from data_agent.agent.publication.requirements import _source
+    from data_agent.agent.request_context import _source
     from tests.support.publication_inputs import requirement_fixture
     loop._auto_save()
     history=load_canonical_history(loop.session_id)
@@ -20,7 +20,7 @@ def component_record(loop, source_ref, *, source_start, source_end, semantic_kin
 
 def declare_component_requirements(loop, records):
     """Install fixed component inputs, without interpreting request changes."""
-    from data_agent.agent.publication.requirements import target_datasets
+    from data_agent.agent.request_requirements import target_datasets
     from tests.support.publication_inputs import install_requirement_fixtures
     state=loop.context.analysis_state
     ids=install_requirement_fixtures(state,records)
@@ -69,7 +69,7 @@ def declare_goal_deliveries(loop, specs):
     it does not convert an old runtime selector or infer goals from results.
     """
     from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-    from data_agent.agent.publication.requirements import target_datasets
+    from data_agent.agent.request_requirements import target_datasets
     state=loop.context.analysis_state
     declarations=[{"requirement_id":rid,"kind":kind,"scope":deepcopy(scope),"label":rid+" / "+", ".join(scope.get("datasets",[]))+" / "+str(i)} for i,(rid,kind,scope) in enumerate(specs)]
     existing=[d for r in state.answer_requirements if r.get("lifecycle_status")=="active" for d in r.get("necessary_deliveries",[])]

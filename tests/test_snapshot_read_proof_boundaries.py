@@ -4,6 +4,7 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import runtime as _publication_owner
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
@@ -79,7 +80,7 @@ def test_same_call_byte_change_with_restored_stat_invalidates_real_trust_hit(eng
 
 def test_collect_fence_rebuilds_from_unfiltered_products_after_real_byte_change(engine, tmp_path, monkeypatch):
     from data_agent.agent import artifact_refs
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
 
     loop, _, ref = _source(engine, tmp_path)
     assert [c['value'] for c in _amounts(collect_products(loop.context.analysis_state, loop.session_id)[0])] == [30.]
@@ -98,7 +99,7 @@ def test_collect_fence_rebuilds_from_unfiltered_products_after_real_byte_change(
 
 def test_collect_group_snapshot_rechecks_unassessed_original_recovered_mid_projection(engine, tmp_path, monkeypatch):
     from data_agent.agent import artifact_refs
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
 
     loop, _, ref = _source(engine, tmp_path)
     state = loop.context.analysis_state
@@ -305,7 +306,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
     assert [c['value'] for c in _amounts(first.as_dict()['claims'])] == [30.]
     _same_stat_change(ref['artifact_path'])
     if boundary == 'new_collect':
-        assert not _amounts(runtime.collect_products(state, loop.session_id)[0])
+        assert not _amounts(_owner_data_agent_agent_publication_products.collect_products(state, loop.session_id)[0])
     else:
         with pytest.raises(ContractError):
             _publication_owner.publish(loop, PreparedDraft(draft(first), first.digest))
@@ -315,7 +316,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
 def test_native_cold_read_has_no_warm_collect_proof_authority(engine, tmp_path):
     from contextvars import Context
     from data_agent.agent.context import get_current_context, use_agent_context
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.web.agent_manager import AgentManager
     from tests.test_native_business_contracts import run
 
@@ -647,7 +648,7 @@ def test_native_plan_locator_is_captured_before_first_seal_persists_cold_and_sta
     from contextvars import Context
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager
 

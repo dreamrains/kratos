@@ -278,8 +278,7 @@ def _receipt_bound_metadata_current(ctx, dataset, identity):
     No frame-read permission or scope is changed. Missing, stale, foreign,
     exploratory or unregistered receipts cannot authorize this projection.
     """
-    from data_agent.agent.publication.requirements import (
-        selected_business_owners, business_input_current, business_receipt_current)
+    from data_agent.agent.request_requirements import selected_business_owners, business_input_current, business_receipt_current
     from data_agent.agent.publication.facts import load_receipt_result
     state = getattr(ctx, 'analysis_state', None)
     if state is None:return False
@@ -871,7 +870,7 @@ def verified_child_contract_producer(context, dataset, receipt_id):
     """Original operation proof for a new child; no tool scope or unit grant."""
     if context is None or not isinstance(receipt_id,str) or not receipt_id:return None
     try:
-        from data_agent.agent.publication.native import resolve_operation_effect
+        from data_agent.agent.operation_effects import resolve_operation_effect
         effect=resolve_operation_effect(session_id=context.session_id,receipt_id=receipt_id)
         supported=bool(effect and (effect['action'] in {'top_n','derive_field','synthesize_time_series'} or effect['action']=='transform_data' and effect['arguments'].get('operation') in {'filter','select','rename','sort','group_aggregate','resample','pivot','merge'}))
         target=effect['object'].get('name') if supported else None
@@ -894,7 +893,7 @@ def verified_filter_scope_producer(context, dataset, describe_receipt):
     """
     if context is None or context.session_id != describe_receipt.get('operation_binding', {}).get('session_id', context.session_id):
         return False, None
-    from data_agent.agent.publication.requirements import business_receipt_current
+    from data_agent.agent.request_requirements import business_receipt_current
     filtered, proof = verified_filter_scope(context, dataset, describe_receipt.get('requirement_ids', []))
     return filtered, proof if proof and business_receipt_current(context.analysis_state, describe_receipt) else None
 
@@ -918,7 +917,7 @@ def verified_filter_scope(context, dataset, requirement_ids, *, request_requirem
     effect = verified_child_contract_producer(context, dataset, producer['id'])
     if effect is None or effect['action'] != 'transform_data' or effect['arguments'].get('operation') != 'filter':
         return True, None
-    from data_agent.agent.publication.requirements import selected_business_owners, business_receipt_current
+    from data_agent.agent.request_requirements import selected_business_owners, business_receipt_current
     consumer_owners = selected_business_owners(state, requirement_ids)
     producer_owners = selected_business_owners(state, producer.get('requirement_ids', []))
     if (not consumer_owners or set(consumer_owners) != set(producer_owners)

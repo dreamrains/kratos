@@ -483,7 +483,7 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
 
 
 def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engine, monkeypatch):
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
 
     def retired(*args, **kwargs):
         pytest.fail('Historical route selection must not own a new request.')

@@ -10,7 +10,7 @@ _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
 
 def reference_slots(request):
     """Encode original evidence slots for the historical review fixtures."""
-    from data_agent.agent.publication.audit import review_evidence_refs
+    from data_agent.agent.publication.review_sources import review_evidence_refs
 
     identities = dict.fromkeys(ref for part in request['parts'] for ref in review_evidence_refs(request, part))
     return {f'e{index}': ref for index, ref in enumerate(identities)}
@@ -44,7 +44,8 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     must observe the real pre/guard/post checkpoints, without setup reads.
     """
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.publication.turns import RequestFrame,ensure_request_root,request_source_view,public_request_source
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.request_context import ensure_request_root, request_source_view, public_request_source
     from data_agent.session.history import save_session
     from data_agent.tools.registry import tool_search
     import json
@@ -177,7 +178,7 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
 def native_operation_request(loop, content, tool_names, *, proposed=()):
     """Original canonical operation for kernel effect tests; no fixture plan."""
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     loop._reset_turn_tracking()
     loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
     loop.messages.append({'role':'user','content':content,'request_id':'native_operation_'+str(len(loop.messages))})
@@ -413,7 +414,7 @@ class _NativeProductModel:
             return authorization_response(request,permitted=self.authorization_permissions)
         if is_publication_review(system):
             request=json.loads(messages[-1]['content'])
-            from data_agent.agent.publication.live_review import PROTOCOL
+            from data_agent.agent.publication.review_contract import PROTOCOL
             assert request.get('protocol')==PROTOCOL, 'Retired review requests cannot reach this author.'
             return self.review_live(request)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])

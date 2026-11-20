@@ -72,7 +72,7 @@ def test_input_producer_checks_the_actual_selected_ticket_and_target(engine, tmp
 
 def test_real_reload_receipt_consumes_choice_before_the_original_business_replacement(engine, tmp_path):
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.support.publication_runtime import native_tool_receipt
     loop, cfg, _, candidate, tickets = binding_case(engine, tmp_path)
     before = _unchanged_state(loop, cfg)
@@ -211,7 +211,7 @@ def _assert_completed_original_input_snapshot(loop, cfg, identity):
 def test_existing_plan_input_success_or_real_failure_preserves_original_authority(engine, tmp_path, tool, route, failed_input):
     import sqlite3
     from data_agent.session.task_manager import task_manager
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.support.publication_runtime import native_tool_receipt, prepare_original_request
     from tests.test_upload_object_binding import _single_business_upload, _single_business_publish
     loop, cfg = engine

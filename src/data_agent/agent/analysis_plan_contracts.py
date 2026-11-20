@@ -24,10 +24,12 @@ MAX_SYNTHESIS_REQUIRED_EVIDENCE = 8
 
 def _structure_schema_key():
     """Only structure inputs; no source, request, permission or verdict cache."""
-    from .publication import deliveries, native, requirements
+    from .publication import deliveries
+    from .operation_effects import OPERATION_TOOLS
+    from . import request_requirements as requirements
     return (STAGE3C0B_CONTRACT_VERSION, frozenset(DELIVERY_KINDS), frozenset(SUPPORTED_STAGE3C0B_MODES),
             MAX_EXECUTABLE_STEPS_PER_BATCH, MAX_DATASET_INPUTS_PER_STEP,
-            MAX_SYNTHESIS_REQUIRED_EVIDENCE, frozenset(native.OPERATION_TOOLS),
+            MAX_SYNTHESIS_REQUIRED_EVIDENCE, frozenset(OPERATION_TOOLS),
             frozenset(deliveries.OPEN_KINDS), frozenset(deliveries.QUANTITIES),
             json.dumps(deliveries.CV_FOLDS_SCHEMA, sort_keys=True),
             _build_delivery_schema, _analysis_plan_schema, business_spec_schema,
@@ -90,7 +92,7 @@ def _normalize_declared_delivery(delivery):
             measurement=item['kind']=='measurement',operation=item['kind']=='operation',metadata=item['kind']=='table')
     except (ValueError,TypeError) as exc:raise ContractError('invalid_delivery_scope',str(exc)) from exc
     if item['kind']=='operation':
-        from data_agent.agent.publication.native import operation_sources
+        from data_agent.agent.operation_effects import operation_sources
         op=item['scope']['operation']
         if set(item['scope'].get('datasets',[]))!=set(operation_sources(op['action'],op['arguments'])):
             raise ContractError('operation_scope','Operation must bind its exact dataset input, or no datasets for file/skill operations.')
@@ -106,7 +108,7 @@ def analysis_plan_schema():
 
 def _analysis_plan_schema(declaration_schema):
     from data_agent.agent.publication.deliveries import _bounded_text
-    from data_agent.agent.publication.requirements import scope_resolution_schema
+    from data_agent.agent.request_requirements import scope_resolution_schema
     names={"type":"array","items":_bounded_text(),"uniqueItems":True}
     step={"type":"object","additionalProperties":False,
         "required":["goal","expected_output","evidence_requirements","dataset_inputs","required_deliveries"],
@@ -464,7 +466,8 @@ def validate_analysis_plan_contract(
 
     staged = None
     if answer_requirements is not None:
-        from data_agent.agent.publication.requirements import ORIGIN, _source
+        from data_agent.agent.request_requirements import ORIGIN
+        from data_agent.agent.request_context import _source
         from data_agent.agent.publication.contracts import ContractError
         staged = deepcopy(answer_requirements)
         active = {r.get("id"): r for r in staged if r.get("lifecycle_status") == "active" and r.get("origin") == ORIGIN}

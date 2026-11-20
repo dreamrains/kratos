@@ -1,6 +1,7 @@
 """Workbench projection of exact accepted answers and explicit gaps."""
 from data_agent.agent.publication.accepted_answers import read_answer, _claim_current_identities
-from data_agent.agent.publication.contracts import METADATA_RECEIPT_BINDINGS, accepted_render_rows
+from data_agent.agent.publication.contracts import METADATA_RECEIPT_BINDINGS
+from data_agent.agent.publication.renderer import accepted_render_rows
 from data_agent.agent.publication.renderer import claim_text, STATUS_LABELS
 
 
@@ -112,7 +113,7 @@ def build_workbench_view(state, *, current_request=None):
         return all(workspace._receipt_identity_matches(n, i) if warm
                    else persisted_receipt_identity_matches(state.session_id, n, i) for n, i in identities.items())
     from data_agent.agent.publication.deliveries import catalogue, matches_withdrawn_scope
-    from data_agent.agent.publication.requirements import business_receipt_current
+    from data_agent.agent.request_requirements import business_receipt_current
     live = {r['id']: r for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
 
     def current_product_trace(claim, traces, requirements):
@@ -230,7 +231,7 @@ def build_workbench_view(state, *, current_request=None):
                                 claim['target'].get('business_product',{}).get('parameters'),claim.get('scope')])
                     if key not in filter_scopes:
                         try:
-                            from data_agent.agent.publication.native import revalidate_filter_source_scope
+                            from data_agent.agent.publication.source_scope import revalidate_filter_source_scope
                             revalidate_filter_source_scope(claim)
                             filter_scopes[key]=True
                         except (ValueError,OSError,KeyError,TypeError):
@@ -302,7 +303,112 @@ def build_workbench_view(state, *, current_request=None):
                     'gap': '未审核不等于证据不足后的未决', 'next_step': ''})
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.workbench_view import current_results
     return {"current_results": current_results(state, current_request=current_request,
                 accepted_claims=accepted_claims, completed_receipts=completed_receipts),
             "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}
+
+
+from data_agent.agent.publication.contracts import digest, encode
+from data_agent.agent.publication.contracts import encode, digest
+from data_agent.agent.publication.products import read_products, verify_product_receipts
+
+def current_results(state, *, accepted_claims, completed_receipts, current_request=None):
+    if state is None:
+        return []
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.renderer import artifact_text
+    from data_agent.agent.publication.facts import verify_publication_artifacts, verify_publication_source_trust
+
+    groups = []
+    context = get_current_context()
+    read = context.publication_read if current_request and context and context.session_id == state.session_id else None
+    direct, fresh_receipts = {}, set()
+    if (read and read.active_requirements == encode([req for req in state.answer_requirements
+                                                   if req.get('lifecycle_status') == 'active'])
+            and read.receipt_ids == tuple(r['id'] for r in state.tool_receipts)
+            and read.receipt_digests == {r['id']: digest(encode(r)) for r in state.tool_receipts
+                                        if r['id'] in read.receipt_digests}):
+        host = read.snapshot.as_dict()
+        refs = {ref for (kind, ref), owners in read.default_owners.items()
+                if kind in ('claim', 'artifact') and current_request['id'] in owners}
+        direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
+        if direct:
+            from data_agent.agent.publication.source_scope import retained_use_claims
+            from data_agent.agent.publication.facts import _filter_historical_producer_receipts
+            from data_agent.agent.publication.accepted_answers import _revalidate_filter_scopes
+            selected = [p for p in host['claims'] if p['id'] in refs]
+            try:
+                use_views = [use for use in host.get('current_use_views', ()) if use['ref'] in refs]
+                uses = [*selected, *retained_use_claims(selected, use_views)]
+                _revalidate_filter_scopes(uses)
+                historical = _filter_historical_producer_receipts(uses)
+                proof_receipts = {proof['receipt_id'] for p in selected for proof in p['basis_refs']}
+                verify_product_receipts(context, read, receipt_ids=proof_receipts, historical=historical)
+                fresh_receipts = {p['basis_refs'][0]['receipt_id'] for p in selected}
+                verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs))
+            except (ValueError, OSError, KeyError, TypeError):
+                direct.clear()
+                fresh_receipts.clear()
+    active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
+    from data_agent.agent.request_requirements import business_receipt_current
+    from data_agent.agent.publication.native import RESULT_FIELDS
+    for receipt in state.tool_receipts:
+        if receipt['id'] in completed_receipts:
+            continue
+        if (not active.intersection(receipt.get('requirement_ids', []))
+                or not business_receipt_current(state, receipt)):
+            continue
+        if not receipt.get('product_ref') and receipt.get('tool_name') not in RESULT_FIELDS.keys() | {
+                'compare_periods', 'describe_dataset'}:
+            continue
+        try:
+            if receipt['id'] in fresh_receipts:
+                claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
+                gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
+            else:
+                previous = read.native_checks.get(receipt['id']) if read else None
+                claims, gaps = read_products(state, receipt, previous=previous) if previous else read_products(state, receipt)
+            visible = [c for c in claims if c['id'] not in accepted_claims]
+            if not visible and not gaps:
+                continue
+            selected = [direct[c['id']] for c in visible if c['id'] in direct
+                        and receipt.get('request_requirement_id') == current_request['id']]
+            if receipt['tool_name'] in {'read_file', 'list_files'} and not selected:
+                continue
+            row = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
+                   'label': '已核计算与范围缺口；原请求完成另行裁决' if gaps else '已核计算产品；原请求完成另行裁决',
+                   'rendered_content': _render_receipt(visible, claims, gaps),
+                   'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
+            if selected:
+                row['reply_content'] = row['rendered_content'] if selected == visible else _render_receipt(selected, claims, gaps)
+            groups.append(row)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            code = getattr(exc, 'code', 'product_unavailable')
+            groups.append({'id': receipt['id'], 'code': code,
+                'status': 'stale' if code == 'product_source_stale' else 'unavailable',
+                'label': '当前计算产品不可用', 'rendered_content': ''})
+    for artifact in direct.values():
+        if artifact.get('type') != 'chart' or artifact['target'].get('completion_gap'):
+            continue
+        try:
+            verify_publication_artifacts(state.session_id, [artifact])
+        except (ValueError, OSError, KeyError, TypeError):
+            continue
+        rid = artifact['target']['receipt_id']
+        body = artifact_text(artifact)
+        chart = {k: artifact[k] for k in ('id', 'type', 'description', 'sha256')}
+        chart['path'] = f"sessions/{state.session_id}/{artifact['path']}"
+        groups.append({'id': rid, 'status': 'ready', 'receipt_id': rid,
+            'label': '已核图表', 'rendered_content': body, 'reply_content': body,
+            'reply_artifacts': [chart], 'view_digest': digest(encode(artifact))})
+    return groups
+
+def _render_receipt(selected, claims, gaps):
+    from data_agent.agent.publication.renderer import Renderer, verified_limit_text
+    renderer = Renderer()
+    renderer.bind_products(selected)
+    for claim in selected:
+        renderer.add_product('claim', claim, context=claims, part_id=claim['id'], requirement_ids=())
+    return '\n\n'.join([renderer.body, *(verified_limit_text(g['public_context'])
+        for g in gaps if g.get('public_context'))]).strip()

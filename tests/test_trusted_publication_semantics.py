@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -115,7 +116,7 @@ def test_actual_describe_and_compare_are_combined_without_builder_precedence(eng
     assert next(c for c in facts if c["label"]=="amount：差值")["unit"] is None
     req={"id":"r1","text":"当前概览与两期比较","source_turn":"user1","claim_ids":[c["id"] for c in facts],
         "open_purposes":[],"artifact_ids":[],"gap":None,"withdrawn":False}
-    snap=HostSnapshot.freeze(session_id=loop.session_id,turn_id="t1",history_revision=1,requirement_revision=1,mode="analysis",
+    snap=freeze_host_snapshot(session_id=loop.session_id,turn_id="t1",history_revision=1,requirement_revision=1,mode="analysis",
         requirements=[req],claims=facts,artifacts=[],data_identities={"orders":loop.context.workspace.get_data_identity("orders")})
     answer=compose_component(PublicationService(snap), sections=_component_json.loads('{}').get('sections', [])).as_dict()
     assert answer["requirement_outcomes"][0]["status"]=="answered"
@@ -203,7 +204,7 @@ def test_targets_complete_original_question_without_minting_facts(engine):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     request(loop,"请计算订单金额均值并解释方法",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
@@ -229,7 +230,7 @@ def test_targets_complete_original_question_without_minting_facts(engine):
 @pytest.mark.parametrize("fault", ["version", "dataset", "quantity", "window", "tampered", "python_scope"])
 def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope(engine, fault):
     from tests.support.publication_runtime import request
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.deliveries import catalogue, matches
     from data_agent.session.history import load_canonical_history
     loop, cfg = engine
@@ -270,7 +271,7 @@ def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope
 
 def test_target_completion_cannot_retarget_an_existing_metric(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     request(loop,"计算订单金额均值",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
@@ -287,7 +288,7 @@ def test_target_completion_cannot_retarget_an_existing_metric(engine):
 
 
 def test_request_projection_reuses_verified_archive_and_rejects_duplicate_originals(monkeypatch):
-    from data_agent.agent.publication import requirements
+    from data_agent.agent import request_context as requirements
     from data_agent.session import public_messages
 
     first, second, current = "原始范围", "后续窗口", "当前原问"
@@ -317,7 +318,7 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     loop,_=engine;state=loop.context.analysis_state
     for content,q in [("报告金额均值","mean"),("解释金额均值用于评估哪个范围","mean"),("报告最大值","max")]:
         request(loop,content,{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":q}})
@@ -338,7 +339,7 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
 def test_execution_refines_technical_candidate_without_changing_business_bounds(engine,fault):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     periods={"period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}
@@ -480,7 +481,7 @@ def test_one_native_curve_receipt_across_sections_has_one_complete_visible_produ
         'open_purposes':['interpretation'],'artifact_ids':[],'gap':None,'withdrawn':False}
     r2={**r1,'id':'scenario','text':'交付D30未验证情景','claim_ids':[c['id'] for c in selected if c['basis_refs'][0]['result_path']==['scenarios']],
         'open_purposes':[],'withdrawn':withdrawn}
-    snap=HostSnapshot.freeze(session_id=loop.session_id,turn_id='curve',history_revision=1,requirement_revision=1,mode='analysis',
+    snap=freeze_host_snapshot(session_id=loop.session_id,turn_id='curve',history_revision=1,requirement_revision=1,mode='analysis',
         requirements=[r1,r2],claims=selected,artifacts=[],data_identities={'retention':loop.context.workspace.get_data_identity('retention')})
     sections=[{'requirement_ids':[r['id']],'parts':[{'kind':'claim','ref':cid} for cid in r['claim_ids']]+(
         [{'kind':'text','purpose':'interpretation','text':'仅说明当前观测；情景未验证。','claim_refs':r['claim_ids']}] if r['id']=='observed' else [])} for r in [r1,r2]]

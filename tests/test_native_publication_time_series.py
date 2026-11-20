@@ -29,7 +29,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     ensure_request_root(loop)
     host=component_snapshot(loop)
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
@@ -528,7 +528,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_output":output,"period_a":"2026-09-01~2026-09-02","period_b":"2026-09-03~2026-09-04"}
     plan=_s1_register(loop,"交付完整审计表和真实范围",[{"kind":"table","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":params}}])
     rid,result=execute(loop,"compare_periods",_periods_args())
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     products=collect_products(loop.context.analysis_state,loop.session_id)
     _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,products[0],products[1],effects=products[4],product_gaps=products[2])
     need=loop.context.analysis_state.answer_requirements[0]['necessary_deliveries'][0]

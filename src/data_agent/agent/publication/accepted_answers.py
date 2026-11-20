@@ -9,8 +9,7 @@ import hashlib
 import json
 
 from data_agent.config import get_config
-from .contracts import (ContractError, HostSnapshot, PreparedDraft, SCHEMA,
-                        digest, encode)
+from .contracts import ContractError, HostSnapshot, SCHEMA, digest, encode
 
 
 def answer_sources_current(loop, snapshot):
@@ -129,7 +128,7 @@ def _parse_accepted_answer(session_id, reference, raw):
 
 def _revalidate_filter_scopes(claims, *, loop=None, snapshot=None):
     """Fresh bounded proof checks within this one original output fence."""
-    from .native import revalidate_filter_source_scope
+    from data_agent.agent.publication.source_scope import revalidate_filter_source_scope
     seen=set()
     for claim in claims:
         proof=claim.get('target',{}).get('source_scope')
@@ -150,7 +149,7 @@ def _revalidate_filter_scopes(claims, *, loop=None, snapshot=None):
 
 def _claim_current_identities(claim):
     """Current applicability, distinct from the intact original proof graph."""
-    from .native import filter_claim_current_identities
+    from data_agent.agent.publication.source_scope import filter_claim_current_identities
     selected = filter_claim_current_identities(claim)
     proof = claim.get('target', {}).get('source_scope')
     historical = proof['producer_receipt_id'] if selected and len(selected) == 1 else None
@@ -161,7 +160,7 @@ def _claim_current_identities(claim):
 
 def _snapshot_current_claims(snapshot):
     """Read the current producer's explicit inventory of retained uses."""
-    from .contracts import retained_use_claims
+    from data_agent.agent.publication.source_scope import retained_use_claims
     return [*snapshot['claims'], *retained_use_claims(snapshot['claims'], snapshot['current_use_views'])]
 
 

@@ -1,4 +1,5 @@
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
+import data_agent.agent.request_context as _owner_data_agent_agent_request_context
 from copy import deepcopy
 import json
 
@@ -211,7 +212,7 @@ def test_explicit_literal_declaration_preserves_original_prose_without_role_gues
 
 def test_public_request_context_shares_whole_original_without_losing_refs(engine):
     from tests.support.publication_runtime import prepare_original_request
-    from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source, compact_request_context, answer_request_text
+    from data_agent.agent.request_context import request_source_view, public_request_source, expand_request_source, compact_request_context, answer_request_text
     loop, _ = engine
     original = '比较当前窗口与原窗口；保留完整AND条件，缺失时停止。'
     prepare_original_request(loop, original)
@@ -393,7 +394,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     assert not old.get('request_root')
     author, reviewer = RepairMain('fixed'), RemainingReview()
     loop.client, loop.auxiliary_llm_client = author, reviewer
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     def keep_old_in_resumed_membership(*args, **kwargs):
         root = ensure_request_root(*args, **kwargs)
         if old_id not in loop.context.turn_requirement_ids:
@@ -401,7 +402,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
         return root
 
     from data_agent.agent.publication import turns
-    monkeypatch.setattr(turns, 'ensure_request_root', keep_old_in_resumed_membership)
+    monkeypatch.setattr(_owner_data_agent_agent_request_context, 'ensure_request_root', keep_old_in_resumed_membership)
     original = loop._prepare_provider_request
     snapshot = runtime.snapshot_for_turn
     refusals, rebuilt = [], []

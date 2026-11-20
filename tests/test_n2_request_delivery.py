@@ -2,6 +2,7 @@
 
 Fixed authors establish host boundaries; natural semantic acceptance is separate.
 """
+import data_agent.agent.workbench_view as _owner_data_agent_agent_workbench_view
 from copy import deepcopy
 import json
 
@@ -239,7 +240,7 @@ def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(
     loop, _ = engine
     seed(loop)
     preview_reads, task_reads = [], []
-    render = products.current_results
+    render = _owner_data_agent_agent_workbench_view.current_results
     project = native._native_products
     task_inputs = task_manager._task_delivery_inputs
     in_workbench = False
@@ -264,7 +265,7 @@ def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(
             task_reads.append((task['id'], set(originals), {r['id'] for r in state.tool_receipts}))
         return inputs
 
-    monkeypatch.setattr(products, 'current_results', observe_workbench)
+    monkeypatch.setattr(_owner_data_agent_agent_workbench_view, 'current_results', observe_workbench)
     monkeypatch.setattr(native, '_native_products', observe_product)
     monkeypatch.setattr(task_manager, '_task_delivery_inputs', observe_task)
     main = DirectMain('preview_data', {'name':'orders', 'n':12})

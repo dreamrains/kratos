@@ -234,7 +234,7 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
     from data_agent.session.history import load_canonical_history,load_session
     loop,cfg=engine
     request(loop,"确认金额口径并计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     ensure_request_root(loop)  # The suspended app fixture retains its original canonical request.
     current=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,source_message_ref=current.messages[-1]["request_id"],exact_span="金额口径",dataset="orders",column="amount")

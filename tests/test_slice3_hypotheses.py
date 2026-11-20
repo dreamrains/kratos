@@ -218,7 +218,7 @@ class _HOriginalPublicReview:
     def observe_host_review(self,request):
         from copy import deepcopy
         from data_agent.agent.publication.live_review import review_view,scoped_request
-        from data_agent.agent.publication.audit import decision_slots
+        from data_agent.agent.publication.review_contract import decision_slots
         request=scoped_request(request)
         self.host_requests.append(deepcopy(request))
         assert self.content in [r['source_request'] for r in request['requirements']]
@@ -1072,7 +1072,7 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
             observe_phase('unrelated_real_business_and_plan_keeps_original_relation',True)
             continue_text='继续先前的竞争假设业务，登记新的正式比较计划，旧关系须按当前计划重新核对。'
             request(loop,continue_text)
-            from data_agent.agent.publication.requirements import business_task_binding
+            from data_agent.agent.request_requirements import business_task_binding
             offered_businesses=business_task_binding(loop.context);assert owner in offered_businesses['task_ids']
             assert next(t for t in offered_businesses['tasks'] if t['id']==owner)['original_text']==next(r['original_text'] for r in state.answer_requirements if r['id']==owner)
             rid,continued=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':owner})

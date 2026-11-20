@@ -24,7 +24,7 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']
 
     def _configure(self, view):
-        from data_agent.agent.publication.turns import answer_request_text
+        from data_agent.agent.request_context import answer_request_text
         rid=view['request_source']['message_ref']
         if rid in self.configured:return
         self.configured.add(rid)
@@ -148,7 +148,7 @@ class M06MatrixAuthor:
 
     def chat(self, messages, system='', tools=None):
         from data_agent.agent.publication.live_review import INSTRUCTIONS
-        from data_agent.agent.publication.turns import answer_request_text
+        from data_agent.agent.request_context import answer_request_text
         from data_agent.llm.client import Response
         from tests.support.execution_authorization import is_authorization_request
 

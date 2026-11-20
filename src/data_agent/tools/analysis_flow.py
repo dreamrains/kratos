@@ -1,6 +1,7 @@
 """Tools for persisting structured analysis planning artifacts."""
 
 from __future__ import annotations
+from data_agent.agent.operation_effects import operation_deliveries
 
 from data_agent.tools.evidence_input import EVIDENCE_INPUT_SCHEMA
 from data_agent.agent.analysis_plan_contracts import analysis_plan_tool_schema
@@ -58,9 +59,10 @@ def _current_state():
 
 def _business_owner(*, unfinished=False, data=None, task_id=None):
     """Resolve a host-owned business task; never select a model goal graph."""
-    from data_agent.agent.publication.turns import current_turn_owner, ensure_request_root
+    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from data_agent.agent.publication.requirements import business_task_binding, selected_business_task
+    from data_agent.agent.request_requirements import business_task_binding, selected_business_task
     loop, frame = current_turn_owner()
     frame.validate_admission(loop)
     state=loop.context.analysis_state
@@ -96,7 +98,7 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, c
                             measurement_binding=None):
     from copy import deepcopy
     from data_agent.session.task_manager import task_manager
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     state=loop.context.analysis_state
     frame.validate_admission(loop)
     before=deepcopy(state.__dict__)
@@ -164,7 +166,7 @@ _REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
 
 
 @registry.register(name='start_analysis',description='登记本次原问的独立新业务。用 obligations 定位原问片段，comparison_charts 提交逐源制图的原比较句及制图句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
-    declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
+    declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
     schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
                       'obligations':_business_obligations_schema(),
                       'comparison_charts': {'type': ['object', 'null'], 'additionalProperties': False,
@@ -179,12 +181,13 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
                    comparison_charts: dict | None = None, missing_source: dict | None = None,
                    report_export_text: str | None = None) -> str:
     from copy import deepcopy
-    from data_agent.agent.publication.turns import current_turn_owner,ensure_request_root
+    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
     loop,frame=current_turn_owner();frame.validate_admission(loop)
     root=ensure_request_root(loop)
     if missing_source is not None:
-        from data_agent.agent.publication.requirements import check_missing_source_proposal
+        from data_agent.agent.request_requirements import check_missing_source_proposal
         check_missing_source_proposal(loop, root, datasets, missing_source)
     if root.get('business_requirement_id') or root.get('business_request',{}).get('action') not in {None,'start_analysis'}:
         raise ContractError('business_already_bound','本原请求已登记业务关系，不能再次新建。')
@@ -207,7 +210,7 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
 
 
 @registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；多个任务真歧义时由原确认选择。只读回单项已交付统计时，用 readback 指定来源、统计量、字段及用户原话中的精确统计片段，例如 amount 合计；记录数的 metric 用 null。继续补充工作时，obligations 给出属于该业务的原问精确片段、当前来源和拟交付范围。',
-    declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'continue_analysis'),
+    declare=lambda context,args:operation_deliveries(context,args,'continue_analysis'),
     schema_overrides={'obligations':_business_obligations_schema(scope_required=True),
                       'readback': {'type': ['object', 'null'], 'additionalProperties': False,
                           'required': ['dataset', 'source_text', 'quantity', 'metric'],
@@ -219,8 +222,8 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
                       readback: dict | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import ensure_request_root
-    from data_agent.agent.publication.requirements import independent_continuation, qualify_continued_measurements
+    from data_agent.agent.request_context import ensure_request_root
+    from data_agent.agent.request_requirements import independent_continuation, qualify_continued_measurements
     loop,frame,owner=_business_owner(task_id=task_id)
     root = ensure_request_root(loop)
     continuation = independent_continuation(root, owner, proposed=obligations is not None)
@@ -250,7 +253,7 @@ def _withdrawal(loop,frame,owner,scope):
     from copy import deepcopy
     from data_agent.agent.publication.deliveries import validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.requirements import withdrawal_directive
+    from data_agent.agent.request_requirements import withdrawal_directive
     roots=loop.context.analysis_state.answer_requirements
     current=next(r for r in roots if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
     if current.get('business_withdrawal') or withdrawal_directive(current, scope) is False:
@@ -265,7 +268,7 @@ def _withdrawal(loop,frame,owner,scope):
             selected=[r for r in selected if r.get('source_message_ref')==source_request['source_message_ref']]
         else:
             wanted=validate_business_scope(scope,required=True)
-            from data_agent.agent.publication.requirements import load_confirmed_scope_requirements,subtract_necessary_results
+            from data_agent.agent.request_requirements import load_confirmed_scope_requirements, subtract_necessary_results
             from data_agent.session.history import load_canonical_history
             effective=load_confirmed_scope_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id))
             approved={r['id']:r['confirmed_necessary_scope'] for r in effective
@@ -273,7 +276,7 @@ def _withdrawal(loop,frame,owner,scope):
             selected = [r for r in selected if r['id'] in approved
                         and subtract_necessary_results(approved[r['id']]['results'], wanted)[1]]
             if not selected and owner.get('request_root') and not approved:
-                from data_agent.agent.publication.requirements import target_datasets
+                from data_agent.agent.request_requirements import target_datasets
                 names=set(wanted.get('datasets',[]))
                 if names and names.issubset(target_datasets(owner)):
                     # The original business owns this requested narrowing even
@@ -293,7 +296,7 @@ def _withdrawal(loop,frame,owner,scope):
 
 
 @registry.register(name='withdraw_current_analysis',description='撤回当前业务；scope省略撤回整业务，source_request选择本次request_slots中的同业务原追问，或给原BusinessSpec明确子范围。不接受内部目标图。',
-    declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'withdraw_current_analysis'),
+    declare=lambda context,args:operation_deliveries(context,args,'withdraw_current_analysis'),
     capability={'capability_id':'business.withdraw','category':'analysis_control'})
 def withdraw_current_analysis(scope: dict | None = None) -> str:
     from data_agent.session.task_manager import task_manager
@@ -318,12 +321,12 @@ def withdraw_current_analysis(scope: dict | None = None) -> str:
 
 
 @registry.register(name='replace_current_analysis_source',description='当前业务改用已真实加载的来源；两个对象名不同则保留原对象；同名须先有本请求的真实重新加载和新版本。仅更新所选业务绑定，保留旧答案及其他业务原绑定。',
-    declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'replace_current_analysis_source'),
+    declare=lambda context,args:operation_deliveries(context,args,'replace_current_analysis_source'),
     capability={'capability_id':'business.replace_source','category':'analysis_control'})
 def replace_current_analysis_source(data: str, replacement: str) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.requirements import target_datasets
+    from data_agent.agent.request_requirements import target_datasets
     from data_agent.session.task_manager import task_manager
     loop,frame,owner=_business_owner(data=data)
     from data_agent.session.uploads import guard_upload_object_business_replacement
@@ -336,7 +339,7 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
         raise ContractError('business_source_missing','分析换源需要两个明确、已真实加载且可核的对象。',recoverability='correct_proposal')
     reload_receipt_id = None
     if data == replacement:
-        from data_agent.agent.publication.native import INPUT_OPERATIONS, resolve_operation_effect
+        from data_agent.agent.operation_effects import INPUT_OPERATIONS, resolve_operation_effect
         if current_identity == replacement_identity:
             raise ContractError('business_source_unchanged', '同名业务换版须有与原业务绑定不同的实际新版本。', recoverability='correct_proposal')
         current_ids = {r['id'] for r in state.answer_requirements if r.get('source_message_ref')==frame.request_id}
@@ -385,7 +388,7 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
         task_manager.release_idle_execution_cursor(loop.session_id,loop.context.project_name or '')
         _bind_business_request(loop,current,owner)
         if not affected:
-            from data_agent.agent.publication.requirements import bind_loaded_replacement_measurement
+            from data_agent.agent.request_requirements import bind_loaded_replacement_measurement
             bind_loaded_replacement_measurement(loop, current, owner, replacement, replacement_identity,
                                                 reload_receipt_id=reload_receipt_id)
         return {'status':'source_replaced','data':data,'replacement':replacement,'original_request':owner['original_text'],'business_requirement_id':owner['id']}
@@ -393,7 +396,7 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
 
 
 def hypothesis_deliveries(context, args):
-    from data_agent.agent.publication.native import operation_deliveries
+    from data_agent.agent.operation_effects import operation_deliveries
     return operation_deliveries(context, args, 'propose_hypotheses')
 
 
@@ -407,7 +410,8 @@ def hypothesis_deliveries(context, args):
             'decision_rule':{'type':'object','additionalProperties':False,'properties':{'predicate':{'type':'string','enum':['','changed']}}}}}}},
     capability={'capability_id':'business.hypotheses','category':'analysis_control'})
 def propose_hypotheses(data: str, candidates: list[dict]) -> str:
-    from data_agent.agent.publication.turns import current_turn_owner,ensure_request_root
+    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.hypotheses import register_hypotheses
     loop,frame=current_turn_owner()
     frame.validate_admission(loop)
@@ -566,7 +570,7 @@ def _persist_analysis_record(kind: str, payload: dict) -> dict:
 
 
 def _record_save_outputs(context,arguments,action):
-    from data_agent.agent.publication.native import operation_deliveries
+    from data_agent.agent.operation_effects import operation_deliveries
     return operation_deliveries(context,arguments,action)
 
 
@@ -656,7 +660,7 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
             dataset_contracts = hydrate_refs(list(getattr(state, "dataset_contracts", []) or []))
         from data_agent.session.history import load_canonical_history
         from data_agent.agent.context import get_current_context
-        from data_agent.agent.publication.requirements import business_input_current
+        from data_agent.agent.request_requirements import business_input_current
         ctx=get_current_context()
         names={n for step in payload.get('method_plan',[]) for n in step.get('dataset_inputs',[])}
         business_inputs={r['id']:{n for n in names if business_input_current(state,r,n,ctx.workspace._publication_data_identity(n))}
@@ -681,7 +685,7 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
         before = deepcopy((state.answer_requirements, state.requirement_revision, state.analysis_plan, state.analysis_spec, state.goal, state.stage))
         try:
             from data_agent.session.workspace import workspace
-            from data_agent.agent.publication.requirements import target_datasets
+            from data_agent.agent.request_requirements import target_datasets
             planned_requirements={d["requirement_id"] for step in payload["method_plan"] for d in step["required_deliveries"]}
             for req in validation.requirements:
                 if req.get("lifecycle_status") != "active" or req["id"] not in planned_requirements: continue

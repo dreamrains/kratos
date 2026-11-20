@@ -1,4 +1,5 @@
 """Current compositor coverage with explicit requirements and real products."""
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import pandas as pd
 import pytest
 
@@ -16,7 +17,7 @@ def _facts(loop, name='orders'):
 
 
 def _snapshot(loop, requirements, claims=()):
-    return HostSnapshot.freeze(session_id=loop.session_id,turn_id='coverage_component',
+    return freeze_host_snapshot(session_id=loop.session_id,turn_id='coverage_component',
         history_revision=0,requirement_revision=0,mode='analysis',requirements=requirements,
         claims=list(claims),artifacts=[],data_identities=loop.context.workspace._publication_source_identities())
 

@@ -59,7 +59,7 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
     assert all(not r.get('confirmed_necessary_scope') for r in state_before)
     executed,result=native_tool_receipt(loop,'registry','describe_dataset',describe)
     assert executed,result
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.deliveries import project_deliveries
     claims,artifacts,gaps,_,effects=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={executed})
     _,projection=project_deliveries(after,claims,artifacts,effects=effects,product_gaps=gaps,state=loop.context.analysis_state)
@@ -84,7 +84,7 @@ def change_scope(loop,confirmation_id,before,after,content,*,turn_id):
 
 def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_after_cold_load(engine):
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
     rows={'datasets':['orders'],'quantity':'rows'}
     total={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}

@@ -107,7 +107,7 @@ _N_PARTS={
 
 
 def _n_audit_response(q,dispositions,*,coverage_outcome,coverage_kind='result'):
-    from data_agent.agent.publication.live_review import PROTOCOL
+    from data_agent.agent.publication.review_contract import PROTOCOL
     from data_agent.llm.client import Response
     assert q.get('protocol')==PROTOCOL, 'Historical review documents are read-only.'
     decisions={}

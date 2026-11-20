@@ -942,3 +942,18 @@ class Renderer:
                     part_id='host:limit:'+str(i),kind='limitation',requirement_ids=owners)
                 self.trace[-1]['limitation_scope'] = note
         return "\n\n".join(self._pieces)
+
+
+def accepted_render_rows(answer, kinds=None, *, visible=False):
+    """Read the producer's accepted trace in saved order."""
+    return (row for row in answer.get('render_trace', ())
+            if row.get('disposition') == 'accepted'
+            and (kinds is None or row.get('kind') in kinds)
+            and (not visible or row.get('rendered_text')))
+
+def rendered_product_refs(answer):
+    products = {kind: set() for kind in ('claim', 'artifact', 'effect')}
+    for row in accepted_render_rows(answer, products):
+        if row.get('ref'):
+            products[row['kind']].add(row['ref'])
+    return products

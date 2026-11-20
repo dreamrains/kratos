@@ -1,11 +1,12 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+import data_agent.agent.request_context as _owner_data_agent_agent_request_context
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import json
 
 import pytest
 
-from data_agent.agent.publication.turns import answer_request_text
+from data_agent.agent.request_context import answer_request_text
 from data_agent.llm.client import LLMClient, Response, _request_purpose
 from data_agent.llm.request_policy import ONE_SHOT
 from data_agent.session.history import load_session
@@ -142,7 +143,7 @@ def run(loop, author, requests, *, streaming):
 
 @pytest.mark.parametrize('streaming', [False, True])
 def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tmp_path, streaming, monkeypatch):
-    from data_agent.agent.publication import requirements
+    from data_agent.agent import request_requirements as requirements
     from data_agent.agent.publication.accepted_answers import read_answer
 
     loop, _ = engine
@@ -823,7 +824,7 @@ def test_c14_keeps_referenced_business_and_effective_attachment_together(engine,
                          ids=['short', '11116-bytes', '11842-bytes', 'both-long'])
 def test_c14_packs_original_and_effective_source_change_as_one_business(engine, tmp_path, padding, amendment_padding):
     from data_agent.agent.publication.contracts import digest, encode
-    from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
+    from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
     from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
 
     loop, _ = engine
@@ -881,7 +882,7 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
                                        'rewrite-then-independent'])
 def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, monkeypatch, position):
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
+    from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
     from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
 
     loop, cfg = engine
@@ -916,7 +917,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
     if position == 'insufficient-budget':
         from data_agent.agent.publication import turns
 
-        monkeypatch.setattr(turns, 'AUXILIARY_HISTORY_BYTES', 600)
+        monkeypatch.setattr(_owner_data_agent_agent_request_context, 'AUXILIARY_HISTORY_BYTES', 600)
         run(loop, ReturnAuthor(question, [], (), [{'purpose':'knowledge','text':'需要确定要补记录数的是哪项业务。'}]),
             requests, streaming=True)
         (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
@@ -1452,7 +1453,7 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
                        attachment_reference=False, heterogeneous=False, switch_attachment=False,
                        observe_oversized=None):
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
+    from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
     from tests.test_native_business_contracts import seed
 
     loop, _ = engine
@@ -1546,7 +1547,7 @@ def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_
     from concurrent.futures import ThreadPoolExecutor
     from types import SimpleNamespace
     from data_agent.agent.compact import CompactState, compact_history
-    from data_agent.agent.publication.requirements import _source
+    from data_agent.agent.request_context import _source
     from data_agent.session.history import branch_session, load_canonical_history
     from data_agent.session.public_messages import public_messages
     from data_agent.tools.report import _conversation_source
@@ -1997,7 +1998,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
             if any(call.name == 'submit_answer' for call in response.tool_calls):
                 from data_agent.agent.publication import presentation_scope
                 from data_agent.agent.workbench_view import build_workbench_view
-                from data_agent.agent.publication.turns import current_request_root
+                from data_agent.agent.request_context import current_request_root
 
                 def refuse_consumer_selection(*args, **kwargs):
                     pytest.fail('Workbench must consume the publication selection.')

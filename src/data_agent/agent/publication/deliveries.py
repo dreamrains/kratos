@@ -5,7 +5,7 @@ claims and byte-verified artifacts, never from model completion or prose labels.
 No catalogue state or second evidence ledger is persisted.
 """
 from copy import deepcopy
-from .contracts import ContractError, fields, text, encode, digest, prior_delivery_products
+from .contracts import ContractError, encode, prior_delivery_products
 
 CV_FOLDS_SCHEMA = {"type":"integer","anyOf":[{"const":0},{"minimum":2}]}
 
@@ -24,7 +24,7 @@ def _bounded_text(limit=128):
 
 
 def business_scope_schema(*, required=False, measurement=False, operation=None, metadata=None):
-    from .native import OPERATION_TOOLS
+    from data_agent.agent.operation_effects import OPERATION_TOOLS
     names={"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":_bounded_text()}
     parameters={k:_bounded_text(512) for k in ("period_a","period_b","start_date","end_date","chart_type")}
     parameters.update({key: _bounded_text() for key in (
@@ -167,7 +167,7 @@ def validate_business_scope(value, *, required=False, measurement=False, operati
         raise ContractError("source_unit_scope", "公式单位必须显式绑定同一ratio_of_sums的两端，不能与输出单列单位重叠。")
     value=deepcopy(value)
     if "operation" in value:
-        from .native import operation_spec
+        from data_agent.agent.operation_effects import operation_spec
         value["operation"]=operation_spec(value["operation"]["action"],value["operation"]["arguments"])
     encode(value)
     return value
@@ -202,7 +202,7 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
         kind=_kind(claim)
         if kind is None: continue
         target=claim.get("target",{}); path=claim["basis_refs"][0]["result_path"]
-        from .native import validate_filter_source_scope
+        from data_agent.agent.publication.source_scope import validate_filter_source_scope
         filter_scope = validate_filter_source_scope(claim)
         product=target.get("business_product")
         parameters=product["parameters"] if product and product.get("kind") else target.get("parameters",{})
@@ -267,7 +267,6 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
 
 def product_admissions(requirements, available):
     """Project offered, explicitly selectable and default products together."""
-    from .contracts import claim_is_result_product
     requirements = list(requirements)
     active = [req for req in requirements if not req['withdrawn'] and not req.get('answer_constraint')]
     withdrawn_only = {cid for req in requirements if req['withdrawn'] for cid in req['claim_ids']} - {
@@ -523,7 +522,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     explicit_ids = {c['id'] for c in claims if c.get('target', {}).get('business_product', {}).get('kind')}
     def current_receipts(business):
         if business not in business_receipts:
-            from .requirements import business_receipt_current
+            from data_agent.agent.request_requirements import business_receipt_current
             business_receipts[business] = {rid for rid, receipt in receipts.items()
                 if business_receipt_current(owner, receipt, business_id=business)}
         return business_receipts[business]
@@ -618,8 +617,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
 
 def project_original_measurements(root, receipts, products, deliveries, gaps):
     """Match original unconfirmed measurements against the same receipt catalogue."""
-    from .requirements import (analysis_obligation_sources, request_analysis_delivery_bindings,
-        _confirmed_restriction_deliveries, _restricted, request_measurement_scope, _uncovered_measurement_spans)
+    from data_agent.agent.request_requirements import analysis_obligation_sources, request_analysis_delivery_bindings, _confirmed_restriction_deliveries, _restricted, request_measurement_scope, _uncovered_measurement_spans
 
     bound, bindings = request_analysis_delivery_bindings(root)
     if not bound:
@@ -715,7 +713,7 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
 def project_original_comparisons(root, claims, rows, owned):
     """Select each verified comparison and its original two window counts."""
     from .contracts import digest
-    from .requirements import analysis_obligation_sources, request_analysis_delivery_bindings
+    from data_agent.agent.request_requirements import analysis_obligation_sources, request_analysis_delivery_bindings
 
     sources = analysis_obligation_sources(root)
     if not sources:
@@ -767,7 +765,7 @@ def project_original_comparisons(root, claims, rows, owned):
 def project_comparison_charts(root, artifacts, receipts):
     from data_agent.agent.context import get_current_context
     from data_agent.tools.visualization import comparison_chart_input
-    from .requirements import bound_comparison_charts, analysis_obligation_sources
+    from data_agent.agent.request_requirements import bound_comparison_charts, analysis_obligation_sources
     from .facts import read_chart_metadata
 
     duties = bound_comparison_charts(root)
@@ -809,3 +807,35 @@ def comparison_chart_gap(requirement_id, dataset, status):
 
     return {'id': requirement_id + '-chart-' + digest(dataset)[7:19], 'kind': 'chart', 'datasets': [dataset],
             'metrics': [], 'quantity': None, 'status': status, 'hypothesis_ids': []}
+
+
+def claim_is_result_product(claim, requirement=None):
+    """Pure product qualification after the original receipt/scope validation.
+
+    A source reference alone is not a selected result. Keep the native product
+    classification and the legacy scalar/table contract; never promote preview
+    metadata, a non-deliverable target, or a different requirement's candidate.
+    This function does not resolve proofs or grant execution permission.
+    """
+    if not isinstance(claim, dict):
+        return False
+    target = claim.get('target', {})
+    if not isinstance(target, dict) or target.get('deliverable', True) is not True:
+        return False
+    if requirement is not None:
+        if (requirement.get('withdrawn') or claim.get('id') not in
+                requirement.get('claim_ids', []) + requirement.get('product_claim_ids', [])):
+            return False
+    if 'business_product' in target:
+        from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
+        product = target['business_product']
+        return isinstance(product, dict) and product.get('kind') in DELIVERY_KINDS
+    # The legacy catalogue treats a verified scalar as a measurement, including
+    # a public review view which intentionally omits its receipt proof graph.
+    if not isinstance(claim.get('value'), (dict, list)):
+        return True
+    if target.get('tool') == 'analyze_time_series':
+        proofs = claim.get('basis_refs', [])
+        path = proofs[0].get('result_path', []) if proofs else []
+        return len(path) == 1 and path[0] in {'trend', 'statistics', 'metrics', 'change_points', 'seasonality', 'aligned_rows'}
+    return True

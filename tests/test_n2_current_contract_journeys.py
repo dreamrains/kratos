@@ -46,7 +46,8 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
     from data_agent.llm.client import HardRequestTimeout, Response, ToolCall
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
-    from data_agent.agent.publication.live_review import INSTRUCTIONS, PROTOCOL
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
+    from data_agent.agent.publication.review_contract import PROTOCOL
     from data_agent.agent.publication.contracts import encode
     evidence = Path('artifacts/g3-completion-20261030-r1/real-s5-full-browser-r5')
     manifest = json.loads((evidence/'r5-stopped-originals.manifest.json').read_text('utf-8'))['files']

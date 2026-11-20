@@ -35,7 +35,7 @@ def _rule_operation_spec(content="NEW_GLOBAL_RULE"):
 
 
 def test_rule_operation_exact_global_file_cache_and_effect_without_data_claim(engine,monkeypatch):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch);old=rules.path.read_bytes()
     request(loop,"将全局规则替换为NEW_GLOBAL_RULE",_rule_operation_spec())
     rid,result=execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
@@ -53,7 +53,7 @@ def test_rule_operation_guard_rejects_before_mutation(engine,monkeypatch,case):
     request(loop,"只更新指定全局规则",None if case=="undeclared" else _rule_operation_spec())
     args={"content":"OTHER_RULE" if case=="wrong_content" else "NEW_GLOBAL_RULE"}
     if case=="wrong_permission":
-        from data_agent.agent.publication.native import capture_operation_binding
+        from data_agent.agent.operation_effects import capture_operation_binding
         rules.path=cfg.workspace_resolved/"other.md"
         with pytest.raises(ValueError):capture_operation_binding(loop.context,"update_project_rules",args)
     else:
@@ -64,7 +64,7 @@ def test_rule_operation_guard_rejects_before_mutation(engine,monkeypatch,case):
 
 @pytest.mark.parametrize("fault",["result_path","result_sha","result_before","binding_path","binding_sha","permission","session","cache","disk","configured_path"])
 def test_rule_operation_rejects_receipt_or_live_rule_tamper(engine,monkeypatch,fault):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch)
     request(loop,"只更新指定全局规则",_rule_operation_spec());rid,result=execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
@@ -247,7 +247,7 @@ def _knowledge_operation_spec(args=None):
 
 @pytest.mark.parametrize("case",["regular","empty","mixed_newlines","sanitized"])
 def test_knowledge_operation_exact_new_row_file_and_existing_effect(engine,monkeypatch,case):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args(case)
     request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
@@ -264,7 +264,7 @@ def test_knowledge_operation_exact_new_row_file_and_existing_effect(engine,monke
 
 @pytest.mark.parametrize("case",["undeclared","wrong_content","wrong_root","wrong_db"])
 def test_knowledge_operation_guard_and_capture_reject_before_creation(engine,monkeypatch,case):
-    from data_agent.agent.publication.native import capture_operation_binding
+    from data_agent.agent.operation_effects import capture_operation_binding
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args()
     request(loop,"创建指定正式知识",None if case=="undeclared" else _knowledge_operation_spec(args))
     if case in {"undeclared","wrong_content"}:
@@ -282,7 +282,7 @@ def test_knowledge_operation_guard_and_capture_reject_before_creation(engine,mon
 
 @pytest.mark.parametrize("fault",["result_id","result_content","result_metadata","result_path","result_version","result_status","result_source","binding_root","binding_db","binding_sha","permission","session","existing_id","disk","row_summary","row_version","row_status","configured_root"])
 def test_knowledge_operation_rejects_result_binding_or_live_item_tamper(engine,monkeypatch,fault):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args()
     request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
@@ -401,7 +401,7 @@ def test_knowledge_operation_normal_app_standalone_effect_or_predispatch_refusal
 
 
 def test_knowledge_operation_rejects_reusing_identical_preexisting_item(engine,monkeypatch):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_r3_comparison_host_claims import _tamper
     from dataclasses import asdict
     loop,cfg=engine;library,_=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args()
@@ -630,7 +630,7 @@ def _memory_effect_capture(name,value):
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])
 def test_memory_native_registry_write_has_an_operation_contract(engine,monkeypatch,action):
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.native import operation_requested
+    from data_agent.agent.operation_effects import operation_requested
     _,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action);before=_memory_effect_rows(store.root)
     result=registry.execute(action,args);after=_memory_effect_rows(store.root)
     _memory_effect_capture('registry_'+action+'.json',{'before':before,'after':after,'result':result.to_web(),'arguments':args,'storage_root':str(store.root)})
@@ -721,7 +721,7 @@ def test_memory_native_confirmation_reports_actual_transition(engine,monkeypatch
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])
 @pytest.mark.parametrize('fault',['result_id','result_text','result_state','result_before','root','database','permission','session','row_text','row_status','row_delete','old_identity'])
 def test_memory_effect_rejects_result_binding_and_actual_row_tamper(engine,monkeypatch,action,fault):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action)
     request(loop,'执行指定记忆操作',_memory_effect_spec(action,args));rid,result=execute(loop,action,args)
@@ -777,7 +777,7 @@ def test_memory_effect_commit_rechecks_actual_record(engine,monkeypatch,action,c
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])
 @pytest.mark.parametrize('target',['root','database'])
 def test_memory_effect_capture_rejects_wrong_configured_target_before_write(engine,monkeypatch,action,target):
-    from data_agent.agent.publication.native import capture_operation_binding
+    from data_agent.agent.operation_effects import capture_operation_binding
     loop,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action);before=_memory_effect_rows(store.root)
     original=store.root
     if target=='root':store.root=cfg.workspace_resolved/'wrong-memory'

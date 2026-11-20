@@ -1,4 +1,5 @@
 """Actual completion-owner replay, not natural-model or browser acceptance."""
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from copy import deepcopy
 import hashlib
 import json
@@ -52,7 +53,7 @@ def test_actual_successful_task_has_same_completion_with_one_fresh_owner(engine,
     business = deepcopy(loop.context.analysis_state.answer_requirements)
     receipts = deepcopy(loop.context.analysis_state.tool_receipts)
     projection = manager._task_delivery_projection
-    collect = runtime.collect_products
+    collect = _owner_data_agent_agent_publication_products.collect_products
     counts = {'projection': 0, 'collect': 0}
     enabled = False
     def observed(task):
@@ -64,7 +65,7 @@ def test_actual_successful_task_has_same_completion_with_one_fresh_owner(engine,
             counts['collect'] += 1
         return collect(*args, **kwargs)
     monkeypatch.setattr(manager, '_task_delivery_projection', observed)
-    monkeypatch.setattr(runtime, 'collect_products', collected)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_products, 'collect_products', collected)
     outcomes = {}
     try:
         for route in ['before', 'current', 'direct']:

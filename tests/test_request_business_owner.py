@@ -44,7 +44,7 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
 def test_unavailable_source_product_only_explains_the_reviewed_original_result(case):
     from data_agent.agent.publication.contracts import source_gap_id, ContractError
     from data_agent.agent.publication.service import PublicationService
-    from data_agent.agent.publication.audit import require_obligation_checks
+    from data_agent.agent.publication.live_review import require_obligation_checks
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, outcomes
     from tests.support.audit_return import bind, document
     original='交付当前orders的amount合计。'
@@ -165,7 +165,7 @@ def test_full_hypothesis_result_requires_current_complete_measurement_and_cannot
 
 @pytest.mark.parametrize('fault',['foreign_hypothesis_id','foreign_business_ref'])
 def test_hypothesis_review_identity_and_foreign_business_evidence_are_host_bound(fault):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from tests.support.publication_runtime import reference_slots
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import document,bind
@@ -234,7 +234,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     from tests.support.n2_browser_author import missing_orders_action
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview
-    from data_agent.agent.publication.runtime import source_lookups, answer_baselines
+    from data_agent.agent.publication.answer_source import source_lookups, answer_baselines
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
     loop, _ = engine
@@ -321,7 +321,7 @@ def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
 
 
 def test_request_projection_does_not_invent_a_business_owner(engine):
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     loop, _ = engine
     loop.messages = [{'role':'user','content':'同一业务换成新版本。','request_id':'source_change'}]
     loop._reset_turn_tracking(); loop._auto_save()
@@ -331,7 +331,7 @@ def test_request_projection_does_not_invent_a_business_owner(engine):
 
 
 def test_coverage_identity_belongs_to_host_slots_not_repeated_part_ids():
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, decision_slots
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA, decision_slots
     from data_agent.agent.publication.live_review import scoped_request, review_view
     request = {'schema':AUDIT_REQUEST_SCHEMA, 'claims':[], 'requirements':[{'id':'root','claim_ids':[]}],
         'parts':[{'part_id':'request:origin','kind':'request','request_root':True, '_duty_review':True,
@@ -381,7 +381,8 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
 
 
 def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.audit import review_frame
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError,encode
     from tests.support.audit_return import bind,document
@@ -562,7 +563,7 @@ def test_coverage_slots_preserve_locality_and_cannot_add_operation_requirements(
     from dataclasses import replace
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.live_review import scoped_request
     request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'fact','label':'原值','value':1}],
         'requirements':[{'id':'root','claim_ids':['fact']},{'id':'neighbor','claim_ids':[]}],
@@ -776,8 +777,8 @@ def test_withdraw_exact_prior_request_keeps_business_and_accepted_originals(engi
     from uuid import uuid4
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.requirements import business_receipt_current
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.request_requirements import business_receipt_current
     loop,_=engine;seed(loop)
     run(loop,'业务甲：报告orders原记录数。',[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
@@ -874,7 +875,7 @@ def test_prior_request_scope_rejects_wrong_namespace_business_and_stale_origin(e
 
 
 def test_original_uncomputed_business_scope_does_not_require_a_producer_plan(engine):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,_=engine;seed(loop)
     run(loop,'计算orders记录数及amount总额，两项都需要。',
         [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True)

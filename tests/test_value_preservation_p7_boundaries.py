@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -203,7 +204,7 @@ def test_p7r1_supplementary_source_binding(engine,text,should_reject):
     # Source order does not authorize a new dataset/window pair.
     host=snapshot.as_dict();host["claims"].reverse()
     from data_agent.agent.publication.contracts import HostSnapshot
-    _p7_source_answer(HostSnapshot.freeze(**host),text,should_reject)
+    _p7_source_answer(freeze_host_snapshot(**host),text,should_reject)
 
 
 def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):

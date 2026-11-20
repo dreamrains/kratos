@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """New fact resolver must use exact existing receipt files, never model prose."""
@@ -97,7 +98,7 @@ def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
     from data_agent.agent.publication.service import PublicationService
     ctx,_,_,_ = source
     fact = resolve()
-    snap = HostSnapshot.freeze(session_id="s1",turn_id="t1",history_revision=1,requirement_revision=1,
+    snap = freeze_host_snapshot(session_id="s1",turn_id="t1",history_revision=1,requirement_revision=1,
         mode="analysis",plan_id="plan1",uses_result_context=True,
         claims=[fact],artifacts=[],data_identities={"orders":ctx.workspace.get_data_identity("orders")},
         requirements=[{"id":"r1","text":"当前金额合计","source_turn":"user1","claim_ids":[fact['id']],

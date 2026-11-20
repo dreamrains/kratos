@@ -61,7 +61,7 @@ def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000
 
 
 def file_operation_deliveries(context, arguments, action):
-    from data_agent.agent.publication.native import operation_deliveries
+    from data_agent.agent.operation_effects import operation_deliveries
     return operation_deliveries(context,arguments,action)
 
 
@@ -106,7 +106,7 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
     name="write_file",
     declare=lambda context,arguments:file_operation_deliveries(context,arguments,"write_file"),
     capability={"capability_id":"system.write_file","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="写入内容到文件。path 为相对路径。文件会保存到当前会话的 output 目录中，并自动注册到会话清单。",
 )
 def write_file(path: str, content: str) -> str | ToolResult:
@@ -144,7 +144,7 @@ def write_file(path: str, content: str) -> str | ToolResult:
     name="edit_file",
     declare=lambda context,arguments:file_operation_deliveries(context,arguments,"edit_file"),
     capability={"capability_id":"system.edit_file","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="精确替换文件中的文本。old_text 必须在文件中唯一存在。",
 )
 def edit_file(path: str, old_text: str, new_text: str) -> str | ToolResult:
@@ -256,7 +256,8 @@ def _capture_file_binding(context,tool,arguments):
 
 def _verify_file_binding(context,receipt,result):
     """Recheck the captured scope; never infer a file proof from result shape."""
-    from data_agent.agent.publication.contracts import validate_file_binding,digest,encode
+    from data_agent.agent.publication.source_scope import validate_file_binding
+    from data_agent.agent.publication.contracts import digest, encode
     binding=receipt.get("file_binding");validate_file_binding(binding,context.session_id)
     tool=receipt["tool_name"];args=_file_arguments(tool,receipt["arguments"])
     if binding["tool"]!=tool or binding["arguments"]!=args or binding["permission_scope"]!=_file_permissions(context.session_id) or receipt.get("data_identities") or receipt.get("dataset_refs"):

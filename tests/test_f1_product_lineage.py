@@ -139,7 +139,8 @@ def _call(loop, cfg, name, arguments):
 def test_original_f1_product_values_parameters_and_actual_native_lineage(engine, tmp_path, product, cost):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
-    from data_agent.agent.publication.native import resolve_native_products, resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.products import read_products
     from data_agent.agent.publication.contracts import encode
 

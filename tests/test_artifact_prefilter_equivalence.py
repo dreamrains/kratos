@@ -1,4 +1,5 @@
 """Observe the actual chart manifest and file at the ordinary HTTP commit boundary."""
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import hashlib
@@ -77,7 +78,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
                 assert reference["sha256"] == artifact["sha256"] == "sha256:" + hashlib.sha256(data).hexdigest()
                 (tmp_path / "original-chart.html").write_bytes(data)
                 receipt_ids = tuple(active.context.turn_receipt_ids)
-                expected = runtime.collect_products(state, sid, receipt_ids=receipt_ids)
+                expected = _owner_data_agent_agent_publication_products.collect_products(state, sid, receipt_ids=receipt_ids)
                 claims, artifacts, gaps, identities, effects = expected
                 rows, = [claim for claim in claims if claim.get("target", {}).get("statistic") == "rows"]
                 assert rows["value"] == 12 and artifacts == [next(a for a in candidate["source_snapshot"]["artifacts"]
@@ -87,7 +88,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
                 assert not gaps and not effects
                 touched = change(root, reference, file)
                 calls = _observe_real_resolver(monkeypatch)
-                actual = runtime.collect_products(state, sid, receipt_ids=receipt_ids)
+                actual = _owner_data_agent_agent_publication_products.collect_products(state, sid, receipt_ids=receipt_ids)
                 seen.append((reference, expected, actual, calls[:], touched))
                 assert state.accepted_answers == previous
             return original_commit(active, message, text, **kwargs)

@@ -40,7 +40,7 @@ def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, sel
 def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp_path):
     from tests.test_snapshot_read_proof_boundaries import _source
     loop, _, _ = _source(engine, tmp_path)
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.execution_authorization import authorize_once
     from tests.support.execution_authorization import FixedAuthorizationClient
     ensure_request_root(loop)
@@ -188,7 +188,7 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     from tests.support.publication_runtime import native_tool_receipt
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.live_review import scoped_request
     loop, _ = engine
@@ -236,7 +236,7 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
 @pytest.mark.parametrize('fault', ['empty_plan', 'damaged_plan', 'foreign_business', 'new_source_version'])
 def test_no_plan_projection_does_not_hide_bad_plan_business_or_source(engine, tmp_path, fault):
     import pandas as pd
-    from data_agent.agent.publication.native import _hypothesis_execution_context
+    from data_agent.agent.publication.snapshots import _hypothesis_execution_context
     from data_agent.agent.publication.contracts import ContractError
     loop, _ = engine
     _, part, claims = _measured_candidate(loop, tmp_path)

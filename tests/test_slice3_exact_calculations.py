@@ -1,6 +1,7 @@
 """Original numeric effects, exact grouping, and stdout and tool receipt recovery."""
 
 from __future__ import annotations
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 from tests.support.component_drafts import component_draft
 from data_agent.agent.publication import runtime as _publication_owner
@@ -232,7 +233,7 @@ def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.answer_references import build_reference_catalog
     from tests.support.primary_text import exact_ref,replace_spans
-    req['context_claim_ids']=list(ids);snap=HostSnapshot.freeze(**host)
+    req['context_claim_ids']=list(ids);snap=freeze_host_snapshot(**host)
     catalog=build_reference_catalog(host['claims'],requirements=host['requirements'])
     replacements=[]
     if '180' in good:
@@ -379,7 +380,7 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host['requirements'][0];cid=req['claim_ids'][0]
     from data_agent.agent.publication.contracts import HostSnapshot
     req['context_claim_ids']=[cid]
-    snapshot=HostSnapshot.freeze(**host)
+    snapshot=freeze_host_snapshot(**host)
     corrupted=json.loads(draft(snapshot));corrupted['sections'][0]['parts'][0]['value']=bad
     from tests.test_trusted_publication_pipeline import _terminal_tool
     assert _terminal_tool().argument_errors({'content':[{'product':'product_0','value':bad}]})

@@ -13,10 +13,10 @@ import pytest
 from data_agent.agent.publication.answer_references import (
     compile_runs, part_reference_catalog,
 )
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from tests.support.audit_return import review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.review_contract import quantity_atoms
+from data_agent.agent.publication.live_review import quantity_atoms
 from tests.support.audit_return import bind as bind_review
 
 
@@ -206,7 +206,7 @@ def test_model_or_stale_host_metadata_cannot_grant_numeric_exemption(fault):
 
 def test_repeated_filename_date_and_list_syntax_leave_actual_quantity_unbound():
     from data_agent.agent.publication.answer_references import literal_roles
-    from data_agent.agent.publication.review_contract import quantity_atoms as pending_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms as pending_atoms
     q = request('M02-retention.csv与M02-retention.csv，日期2026-01-02。\n1. 提升20%。')
     assert [a['literal'] for a in pending_atoms(q, q['parts'][0])] == ['20%']
     labels = [r for r in literal_roles(q, q['parts'][0]) if r['literal'] == 'M02-retention.csv']
@@ -223,7 +223,7 @@ def authored_slice(q, original, start, end):
 
 
 def test_author_partition_keeps_original_inline_quantity_role():
-    from data_agent.agent.publication.review_contract import quantity_atoms as pending_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms as pending_atoms
     original = '前文说明，1. 项目。'
     q = authored_slice(request(), original, original.index('1'), len(original))
     # The sliced child's leading enumeration stays a pending quantity, not an
@@ -235,7 +235,7 @@ def test_author_partition_keeps_original_inline_quantity_role():
 
 @pytest.mark.parametrize('original,substring', [('原值0.55', '55'), ('M02-retention.csv', 'retention.csv')])
 def test_author_partition_cannot_cut_a_numeric_atom_or_full_source_label(original, substring):
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     q = authored_slice(request(), original, original.index(substring), len(original))
     with pytest.raises(ContractError) as exc:
         quantity_atoms(q, q['parts'][0])

@@ -140,7 +140,8 @@ def test_projector_starts_exactly_one_of_multiple_ready_steps(tmp_path):
 
 
 def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monkeypatch):
-    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.request_context import ensure_request_root, request_source_view
     from data_agent.llm.client import ToolCall
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
@@ -300,8 +301,9 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
 def test_python_workflow_outputs_remain_replayable_without_professional_completion(engine):
     """The original Python branch gets its own fresh, authoritative context."""
     from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.request_context import ensure_request_root, request_source_view
+    from data_agent.agent.publication.products import collect_products
     from data_agent.llm.client import ToolCall
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.session.task_manager import task_manager as manager

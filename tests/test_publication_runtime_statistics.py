@@ -198,7 +198,7 @@ def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,route,ki
     loop=AgentLoop(client=object(),session_id="no-data-consultation")
     with use_agent_context(loop.context):
         request(loop,"Explain a method" if kind=="knowledge" else "Compute a current amount",kind=kind)
-        from data_agent.agent.publication.turns import ensure_request_root
+        from data_agent.agent.request_context import ensure_request_root
         ensure_request_root(loop)
 
         monkeypatch.setattr(loop,"_build_retrieval_query",lambda *a:"")

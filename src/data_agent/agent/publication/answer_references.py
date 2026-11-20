@@ -6,13 +6,12 @@ Natural text is preserved, not certified, by the same compiler.
 """
 from copy import deepcopy
 from datetime import date
-from decimal import Decimal, InvalidOperation, localcontext, ROUND_HALF_EVEN
+from decimal import localcontext
 import re
 
-from .contracts import ContractError, digest, encode, public_claim_target, fields
-from .answer_expressions import (assertion_schema, check_assertion, evaluate,
-                                 expression_schema, verified_scale)
-from .numeric_literals import literal_spec
+from data_agent.agent.publication.contracts import ContractError, digest, encode, public_claim_target, fields
+from data_agent.agent.publication.answer_expressions import assertion_schema, check_assertion, evaluate, expression_schema, verified_scale
+from data_agent.agent.publication.numeric_literals import literal_spec
 
 
 _FILE = re.compile(r'(?<![\w.\-])[\w\-]+(?:\.[\w\-]+)*\.(?:csv|tsv|xlsx?|json|parquet)(?![A-Za-z0-9_.])', re.I)
@@ -24,18 +23,6 @@ _MARKER = re.compile(r'(?m)(?:^|(?<=[。；;：:]))[ \t]*(?:(\d+)(?=[、)）]|\.
 
 def _fail(code, reason):
     raise ContractError('answer_reference_' + code, reason)
-
-
-def _number(value):
-    if type(value) not in (int, float):
-        _fail('number', '引用值不是有限原始数量。')
-    try:
-        result = Decimal(str(value))
-    except InvalidOperation:
-        _fail('number', '引用值不是有限原始数量。')
-    if not result.is_finite():
-        _fail('number', '引用值不是有限原始数量。')
-    return result
 
 
 def _handle(kind, identity):
@@ -84,26 +71,13 @@ def source_version_labels(claim):
             if isinstance(identity.get('version_id'), str) and identity['version_id']}
 
 
-def literal_source_available(claim):
-    """Read an executed program value without proving its business method.
-
-    Runtime validates receipt/input/result identities before this projection.
-    The native method gap still blocks completion of the requested result.
-    """
-    target=claim.get('target', {})
-    return claim.get('value') is not None and (not target.get('completion_gap') or (
-        target.get('tool')=='run_python' and
-        target['completion_gap'].get('status')=='evidence_insufficient' and
-        target.get('business_product', {}).get('kind') in {'measurement','table','series','fit','forecast','scenario'}))
-
-
 def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(), rule_context=None):
     """Build stable handles; never infer a measurement from labels or prose.
 
     Product slots annotate existing ownership only.  Selection remains explicit,
     and an individual series leaf never selects its entire product.
     """
-    from .source_units import comparison_leaf_unit
+    from data_agent.agent.publication.source_units import comparison_leaf_unit
     if not isinstance(claims, (list, tuple)):
         _fail('catalog', '产品目录必须来自当前宿主快照。')
     ids = [c.get('id') for c in claims if isinstance(c, dict)]
@@ -201,7 +175,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         if not isinstance(original, str):
             _fail('catalog', '原请求标签来源不是文本。')
         if isinstance(requirement, dict):
-            from .numeric_literals import numeric_atoms
+            from data_agent.agent.publication.numeric_literals import numeric_atoms
             for atom in numeric_atoms(original):
                 if atom.get('parse_error'):
                     continue
@@ -251,7 +225,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         origins = date_sources if kind=='date' else identifier_sources if kind=='identifier' else {}
         if label in origins:
             catalog[_handle(kind, [kind, label])]['source_claim_refs'] = sorted(origins[label])
-    from .review_rules import rule_catalog
+    from data_agent.agent.publication.review_rules import rule_catalog
     for key, rule in rule_catalog({'rule_context': rule_context or {}}).items():
         identity = {'rule_id': key, 'rule': rule}
         catalog[_handle('rule', identity)] = {'kind': 'rule', 'rule_id': key,
@@ -371,8 +345,8 @@ def compact_reference_roles(context):
 
 
 def run_schema():
-    from .illustrations import schema as example_schema
-    from .program_arithmetic import schema as program_schema
+    from data_agent.agent.publication.illustrations import schema as example_schema
+    from data_agent.agent.publication.program_arithmetic import schema as program_schema
     ref = {'type': 'string', 'minLength': 1, 'maxLength': 128}
     display = {'oneOf': [{'enum': ['raw', 'label', 'coordinate']},
         {'type': 'object', 'additionalProperties': False, 'required': ['style', 'decimals'],
@@ -438,15 +412,6 @@ def _lookup(catalog, ref):
     return catalog[ref]
 
 
-def _format(value, decimals, style):
-    with localcontext() as ctx:
-        ctx.prec = max(50, len(value.as_tuple().digits) + abs(value.as_tuple().exponent) + 12)
-        ctx.rounding = ROUND_HALF_EVEN
-        rounded = value if decimals is None else value.quantize(Decimal(1).scaleb(-decimals))
-    shown = str(rounded) if decimals is None else format(rounded, 'f')
-    return shown + ('%' if style == 'percent' else '个百分点' if style == 'percentage_points' else ''), rounded
-
-
 def _evaluate_run(run, catalog):
     expression = run.get('expression', {'ref': run.get('ref')})
     return evaluate(expression, catalog, asserted_as=run.get('asserted_as', 'factual'),
@@ -482,7 +447,7 @@ def _render_evaluated(evaluated, style, decimals):
 
 def _compile_run(run, catalog):
     if 'program_arithmetic' in run:
-        from .program_arithmetic import compile_program_arithmetic
+        from data_agent.agent.publication.program_arithmetic import compile_program_arithmetic
         literal,proof,claims=compile_program_arithmetic(run['program_arithmetic'],catalog)
         return literal,'program_arithmetic',proof,claims,[]
     if 'coordinate_label' in run:
@@ -492,7 +457,7 @@ def _compile_run(run, catalog):
         return literal,'coordinate_label',{'text_sha256':digest(literal),
             'authority':'coordinate_label_only_not_observed'},[],[]
     if 'example' in run:
-        from .illustrations import compile_example
+        from data_agent.agent.publication.illustrations import compile_example
         literal, proof = compile_example(run['example'])
         return literal, 'example', proof, [], []
     if 'expression' in run:
@@ -510,8 +475,8 @@ def _compile_run(run, catalog):
             _fail('kind', '原用户数量只能保原字面；不能授予数据尺度或改写为新规则。')
         return row['text'], 'request_literal', deepcopy(row), [], []
     if row['kind'] == 'rule':
-        from .review_rules import verify_rule_literal
-        from .numeric_literals import numeric_atoms
+        from data_agent.agent.publication.review_rules import verify_rule_literal
+        from data_agent.agent.publication.numeric_literals import numeric_atoms
         if style not in {'raw', 'percent'}:
             _fail('kind', '规范不能充当来源标签、数据尺度或坐标。')
         value = _number(row['value'])
@@ -594,7 +559,7 @@ def compile_runs(runs, catalog, *, context_text=None, retained=None):
 
 
 def part_reference_catalog(request, part):
-    from .audit import review_evidence_refs
+    from data_agent.agent.publication.review_sources import review_evidence_refs
     allowed = set(review_evidence_refs(request, part))
     claims = request['claims']
     requirements = [r for r in request['requirements'] if r['id'] in part['requirement_ids'] and not r.get('withdrawn')]
@@ -743,7 +708,7 @@ def verify_literal(run, catalog, literal, *, context_text=None):
 
 def compile_literal_references(text, declarations, catalog):
     """Compile explicitly declared original spans; no prose-to-source inference."""
-    from .numeric_literals import numeric_atoms
+    from data_agent.agent.publication.numeric_literals import numeric_atoms
     if not isinstance(declarations, list) or len(declarations) > 256:
         _fail('bindings', '字面引用声明数量不符合原上限。')
     atom_spans = {(atom['source']['start'], atom['source']['end']) for atom in numeric_atoms(text)}
@@ -846,3 +811,5 @@ def literal_roles(request, part):
             safe.append({'source': {'start': a, 'end': b}, 'literal': match.group(group),
                 'kind': 'list_marker', 'proof': {'authority': 'syntax_only'}})
     return sorted(safe, key=lambda r: (r['source']['start'], r['source']['end']))
+
+from data_agent.agent.publication.numeric_literals import _format, _number, literal_source_available

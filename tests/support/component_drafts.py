@@ -1,4 +1,5 @@
 """Current publication component inputs; no request or protocol interpreter."""
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from copy import deepcopy
 
 from data_agent.agent.publication.contracts import PreparedDraft, SCHEMA, encode
@@ -7,7 +8,7 @@ from data_agent.agent.publication.contracts import PreparedDraft, SCHEMA, encode
 def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_context=None):
     from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
     from data_agent.agent.publication.deliveries import formal_product_owners, product_admissions
-    from data_agent.agent.publication.runtime import _product_maps
+    from data_agent.agent.publication.products import _product_maps
 
     host=snapshot.as_dict()
     requirements={r['id']:r for r in host['requirements']}
@@ -38,8 +39,8 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
 
     state=loop.context.analysis_state
@@ -72,7 +73,7 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     requirements=project_requirements(state,history,bindings)
     for requirement in requirements:
         requirement['verified_limits']=deepcopy((verified_limits or {}).get(requirement['id'],[]))
-    return HostSnapshot.freeze(session_id=loop.session_id,turn_id=loop._publication_turn_id,
+    return freeze_host_snapshot(session_id=loop.session_id,turn_id=loop._publication_turn_id,
         history_revision=history.revision,requirement_revision=state.requirement_revision,
         mode=mode,requirements=requirements,claims=claims,artifacts=artifacts,effects=effects,
         hypotheses=hypotheses,data_identities=loop.context.workspace._publication_source_identities(),
@@ -81,7 +82,8 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
 
 
 def confirmed_component_snapshot(loop):
-    from data_agent.agent.publication.runtime import collect_products, current_confirmation_refs
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.snapshots import current_confirmation_refs
     claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
     used={(c['derivation']['confirmation_id'],c['derivation']['response_id']) for c in claims
           if c.get('derivation',{}).get('operator')=='confirmed_sum_difference'}

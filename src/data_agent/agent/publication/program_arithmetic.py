@@ -28,7 +28,7 @@ def schema():
 
 def compile_program_arithmetic(declaration,catalog):
     from jsonschema import Draft7Validator
-    from .answer_references import _format,_number,literal_source_available
+    from data_agent.agent.publication.numeric_literals import _format, _number, literal_source_available
     from .numeric_literals import numeric_atoms,literal_spec
     from .answer_expressions import MAX_MAGNITUDE,MIN_MAGNITUDE
 

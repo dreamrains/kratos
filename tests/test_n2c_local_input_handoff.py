@@ -118,7 +118,7 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
 @pytest.mark.parametrize('filename',['a.csv','b.csv'])
 @pytest.mark.parametrize('quote',['','`'])
 def test_later_named_file_prohibition_keeps_the_actual_source_boundary(prefix,filename,quote):
-    from data_agent.agent.publication.requirements import upload_input_requested
+    from data_agent.agent.request_requirements import upload_input_requested
     root={'request_upload_sources':{'a':{'filename':'a.csv'}},
           'original_text':'加载a.csv将其命名为a。不要加载'+prefix+quote+filename+quote+'。'}
     assert upload_input_requested(root,'a','load_data','a') is (filename!='a.csv')
@@ -215,7 +215,7 @@ def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_writ
 @pytest.mark.parametrize('quoted,accepted', [('orders', True), ('otherorders', False),
                                           ('myorders', False), ('orders_archive', False)])
 def test_explicit_open_method_quote_requires_exact_dataset_token(engine, quoted, accepted):
-    from data_agent.agent.publication.requirements import bind_proposed_analysis_obligations
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
 
     loop, _ = engine
     original = f'请评估 {quoted} 的变化。'
@@ -240,7 +240,7 @@ def test_explicit_open_method_quote_requires_exact_dataset_token(engine, quoted,
     ('orders 只作备用。','orders 只作备用。'),
 ])
 def test_explicit_source_quote_cannot_drop_prohibition_or_invent_an_action(engine, original, quote):
-    from data_agent.agent.publication.requirements import bind_proposed_analysis_obligations
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
 
     loop, _ = engine
     root = {'original_text':original,'request_upload_sources':{}}
@@ -253,8 +253,8 @@ def test_explicit_source_quote_cannot_drop_prohibition_or_invent_an_action(engin
 
 @pytest.mark.parametrize('prefix', ['', 'other', 'my', 'other/', 'other\\'])
 def test_explicit_open_method_quote_requires_exact_uploaded_filename(engine, prefix):
-    from data_agent.agent.publication.requirements import bind_proposed_analysis_obligations
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
+    from data_agent.agent.request_context import current_request_root
     from tests.support.publication_runtime import kernel_request_frame
     from tests.test_upload_object_binding import _single_business_upload
 

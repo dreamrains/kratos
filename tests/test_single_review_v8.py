@@ -15,11 +15,12 @@ from pathlib import Path
 import pytest
 from tests.test_trusted_publication_semantics import engine
 
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.audit import review_frame
 from tests.support.publication_runtime import reference_slots
 from tests.support.audit_return import admit_review, review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.review_contract import quantity_atoms
+from data_agent.agent.publication.live_review import quantity_atoms
 from data_agent.agent.publication.answer_references import part_reference_catalog
 from data_agent.llm.client import Response, ToolCall, bind_request_purpose, bind_request_frame
 from tests.support.audit_return import bind as bind_review
@@ -233,10 +234,10 @@ def test_offered_current_view_and_envelope_are_the_same_one_shot_contract():
 def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary_support(engine):
     from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request as original_request,draft
-    from data_agent.agent.publication.audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
     loop,_=engine
     original_request(loop,'说明所需字段和限制。',kind='knowledge')
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     ensure_request_root(loop)
     snapshot=component_snapshot(loop)
     raw=json.loads(draft(snapshot))

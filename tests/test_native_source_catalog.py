@@ -266,7 +266,8 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
 
 @pytest.mark.parametrize('other', ['parent', 'derived', 'independent'])
 def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engine, other):
-    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.request_context import ensure_request_root, request_source_view
     from data_agent.tools.data_io import _record_trust_workflow
     loop, _ = engine
     workspace = loop.context.workspace
@@ -305,7 +306,7 @@ def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engin
 
 @pytest.mark.parametrize('change', ['version', 'removed', 'added'])
 def test_actual_source_metadata_changes_still_stop_same_response(engine, monkeypatch, change):
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
     loop, _ = engine
     loop.messages = [{'role':'user','content':'计算orders记录数。','request_id':'version_owner'}]

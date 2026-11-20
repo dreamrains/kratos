@@ -233,7 +233,7 @@ class _FixedFirstAnswer:
             return authorization_response(request,permitted='none' if self.case=='concept' or self.case=='review_unavailable' else 'all')
         if is_publication_review(system):
             wire = json.loads(messages[-1]['content'])
-            from data_agent.agent.publication.live_review import PROTOCOL
+            from data_agent.agent.publication.review_contract import PROTOCOL
             if wire.get('protocol') == PROTOCOL:
                 return self.live_review(wire)
             request = decode_review_request(messages)

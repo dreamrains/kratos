@@ -1,4 +1,5 @@
 """Original business-name mapping must bind a real current grouped receipt."""
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
 import pandas as pd
@@ -76,4 +77,4 @@ def test_business_name_snapshot_rejects_forged_confirmation_or_unit(engine,fault
     if fault=="foreign_choice": claim["derivation"]["confirmation_id"]="foreign-confirmation"
     if fault=="missing_operand": claim["derivation"]["operand_paths"]=[]
     if fault=="forged_currency": claim["unit"]="CNY"
-    with pytest.raises(ValueError): HostSnapshot.freeze(**original)
+    with pytest.raises(ValueError): freeze_host_snapshot(**original)

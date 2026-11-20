@@ -600,7 +600,7 @@ def test_topn_exact_delivery_parameters_do_not_match_other_rankings(engine,tmp_p
 def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_permissions(engine,monkeypatch,tmp_path,fault):
     from copy import deepcopy
     from data_agent.agent.publication import native
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.session.history import load_session
@@ -673,7 +673,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
 
 
 def test_topn_operation_without_new_target_refuses_and_collision_keeps_original(engine):
-    from data_agent.agent.publication.native import operation_spec
+    from data_agent.agent.operation_effects import operation_spec
     from data_agent.tools.eda import top_n
     loop,_=engine
     with pytest.raises(ValueError):operation_spec("top_n",{"name":"orders","n":1})

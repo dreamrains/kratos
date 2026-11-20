@@ -112,7 +112,7 @@ def test_initial_unavailable_optimization_context_keeps_original_fail_closed_rea
 
 def test_two_real_original_changes_stop_after_one_uncached_reconstruction(engine, monkeypatch):
     from data_agent.agent import artifact_refs
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.contracts import ContractError
     loop, record = _source(engine)
     request(loop, '交付proof_input的amount原合计30，不改变原来源或单位。',

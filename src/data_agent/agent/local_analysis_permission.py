@@ -3,9 +3,7 @@ from importlib.resources import files
 import json
 
 from .publication.contracts import ContractError, digest
-from .publication.requirements import (analysis_obligation_sources, _restricted,
-                                       _confirmed_restriction_deliveries, request_analysis_delivery_bindings,
-                                       upload_input_requested, withdrawal_directive)
+from data_agent.agent.request_requirements import analysis_obligation_sources, _restricted, _confirmed_restriction_deliveries, request_analysis_delivery_bindings, upload_input_requested, withdrawal_directive
 
 _PREVIEW_APPROVALS = json.loads(files(__package__).joinpath('approved_preview_scope.json').read_text(encoding='utf-8'))
 
@@ -45,7 +43,7 @@ def approved_preview_reservation(loop, root, arguments, approval):
         deny_action()
     resolve_upload_source_reference(loop.context, uploads[0]['upload_id'])
     if approval['requires_registration']:
-        from .publication.native import resolve_operation_effect
+        from data_agent.agent.operation_effects import resolve_operation_effect
 
         registered = [r for r in loop.context.analysis_state.tool_receipts
                       if r['tool_name'] == 'start_analysis' and r.get('request_requirement_id') == root['id']
@@ -148,7 +146,7 @@ def scoped_measurements(loop, root, dataset, parameters):
 
 
 def _effective_requirement(loop, root):
-    from .publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
     return next(req for req in load_confirmed_scope_requirements(
         loop.context.analysis_state, load_canonical_history(loop.session_id)) if req['id'] == root['id'])
@@ -449,7 +447,7 @@ def check_unit_proposal(loop, name, arguments):
 
 def committed_replacement_effect(loop, root, dataset):
     """Require the original replacement operation and its verified receipt."""
-    from .publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
 
     action = root.get('business_request', {})
     arguments = action.get('arguments', {})
@@ -468,7 +466,7 @@ def committed_replacement_effect(loop, root, dataset):
 
 def replacement_analysis_sources(loop, root):
     """Current attachment assigned by this request's committed source transaction."""
-    from .publication.requirements import request_business_owners
+    from data_agent.agent.request_requirements import request_business_owners
     uploads = root.get('request_upload_sources', {})
     if not uploads:
         return {}
@@ -488,7 +486,7 @@ def replacement_analysis_sources(loop, root):
 
 def staged_replacement_input(loop, root, history, arguments):
     """Identify a verified upload already present for C14 input binding."""
-    from .publication.requirements import business_task_binding, selected_business_task
+    from data_agent.agent.request_requirements import business_task_binding, selected_business_task
 
     old, new = arguments['data'], arguments['replacement']
     ticket = root.get('request_upload_sources', {}).get(new)
@@ -502,7 +500,7 @@ def staged_replacement_input(loop, root, history, arguments):
 
 def require_current_formula_source(loop, dataset):
     """Keep a formula card behind its requested source change."""
-    from .publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
 
     if not isinstance(dataset, str):
         return
@@ -526,7 +524,7 @@ def local_action_allowed(loop, root, name, args, sources, replaced):
         scope = args.get('scope') if isinstance(args, dict) else None
         if withdrawal_directive(root, scope) is not True:
             return False
-        from .publication.requirements import business_task_binding, selected_business_task, analysis_obligation_sources
+        from data_agent.agent.request_requirements import business_task_binding, selected_business_task, analysis_obligation_sources
         state = loop.context.analysis_state
         owner_id, _ = selected_business_task(root, business_task_binding(loop.context))
         if owner_id is None:
@@ -551,7 +549,7 @@ def local_action_allowed(loop, root, name, args, sources, replaced):
         if (identity and continuation.get('source_message_ref') == root['source_message_ref']
                 and not args.get('source_unit_columns')
                 and loop.context.workspace._receipt_identity_matches(dataset, identity)):
-            from .publication.requirements import request_business_owners
+            from data_agent.agent.request_requirements import request_business_owners
             owner = request_business_owners(loop.context.analysis_state, root).get(continuation['owner_id'])
             if owner and owner['source_data_identities'].get(dataset) == identity:
                 return _measurement_arguments(args, [m for m in binding['bindings'][dataset]['measurements']
@@ -603,7 +601,7 @@ def _confirmed_comparison_scope(loop, dataset, args):
 
 def request_loaded_sources(loop, root):
     """Datasets actually loaded from this request's verified upload tickets."""
-    from .publication.requirements import _positional_alias_binding, _without_upload_footer
+    from data_agent.agent.request_requirements import _positional_alias_binding, _without_upload_footer
 
     uploads = root.get('request_upload_sources', {})
     if not uploads:

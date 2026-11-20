@@ -92,7 +92,7 @@ def select_binding(loop, candidate, targets):
 
 
 def test_object_selection_records_only_and_selected_other_preserves_original_m06_answer(engine, tmp_path):
-    from data_agent.agent.publication.runtime import answer_baselines
+    from data_agent.agent.publication.answer_source import answer_baselines
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.uploads import validate_upload_object_binding_candidate
     loop, _, _, candidate, tickets = binding_case(engine, tmp_path)
@@ -581,7 +581,7 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     from pathlib import Path
 
     from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs, trust_delivery_gap
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.source_archives import verified_route_archive
     from data_agent.session.workspace_metadata import decode_workspace_metadata, encode_workspace_metadata

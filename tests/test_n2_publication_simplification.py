@@ -3,6 +3,7 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from copy import deepcopy
 import hashlib
 import io
@@ -984,13 +985,13 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
     monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
     changed=[]
     active = False
-    collect = runtime.collect_products
+    collect = _owner_data_agent_agent_publication_products.collect_products
     reads = []
     def observe_collect(*args, **kwargs):
         if active:
             reads.append(kwargs.get('receipt_ids'))
         return collect(*args, **kwargs)
-    monkeypatch.setattr(runtime, 'collect_products', observe_collect)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_products, 'collect_products', observe_collect)
     def invalidate_one_actual_chart(loop,message,text):
         nonlocal active
         answer=loop._accepted_answer
@@ -1083,7 +1084,7 @@ def test_original_1109_illegal_audit_aggregate_slots_are_not_translated_into_cur
 ])
 def test_saved_proposal_receipt_keeps_exact_identity_without_live_admission(member,receipt_id,tmp_path):
     from data_agent.tools import analysis_flow  # register current live contracts
-    from data_agent.agent.publication.native import operation_spec
+    from data_agent.agent.operation_effects import operation_spec
     from data_agent.agent.publication.contracts import ContractError
     manifest=json.loads((SEALED/'run-members.json').read_text('utf-8'))[member]
     with ZipFile(SEALED/'run-originals.zip') as archive:raw=archive.read(member)

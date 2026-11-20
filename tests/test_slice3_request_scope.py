@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
 from tests.support.component_drafts import component_draft
@@ -190,7 +191,7 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     from data_agent.agent.publication.contracts import HostSnapshot
-    req['context_claim_ids']=list(req['claim_ids']);snap=HostSnapshot.freeze(**host)
+    req['context_claim_ids']=list(req['claim_ids']);snap=freeze_host_snapshot(**host)
     parts=[{"kind":"claim","ref":cid} for cid in req["claim_ids"]]
     for purpose,text in [("interpretation","当前同口径比较仅描述下降；没有对照分组和干预证据，不能确证下降原因。"),("conditional_action","分析建议：先逐渠道复核原订单与退款构成；若存在记录缺漏先修复，再设计对照验证，不能据此直接增加预算。")]:parts.append({"kind":"text","purpose":purpose,"text":text,"claim_refs":req["claim_ids"]})
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode({'schema': _CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]})).get('sections', []))
@@ -718,7 +719,7 @@ def test_original_s05_actual_auxiliary_boundary_stops_before_unauthorized_attemp
         runs=[{'text':'当前'},{'ref':exact_ref(build_reference_catalog(host['claims']),count['id'],[]),'display':{'style':'raw','decimals':0}},{'text':'条仅描述当前原文件，未证明外部适用性。'}]
         return json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=[dict(kind='claim',ref=c) for c in req['claim_ids']]+[dict(kind='text',purpose='interpretation',runs=runs,claim_refs=[count['id']])])]))
     from data_agent.agent.publication.contracts import HostSnapshot
-    first=component_snapshot(loop);host=first.as_dict();host['requirements'][0]['context_claim_ids']=list(host['requirements'][0]['claim_ids']);first=HostSnapshot.freeze(**host)
+    first=component_snapshot(loop);host=first.as_dict();host['requirements'][0]['context_claim_ids']=list(host['requirements'][0]['claim_ids']);first=freeze_host_snapshot(**host)
     body,error=component_candidate(loop,snapshot=first,sections=json.loads(candidate(first))['sections']);assert error is None and '12' in body
     if case=='changed_snapshot':
         _p1_original_call(loop,'registry','describe_dataset',{'name':'orders'});second=component_snapshot(loop);assert second.digest!=first.digest;body,error=component_candidate(loop,snapshot=first,sections=_component_json.loads(candidate(second)).get('sections', []));assert error is None

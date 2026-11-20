@@ -11,7 +11,7 @@ from tests.test_trusted_publication_semantics import engine
 
 @pytest.mark.parametrize('identifier',['H1','order_17','R2'])
 def test_original_object_identifier_is_not_a_measurement_or_completion(identifier):
-    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.live_review import quantity_atoms
     request={'claims':[],'requirements':[{'id':'original','claim_ids':[],'source_request':f'检验 {identifier} 并显示当前状态'}]}
     part={'part_id':'content:0','kind':'text','text':f'{identifier}没有已登记的完整命题和可核证据，未完成检验。',
           'claim_refs':[],'requirement_ids':['original']}
@@ -23,7 +23,7 @@ def test_original_object_identifier_is_not_a_measurement_or_completion(identifie
 def test_long_legal_review_reserve_counts_native_tokens_separately_from_bytes(engine,monkeypatch,tmp_path):
     from data_agent.agent.publication.live_review import output_reserve
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES
+    from data_agent.agent.publication.review_contract import MAX_AUDIT_BYTES
     from data_agent.llm.client import LLMClient
     from tokenizers import Tokenizer
     _,cfg=engine

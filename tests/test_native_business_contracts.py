@@ -142,7 +142,7 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
     from data_agent.tools import report
     from data_agent.agent.publication.runtime import export_current_answer_deliveries
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.history import load_session
     loop,cfg=engine;seed(loop);observed=[]
     original=report.export_assistant_reply
@@ -446,7 +446,7 @@ def test_source_change_invalidates_transitive_products_only_in_selected_business
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in other)
     owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
     assert 'orders_double' in owner['business_changes'][-1]['invalidated_products'],result
-    from data_agent.agent.publication.requirements import business_receipt_current
+    from data_agent.agent.request_requirements import business_receipt_current
     old_products=[r for r in state.tool_receipts if 'orders_double' in r.get('data_identities',{})]
     assert old_products and all(not business_receipt_current(state,r) for r in old_products)
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -499,7 +499,7 @@ def test_python_output_kind_cannot_grant_professional_completion(engine,output_k
 @pytest.mark.parametrize('with_data',[False,True])
 def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_strength(engine,with_data):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,_=engine;seed(loop)
     inputs=['orders'] if with_data else []
     code=("df=get_dataset('orders'); " if with_data else '')+"result={'value':7}"
@@ -819,8 +819,8 @@ def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,
     from data_agent.agent.execution_authorization import authorize_once
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import FixedAuthorizationClient
-    from data_agent.agent.publication.runtime import collect_products
-    from data_agent.agent.publication.audit import require_obligation_checks
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.live_review import require_obligation_checks
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,None],'text':['a',None]}));seed(loop)

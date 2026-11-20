@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
-from .contracts import ContractError, digest, encode
+from data_agent.agent.publication.contracts import ContractError, digest, encode
 
 CONTRACT = "receipt_products.v2"
 SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
@@ -72,19 +72,11 @@ def _implementation():
     return digest("".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in files))
 
 
-def _input_binding(context, receipt):
-    if receipt['tool_name'] != 'compare_periods':
-        return None
-    name = receipt['arguments']['name']
-    return context.workspace._publication_comparison_input_binding(
-        name, receipt['data_identities'][name])
-
-
 def seal_products(loop, receipt):
     if receipt.get("tool_name") not in SEALABLE_TOOLS or not receipt.get("required_delivery_ids"):
         return False
-    from .native import resolve_native_products
-    from .source_units import source_unit_binding
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.source_units import source_unit_binding
     from data_agent.tools._utils import persist_detail
     claims, gaps = resolve_native_products(session_id=loop.session_id, receipt_id=receipt['id'])
     if not claims and not gaps:
@@ -105,7 +97,7 @@ def read_products(state, receipt, *, previous=None):
     from data_agent.session.workspace import persisted_receipt_identity_matches
     if sum(r.get("id") == receipt.get("id") for r in state.tool_receipts) != 1:
         raise ContractError("product_receipt_identity", "当前产品必须属于唯一原工具回执。")
-    from .native import resolve_native_products
+    from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
     current = get_current_context()
     if current is None or current.session_id != state.session_id:
@@ -125,7 +117,7 @@ def read_products(state, receipt, *, previous=None):
                 # actual owned snapshots and the same producer-owned asset.
                 # Captured scope is replayed only by the original verifier;
                 # it is never installed as a raw-read permission or new turn.
-                from data_agent.agent.publication.contracts import validate_catalog_binding
+                from data_agent.agent.publication.source_scope import validate_catalog_binding
                 validate_catalog_binding(receipt.get('catalog_binding'), state.session_id)
                 from data_agent.session.workspace_metadata import decode_workspace_metadata
                 sessions = get_config().sessions_resolved.resolve()
@@ -152,13 +144,13 @@ def read_products(state, receipt, *, previous=None):
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
             return read_products(context.analysis_state, receipt)
-    from .facts import load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
     return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']),
                                   previous=previous)
 
 
 def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):
-    from .native import _native_products, native_dependencies
+    from data_agent.agent.publication.native import _native_products, native_dependencies
 
     context, actual_receipt, _, _ = original
     if actual_receipt != receipt:
@@ -194,8 +186,8 @@ def _verify_original_frames(context, receipt, binding, checked_frames):
 
 def verify_product_receipts(context, read, *, receipt_ids=None, originals=None, historical=()):
     """Independently check receipt bytes and live inputs without projecting results."""
-    from .facts import load_receipt_result
-    from .native import native_dependencies
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.native import native_dependencies
 
     expected = read.receipt_digests if receipt_ids is None else {
         rid: read.receipt_digests[rid] for rid in receipt_ids}
@@ -256,109 +248,190 @@ def verify_product_seal(context, receipt):
         raise ContractError("product_source_stale", "原计算来源版本或权限已变化。")
     if sealed.get('input_binding') != _input_binding(context, receipt):
         raise ContractError('product_input_binding', 'Original comparison metadata changed.')
-    from .source_units import source_unit_binding
+    from data_agent.agent.publication.source_units import source_unit_binding
     if sealed['source_unit_binding'] != source_unit_binding(state, receipt):
         raise ContractError('product_unit_binding', '原单位声明或其业务归属已变化，不能复用旧产品。')
     return sealed
 
 
-def current_results(state, *, accepted_claims, completed_receipts, current_request=None):
-    if state is None:
-        return []
-    from data_agent.agent.context import get_current_context
-    from .renderer import artifact_text
-    from .runtime import verify_publication_artifacts, verify_publication_source_trust
+from data_agent.agent.publication.facts import _input_binding
 
-    groups = []
-    context = get_current_context()
-    read = context.publication_read if current_request and context and context.session_id == state.session_id else None
-    direct, fresh_receipts = {}, set()
-    if (read and read.active_requirements == encode([req for req in state.answer_requirements
-                                                   if req.get('lifecycle_status') == 'active'])
-            and read.receipt_ids == tuple(r['id'] for r in state.tool_receipts)
-            and read.receipt_digests == {r['id']: digest(encode(r)) for r in state.tool_receipts
-                                        if r['id'] in read.receipt_digests}):
-        host = read.snapshot.as_dict()
-        refs = {ref for (kind, ref), owners in read.default_owners.items()
-                if kind in ('claim', 'artifact') and current_request['id'] in owners}
-        direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
-        if direct:
-            from .contracts import retained_use_claims
-            from .runtime import _filter_historical_producer_receipts
-            from .accepted_answers import _revalidate_filter_scopes
-            selected = [p for p in host['claims'] if p['id'] in refs]
-            try:
-                use_views = [use for use in host.get('current_use_views', ()) if use['ref'] in refs]
-                uses = [*selected, *retained_use_claims(selected, use_views)]
-                _revalidate_filter_scopes(uses)
-                historical = _filter_historical_producer_receipts(uses)
-                proof_receipts = {proof['receipt_id'] for p in selected for proof in p['basis_refs']}
-                verify_product_receipts(context, read, receipt_ids=proof_receipts, historical=historical)
-                fresh_receipts = {p['basis_refs'][0]['receipt_id'] for p in selected}
-                verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs))
-            except (ValueError, OSError, KeyError, TypeError):
-                direct.clear()
-                fresh_receipts.clear()
-    active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
-    from .requirements import business_receipt_current
-    from .native import RESULT_FIELDS
-    for receipt in state.tool_receipts:
-        if receipt['id'] in completed_receipts:
-            continue
-        if (not active.intersection(receipt.get('requirement_ids', []))
-                or not business_receipt_current(state, receipt)):
-            continue
-        if not receipt.get('product_ref') and receipt.get('tool_name') not in RESULT_FIELDS.keys() | {
-                'compare_periods', 'describe_dataset'}:
-            continue
+
+from copy import deepcopy
+from data_agent.agent.publication.contracts import ContractError, encode, digest
+from data_agent.agent.publication.facts import load_receipt_result
+from data_agent.agent.publication.native import resolve_hypothesis_claims
+from data_agent.agent.publication.facts import _artifact_target, _product_trust_gaps, _registered_artifact
+
+def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
+                     receipt_originals=None, _read_attempt=0, _task_requirements=None,
+                     _with_rows=False, previous_checks=None):
+    """Rebuild current products, or finish one task projection within the same read proof."""
+    claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
+    measurements, native_checks, checked_frames = {}, {}, set()
+    previous_checks = previous_checks or {}
+    from data_agent.agent.operation_effects import OPERATION_TOOLS, operation_requested, _operation_effect
+    from data_agent.agent.publication.native import RESULT_FIELDS
+    receipts = (state.tool_receipts if receipt_originals is None else
+                (original[1] for original in receipt_originals.values()))
+    for receipt in receipts:
+        if receipt.get('exploration_only'): continue
+        # Business selection is execution provenance, not an extra public
+        # delivery or completion obligation for the original question.
+        if receipt.get('tool_name') in {'start_analysis','continue_analysis'}: continue
+        rid=receipt.get("id")
+        if not rid or receipt_ids is not None and rid not in receipt_ids: continue
         try:
-            if receipt['id'] in fresh_receipts:
-                claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
-                gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
-            else:
-                previous = read.native_checks.get(receipt['id']) if read else None
-                claims, gaps = read_products(state, receipt, previous=previous) if previous else read_products(state, receipt)
-            visible = [c for c in claims if c['id'] not in accepted_claims]
-            if not visible and not gaps:
+            action = receipt["tool_name"]
+            operation = operation_requested(action, receipt.get("arguments", {}))
+            original = (receipt_originals[rid] if receipt_originals is not None else
+                        load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation))
+            effect = None
+            if operation:
+                effect = _operation_effect(*original)
+                if effect is not None:
+                    effects.append(effect)
+                if action not in {"transform_data", "top_n", "synthesize_time_series", "run_python"} or not receipt['arguments'].get('inputs', True):
+                    continue
+            _, _, result, binding = original
+            if isinstance(result, dict) and result.get('artifact_path'):
+                if action == 'create_chart':
+                    artifact_receipts.append(original)
+                else:
+                    artifact_targets[result['artifact_path']] = _artifact_target(session_id, receipt, result, binding)
+            if action == 'create_chart':
                 continue
-            selected = [direct[c['id']] for c in visible if c['id'] in direct
-                        and receipt.get('request_requirement_id') == current_request['id']]
-            if receipt['tool_name'] in {'read_file', 'list_files'} and not selected:
-                continue
-            row = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
-                   'label': '已核计算与范围缺口；原请求完成另行裁决' if gaps else '已核计算产品；原请求完成另行裁决',
-                   'rendered_content': _render_receipt(visible, claims, gaps),
-                   'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
-            if selected:
-                row['reply_content'] = row['rendered_content'] if selected == visible else _render_receipt(selected, claims, gaps)
-            groups.append(row)
+            resolved, missing = _read_current_products(receipt, original, native_checks if _with_rows else None,
+                                                        checked_frames, previous_checks.get(rid), effect=effect)
+            measurements[rid] = resolved
+            claims.extend(resolved)
+            gaps.extend(missing)
+        except (ValueError,OSError,KeyError,TypeError,OverflowError) as exc:
+            if receipt.get("tool_name") in RESULT_FIELDS.keys() | OPERATION_TOOLS | {"describe_dataset","compare_periods","create_chart"}:
+                gaps.append({"receipt_id":rid,"reason":str(exc),"code":getattr(exc,"code","receipt_unavailable")})
+    for reference in hypothesis_refs:
+        try:
+            resolved, missing = resolve_hypothesis_claims(session_id=session_id, hypothesis_set_id=reference['id'],
+                evidence_records=state.evidence_records, measurements=measurements)
+            claims.extend(resolved)
+            gaps.extend(missing)
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            gaps.append({"hypothesis_id":reference.get("id"),"reason":str(exc)})
+    # Actual existing artifact manifest; no model-created path or synthetic chart.
+    for _, receipt, result, binding in artifact_receipts:
+        try:
+            artifact_targets[result['artifact_path']] = _artifact_target(
+                session_id, receipt, result, binding, producer_products=measurements)
         except (ValueError, OSError, KeyError, TypeError) as exc:
-            code = getattr(exc, 'code', 'product_unavailable')
-            groups.append({'id': receipt['id'], 'code': code,
-                'status': 'stale' if code == 'product_source_stale' else 'unavailable',
-                'label': '当前计算产品不可用', 'rendered_content': ''})
-    for artifact in direct.values():
-        if artifact.get('type') != 'chart' or artifact['target'].get('completion_gap'):
-            continue
+            gaps.append({'receipt_id': receipt['id'], 'reason': str(exc), 'code': getattr(exc, 'code', 'receipt_unavailable')})
+    from data_agent.session.history import list_artifacts
+    for reference in list_artifacts(session_id) if artifact_targets else ():
         try:
-            verify_publication_artifacts(state.session_id, [artifact])
-        except (ValueError, OSError, KeyError, TypeError):
-            continue
-        rid = artifact['target']['receipt_id']
-        body = artifact_text(artifact)
-        chart = {k: artifact[k] for k in ('id', 'type', 'description', 'sha256')}
-        chart['path'] = f"sessions/{state.session_id}/{artifact['path']}"
-        groups.append({'id': rid, 'status': 'ready', 'receipt_id': rid,
-            'label': '已核图表', 'rendered_content': body, 'reply_content': body,
-            'reply_artifacts': [chart], 'view_digest': digest(encode(artifact))})
-    return groups
+            path=reference.get("path","")
+            if reference.get("source")=="publication": continue
+            if path not in artifact_targets:
+                continue
+            artifact = _registered_artifact(session_id, reference)
+            artifact["target"] = artifact_targets[path]
+            artifacts.append(artifact)
+        except (ValueError,OSError,KeyError,TypeError): continue
+    # Technical source trust applies to each actual product, independently of
+    # whether a producer's output was an original necessary delivery. Keep the
+    # execution receipt/effect; unavailable or blocked source proof cannot be
+    # offered as a business fact through the native request-root path.
+    from data_agent.agent.artifact_refs import begin_collect_read_proof
+    excluded_claims,excluded_artifacts=set(),set()
+    read_proof = begin_collect_read_proof(state, session_id, reuse=_read_attempt == 0)
+    from data_agent.agent.publication.deliveries import catalogue, project_deliveries
+    rows = catalogue(claims, artifacts, effects, state=state)
+    try:
+        for row, gap, scope in _product_trust_gaps(state, rows, read_proof=read_proof):
+            excluded_claims.update(row['claim_ids'])
+            excluded_artifacts.update(row['artifact_ids'])
+            for rid in row['receipt_ids']:
+                missing = {'receipt_id': rid, 'code': 'source_trust', 'reason': gap['reason'],
+                           'datasets': sorted(row['data_identities']), 'scope': scope, '_source_product': deepcopy(row)}
+                if missing not in gaps:
+                    gaps.append(missing)
+        claims = [c for c in claims if c['id'] not in excluded_claims]
+        artifacts = [a for a in artifacts if a['id'] not in excluded_artifacts]
+        rows = _restrict_catalogue(rows, claims, artifacts, effects)
+        if _task_requirements is not None:
+            _, task_projection = project_deliveries(
+                _task_requirements, claims, artifacts, effects=effects,
+                product_gaps=gaps, _trust_read_proof=read_proof, rows=rows,
+            )
+        # The final fence covers all groups used by both read-only stages.
+        stable = read_proof.finish()
+    finally:
+        read_proof.close()
+    if not stable:
+        # Discard ALL first-pass products and gaps. Rebuild the same original
+        # interface once with ordinary reads, still followed by a fresh fence.
+        # This repeats no tool, Provider call or persistence transaction.
+        if _read_attempt == 0 and _task_requirements is None:
+            return collect_products(state, session_id, receipt_ids=receipt_ids,
+                                    hypothesis_refs=hypothesis_refs, _read_attempt=1, _with_rows=_with_rows, previous_checks=previous_checks)
+        raise ContractError('source_trust_changed', '来源证明在只读快照构造期间持续变化，未交付复用结果。')
+    if _task_requirements is not None:
+        return task_projection
+    products = claims, artifacts, gaps, _product_identities(claims, artifacts, effects), effects
+    return (*products, rows, native_checks) if _with_rows else products
 
+def _restrict_catalogue(rows, claims, artifacts, effects):
+    claim_ids = {claim['id'] for claim in claims}
+    present = claim_ids | {product['id'] for product in (*artifacts, *effects)}
+    return [row if claim_ids.issuperset(row['claim_ids']) else
+            dict(row, claim_ids=[cid for cid in row['claim_ids'] if cid in claim_ids])
+            for row in rows if row['id'] in present]
 
-def _render_receipt(selected, claims, gaps):
-    from .renderer import Renderer, verified_limit_text
-    renderer = Renderer()
-    renderer.bind_products(selected)
-    for claim in selected:
-        renderer.add_product('claim', claim, context=claims, part_id=claim['id'], requirement_ids=())
-    return '\n\n'.join([renderer.body, *(verified_limit_text(g['public_context'])
-        for g in gaps if g.get('public_context'))]).strip()
+def _product_identities(claims, artifacts, effects):
+    identities = {name: identity for claim in claims for proof in claim['basis_refs']
+                  for name, identity in proof['data_identities'].items()}
+    for product in (*artifacts, *effects):
+        identities.update(product.get('target', product).get('data_identities', {}))
+    return identities
+
+def _product_maps(claims, artifacts=(), effects=()):
+    return {kind: {p['id']: p for p in products} for kind, products in
+            (('claim', claims), ('artifact', artifacts), ('effect', effects))}
+
+def _product_subject(claim):
+    """Describe a proved subject, without exposing its private proof graph."""
+    from data_agent.agent.publication.source_scope import validate_filter_source_scope, filter_claim_current_identities
+    from data_agent.agent.publication.contracts import validate_product_subject
+    proof = validate_filter_source_scope(claim)
+    if proof is None:
+        return None
+    filter_claim_current_identities(claim)
+    product = claim['target']['business_product']
+    return validate_product_subject({
+        'kind': 'child_self' if claim['target']['dataset'] == proof['child_dataset'] else 'parent_window',
+        'dataset': claim['target']['dataset'], 'parent': proof['source_dataset'], 'child': proof['child_dataset'],
+        'metrics': deepcopy(product.get('metrics', [])), 'quantity': product.get('quantity'),
+        'parameters': deepcopy(product['parameters'])})
+
+def _rebuild_product_view(base, subject):
+    """The one subject constructor: a fresh native base, one proved selection."""
+    from data_agent.agent.publication.contracts import validate_product_subject
+    from data_agent.agent.publication.source_scope import project_filter_claim_subject, validate_filter_source_scope
+    if subject is None:
+        return base
+    validate_product_subject(subject)
+    proof = validate_filter_source_scope(base)
+    if (proof is None or subject['parent'] != proof['source_dataset']
+            or subject['child'] != proof['child_dataset']):
+        raise ContractError('product_subject', '准确原产品的筛选对象已不可核。')
+    dataset = subject['dataset']
+    identity = proof['child_data_identity'] if subject['kind'] == 'child_self' else proof['source_data_identity']
+    rebuilt = project_filter_claim_subject(base, {'datasets': [dataset], 'metrics': subject['metrics'],
+        'quantity': subject['quantity'], 'parameters': subject['parameters']}, {dataset: identity})
+    if rebuilt is None or _product_subject(rebuilt) != subject:
+        raise ContractError('product_subject', '准确原产品的对象、指标或范围不被实际原件支持。')
+    return rebuilt
+
+def _product_manifest_entry(kind, product, *, digest_key='view_sha256'):
+    row = {'kind': kind, 'ref': product['id'], digest_key: digest(encode(product))}
+    if kind == 'claim' and (subject := _product_subject(product)) is not None:
+        row['subject'] = subject
+    return row

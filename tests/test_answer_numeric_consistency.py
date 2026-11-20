@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_candidate, component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -113,7 +114,7 @@ def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claim
     from data_agent.agent.publication.service import PublicationService
     requirement={"id":"rq_knowledge","text":"解释舍入示例","source_turn":"actual_request",
         "claim_ids":[],"artifact_ids":[],"open_purposes":["knowledge"],"gap":None,"withdrawn":False}
-    snapshot=HostSnapshot.freeze(session_id="knowledge",turn_id="example",history_revision=1,requirement_revision=1,
+    snapshot=freeze_host_snapshot(session_id="knowledge",turn_id="example",history_revision=1,requirement_revision=1,
         mode="consultation",requirements=[requirement],claims=[],artifacts=[],data_identities={})
     text="2026-09-07使用版本v2。原文‘22400人×5.1%约1.14万人’是错误说法；正确约1142人。"
     from tests.test_trusted_publication_pipeline import accept_all

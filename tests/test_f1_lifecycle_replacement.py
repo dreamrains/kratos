@@ -106,7 +106,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
 
         def observe_host_review(self, request):
             self.audits.append(deepcopy(request))
-            from data_agent.agent.publication.audit import review_evidence_refs
+            from data_agent.agent.publication.review_sources import review_evidence_refs
             core, before = self._card_public_proofs(request)
             original_parts = [('knowledge', method_text), ('limitation', '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。')]
             texts = [p for p in request['parts'] if p.get('kind') == 'text']

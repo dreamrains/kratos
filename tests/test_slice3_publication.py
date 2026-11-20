@@ -1,6 +1,8 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
 from tests.support.component_drafts import component_draft
@@ -28,7 +30,7 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,tmp_path,route):
     from data_agent.tools.report import export_conversation
-    from data_agent.agent.publication.native import operation_spec
+    from data_agent.agent.operation_effects import operation_spec
     from tests.test_trusted_publication_runtime import request,draft
     loop,cfg=engine;args={"title":"Current complete analysis","format":"markdown","include_charts":False,"reply_target":"current_answer"}
     from data_agent.tools.data_io import load_data
@@ -86,7 +88,7 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     assert len([m for m in loop.messages if m.get('role')=='user'])==1
     assert result["status"]=="deferred" and not list((cfg.sessions_resolved/loop.session_id/"reports").glob("*.md"))
     original_answer=json.loads(json.dumps(loop._accepted_answer));assert loop._persist_accepted_answer({"role":"assistant","content":body},body) is None
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     effects=[resolve_operation_effect(session_id=loop.session_id,receipt_id=r["id"]) for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="export_conversation"]
     effects=[e for e in effects if e];assert len(effects)==1
     output=cfg.sessions_resolved.parent/effects[0]["object"]["name"];exported=output.read_text(encoding="utf-8")
@@ -278,7 +280,7 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
         seen.append({'receipt_before':original_receipt,'receipt_after':deepcopy(receipt),'changed':changed,
             'original_path':str(original_path),'original_hex':original_bytes.hex(),
             'seal_path':str(seal_path),'seal_hex':seal_bytes.hex()})
-        fresh=runtime.collect_products(loop.context.analysis_state,loop.session_id)
+        fresh=_owner_data_agent_agent_publication_products.collect_products(loop.context.analysis_state,loop.session_id)
         assert any(g['code']=='product_contract' and g.get('receipt_id')==receipt['id'] for g in fresh[2])
         assert not any(c['basis_refs'][0]['receipt_id']==receipt['id'] and c['value']==10 for c in fresh[0])
         assert seal_path.read_bytes()==seal_bytes
@@ -423,14 +425,14 @@ def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recomp
     elif fault=='missing':receipt['detail_ref']['path']='tool_outputs/does-not-exist.json'
     else:receipt['detail_ref']['path']='../foreign/tool_outputs/private.json'
     count=len(loop.context.analysis_state.tool_receipts);snap=component_snapshot(loop)
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.contracts import HostSnapshot
     proof_gaps=collect_products(loop.context.analysis_state,loop.session_id)[2]
     original_gap=next(g for g in proof_gaps if g.get('receipt_id')==bad)
     host=snap.as_dict();failed_goal=next(r for r in host['requirements'] if r['text']=='复购率')
     assert failed_goal['pending_deliveries'] and all(d['status']=='evidence_insufficient' for d in failed_goal['pending_deliveries'])
     failed_goal['gap']={'status':'evidence_insufficient','reason':original_gap['reason']}
-    snap=HostSnapshot.freeze(**host)
+    snap=freeze_host_snapshot(**host)
     body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     assert persist_component_answer(loop,{'role': 'assistant'},body) is None
     owner=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,owner['answer_ref']);out=answer['requirement_outcomes'];bytext={v['text']:v for v in answer['source_snapshot']['requirements']}
@@ -544,7 +546,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
     model=Model();model.content=content;frame=pd.DataFrame({'user':['a','a','b','c','c'],'amount':[10,20,30,15,25]});loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],sid,export_markdown=False);body=answer['body'];statuses=[v['status'] for v in answer['requirement_outcomes']]
     assert statuses==['partial']
     assert len(model.drafts)==1 and ('5' if case=='invalid_detail' else '100') in body
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.context import use_agent_context
     with use_agent_context(loop.context):
         proof_gaps=collect_products(loop.context.analysis_state,loop.session_id)[2]
@@ -694,7 +696,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         assert any(q["status"] == "answered" for q in answer["requirement_outcomes"])
         assert any(m.get("answer_ref") == saved["answer_ref"] and m["content"] == answer["body"] for m in refreshed["messages"])
         assert model.calls == before_calls and original_path.read_bytes() == original_bytes
-        from data_agent.agent.publication.requirements import current_presentation_style
+        from data_agent.agent.publication.presentation_scope import current_presentation_style
         state=manager.get(sid).context.analysis_state
         assert current_presentation_style(state.answer_requirements, next(m['request_id'] for m in reversed(manager.get(sid).messages) if m.get('role') == 'user' and m.get('request_id')))==item[3]
         persistent=[r['presentation_style'] for r in state.answer_requirements if r.get('lifecycle_status')=='active'
@@ -947,7 +949,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
 def test_original_i02_normal_export_uses_current_display_author_and_preserves_all_effect_witnesses(engine,tmp_path,monkeypatch,format,fault):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.native import operation_spec,resolve_operation_effect
+    from data_agent.agent.operation_effects import operation_spec, resolve_operation_effect
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session

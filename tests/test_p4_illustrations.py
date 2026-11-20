@@ -6,7 +6,7 @@ import pytest
 
 from data_agent.agent.publication.answer_references import compile_runs, validate_host_bindings
 from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.review_contract import quantity_atoms
+from data_agent.agent.publication.live_review import quantity_atoms
 from tests.test_single_review_v8 import request, scoped, live_evaluate
 
 

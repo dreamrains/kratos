@@ -3,6 +3,7 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
@@ -186,7 +187,7 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     # The business_completion view is retired; the same facts are durable in
     # the saved answer. The owner obligation stays answered on the exact old
     # answer and the carried delivery names that answer.
-    from data_agent.agent.publication.turns import answer_request_text
+    from data_agent.agent.request_context import answer_request_text
     assert answer_request_text(model.main_views[-1])==current
     saved_now = read_answer(loop.session_id, state.accepted_answers[-1])
     owner_row = next(r for r in saved_now['source_snapshot']['requirements'] if r['id']==owner)
@@ -235,7 +236,7 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert latest['artifact_refs'] == []  # inheritance never silently reselects products
     new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
     assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)
-    from data_agent.agent.publication.requirements import business_task_binding
+    from data_agent.agent.request_requirements import business_task_binding
     unfinished = business_task_binding(loop.context, unfinished=True)
     assert (owner in unfinished['task_ids']) == (followup != 'same_completed')
     if followup == 'rejected_prose':
@@ -506,13 +507,13 @@ def test_required_delivery_projection_is_strictly_an_original_contract(fault):
         requirement_revision=1,mode='analysis',requirements=[requirement],claims=[],artifacts=[],data_identities={})
     # A definition exists before any produced claim; a producer ID cannot be
     # smuggled into it or substituted for the original owning requirement.
-    assert HostSnapshot.freeze(**arguments).as_dict()['requirements'][0]['required_delivery_contracts']==[delivery]
+    assert freeze_host_snapshot(**arguments).as_dict()['requirements'][0]['required_delivery_contracts']==[delivery]
     if fault=='owner':requirement['required_delivery_contracts'][0]['requirement_id']='another_original'
     elif fault=='duplicate':requirement['required_delivery_contracts'].append(deepcopy(delivery))
     elif fault=='producer_id':requirement['required_delivery_contracts'][0]['claim_ids']=['later_product']
     else:requirement['required_delivery_refs']=['need1']
     with pytest.raises(ContractError):
-        HostSnapshot.freeze(**arguments)
+        freeze_host_snapshot(**arguments)
 
 
 def completed_confirmed_original(engine, monkeypatch):

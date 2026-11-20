@@ -10,7 +10,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt, kernel_request_frame
 from data_agent.agent.loop import UserConfirmationRequired
 from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+from data_agent.agent.request_requirements import load_confirmed_scope_requirements
 from data_agent.session.history import load_canonical_history
 
 
@@ -46,8 +46,8 @@ def scope_request(engine, *, results=None, route='direct',content='计算orders�
 @pytest.mark.parametrize('prior_business',[False,True])
 def test_current_root_scope_before_business_does_not_grant_execution_or_borrow_old_owner(engine,route,prior_business):
     from dataclasses import replace
-    from data_agent.agent.publication.requirements import necessary_scope_binding
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_requirements import necessary_scope_binding
+    from data_agent.agent.request_context import current_request_root
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     loop,_,frame,proposal,signal=scope_request(engine,route=route,bind_business=prior_business)
     prior=loop.context.analysis_state.active_business_requirement_id
@@ -241,7 +241,7 @@ def test_scope_card_cannot_authorize_after_relevant_identity_changes(engine,chan
 
 
 def test_confirmed_result_cannot_borrow_same_source_product_from_other_business(engine):
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.llm.client import ToolCall
     loop,_,frame,_,signal=scope_request(engine)
@@ -328,7 +328,7 @@ def test_ordinary_answer_does_not_expand_the_approved_necessary_scope(engine):
 
 
 def test_durable_scope_reaches_real_host_snapshot_and_rejects_duplicate_need_identity(engine):
-    from data_agent.agent.publication.requirements import validate_confirmed_necessary_scope
+    from data_agent.agent.request_requirements import validate_confirmed_necessary_scope
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='scope_snapshot',frame=frame)
     record=answer(loop,active,'confirm_scope')
@@ -350,7 +350,7 @@ def test_durable_scope_reaches_real_host_snapshot_and_rejects_duplicate_need_ide
 
 def test_old_scope_record_cannot_gain_new_protocol_authority(engine):
     from dataclasses import replace
-    from data_agent.agent.publication.requirements import confirmed_scope_requirements
+    from data_agent.agent.request_requirements import confirmed_scope_requirements
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='new_scope',frame=frame)
     record=answer(loop,active,'confirm_scope')
@@ -472,7 +472,7 @@ def test_business_metadata_card_authority_is_record_only_and_revocable(engine, m
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     from data_agent.agent.confirmation.models import ConfirmationRecord
     from data_agent.agent.execution_scope import ensure_dataset_allowed_for_current_task
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     from data_agent.session.task_manager import task_manager
     from data_agent.tools.registry import registry
     loop, cfg = engine
@@ -561,8 +561,8 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
     from dataclasses import replace
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
-    from data_agent.agent.publication.turns import current_request_root
-    from data_agent.agent.publication.requirements import necessary_scope_binding
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.request_requirements import necessary_scope_binding
     from data_agent.web.agent_manager import AgentManager
     loop, cfg, frame, proposal, signal = scope_request(
         engine, bind_business=False,
@@ -660,7 +660,7 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
     from data_agent.agent.analysis_state import _state_path
     from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
     from data_agent.agent.publication.deliveries import validate_business_scope
-    from data_agent.agent.publication.requirements import necessary_scope_schema
+    from data_agent.agent.request_requirements import necessary_scope_schema
     from tests.test_necessary_scope_amendment import _ORIGINAL, _CHANGE, _offer
 
     marker='private_scope_value_not_for_error_body'

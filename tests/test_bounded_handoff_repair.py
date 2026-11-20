@@ -7,6 +7,7 @@ continuation-coverage reader retired with the old wire (continuation
 identity is owned by the requirements/turns business suites). The two
 normal-HTTP witnesses stay unchanged.
 """
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import hashlib
@@ -114,14 +115,14 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=True)
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True)
     app, manager = _app(main, reviewer)
-    original_collect = runtime.collect_products
+    original_collect = _owner_data_agent_agent_publication_products.collect_products
     counts = {'task_collect': 0, 'other_collect': 0}
     def observed(*args, **kwargs):
         import sys
         parent = sys._getframe(1).f_code.co_name
         counts['task_collect' if parent == '_task_delivery_projection' else 'other_collect'] += 1
         return original_collect(*args, **kwargs)
-    monkeypatch.setattr(runtime, 'collect_products', observed)
+    monkeypatch.setattr(_owner_data_agent_agent_publication_products, 'collect_products', observed)
     sid = 'bounded_native_continuation'
     with app.test_client() as http:
         main.ticket = _upload(http)

@@ -372,7 +372,7 @@ def test_mcp_save_failure_preserves_existing_or_absent_target(engine,tmp_path,mo
 
 @pytest.mark.parametrize('action',['enable_mcp_server','disable_mcp_server','delete_mcp_server'])
 def test_mcp_config_missing_target_is_no_success_effect(engine,tmp_path,monkeypatch,action):
- from data_agent.agent.publication.native import resolve_operation_effect
+ from data_agent.agent.operation_effects import resolve_operation_effect
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
  loop=engine[0];request(loop,'仅操作缺失的MCP配置',_operation_spec(action,{'name':'missing'}));binding=loop._capture_tool_execution_binding(action,{'name':'missing'});result=registry.execute(action,{'name':'missing'})
  assert result.data['error_type']=='mcp_server_not_found' and path.read_bytes()==old_bytes
@@ -382,7 +382,7 @@ def test_mcp_config_missing_target_is_no_success_effect(engine,tmp_path,monkeypa
 
 @pytest.mark.parametrize('change',['file','parsed','result','before','permission','path','session','arguments'])
 def test_mcp_config_effect_rejects_changed_source_result_and_binding(engine,tmp_path,monkeypatch,change):
- from data_agent.agent.publication.native import resolve_operation_effect
+ from data_agent.agent.operation_effects import resolve_operation_effect
  from tests.test_r3_comparison_host_claims import _tamper
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];args={'name':'new','transport':'stdio','command':'new-offline'}
  request(loop,'仅新增指定MCP配置',_operation_spec('add_mcp_server',args));rid,result=execute(loop,'add_mcp_server',args);receipt=loop.context.analysis_state.tool_receipts[-1]
@@ -479,7 +479,7 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
 
 @pytest.mark.parametrize('case',['clear_after_success','wrong_arguments','unbound','save_failure'])
 def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annotation(engine,tmp_path,monkeypatch,case):
- from data_agent.agent.publication.native import operation_spec
+ from data_agent.agent.operation_effects import operation_spec
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];action='disable_mcp_server';args={'name':'old'}
  request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=loop._capture_tool_execution_binding(action,args)
  binding.update(plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
@@ -867,7 +867,7 @@ def _conv_pdf_fault(monkeypatch,case):
 
 
 def _conv_unit_effect(engine,monkeypatch,include_charts=False):
- from data_agent.agent.publication.native import resolve_operation_effect
+ from data_agent.agent.operation_effects import resolve_operation_effect
  from data_agent.session.history import load_session
  loop,cfg=engine
  request(loop,'说明会话导出用途',kind='knowledge')
@@ -885,7 +885,7 @@ def _conv_unit_effect(engine,monkeypatch,include_charts=False):
 
 @pytest.mark.parametrize('change',['output','manifest','arguments','before_session','permission','before_source','result_source','result_parameters','result_status','result_path','result_outputs','history','answer_source','chart_source'])
 def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatch,change):
- from data_agent.agent.publication.native import resolve_operation_effect
+ from data_agent.agent.operation_effects import resolve_operation_effect
  from tests.test_r3_comparison_host_claims import _tamper
  from data_agent.session.history import load_canonical_history,save_session
  loop,cfg,rid,result,effect,source_answer=_conv_unit_effect(engine,monkeypatch,change=='chart_source');receipt=loop.context.analysis_state.tool_receipts[-1];sdir=cfg.sessions_resolved/loop.session_id
@@ -980,7 +980,7 @@ def test_conv_export_caught_storage_failure_preserves_existing_files_and_manifes
 
 @pytest.mark.parametrize('case',['undeclared','other_action','wrong_title','wrong_chart_option'])
 def test_conv_export_normal_guard_requires_matching_operation_before_writing(engine,monkeypatch,case):
- from data_agent.agent.publication.native import operation_spec
+ from data_agent.agent.operation_effects import operation_spec
  loop,cfg=engine;args={'title':'Exact','format':'html','include_charts':False}
  if case=='undeclared':request(loop,'请导出会话')
  else:

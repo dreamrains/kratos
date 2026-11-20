@@ -136,3 +136,37 @@ def numeric_atoms(original, *, opaque_spans=()):
         result.append({'id': 'n' + str(len(result)), 'source': {'start': start, 'end': end},
                        'literal': literal, 'number': spec['number'], 'unit': spec['unit']})
     return result
+
+
+from decimal import Decimal, InvalidOperation, localcontext, ROUND_HALF_EVEN
+
+def _number(value):
+    if type(value) not in (int, float):
+        raise ContractError('answer_reference_number', '引用值不是有限原始数量。')
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation:
+        raise ContractError('answer_reference_number', '引用值不是有限原始数量。')
+    if not result.is_finite():
+        raise ContractError('answer_reference_number', '引用值不是有限原始数量。')
+    return result
+
+def literal_source_available(claim):
+    """Read an executed program value without proving its business method.
+
+    Runtime validates receipt/input/result identities before this projection.
+    The native method gap still blocks completion of the requested result.
+    """
+    target=claim.get('target', {})
+    return claim.get('value') is not None and (not target.get('completion_gap') or (
+        target.get('tool')=='run_python' and
+        target['completion_gap'].get('status')=='evidence_insufficient' and
+        target.get('business_product', {}).get('kind') in {'measurement','table','series','fit','forecast','scenario'}))
+
+def _format(value, decimals, style):
+    with localcontext() as ctx:
+        ctx.prec = max(50, len(value.as_tuple().digits) + abs(value.as_tuple().exponent) + 12)
+        ctx.rounding = ROUND_HALF_EVEN
+        rounded = value if decimals is None else value.quantize(Decimal(1).scaleb(-decimals))
+    shown = str(rounded) if decimals is None else format(rounded, 'f')
+    return shown + ('%' if style == 'percent' else '个百分点' if style == 'percentage_points' else ''), rounded

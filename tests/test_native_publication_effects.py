@@ -1,3 +1,4 @@
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_draft, component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -50,7 +51,7 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
 
 @pytest.mark.parametrize("fault",["parameters","parent","changed_object","missing_predispatch","foreign_session"])
 def test_operation_effect_rejects_mismatched_parameters_parent_object_and_authority(engine,fault):
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,_=engine;args={"name":"orders","feature_type":"lag_features","columns":"amount","save_as":"features"}
     declared=dict(args,feature_type="rolling_features") if fault=="parameters" else args
     _s1_register(loop,"只创建指定派生对象",[_operation_spec("derive_features",declared,["orders"])])
@@ -101,7 +102,7 @@ def test_operation_skill_effect_uses_actual_configured_state_without_dataset(eng
 @pytest.mark.parametrize("fault",[None,"changed_file","wrong_session_path","no_plan","forged_ref"])
 def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,fault):
     from data_agent.tools.file_ops import write_file
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
@@ -153,7 +154,7 @@ def test_operation_invalid_or_nonexistent_skill_cannot_produce_success_receipt(e
 
 def test_operation_effect_producers_are_serialized_write_capabilities():
     from data_agent.tools.registry import registry,get_read_only_tools
-    from data_agent.agent.publication.native import OPERATION_TOOLS
+    from data_agent.agent.operation_effects import OPERATION_TOOLS
     overlap = OPERATION_TOOLS & get_read_only_tools(registry)
     assert not overlap, sorted(overlap)
 
@@ -204,7 +205,7 @@ def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
     host=_publication_owner.snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
     host["requirements"].append(dict(req,id="other",text="创建另一文件",effect_ids=[],product_effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
-    snap=HostSnapshot.freeze(**host)
+    snap=freeze_host_snapshot(**host)
     answer=compose_component(PublicationService(snap), sections=_component_json.loads(encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': ['other'], 'parts': [{'kind': 'effect', 'ref': req['effect_ids'][0]}]}]})).get('sections', [])).as_dict()
     assert any(i["code"]=="unbound_deliverable_ref" for i in answer["issues"])
     assert not any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in answer["render_trace"])

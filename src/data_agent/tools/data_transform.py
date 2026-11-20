@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from data_agent.agent.publication.native import operation_deliveries
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 
@@ -264,7 +264,7 @@ def transform_input_fields(context, arguments):
     input_fields=transform_input_fields,
     declare=transform_deliveries,
     capability={"capability_id":"data.transform_data","category":"data_transform"},
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","effect_adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation","measurement","table"]},
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","effect_adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation","measurement","table"]},
     description=(
         "对数据集执行筛选、选择列、重命名、排序、分组聚合、重采样、透视和合并。聚合count为指定列非缺失计数，size为行数；两者不可互换。返回实际新表、来源及处理范围。"
         "使用场景：数据预处理（筛选/排序/重命名）、多维聚合、时间重采样、数据合并。"

@@ -4,14 +4,13 @@ No prose classifier selects products, grants an exemption or settles meaning.
 The original request remains the denominator for the one semantic review.
 """
 import re
-from copy import deepcopy
 
 _SOLE_DIFFERENCE = re.compile(r'(?:只|仅|只需|只要|仅需)\s*(?:报告|给出|要|需)?\s*(?:差值|差额)')
 
 
 def _sole_difference_scope(root, receipts):
     """The request asks only for the difference and one compare receipt proves it."""
-    from .requirements import _without_upload_footer, analysis_obligation_sources, _DIRECTIVE_CLAUSES, _REQUEST
+    from data_agent.agent.request_requirements import _without_upload_footer, analysis_obligation_sources, _DIRECTIVE_CLAUSES, _REQUEST
     from ..request_language import affirmative_directive
 
     original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
@@ -41,9 +40,6 @@ def _sole_difference_scope(root, receipts):
             'parameters': {key: arguments[key] for key in ('period_a', 'period_b') if key in arguments}}
 
 
-
-
-
 def row_quantity(row):
     return 'rows' if row.get('quantity') == 'count' else row.get('quantity')
 
@@ -57,7 +53,7 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
     if not root:
         return [], []
     from .deliveries import delivery_candidates, matches, matches_withdrawn_scope
-    from .requirements import analysis_obligation_sources, confirmed_delivery, request_measurement_scope
+    from data_agent.agent.request_requirements import analysis_obligation_sources, confirmed_delivery, request_measurement_scope
     business = business or root
     expected = business.get('source_data_identities', {})
     confirmed = root.get('confirmed_necessary_scope') or root.get('necessary_scope')
@@ -250,7 +246,6 @@ def comparison_observations(claims):
     return observations
 
 
-
 def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effects=()):
     """Only confirmed closed definitions can settle the original request.
 
@@ -260,7 +255,7 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
     original = requirement.get('source_request', '')
     spans = ([{'id': 'r0', 'source': {'start': 0, 'end': len(original)}, 'text': original}]
              if original.strip() else [])
-    from .requirements import confirmed_delivery
+    from data_agent.agent.request_requirements import confirmed_delivery
     scope = requirement.get('necessary_scope') or {}
     if (not spans or not scope or any(confirmed_delivery(result) is None for result in scope.get('results', ()))
             or requirement.get('gap')
@@ -275,3 +270,22 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
         return [], spans
     return [{'source': spans[0]['source'], 'kind': 'presentation', 'outcome': 'satisfied',
              'support_refs': sorted(required), 'reason': '真实已确认完整范围的实际产品均已交付。'}], []
+
+
+def current_publication_requirement(requirement):
+    return bool(requirement.get('request_root')
+                or requirement.get('presentation_role') == 'style' and requirement.get('source_answer_id'))
+
+def presentation_applies(requirement, current_request_id):
+    return not (requirement.get("presentation_role") == "style"
+        and requirement.get("presentation_scope") == "turn"
+        and requirement.get("source_message_ref") != current_request_id)
+
+def current_presentation_style(requirements, current_request_id):
+    """Project the current registered preference; per-turn style takes priority."""
+    styles = [r for r in requirements if r.get('lifecycle_status') == 'active'
+              and r.get('presentation_role') == 'style' and r.get('presentation_style')
+              and r.get('presentation_scope') in {'turn', 'session'}
+              and presentation_applies(r, current_request_id)]
+    current = [r for r in styles if r['presentation_scope'] == 'turn']
+    return (current or styles)[-1]['presentation_style'] if styles else None

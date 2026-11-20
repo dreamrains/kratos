@@ -1,6 +1,7 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
 from tests.support.component_drafts import component_draft
@@ -51,7 +52,7 @@ def test_original_n_retention_observation_action_and_no_inference_cross_interfac
     from tests.support.primary_text import exact_ref,replace_spans
     series=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['points'])
     req['context_claim_ids']=[point['id'],series['id']]
-    snap=HostSnapshot.freeze(**host)
+    snap=freeze_host_snapshot(**host)
     part=dict(kind='text',purpose=purpose,text=text,claim_refs=[series['id']])
     if expected=='accept':
         catalog=build_reference_catalog(host['claims'],requirements=host['requirements'])
@@ -133,7 +134,7 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     count=next(c for c in host['claims'] if c['scope']['dataset']=='orders' and c['label']=='记录数')
     from data_agent.agent.publication.contracts import HostSnapshot
     req['context_claim_ids']=[test['id'],count['id']]
-    snap=HostSnapshot.freeze(**host)
+    snap=freeze_host_snapshot(**host)
     parts=[dict(kind='claim',ref=cid) for cid in req['claim_ids']]+[dict(kind='text',purpose='interpretation',text=t,claim_refs=[c['id']]) for t,c in [(good,test),(bad,count)]]
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode(dict(schema=_CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[req['id']], parts=parts)]))).get('sections', []))
     (tmp_path/'n-method-local.json').write_text(json.dumps(dict(route=route,raw=raw,host=host,audits=audits,answer=loop._accepted_answer,error=error,Provider=0,semantic_model='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -536,13 +537,13 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     rid,result,_=_p1_original_call(loop,route,tool,args);audits=[]
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied')
-    from data_agent.agent.publication.runtime import current_confirmation_refs
+    from data_agent.agent.publication.snapshots import current_confirmation_refs
     from data_agent.agent.publication.contracts import HostSnapshot
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     snap=component_snapshot(loop,confirmation_refs=current_confirmation_refs(loop,current_request=False));host=snap.as_dict();req=host['requirements'][0]
     assert host['confirmation_refs'] and host['confirmation_refs'][0]['response']==response
     req['context_claim_ids']=list(req['claim_ids'])
-    snap=HostSnapshot.freeze(**host)
+    snap=freeze_host_snapshot(**host)
     from data_agent.agent.publication.answer_references import build_reference_catalog
     from tests.support.primary_text import exact_ref,replace_spans
     catalog=build_reference_catalog(host['claims'],requirements=host['requirements'])

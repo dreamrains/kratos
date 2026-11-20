@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from tests.support.audit_return import review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from tests.support.audit_return import bind, document
@@ -87,9 +87,10 @@ def test_current_fixed_author_never_converts_a_stale_numeric_response():
 
 @pytest.mark.parametrize('fault', ['none', 'source_map', 'invented_kind', 'old_proof'])
 def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
-    from data_agent.agent.publication.audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
     from tests.support.publication_runtime import reference_slots
-    from data_agent.agent.publication.live_review import PROTOCOL, scoped_request, review_view
+    from data_agent.agent.publication.review_contract import PROTOCOL
+    from data_agent.agent.publication.live_review import scoped_request, review_view
 
     q = request('比较之前应先核对分组和观察口径。', curve=False, root=True)
     q = scoped_request(dict(q, answer_context={'nodes': []}))
@@ -116,7 +117,8 @@ def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
 @pytest.mark.parametrize('fault', ['none', 'prior_array', 'bare_expression', 'unbound', 'wrong_literal'])
 def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(fault):
     from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog
-    from data_agent.agent.publication.live_review import PROTOCOL, review_view
+    from data_agent.agent.publication.review_contract import PROTOCOL
+    from data_agent.agent.publication.live_review import review_view
 
     q = request('D1为0.55。D7与D1比值约18.2%。')
     q.update(answer_context={'nodes': []}, shared_user_requests=[], wire_protocol=PROTOCOL)
@@ -165,7 +167,8 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
 @pytest.mark.parametrize('keep', ['b0', 'b99'])
 def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
     from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog
-    from data_agent.agent.publication.live_review import PROTOCOL, review_view
+    from data_agent.agent.publication.review_contract import PROTOCOL
+    from data_agent.agent.publication.live_review import review_view
 
     q = request('D7与D1比值约18.2%，可以验证未来留存。')
     q.update(answer_context={'nodes': []}, shared_user_requests=[], wire_protocol=PROTOCOL)

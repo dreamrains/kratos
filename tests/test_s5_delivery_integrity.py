@@ -36,7 +36,7 @@ def test_aggregate_result_rows_describe_the_child_not_the_original_source(engine
 
 
 def test_operation_identity_binding_does_not_require_a_model_data_read_grant(engine, monkeypatch):
-    from data_agent.agent.publication.native import capture_operation_binding
+    from data_agent.agent.operation_effects import capture_operation_binding
     loop, _ = engine
     identity = loop.context.workspace._publication_data_identity("orders")
     monkeypatch.setattr(loop.context.workspace, "get_data_identity", lambda _name: {})
@@ -294,7 +294,7 @@ def test_scope_resolution_retains_original_authority_and_is_atomic(engine, fault
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     from data_agent.agent.confirmation.service import ConfirmationVersionConflict
     from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from data_agent.agent.publication.requirements import necessary_scope_binding_version
+    from data_agent.agent.request_requirements import necessary_scope_binding_version
     content = "Use orders amount in the original window; preserve the complete goal."
     scope = {"datasets": ["orders"], "metrics": ["amount"], "quantity": "rows", "parameters": {"period_a": "original"}}
     # The current owner is the real original request/business and record-only

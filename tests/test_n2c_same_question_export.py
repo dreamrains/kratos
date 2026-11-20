@@ -43,7 +43,7 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
 @pytest.mark.parametrize('position', ['before', 'after'])
 def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fmt, position):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     loop, cfg = engine
     seed(loop)
     limit = '只统计 2026-09-01 当天的记录'
@@ -87,20 +87,20 @@ def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fm
     '并导出本次已保存报告，另计算cost合计',
 ])
 def test_unbound_action_or_additional_limits_never_erase_the_suffix(suffix):
-    from data_agent.agent.publication.requirements import _literal_measurement
+    from data_agent.agent.request_requirements import _literal_measurement
     measure = _literal_measurement('amount原合计，' + suffix)
     assert measure['restriction'] == suffix
 
 
 def test_explanation_does_not_discard_later_scope_or_another_measurement():
-    from data_agent.agent.publication.requirements import _verify_source_measurements
+    from data_agent.agent.request_requirements import _verify_source_measurements
     text = '报告orders的amount原合计，说明单位未知，只统计 2026-09-01 当天的记录。'
     measure, = _verify_source_measurements(text, 'orders', False, dataset='orders')
     assert '只统计 2026-09-01' in measure['restriction'] and not measure.get('day')
 
 
 def test_complete_trailing_explanation_preserves_plain_measurement():
-    from data_agent.agent.publication.requirements import _literal_measurement, _verify_source_measurements
+    from data_agent.agent.request_requirements import _literal_measurement, _verify_source_measurements
     assert _literal_measurement('记录数并说明解释和限制') == {'quantity':'rows','metrics':[]}
     assert _literal_measurement('amount原合计，并说明仍未核验的口径') == {'quantity':'sum','metrics':['amount']}
     assert _verify_source_measurements('报告orders的和平金额合计', 'orders', False, dataset='orders') == [
@@ -113,7 +113,7 @@ def test_complete_trailing_explanation_preserves_plain_measurement():
     ('amount合计及记录数', ['sum', 'rows']),
 ])
 def test_explanation_conjunction_is_not_a_new_calculation(operand, quantities):
-    from data_agent.agent.publication.requirements import _verify_source_measurements
+    from data_agent.agent.request_requirements import _verify_source_measurements
     measures = _verify_source_measurements(
         '报告orders的' + operand + '并说明解释和限制', 'orders.csv', False, dataset='orders')
     assert [m['quantity'] for m in measures] == quantities
@@ -140,7 +140,7 @@ def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(en
 @pytest.mark.parametrize('quotes', [('`', '`'), ('“', '”'), ('"', '"')])
 def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     import pandas as pd
-    from data_agent.agent.publication.requirements import _verify_source_measurements
+    from data_agent.agent.request_requirements import _verify_source_measurements
     from data_agent.agent.local_analysis_permission import bound_analysis_sources, local_action_allowed
     loop, _ = engine
     frame = pd.DataFrame({'A': [1., 2.], 'B': [3., 4.], 'A合计和B': [5., 6.]})
@@ -191,7 +191,7 @@ def test_quoted_measurement_keeps_the_real_column_in_the_saved_answer(engine, tm
     '只统计2026-09-01',
 ])
 def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffix):
-    from data_agent.agent.publication.requirements import _verify_source_measurements, _restricted
+    from data_agent.agent.request_requirements import _verify_source_measurements, _restricted
     from data_agent.agent.local_analysis_permission import bound_analysis_sources, local_action_allowed
     loop, _ = engine
     seed(loop)
@@ -218,7 +218,7 @@ def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffi
 def test_joint_day_measurements_use_one_real_scope_for_save_and_export(engine, tmp_path, filtered, fmt):
     import json
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.support.publication_runtime import published_refs
     from tests.test_native_business_contracts import PublicModel
     loop, cfg = engine

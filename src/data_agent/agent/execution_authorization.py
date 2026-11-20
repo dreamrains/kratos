@@ -209,7 +209,7 @@ def _create_execution_authorization_owner():
     def _canonical(loop):
         from data_agent.config import get_config
         from data_agent.session.history import load_canonical_history
-        from .publication.turns import current_request_root, request_source_view
+        from data_agent.agent.request_context import current_request_root, request_source_view
         history = load_canonical_history(loop.session_id)
         root = current_request_root(loop.context.analysis_state, history.messages)
         if root is None:
@@ -901,18 +901,18 @@ def _create_execution_authorization_owner():
                 raise ContractError('prior_measurement_readback_only', '本次只读回已交付统计，不再派发数据计算。',
                                     fault_scope='call', recoverability='correct_proposal')
         if name == 'export_conversation' and isinstance(arguments, dict) and arguments.get('reply_target') != 'current_answer':
-            from .publication.requirements import bound_report_export
+            from data_agent.agent.request_requirements import bound_report_export
             if bound_report_export(root):
                 raise ContractError('report_export_target', '本次原问要求导出本轮正式答复，请选择 current_answer。',
                                     fault_scope='call', recoverability='correct_proposal')
         if name == 'withdraw_current_analysis' and isinstance(arguments, dict):
-            from .publication.requirements import withdrawal_directive
+            from data_agent.agent.request_requirements import withdrawal_directive
 
             if withdrawal_directive(root, arguments.get('scope')) is False:
                 deny_action()
 
         if name in {'start_analysis', 'describe_dataset'}:
-            from .publication.requirements import upload_input_requested
+            from data_agent.agent.request_requirements import upload_input_requested
 
             uploads = root.get('request_upload_sources', {})
             targets = arguments['datasets'] if name == 'start_analysis' else [arguments['name']]
@@ -942,8 +942,7 @@ def _create_execution_authorization_owner():
                     '限定预览仅支持确定检验方案。请先提出本轮竞争假设及其实际检验，再请求所需统计。',
                     fault_scope='call', recoverability='correct_proposal')
         if name == 'preview_data':
-            from .publication.requirements import (analysis_obligation_sources, bound_comparison_preview,
-                                                   original_analysis_clauses, original_comparison_windows)
+            from data_agent.agent.request_requirements import analysis_obligation_sources, bound_comparison_preview, original_analysis_clauses, original_comparison_windows
 
             sources = analysis_obligation_sources(root)
             dataset = arguments.get('name')
@@ -976,7 +975,7 @@ def _create_execution_authorization_owner():
         if name in prohibited_terms and keyword_group_state(source['text'], prohibited_terms[name]) == 'negated':
             deny_action()
         if name == 'preview_data':
-            from .publication.requirements import preview_forbidden
+            from data_agent.agent.request_requirements import preview_forbidden
 
             if preview_forbidden(root):
                 raise ContractError('exploration_forbidden', '原问明确不要预览。请直接提出已核对象上的实际检验。',
@@ -1004,7 +1003,7 @@ def _create_execution_authorization_owner():
             # card or a quoted reply cannot stand in for a resolved card.
             from .local_analysis_permission import (awaiting_explicit_scope_selection,
                 current_analysis_sources, local_action_allowed)
-            from .publication.requirements import analysis_obligation_sources
+            from data_agent.agent.request_requirements import analysis_obligation_sources
 
             if (awaiting_explicit_scope_selection(loop, root)
                     and not local_action_allowed(loop, root, name, arguments,
@@ -1014,13 +1013,13 @@ def _create_execution_authorization_owner():
         if isinstance(arguments, dict):
             check_unit_proposal(loop, name, arguments)
             if name == 'start_analysis' and arguments.get('missing_source') is not None:
-                from .publication.requirements import check_missing_source_proposal
+                from data_agent.agent.request_requirements import check_missing_source_proposal
                 check_missing_source_proposal(loop, root, arguments['datasets'], arguments['missing_source'])
         return child, replacement
 
 
     def _action(name, arguments, *, canonical=False):
-        from .publication.native import operation_requested, operation_spec
+        from data_agent.agent.operation_effects import operation_requested, operation_spec
         if operation_requested(name, arguments):
             return operation_spec(name, arguments)
         if canonical:
@@ -1038,7 +1037,7 @@ def _create_execution_authorization_owner():
 
 
     def _continuation_target(loop, root, arguments, *, history=None, verified_history=None):
-        from .publication.requirements import business_task_binding, selected_business_task
+        from data_agent.agent.request_requirements import business_task_binding, selected_business_task
 
         binding = business_task_binding(loop.context, history=history, verified_history=verified_history)
         task, confirmed = selected_business_task(root, binding, arguments.get('task_id'))
@@ -1061,8 +1060,8 @@ def _create_execution_authorization_owner():
             return chart_input_arguments(loop.context, arguments)
         if (name == 'describe_dataset' and isinstance(arguments, dict)
                 and arguments.get('record_count') is True and 'sum_columns' not in arguments):
-            from .publication.requirements import request_analysis_delivery_bindings
-            from .publication.turns import current_request_root
+            from data_agent.agent.request_requirements import request_analysis_delivery_bindings
+            from data_agent.agent.request_context import current_request_root
 
             root = current_request_root(loop.context.analysis_state, loop.messages)
             if root is not None:
@@ -1133,8 +1132,8 @@ def _create_execution_authorization_owner():
 
     def _history_projection(loop, history, root, sources, expanded, *, rewrite=None, confirmation=None):
         from data_agent.session.history import request_message_owners
-        from .publication.runtime import _answer_origins
-        from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
+        from data_agent.agent.publication.answer_source import _answer_origins
+        from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES, prior_request_context
 
         try:
             messages = list(request_message_owners(expanded))
@@ -1391,7 +1390,7 @@ def _create_execution_authorization_owner():
 
     def _advance_request_sources(loop, root, record, current):
         """Replay only successful, exactly approved source writes in receipt order."""
-        from .publication.native import INPUT_OPERATIONS, DATASET_OPERATIONS, resolve_operation_effect
+        from data_agent.agent.operation_effects import INPUT_OPERATIONS, DATASET_OPERATIONS, resolve_operation_effect
         from .local_analysis_permission import recorded_local_input_allowed
 
         original = record['request_original']
@@ -1442,7 +1441,7 @@ def _create_execution_authorization_owner():
         ticket-verified input requests, proposed business targets. A plain
         upload ticket or a pre-existing same-name object is none of these."""
         from .local_analysis_permission import authorized_request_inputs
-        from .publication.requirements import analysis_obligation_sources
+        from data_agent.agent.request_requirements import analysis_obligation_sources
         bound = analysis_obligation_sources(root)
         inputs = authorized_request_inputs(loop, root)
         for proposal in record['request_original']['input']['proposed_actions'].values():
@@ -1453,7 +1452,7 @@ def _create_execution_authorization_owner():
     def _bounded_chart_license(loop, root, arguments, record):
         """Recheck the product of the exact comparison approved in this request."""
         from .local_analysis_permission import deny_action
-        from .publication.requirements import bound_comparison_charts, comparison_chart_prohibited
+        from data_agent.agent.request_requirements import bound_comparison_charts, comparison_chart_prohibited
         from data_agent.tools.registry import registry
         from data_agent.tools.visualization import comparison_chart_input
 
@@ -1472,7 +1471,7 @@ def _create_execution_authorization_owner():
 
     def _pending_comparison_previews(loop, root, requested):
         from .publication.facts import load_receipt_result
-        from .publication.requirements import analysis_obligation_sources
+        from data_agent.agent.request_requirements import analysis_obligation_sources
 
         sources = analysis_obligation_sources(root)
         pending = set(requested)
@@ -1491,7 +1490,7 @@ def _create_execution_authorization_owner():
 
 
     def _order_comparison_preview_actions(loop, root, actions):
-        from .publication.requirements import bound_comparison_preview
+        from data_agent.agent.request_requirements import bound_comparison_preview
 
         requested = bound_comparison_preview(root)
         if not requested:
@@ -1578,7 +1577,7 @@ def _create_execution_authorization_owner():
 
     def _bound_chart_proposal(loop, root, arguments):
         """Pre-receipt check for a chart proposed with its bound comparison."""
-        from .publication.requirements import bound_comparison_charts, comparison_chart_prohibited
+        from data_agent.agent.request_requirements import bound_comparison_charts, comparison_chart_prohibited
 
         if comparison_chart_prohibited(root):
             return False
@@ -1627,7 +1626,7 @@ def _create_execution_authorization_owner():
                     or (not _pending_study_candidates(rows, dataset)
                         and not _registered_study_candidates(loop, root, dataset))):
                 return False
-        from .publication.requirements import bound_comparison_preview
+        from data_agent.agent.request_requirements import bound_comparison_preview
 
         requested = bound_comparison_preview(root)
         if requested:
@@ -1642,7 +1641,7 @@ def _create_execution_authorization_owner():
 
 
     def _named_same_alias_replacement(loop, root, name, arguments):
-        from .publication.requirements import upload_input_requested
+        from data_agent.agent.request_requirements import upload_input_requested
 
         if name == 'reload_data':
             target = arguments.get('name')
@@ -1692,7 +1691,7 @@ def _create_execution_authorization_owner():
         from data_agent.tools.registry import registry
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
             deny_action, approved_preview_completed, approved_preview_scope)
-        from .publication.requirements import analysis_obligation_sources, bound_comparison_preview
+        from data_agent.agent.request_requirements import analysis_obligation_sources, bound_comparison_preview
         canonical = _canonical(loop)
         _, root, source, binding = canonical
         record = _current_record(loop, canonical)
@@ -1706,6 +1705,17 @@ def _create_execution_authorization_owner():
                     if record['request_original']['source_identities_original'].get(n) != identity}
         comparison_chart = name == 'create_chart' and isinstance(arguments, dict) and _bounded_chart_license(
             loop, root, arguments, record)
+        bound = current_analysis_sources(loop, analysis_obligation_sources(root))
+        from .execution_scope import dataset_arguments_for_tool
+        from data_agent.agent.operation_effects import INPUT_OPERATIONS
+        denied = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
+        blocked = (denied.intersection(dataset_arguments_for_tool(registry, name, arguments))
+                   if name not in INPUT_OPERATIONS and isinstance(arguments, dict) else set())
+        if blocked and not current_request_local_permission(loop, root, name, arguments, bound, {}):
+            raise ContractError('registration_dependency_pending',
+                '前置业务登记未成立，本动作未派发、没有执行效果。先修正 start_analysis 的原问绑定；'
+                '待绑定来源：' + '、'.join(sorted(blocked)),
+                path=['start_analysis', *sorted(blocked)], fault_scope='call', recoverability='correct_proposal')
         child, replacement = _check_action_scope(loop, root, source, name, arguments, authorized_sources=produced)
         if record is None and isinstance(arguments, dict) and _named_same_alias_replacement(loop, root, name, arguments):
             raise ContractError('source_replacement_inputs_pending',
@@ -1723,7 +1733,6 @@ def _create_execution_authorization_owner():
             from .publication.answer_source import carried_source_read
             if carried_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
                 return
-        bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         if child or current_request_local_permission(loop, root, name, arguments, bound, replacement) or comparison_chart:
             return
         if (approval := approved_preview_scope(root)) and approval['before_c14']:
@@ -1748,7 +1757,7 @@ def _create_execution_authorization_owner():
                     if name == 'describe_dataset' and any(
                             arguments['name'] in (proposal.get('business_target') or {}).get('source_data_identities', {})
                             for proposal in original['input']['proposed_actions'].values()):
-                        from .publication.requirements import request_business_owners
+                        from data_agent.agent.request_requirements import request_business_owners
                         owners = request_business_owners(loop.context.analysis_state, root)
                         if not any(arguments['name'] in owner.get('source_data_identities', {}) for owner in owners.values()):
                             deny_action()
@@ -1771,7 +1780,7 @@ def _create_execution_authorization_owner():
                     # Input operations own their write targets elsewhere; every
                     # other tool's dataset arguments are read targets here.
                     from .execution_scope import dataset_arguments_for_tool
-                    from .publication.native import INPUT_OPERATIONS
+                    from data_agent.agent.operation_effects import INPUT_OPERATIONS
                     read_targets = ([value for value in dataset_arguments_for_tool(registry, name, arguments)
                                      if isinstance(value, str)]
                                     if name not in INPUT_OPERATIONS else [])
@@ -1816,8 +1825,8 @@ def _create_execution_authorization_owner():
         from .execution_scope import dataset_arguments_for_tool
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
             approved_preview_completed, approved_preview_scope, staged_replacement_input)
-        from .publication.native import INPUT_OPERATIONS
-        from .publication.requirements import analysis_obligation_sources
+        from data_agent.agent.operation_effects import INPUT_OPERATIONS
+        from data_agent.agent.request_requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
         canonical = _canonical(loop)
         history, root, source, binding = canonical
@@ -2004,7 +2013,7 @@ def _create_execution_authorization_owner():
         return proposal or None
 
     def _require_resolved_reference(root, record, answer_ref, arguments):
-        from .publication.requirements import analysis_obligation_sources
+        from data_agent.agent.request_requirements import analysis_obligation_sources
         if record is None:
             raise ContractError('execution_rewrite_scope',
                 '原答尚未获本轮精确许可。请先明确本轮业务提议或核实原答。')

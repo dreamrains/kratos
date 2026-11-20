@@ -3,8 +3,8 @@
 from data_agent.session.history import load_canonical_history
 
 from .facts import _load_receipt_result_originals
-from .native import _input_effect, historical_source_operation, source_change_effect_matches
-from .requirements import _source
+from data_agent.agent.operation_effects import _input_effect, historical_source_operation, source_change_effect_matches
+from data_agent.agent.request_context import _source
 
 
 def _read_operation(context, receipt):

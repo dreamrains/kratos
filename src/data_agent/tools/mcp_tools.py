@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from data_agent.agent.publication.native import operation_deliveries
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 
@@ -146,7 +146,8 @@ def _capture_mcp_catalog_binding(context):
 
 
 def _verify_mcp_catalog_binding(context, receipt, result):
-    from data_agent.agent.publication.contracts import validate_mcp_catalog_binding, encode
+    from data_agent.agent.publication.source_scope import validate_mcp_catalog_binding
+    from data_agent.agent.publication.contracts import encode
     binding = receipt.get("mcp_binding")
     validate_mcp_catalog_binding(binding, context.session_id)
     if receipt["tool_name"] != "list_mcp_servers" or receipt["arguments"] or receipt.get("data_identities") or receipt.get("dataset_refs"):
@@ -174,7 +175,7 @@ def list_mcp_servers() -> str:
     name="add_mcp_server",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"add_mcp_server"),
     capability={"capability_id":"system.add_mcp_server","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Add or replace a global MCP server configuration.",
     parameters={
         "type": "object",
@@ -205,7 +206,7 @@ def add_mcp_server(
     name="enable_mcp_server",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"enable_mcp_server"),
     capability={"capability_id":"system.enable_mcp_server","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Enable a global MCP server configuration.",
     parameters={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
 )
@@ -217,7 +218,7 @@ def enable_mcp_server(name: str) -> ToolResult:
     name="disable_mcp_server",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"disable_mcp_server"),
     capability={"capability_id":"system.disable_mcp_server","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Disable a global MCP server configuration.",
     parameters={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
 )
@@ -233,7 +234,7 @@ def _set_mcp_server_enabled(name: str, enabled: bool) -> ToolResult:
     name="delete_mcp_server",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"delete_mcp_server"),
     capability={"capability_id":"system.delete_mcp_server","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="Delete a global MCP server configuration.",
     parameters={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
 )

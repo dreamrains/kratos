@@ -3,6 +3,10 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
+import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
+import data_agent.agent.publication.source_scope as _owner_data_agent_agent_publication_source_scope
+import data_agent.agent.publication.source_scope as _owner_data_agent_agent_publication_source_scope
 from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
@@ -223,7 +227,7 @@ def _native_describe(engine, *, condition=CONDITION, operation='filter'):
 
 def test_actual_filter_describe_has_one_symmetric_child_and_parent_window_fact(engine):
     from data_agent.agent.publication.deliveries import catalogue, matches, subject_row
-    from data_agent.agent.publication.native import project_filter_claim_subject, validate_filter_source_scope, revalidate_filter_source_scope
+    from data_agent.agent.publication.source_scope import project_filter_claim_subject, validate_filter_source_scope, revalidate_filter_source_scope
     loop, _, _, mean = _native_describe(engine)
     proof = validate_filter_source_scope(mean)
     assert mean['value'] == 30 and proof['parameters'] == WINDOW
@@ -287,7 +291,7 @@ def test_actual_filter_proof_fresh_fence_rejects_original_changes(engine, fault)
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.native import revalidate_filter_source_scope, project_filter_claim_subject
+    from data_agent.agent.publication.source_scope import revalidate_filter_source_scope, project_filter_claim_subject
     loop, cfg, source, mean = _native_describe(engine)
     proof = mean['target']['source_scope']
     selected = project_filter_claim_subject(mean, _scope('original', WINDOW), {'original': proof['source_data_identity']})
@@ -338,7 +342,7 @@ def test_actual_filter_proof_fresh_fence_rejects_original_changes(engine, fault)
 def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_facts(engine):
     from io import BytesIO
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.native import project_filter_claim_subject, revalidate_filter_source_scope
+    from data_agent.agent.publication.source_scope import project_filter_claim_subject, revalidate_filter_source_scope
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
     loop, cfg, _, mean = _native_describe(engine)
@@ -370,7 +374,7 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
 def test_actual_filter_proof_cold_owner_rechecks_originals_without_a_hot_context(engine):
     from data_agent.agent.context import use_agent_context, get_current_context
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.publication.native import revalidate_filter_source_scope, project_filter_claim_subject
+    from data_agent.agent.publication.source_scope import revalidate_filter_source_scope, project_filter_claim_subject
     loop, _, _, mean = _native_describe(engine)
     proof = mean['target']['source_scope']
     selected = project_filter_claim_subject(mean, _scope('original', WINDOW), {'original': proof['source_data_identity']})
@@ -390,7 +394,7 @@ def test_actual_filter_proof_cold_owner_rechecks_originals_without_a_hot_context
 def test_filter_original_source_reader_rejects_foreign_session_same_bytes(engine,monkeypatch):
     import hashlib
     from data_agent.tools import data_io
-    from data_agent.agent.publication.native import project_filter_claim_subject,revalidate_filter_source_scope
+    from data_agent.agent.publication.source_scope import project_filter_claim_subject, revalidate_filter_source_scope
     from data_agent.agent.context import get_current_context
     loop,cfg,source,mean=_native_describe(engine)
     proof=mean['target']['source_scope']
@@ -518,14 +522,14 @@ class _ProductViewEvidence:
 
         monkeypatch.setattr(turns.RequestFrame, 'capture', classmethod(issued))
         for module, name in [(runtime, 'snapshot_for_turn'),
-                             (runtime, 'collect_products'),
+                             (_owner_data_agent_agent_publication_products, 'collect_products'),
                              (runtime, '_baseline_expected_views'),
                              (artifact_refs, '_hydrate_current_trust_ref'),
                              (runtime, '_baseline_product_views'),
                              (accepted_answer_owner, '_snapshot_current_identities'),
                              (accepted_answer_owner, '_claim_current_identities'),
-                             (runtime, '_filter_historical_producer_receipts'),
-                             (native, 'revalidate_filter_source_scope'),
+                             (_owner_data_agent_agent_publication_facts, '_filter_historical_producer_receipts'),
+                             (_owner_data_agent_agent_publication_source_scope, 'revalidate_filter_source_scope'),
                              (native, 'load_receipt_result'),
                              (runtime, 'load_receipt_result'),
                              (facts, 'load_receipt_result'),
@@ -730,7 +734,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
 def _confirm_real_product_scope(loop, scope, observations):
     """The original visible card, exact durable user choice and Store replay."""
     from data_agent.agent.loop import UserConfirmationRequired
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
     from data_agent.tools.registry import registry
     from tests.support.publication_runtime import kernel_request_frame
@@ -987,7 +991,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 def foreign_read():
                     other=AgentLoop(client=object(),auxiliary_llm_client=object(),session_id='foreign_requirement_reference')
                     with use_agent_context(other.context),pytest.raises(ContractError) as denied:
-                        native.revalidate_filter_source_scope(parent_product)
+                        _owner_data_agent_agent_publication_source_scope.revalidate_filter_source_scope(parent_product)
                     return denied.value,other.context
                 denied,foreign_owner=Context().run(foreign_read)
                 assert denied.code=='filter_scope_current'
@@ -1014,7 +1018,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 assert frame.answer_baseline(loop,slot,with_products=True)[0]==selected_baseline
                 observations.save('actual-multi-baseline-reference-guards',wire=wire,baseline=selected_baseline,
                     foreign_code=denied.code,original_scope=vars(original_scope))
-            assert native.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
+            assert _owner_data_agent_agent_publication_source_scope.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
             rewrite_arguments=deepcopy(response.tool_calls[0].arguments)
             assert turns.prepare_terminal_draft(loop,response) is None
             response=_issue_real_product_view_response(loop,main,reviewer,observations)
@@ -1154,7 +1158,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
             assert load_canonical_history(loop.session_id).sha256 == history_before
             assert runtime.current_confirmation_refs(loop) == confirmations_before
             assert all((cfg.sessions_resolved / loop.session_id / p).read_bytes() == b for p, b in receipt_bytes.items())
-            assert native.revalidate_filter_source_scope(native_mean) is None, 'Child-only primitive grants no parent scope.'
+            assert _owner_data_agent_agent_publication_source_scope.revalidate_filter_source_scope(native_mean) is None, 'Child-only primitive grants no parent scope.'
             before_commit = len(observations.events)
             notice = runtime.commit(loop, {'role': 'assistant'}, answer['body'])
             committed_events = observations.events[before_commit:]

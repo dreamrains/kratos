@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from data_agent.agent.publication.native import operation_deliveries
+from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 import re
@@ -515,7 +515,7 @@ def cleaning_input_fields(context, arguments, tool):
     input_fields=lambda context, arguments: cleaning_input_fields(context, arguments, 'apply_type_conversion'),
     declare=lambda context,arguments:operation_deliveries(context,arguments,"apply_type_conversion"),
     capability={"capability_id":"data.apply_type_conversion","category":"data_transform"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description="对指定列执行类型转换。column 为列名，target_type 为: datetime/numeric/percentage_to_float/bool/category/date_int_to_datetime/numeric_with_suffix。也可以传 auto=true 自动应用所有建议转换。",
     schema_overrides={
         "name": {"description": "数据集名称"},
@@ -595,7 +595,7 @@ _OUTLIER_STRATEGIES = {
     input_fields=lambda context, arguments: cleaning_input_fields(context, arguments, 'clean_data'),
     declare=lambda context,arguments:operation_deliveries(context,arguments,"clean_data"),
     capability={"capability_id":"data.clean_data","category":"data_transform"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
+    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
     description=(
         "对数据集执行显式清洗：缺失值处理、去重、异常值处理。"
         "missing_strategy: keep（保留缺失值）/ drop（删除行）/ fill_mean / fill_median / fill_mode / fill_constant。"

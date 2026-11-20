@@ -7,10 +7,9 @@ from copy import deepcopy
 import json
 import re
 
-from .contracts import ContractError, encode, fields, METHOD_SCOPE_GUIDANCE
+from data_agent.agent.publication.contracts import ContractError, encode, fields, METHOD_SCOPE_GUIDANCE
 
 
-PROTOCOL = 'open_content_review.verdict.v2'
 INSTRUCTIONS = (
     '审核新增开放文字、命题关系与剩余原问义务。宿主证明事实并固定实际产品。'
     '按 response_contract 返回一个 JSON 对象，每个 decision_slots 键恰有一次裁决，字段限该槽 return_contract。'
@@ -29,7 +28,6 @@ INSTRUCTIONS = (
 
 
 def _retained_bindings(request, part):
-    from .review_contract import scoped_literal_evidence
     return {f'b{i}': row for i, row in enumerate(scoped_literal_evidence(request, part)[0])}
 
 
@@ -60,12 +58,11 @@ def output_reserve(view, client):
     return max(min(cfg.publication_review_max_tokens, physical), needed)
 
 
-
 def fix_scope(view, response):
     """Observe actual replacement scope without inventing a quality threshold."""
     from difflib import SequenceMatcher
-    from .contracts import strict_loads
-    from .audit import MAX_AUDIT_BYTES
+    from data_agent.agent.publication.contracts import strict_loads
+    from data_agent.agent.publication.review_contract import MAX_AUDIT_BYTES
     rows=[]
     try:
         raw=strict_loads(response.text,max_bytes=MAX_AUDIT_BYTES)
@@ -104,9 +101,8 @@ def _decision_fields(part, disposition):
 
 def scoped_request(request):
     """Freeze actual request membership; no words or labels classify duties."""
-    from .review_sources import mechanical_source_refs
-    from .review_contract import literal_identity, scoped_literal_evidence
-    from .contracts import digest
+    from data_agent.agent.publication.review_sources import mechanical_source_refs
+    from data_agent.agent.publication.contracts import digest
     active = deepcopy(request)
     active['wire_protocol'] = PROTOCOL
     claims = {claim['id']: claim for claim in active['claims']}
@@ -246,7 +242,7 @@ def _lean_claim(claim, slot, source_versions):
 
 
 def review_view(request):
-    from .audit import decision_slots
+    from data_agent.agent.publication.review_contract import decision_slots
 
     decisions = decision_slots(request)
     context = request.get('answer_context', {})
@@ -297,7 +293,7 @@ def review_view(request):
         part['sources'] = [slots[ref] for ref in part['sources'] if ref in slots]
     labels = request.get('claim_source_labels', {})
     claims = [_lean_claim(claim, slots[claim['id']], labels.get(claim['id'])) for claim in selected]
-    from .audit import AUDIT_CHANNEL, RETURN_FIELDS
+    from data_agent.agent.publication.review_contract import AUDIT_CHANNEL, RETURN_FIELDS
     result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims,
               'response_contract': {'command': AUDIT_CHANNEL, 'keys': sorted(RETURN_FIELDS),
                                     'decision_slots': list(parts)}}
@@ -315,7 +311,7 @@ def review_view(request):
     result['products'] = {product_slots[ref]: product for ref, product in products.items()}
     selected_sources = {product['source'] for product in products.values() if product['kind'] == 'claim'}
     result['unselected_evidence'] = [claim['id'] for claim in claims if claim['id'] not in selected_sources]
-    from .deliveries import chart_publication_gap
+    from data_agent.agent.publication.deliveries import chart_publication_gap
     unpublished = [{'type':p['type'],'description':p['description'],
         'dataset':p.get('target',{}).get('dataset'), 'gap':chart_publication_gap(p)}
         for p in context.get('unpublished_artifacts', ()) if chart_publication_gap(p)]
@@ -332,7 +328,7 @@ def review_view(request):
         'segments': [slot for slot, part in decisions.items() if part['kind']=='text'],
         'products': [product_slots[ref] for ref in products if ref in selected_refs - historical_refs]}
     result['rendered_candidate'] = context.get('rendered_candidate')
-    from .review_rules import rule_catalog
+    from data_agent.agent.publication.review_rules import rule_catalog
     rules = rule_catalog(request) if any(p.get('review_rule_ids') for p in decisions.values()) else {}
     for slot, part in decisions.items():
         if part['kind'] == 'request':
@@ -344,8 +340,7 @@ def review_view(request):
 
 
 def _rewrite(request, part, replacement):
-    from .contracts import text
-    from .review_contract import compile_correction, unmeasured_knowledge_candidate
+    from data_agent.agent.publication.contracts import text
 
     replacement = text(replacement, limit=16000)
     runs = []
@@ -360,12 +355,10 @@ def _rewrite(request, part, replacement):
                               knowledge_review=unmeasured_knowledge_candidate(request,part))
 
 
-
 def prepare_decision(request, part, authored):
     """Check and compile one returned slot before it enters the composition."""
-    from .audit import MAX_REASON_CHARS
-    from .contracts import text
-    from .review_contract import scoped_literal_evidence
+    from data_agent.agent.publication.review_contract import MAX_REASON_CHARS
+    from data_agent.agent.publication.contracts import text
 
     row = dict(authored)
     disposition = row.get('disposition')
@@ -406,8 +399,8 @@ def prepare_decision(request, part, authored):
 
 def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
     """Settle one semantic vote on the host-fixed retained composition."""
-    from .audit import _failed, require_obligation_checks
-    from .contracts import digest
+    from data_agent.agent.publication.review_contract import _failed
+    from data_agent.agent.publication.contracts import digest
     original = {part['part_id']: part for part in request['parts']}
     actual = {p['ref'] for p in request.get('answer_context', {}).get('selected_products', ())}
     actual.update(ref for row in request.get('answer_context', {}).get('historical_delivery', ())
@@ -450,3 +443,180 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
         except (ValueError, TypeError, KeyError) as exc:
             rows[pid] = _failed(dict(row, disposition='unassessed'), exc, ['request', pid] + getattr(exc, 'path', []))
     return rows
+
+
+from copy import deepcopy
+from data_agent.agent.publication.contracts import ContractError, digest, encode, fields
+from data_agent.agent.publication.numeric_literals import numeric_atoms
+
+def _source_literal_roles(request, part):
+    """Resolve original syntax before either authored or reviewed partitions."""
+    from data_agent.agent.publication.answer_references import literal_roles
+    origin = part.get('text_origin')
+    if origin is None:
+        return literal_roles(request, part)
+    if not isinstance(origin, dict) or 'text' not in origin:
+        raise ContractError('audit_literal_units', '原文单元须保本次唯一完整父文，缺失或父来源循环时拒绝。')
+    fields(origin, {'parent_part_id', 'text', 'sha256', 'source', 'substring_sha256'})
+    parent_text, span = origin['text'], origin['source']
+    parent_hash, child_hash = origin['sha256'], origin['substring_sha256']
+    if (not isinstance(parent_text, str) or not isinstance(span, dict)
+            or set(span) != {'start', 'end'} or type(span['start']) is not int or type(span['end']) is not int
+            or not 0 <= span['start'] < span['end'] <= len(parent_text)
+            or parent_hash != digest(parent_text)
+            or parent_text[span['start']:span['end']] != part['text']
+            or child_hash != digest(part['text'])):
+        raise ContractError('audit_literal_units', '原文单元身份不属于原父片段。')
+    start, end = span['start'], span['end']
+    parent_roles = literal_roles(request, dict(part, text=parent_text))
+    if any(token['source']['start'] < boundary < token['source']['end']
+           for token in numeric_atoms(parent_text, opaque_spans=[r['source'] for r in parent_roles]) for boundary in (start, end)):
+        raise ContractError('audit_literal_units', '不能把一个原文字面数量拆开。')
+    roles = []
+    # A slice cannot turn an inline number into a list marker or a filename
+    # suffix into a new label.
+    for role in parent_roles:
+        source = role['source']
+        if source['end'] <= start or end <= source['start']:
+            continue
+        if not start <= source['start'] < source['end'] <= end:
+            raise ContractError('audit_literal_units', '不能拆断一个完整来源标签或语法身份。')
+        item = deepcopy(role)
+        item['source'] = {'start': source['start']-start, 'end': source['end']-start}
+        roles.append(item)
+    return roles
+
+def literal_evidence(request, part):
+    """Only recompiled host references and original typed roles cover digits."""
+    from data_agent.agent.publication.answer_references import validate_host_bindings
+    return validate_host_bindings(request, part), _source_literal_roles(request, part)
+
+def analyze_literals(request, part):
+    evidence = literal_evidence(request, part)
+    return (*evidence, quantity_atoms(request, part, evidence=evidence))
+
+def literal_identity(part):
+    return digest(encode([part.get(key) for key in (
+        'purpose', 'text', 'requirement_ids', 'claim_refs', 'host_bindings', 'text_origin')]))
+
+def scoped_literal_evidence(request, part):
+    return request.get('_text_evidence', {}).get(literal_identity(part)) or analyze_literals(request, part)
+
+def quantity_atoms(request, part, *, evidence=None):
+    """Return quantities outside the current segment's validated literal spans."""
+    bindings, roles = literal_evidence(request, part) if evidence is None else evidence
+    spans = [row['source'] for row in bindings + roles]
+    return [atom for atom in numeric_atoms(part['text'], opaque_spans=[r['source'] for r in roles]) if not any(
+        span['start'] <= atom['source']['start'] and atom['source']['end'] <= span['end']
+        for span in spans)]
+
+def quantity_binding_context(host, *, requirements=None, rule_context=None):
+    """Actual snapshot inputs; generation/intent flags grant no quantity role."""
+    return {'claims':host['claims'],
+            'requirements':host['requirements'] if requirements is None else requirements,
+            'rule_context':rule_context or {},
+            '_result_context':bool(host['data_identities'] or host.get('uses_result_context'))}
+
+def unmeasured_knowledge_candidate(request, part):
+    """Input provenance for the existing semantic review, never an exemption.
+
+    These numbers have no empirical authority. Only the current typed review
+    can retain the proposed knowledge and settle its original question; its
+    gap/unavailable paths never acquire a numeric binding or a data product.
+    Ordinary result-context prose keeps the strict receipt quantity contract.
+    """
+    return (request.get('_result_context') is False
+            and part.get('kind')=='text' and part.get('purpose')=='knowledge'
+            and not request['claims']
+            and not request.get('answer_context',{}).get('selected_products')
+            and not any(r.get('business_context') or r.get('necessary_scope')
+                        or r.get('claim_ids') or r.get('artifact_ids')
+                        for r in request['requirements']))
+
+def compile_correction(request, part, runs, *, retained=None, knowledge_review=False):
+    """A correction may use verified references without choosing new products."""
+    from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog, selected_inline_claim_refs
+    if not isinstance(runs, list) or any(isinstance(run, dict) and 'expression' in run for run in runs):
+        raise ContractError('audit_correction', '审核纠偏只可引用现有产品，不发起新计算。')
+    compiled = compile_runs(runs, part_reference_catalog(request, part), retained=retained)
+    if not compiled['text'].strip() or compiled['text'] == part['text']:
+        raise ContractError('audit_correction', '纠偏须给出实际变化的非空正文。')
+    corrected = {**part, 'text': compiled['text'], 'host_bindings': compiled['host_bindings']}
+    corrected.pop('text_origin', None)
+    evidence = analyze_literals(request, corrected)
+    unbound = evidence[2]
+    if unbound:
+        from collections import Counter
+        original_literals=Counter(a['literal'] for a in scoped_literal_evidence(request, part)[2])
+        retained_literals=Counter(a['literal'] for a in unbound)
+        if (not knowledge_review or not unmeasured_knowledge_candidate(request,part)
+                or retained_literals-original_literals):
+            raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用；知识修订不得新增无据数字。')
+    original = set(selected_inline_claim_refs(part.get('host_bindings', [])))
+    corrected_products = set(selected_inline_claim_refs(corrected['host_bindings']))
+    published = {row['ref'] for row in request.get('answer_context', {}).get('selected_products', ())
+                 if row['kind'] == 'claim' and set(part['requirement_ids']).intersection(row.get('requirement_ids', ()))}
+    if not original <= corrected_products <= original | published:
+        raise ContractError('audit_correction_products', '审核纠偏不得移除或新增终稿选择的产品。')
+    return corrected, evidence
+
+from data_agent.agent.publication.review_contract import PROTOCOL
+
+
+from data_agent.agent.publication.contracts import ContractError
+from data_agent.agent.publication.review_sources import review_evidence_refs
+
+def require_obligation_checks(request, part, decision, parts, decisions):
+    if decision['disposition'] != 'accept':
+        return
+    checks = decision['obligation_checks']
+    if not checks:
+        raise ContractError('audit_obligations', '原请求覆盖缺少原义务核对。')
+    for check in checks:
+        start, end = check['source']['start'], check['source']['end']
+        if not 0 <= start < end <= len(part['text']):
+            raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')
+        support = check['support_refs']
+        if check['outcome'] == 'missing' or not support:
+            raise ContractError('audit_obligation_missing', '原必要义务仍有缺失或没有保留交付支持。')
+        if any(ref in parts and (parts[ref]['kind'] not in {'text', 'hypothesis'}
+                or decisions[ref]['disposition'] != 'accept') for ref in support):
+            raise ContractError('audit_obligation_support', '原义务引用了被拒或未核内容。')
+        from data_agent.agent.publication.answer_references import selected_inline_claim_refs
+        inline_products = {cid for ref in support if ref in parts and parts[ref]['kind'] == 'text'
+                           for cid in selected_inline_claim_refs(decisions[ref].get('host_bindings', []))}
+        if not inline_products.issubset(set(review_evidence_refs(request, part))):
+            raise ContractError('audit_obligation_support', '正文引用的完整产品不属于该原义务允许范围。')
+        if check['kind'] == 'operation':
+            effects = [e for e in request.get('answer_context', {}).get('effects', []) if e['id'] in support]
+            if check['outcome'] != 'satisfied' or not effects or any(e.get('completion_gap') for e in effects):
+                raise ContractError('audit_obligation_operation', '必要操作须有当前已核完整效果；说明或建议不代替执行。')
+            continue
+        if check['kind'] != 'result' or check['outcome'] != 'satisfied':
+            continue
+        supported_products = [c for c in request['claims'] if c['id'] in set(support) | inline_products]
+        from data_agent.agent.publication.deliveries import claim_is_result_product
+        owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
+        products = [c for c in supported_products if any(claim_is_result_product(c, r) for r in owners)]
+        unavailable = {product['id'] for requirement in request.get('requirements', [])
+            if requirement['id'] in part['requirement_ids']
+            for product in requirement.get('gap_context',{}).get('products',[])}
+        if unavailable.intersection(set(support) | inline_products):
+            raise ContractError('audit_obligation_result', '必要结果引用了不可核来源产品；辅助成功不能代替缺失证明。')
+        hypothesis_results = [parts[ref] for ref in support if ref in parts and parts[ref]['kind']=='hypothesis']
+        for hypothesis in hypothesis_results:
+            relation = decisions[hypothesis['part_id']]
+            evidence = set(relation['evidence_refs']) & set(hypothesis['claim_refs'])
+            measurements = [c for c in request['claims'] if c['id'] in evidence]
+            if (relation.get('relation') not in {'supported','refuted'} or not measurements
+                    or any(c.get('target',{}).get('completion_gap') or c.get('value') is None for c in measurements)):
+                raise ContractError('audit_obligation_result', '必要关系结果仍未决、无当前测量或引用了未完成方法；辅助事实不能提升其证明等级。')
+        if not (
+                products or hypothesis_results or any(artifact['id'] in support
+                    for artifact in request.get('answer_context', {}).get('artifacts', []))):
+            raise ContractError('audit_obligation_result', '必要结果须有实际发表的已核产品；解释或业务登记不代替计算结果。')
+        if (any(
+                c.get('target', {}).get('completion_gap') or c.get('value') is None for c in supported_products)
+                or any(a['id'] in support and a.get('target',{}).get('completion_gap')
+                    for a in request.get('answer_context',{}).get('artifacts',[]))):
+            raise ContractError('audit_obligation_result', '必要结果支持引用含未完成产品，其他辅助事实不能提升其证明等级。')

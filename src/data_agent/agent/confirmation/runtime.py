@@ -34,7 +34,7 @@ from data_agent.agent.confirmation.actions import (
 
 def necessary_scope_pending(loop, root):
     """Only an applicable necessary-scope selection releases its own dependency."""
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
 
     if not root.get('confirmation_order'):
@@ -50,7 +50,7 @@ def necessary_scope_pending(loop, root):
 
 def confirmation_order(root):
     """Anchor an explicit user-choice prerequisite in this canonical message."""
-    from data_agent.agent.publication.requirements import _without_upload_footer
+    from data_agent.agent.request_requirements import _without_upload_footer
 
     original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     match = re.search(r'(?:^|[。；;！？!，,\n])\s*(?:请\s*)?先(?P<choice>[^。；;！？!]+)'
@@ -96,8 +96,8 @@ def canonical_scope_question(loop, arguments):
                 'related_task_id', 'related_spec_id'))):
         return arguments
     from pandas.api.types import is_numeric_dtype
-    from data_agent.agent.publication.requirements import _without_upload_footer
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_requirements import _without_upload_footer
+    from data_agent.agent.request_context import current_request_root
 
     root = current_request_root(loop.context.analysis_state, loop.messages)
     uploads = root.get('request_upload_sources', {}) if root else {}
@@ -190,13 +190,9 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
                             fault_scope='call',recoverability='correct_proposal') from error
     if isinstance(parsed,dict) and parsed.get('schema')=='necessary_scope_amendment.v1':
         return build_scope_amendment_candidate(loop,frame,parsed,turn_id=turn_id)
-    from data_agent.agent.publication.requirements import (
-        NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements,
-        necessary_scope_binding, necessary_scope_binding_version,
-        necessary_scope_choices, propose_necessary_scope,
-    )
+    from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding, necessary_scope_binding_version, necessary_scope_choices, propose_necessary_scope
     from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
     history=load_canonical_history(loop.session_id)
     effective=load_confirmed_scope_requirements(loop.context.analysis_state,history)
@@ -343,7 +339,7 @@ def build_measurement_mapping_candidate(
             or not isinstance(workspace, (Workspace, WorkspaceProxy))):
         return None
     # The same byte-bound canonical source resolver is used before and after compaction.
-    from data_agent.agent.publication.requirements import _source
+    from data_agent.agent.request_context import _source
     try:
         content = _source(canonical_history, source_message_ref)
     except (ValueError, OSError, KeyError, TypeError):
@@ -753,8 +749,8 @@ def confirmation_ids_for_request(state, messages, records, *, include_retired=Fa
     request with no selected business has no authority over another request's card.
     This view never changes a record or borrows an execution cursor as ownership.
     """
-    from data_agent.agent.publication.turns import current_request_root
-    from data_agent.agent.publication.requirements import selected_business_owners
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.request_requirements import selected_business_owners
     if not any(m.get('role') == 'user' and m.get('request_id') for m in messages):
         return set() if any(r.get('request_root') for r in state.answer_requirements) else None
     root = current_request_root(state, messages)
@@ -796,7 +792,7 @@ def confirmation_ids_for_request(state, messages, records, *, include_retired=Fa
 
 def original_confirmation_request(state, messages, record):
     """Find the exact active original that owns this durable continuation."""
-    from data_agent.agent.publication.turns import canonical_request_message, current_request_root
+    from data_agent.agent.request_context import canonical_request_message, current_request_root
 
     prepared = record.continuation_context
     request_id = prepared.get('request_id')
@@ -814,7 +810,7 @@ def original_confirmation_request(state, messages, record):
 def historical_confirmation_payloads(state, messages, records, *, active_id, context=None, project_name=None):
     """Read still-current original cards without selecting a request or opening a run."""
     from data_agent.agent.context import AgentContext, use_agent_context
-    from data_agent.agent.publication.turns import bind_confirmation_request, current_request_root
+    from data_agent.agent.request_context import bind_confirmation_request, current_request_root
     from data_agent.session.workspace import Workspace
 
     current = current_request_root(state, messages)
@@ -1134,7 +1130,9 @@ def metric_scope_formula_description(formula: dict[str, Any]) -> str:
 
 def _host_confirmation_binding(context, scope, requirement_ids=None):
     """Bind only uniquely declared current needs and existing read permissions."""
-    from data_agent.agent.publication.requirements import ORIGIN, _source, target_datasets
+    from data_agent.agent.request_requirements import ORIGIN
+    from data_agent.agent.request_context import _source
+    from data_agent.agent.request_requirements import target_datasets
     from data_agent.session.history import load_canonical_history
     state = context.analysis_state
     if state is None or scope is None or scope.phase == "error":
@@ -1276,8 +1274,8 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
             if host_curve_sensitivity_without_window(context, scope):
                 params['host_nonblocking_reason'] = '当前已核原需求的全部原生曲线敏感性交付不依赖日期窗口；保留真实混合时段缺口。'
         if candidate.source == 'ask_user_question' and scope is not None and scope.phase != 'error':
-            from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
-            from data_agent.agent.publication.turns import current_request_root
+            from data_agent.agent.request_requirements import load_confirmed_scope_requirements
+            from data_agent.agent.request_context import current_request_root
             from data_agent.session.history import load_canonical_history
 
             state = context.analysis_state
@@ -1369,7 +1367,7 @@ def _can_record_suspended_scope(record, context, request_id, payload, frozen):
     from types import SimpleNamespace
     from data_agent.agent.execution_authorization import require_tool_permission
     from data_agent.agent.publication.contracts import strict_loads
-    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history, request_message_owners
     from data_agent.session.public_messages import _expanded_public_history
 
@@ -1411,11 +1409,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
         from data_agent.session.uploads import validate_upload_object_binding_candidate
         return validate_upload_object_binding_candidate(context, record)
     if record.source=='host_necessary_scope.v1':
-        from data_agent.agent.publication.requirements import (
-            NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements,
-            necessary_scope_binding, necessary_scope_binding_version,
-            necessary_scope_choices, resolve_necessary_replacement, selected_necessary_scope_choices,
-        )
+        from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding, necessary_scope_binding_version, necessary_scope_choices, resolve_necessary_replacement, selected_necessary_scope_choices
         from data_agent.agent.publication.contracts import encode
         from data_agent.agent.confirmation.models import ConfirmationStatus
         from data_agent.agent.confirmation.store import ConfirmationStore
@@ -1450,7 +1444,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
             relevant_frozen={**frozen,'objects':{n:i for n,i in frozen['objects'].items() if n in names}}
             authority=frozen.get('metadata_authority')
             if authority is not None:
-                from data_agent.agent.publication.requirements import _validate_metadata_scope_authority
+                from data_agent.agent.request_requirements import _validate_metadata_scope_authority
                 _validate_metadata_scope_authority(authority,payload,frozen['objects'])
                 authority={**authority,'source_receipts':{n:v for n,v in authority['source_receipts'].items() if n in names}}
                 relevant_frozen['metadata_authority']=authority
@@ -1498,7 +1492,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
         except (OSError, ValueError, KeyError, TypeError, PermissionError):
             return False
     if record.source=='native_business':
-        from data_agent.agent.publication.requirements import business_task_binding
+        from data_agent.agent.request_requirements import business_task_binding
         binding=record.resolution_params.get('business_task_binding',{})
         return binding==business_task_binding(context,unfinished=binding.get('unfinished',False),data=binding.get('data'))
     binding = record.resolution_params.get("host_binding")
@@ -1534,9 +1528,7 @@ def _full_table_count_requirements(required, *, confirmed=False):
 def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
     """One visible present choice for a named delta to an unclosed original."""
     from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.publication.requirements import (AMENDMENT_SCHEMA,AMENDMENT_SOURCE,
-        propose_scope_amendment,scope_amendment_binding,necessary_scope_binding_version,
-        verify_scope_amendment_targets,load_confirmed_scope_requirements)
+    from data_agent.agent.request_requirements import AMENDMENT_SCHEMA, AMENDMENT_SOURCE, propose_scope_amendment, scope_amendment_binding, necessary_scope_binding_version, verify_scope_amendment_targets, load_confirmed_scope_requirements
     from data_agent.agent.publication.contracts import ContractError,digest,encode
     from data_agent.session.history import load_canonical_history
     history=load_canonical_history(loop.session_id)
@@ -1583,9 +1575,7 @@ def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
 
 def scope_amendment_is_current(record,*,context,scope):
     from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.publication.requirements import (AMENDMENT_SCHEMA,AMENDMENT_SOURCE,
-        load_confirmed_scope_requirements,scope_amendment_binding,necessary_scope_binding_version,
-        verify_scope_amendment_targets)
+    from data_agent.agent.request_requirements import AMENDMENT_SCHEMA, AMENDMENT_SOURCE, load_confirmed_scope_requirements, scope_amendment_binding, necessary_scope_binding_version, verify_scope_amendment_targets
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.config import get_config

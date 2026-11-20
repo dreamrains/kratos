@@ -43,7 +43,7 @@ def declared_input(engine, declaration, *, column='retention', scale='fraction')
 def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(engine, declaration, scale, unit):
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.models import ConfirmationRequest
-    from data_agent.agent.publication.requirements import resolve_confirmation
+    from data_agent.agent.request_requirements import resolve_confirmation
     from data_agent.session.history import load_canonical_history
     loop, cfg, rid = declared_input(engine, declaration, scale=scale)
     loaded = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only()

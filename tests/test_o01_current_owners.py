@@ -156,7 +156,7 @@ def test_original_classifier_inputs_survive_current_lossless_source_contract(ori
     Old data-summary text is retained as historical context, not promoted to
     a dataset receipt, an execution permission, or a semantic completion.
     """
-    from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source
+    from data_agent.agent.request_context import request_source_view, public_request_source, expand_request_source
     from data_agent.agent.publication.contracts import ContractError
     question = original['question']
     history = SimpleNamespace(messages=[{'role':'user', 'request_id':'original', 'content':question}], sha256='unit-history')
@@ -179,7 +179,7 @@ def test_original_classifier_inputs_survive_current_lossless_source_contract(ori
 
 @pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole', 'old_shape'])
 def test_public_source_contract_rejects_positional_corruption(fault):
-    from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source
+    from data_agent.agent.request_context import request_source_view, public_request_source, expand_request_source
     from data_agent.agent.publication.contracts import ContractError
     question = '你好；保留原问题，计算结果。'
     source = public_request_source(request_source_view(SimpleNamespace(session_id='o01-negative'),

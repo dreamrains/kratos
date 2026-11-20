@@ -9,7 +9,7 @@ from tests.support.publication_runtime import _NativeProductModel
 
 def source_unit_disclosures(loop):
     """Observe native unit disclosures; callers explicitly choose the owners."""
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     loop._auto_save()
     return [gap['public_context'] for gap in collect_products(loop.context.analysis_state,loop.session_id)[2]
         if gap.get('public_context',{}).get('kind')=='source_unit']

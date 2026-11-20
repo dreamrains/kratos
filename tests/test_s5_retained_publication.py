@@ -27,7 +27,7 @@ def fixed_review(seen, dispositions=(), *, coverage='accept', fault=None):
                     for i, p in enumerate(content)}
         from tests.support.review_contract_author import live_verdict
         if live_verdict(request):
-            from data_agent.agent.publication.audit import decision_slots
+            from data_agent.agent.publication.review_contract import decision_slots
             if fault is not None:
                 raise ValueError('Retired support-selection faults need an explicit current-protocol witness.')
             decisions={}
@@ -57,7 +57,7 @@ def test_coverage_cannot_depend_on_rejected_missing_background_or_cyclic_support
     # Source selection is now host-owned. Challenge that owner's unchanged
     # result-support guard directly; no fixture may silently drop an obsolete
     # model field and call the original source fault exercised.
-    from data_agent.agent.publication.audit import require_obligation_checks
+    from data_agent.agent.publication.live_review import require_obligation_checks
     from data_agent.agent.publication.contracts import ContractError
     q = seen[0]; root = deepcopy(next(p for p in q['parts'] if p['kind']=='request'))
     root.pop('unsettled_ranges', None)

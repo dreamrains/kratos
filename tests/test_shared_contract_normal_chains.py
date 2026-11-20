@@ -382,7 +382,7 @@ class _WindowReviewer(_Reviewer):
                 check["parameters"] = deepcopy(_AFTER_WINDOW["parameters"])
 
     def _decisions(self,request):
-        from data_agent.agent.publication.live_review import PROTOCOL
+        from data_agent.agent.publication.review_contract import PROTOCOL
         if request.get('protocol')==PROTOCOL:
             # Scoped verdict.v2 exposes the product values and effect, not the
             # internal window parameters; the answer's source_scope remains
@@ -438,7 +438,7 @@ class _WindowRewriteReviewer(_Reviewer):
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
     def _decisions(self, request):
-        from data_agent.agent.publication.live_review import PROTOCOL
+        from data_agent.agent.publication.review_contract import PROTOCOL
         if request.get('protocol') == PROTOCOL:
             mean, = [c for c in request['claims'] if c['label'] == 'amount：mean' and c['dataset'] == 'orders']
             assert mean['value'] == 30
@@ -596,7 +596,7 @@ def _answer(http, manager, sid, events, *, audit_status='reviewed'):
 
 def _receipt_originals(loop, cfg, sources, expected_calls):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.contracts import digest, encode
     receipts = loop.context.analysis_state.tool_receipts
     originals = []
@@ -659,7 +659,7 @@ def _source_original(loop, cfg, name, ticket, identity):
     """Observe the actual host or model input owner, without inventing a receipt."""
     import pandas as pd
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.workspace import _read_persisted_snapshot
     from data_agent.session.history import load_canonical_history
     session = (cfg.sessions_resolved / loop.session_id).resolve()
@@ -1100,7 +1100,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
             'user_response':'confirm_amendment','expected_version':card.version,'idempotency_key':'actual_last6_choice'}))
         loop,saved,answer=_answer(http,manager,sid,changed_window)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
     effective=load_confirmed_scope_requirements(loop.context.analysis_state,load_canonical_history(sid))
     root=next(r for r in effective if r['id']==before_owner['id'])

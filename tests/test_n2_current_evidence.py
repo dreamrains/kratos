@@ -1,4 +1,5 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import json
@@ -160,7 +161,7 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
     loop.messages.append({'role':'user','content':'请核对这个原请求。','request_id':'rootless_original'})
     save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':SCHEMA},merge_protect=False)
     before = load_canonical_history(loop.session_id)
-    snapshot=HostSnapshot.freeze(session_id=loop.session_id,turn_id='rootless_candidate',
+    snapshot=freeze_host_snapshot(session_id=loop.session_id,turn_id='rootless_candidate',
         history_revision=before.revision,requirement_revision=loop.context.analysis_state.requirement_revision,
         mode='consultation',requirements=[],claims=[],artifacts=[],data_identities={})
     raw = encode({'schema': SCHEMA, 'sections': []})
@@ -857,12 +858,12 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             compact_discovery(receipts)
         if not running_charts and sum(r['tool_name']=='create_chart' for r in receipts)==6:
             from data_agent.agent.workbench_view import build_workbench_view
-            from data_agent.agent.publication.turns import current_request_root
+            from data_agent.agent.request_context import current_request_root
             state = loop.context.analysis_state
             root = current_request_root(state, loop.messages)
             results = build_workbench_view(state, current_request=root)['current_results']
             assert not any(row.get('reply_artifacts') for row in results)
-            from data_agent.agent.publication.runtime import collect_products
+            from data_agent.agent.publication.products import collect_products
             running_charts.extend(collect_products(state,loop.session_id)[1])
             assert len(running_charts)==6 and not state.accepted_answers
         return original_prepare()

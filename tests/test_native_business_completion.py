@@ -100,7 +100,7 @@ def test_review_accept_cannot_complete_missing_source_transition(engine):
 def test_business_completion_consumes_actual_owned_current_effect(engine,fault,host_reviews):
     import pandas as pd
     from tests.test_native_business_contracts import run,seed
-    from data_agent.agent.publication.requirements import require_business_effects
+    from data_agent.agent.request_requirements import require_business_effects
     from data_agent.agent.publication.contracts import ContractError
     loop,cfg=engine;seed(loop)
     run(loop,'原业务计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
@@ -111,7 +111,7 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
         ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})])
     request=deepcopy(host_reviews[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
-    from data_agent.agent.publication.live_review import PROTOCOL
+    from data_agent.agent.publication.review_contract import PROTOCOL
     assert model.audit_requests[-1]['protocol'] == PROTOCOL
     effect=next(e for e in request['answer_context']['effects'] if e['action']=='replace_current_analysis_source')
     requirement=next(r for r in request['requirements'] if r.get('required_business_effects'))

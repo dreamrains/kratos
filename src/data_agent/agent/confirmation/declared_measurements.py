@@ -11,7 +11,7 @@ def declaration_proof(*, session_id, canonical_history, source_message_ref,
                       dataset, column):
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import digest, encode
-    from data_agent.agent.publication.requirements import _source
+    from data_agent.agent.request_context import _source
 
     ctx = get_current_context()
     if ctx is None or ctx.session_id != session_id or not isinstance(column,str) or not column:

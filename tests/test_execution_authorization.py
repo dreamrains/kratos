@@ -59,7 +59,7 @@ def test_original_competing_reason_synonyms_preserve_independent_permission_boun
 def test_scoped_action_matches_executable_defaults_and_rejects_changed_argument(engine):
     from data_agent.agent.execution_authorization import authorization_needed, authorize_once, require_tool_permission
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.request_context import ensure_request_root
     from data_agent.llm.client import ToolCall
     from data_agent.session.history import save_session
     from tests.support.execution_authorization import FixedAuthorizationClient
@@ -875,7 +875,7 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
     from data_agent.tools import report
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session import history
     from tests.test_native_business_contracts import seed,run as business_run
     loop,cfg=engine;seed(loop);written=[];actual=history.commit_accepted_answer

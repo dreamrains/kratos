@@ -16,7 +16,8 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
     import hashlib
     import re
     from decimal import Decimal
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.audit import review_frame
     from data_agent.agent.publication.live_review import scoped_request
     from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
     from data_agent.agent.publication.numeric_literals import numeric_atoms

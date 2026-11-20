@@ -3,7 +3,7 @@ from copy import deepcopy
 
 
 def live_verdict(request):
-    from data_agent.agent.publication.live_review import PROTOCOL
+    from data_agent.agent.publication.review_contract import PROTOCOL
     return (request.get('wire_protocol')==PROTOCOL
             or request.get('protocol')==PROTOCOL)
 

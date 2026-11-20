@@ -309,7 +309,7 @@ def comparison_chart_input(context, root, arguments, *, producer_id=None):
     from data_agent.agent.publication.deliveries import delivery_receipt_signature
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.products import read_products
-    from data_agent.agent.publication.requirements import bound_comparison_charts
+    from data_agent.agent.request_requirements import bound_comparison_charts
 
     name = arguments.get('data')
     dates = bound_comparison_charts(root).get(name)
@@ -373,7 +373,8 @@ def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import current_request_root, current_turn_owner
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.publication.turns import current_turn_owner
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.products import read_products
 
@@ -907,7 +908,7 @@ def _default_chart_dataset(datasets):
 def chart_input_arguments(context,arguments):
     resolved=dict(arguments)
     if (resolved.get('data','')=='' and not resolved.get('result_ref') and not resolved.get('data_json')):
-        from data_agent.agent.publication.requirements import selected_business_owners,business_input_current
+        from data_agent.agent.request_requirements import selected_business_owners, business_input_current
         owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
         bound=[owner for owner in owners.values() if owner.get('source_data_identities')]
         if bound:
@@ -982,7 +983,7 @@ def chart_input_fields(context, arguments):
     current = next((r for r in context.analysis_state.answer_requirements
                     if r['id'] == next(iter(context.turn_requirement_ids), None)), {})
     if current:
-        from data_agent.agent.publication.requirements import bound_comparison_charts
+        from data_agent.agent.request_requirements import bound_comparison_charts
         if name in bound_comparison_charts(current) and arguments.get('purpose') == 'evidence':
             from data_agent.agent.publication.contracts import ContractError
             selected = comparison_chart_input(context, current, arguments)
@@ -1118,8 +1119,9 @@ def create_chart(
     host_evidence = {}
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.requirements import bound_comparison_charts
-    from data_agent.agent.publication.turns import current_request_root, current_turn_owner
+    from data_agent.agent.request_requirements import bound_comparison_charts
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.publication.turns import current_turn_owner
 
     try:
         loop, _ = current_turn_owner()

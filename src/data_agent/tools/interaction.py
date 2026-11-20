@@ -308,7 +308,7 @@ def _ask_multiple(questions: list[dict]) -> dict:
 
 # ── 工具注册 ─────────────────────────────────────────────
 
-from data_agent.agent.publication.requirements import necessary_scope_schema, scope_amendment_schema
+from data_agent.agent.request_requirements import necessary_scope_schema, scope_amendment_schema
 from data_agent.agent.confirmation.runtime import measurement_mapping_schema
 
 @registry.register(

@@ -54,7 +54,7 @@ def source_unit_binding(state, receipt, *, live=False):
     name = receipt.get('arguments', {}).get('name')
     identity = receipt.get('data_identities', {}).get(name) or {}
     versions = {v for v in [*identity.get('ancestor_version_ids', []), identity.get('version_id')] if v}
-    from .requirements import business_receipt_current
+    from data_agent.agent.request_requirements import business_receipt_current
     declarations = [(req['id'], delivery, native,
                      (business_receipt_current(state, receipt, business_id=req.get('business_requirement_id', req['id']))
                       if live else {}) if native else req.get('source_data_identities', {}))
@@ -79,7 +79,7 @@ def apply_source_units(context,receipt,result,facts):
     for req,delivery,native in declarations:
         scope=delivery['scope'];params=scope['parameters'];mapping={**params.get('source_unit_columns',{}),**params.get('formula_unit_columns',{})}
         if native:
-            from .requirements import business_receipt_current
+            from data_agent.agent.request_requirements import business_receipt_current
             owner_current = business_receipt_current(state, receipt,
                 business_id=req.get('business_requirement_id', req['id']))
         else:
@@ -165,7 +165,7 @@ def validate_source_unit_target(claim):
     target=claim['target'];proof=target.get('source_unit_proof');multiple=target.get('source_unit_proofs')
     unit_claim=claim
     if target.get('source_scope'):
-        from .native import filter_claim_current_identities
+        from data_agent.agent.publication.source_scope import filter_claim_current_identities
         selected=filter_claim_current_identities(claim)
         filtered=target['source_scope']
         if selected=={filtered['source_dataset']:filtered['source_data_identity'],

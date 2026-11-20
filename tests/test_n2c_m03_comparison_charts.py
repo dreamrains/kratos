@@ -65,8 +65,8 @@ def charts():
     }) for name in SOURCES]
 
 
-def run_m03(tmp_path, proposal, wording='curve', with_charts=False):
-    actions = [registration(proposal, wording), *comparisons()]
+def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None):
+    actions = actions if actions is not None else [registration(proposal, wording), *comparisons()]
     if with_charts:
         actions += charts()
     chooser = (lambda row: comparison(row) or row['kind'] == 'artifact') if with_charts else comparison
@@ -88,7 +88,7 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False):
             tickets.append(upload.get_json())
         author.tickets = {name: ticket for name, ticket in zip(SOURCES, tickets)}
         events = _events(http.post('/api/chat', json={
-            'session_id': sid, 'message': prompt(wording), 'uploads': tickets}))
+            'session_id': sid, 'message': request or prompt(wording), 'uploads': tickets}))
         loop = manager.get(sid)
         saved = [m for m in load_session(sid)['messages'] if m.get('answer_ref')]
         answer = read_answer(sid, saved[-1]['answer_ref']) if saved else None
@@ -98,6 +98,46 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False):
 
 def _issues(events):
     return {value['tool_call_id']: value['code'] for kind, value in events if kind == 'tool_issue'}
+
+
+def test_sealed_m03_original_call_sequence_crosses_registration_only(tmp_path):
+    from hashlib import sha256
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    sealed = Path(__file__).resolve().parents[1] / 'artifacts/n2c-closure-20261119/r10-real-m03-20261120'
+    manifest = json.loads((sealed / 'manifest.json').read_bytes())
+    raw = (sealed / 'closed-run-originals.zip').read_bytes()
+    assert sha256(raw).hexdigest() == manifest['archive_sha256']
+    with ZipFile(sealed / 'closed-run-originals.zip') as archive:
+        original = archive.read('sessions/9cbeb2983db3/conversation.json')
+    assert sha256(original).hexdigest() == manifest['members']['sessions/9cbeb2983db3/conversation.json']
+    messages = json.loads(original)
+    request, = [m['content'] for m in messages if m['role'] == 'user']
+    calls, = [m['tool_calls'] for m in messages if m.get('tool_calls')]
+    actions = [(row['function']['name'], json.loads(row['function']['arguments'])) for row in calls]
+    quote = actions[0][1]['comparison_charts']['comparison_text']
+    assert len(quote) == 76 and request.count(quote) == 1
+    _, _, events, loop, answer = run_m03(tmp_path, 'sealed', actions=actions, request=request)
+    starts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
+    assert len(starts) == 1 and starts[0]['arguments'] == actions[0][1]
+    assert 'comparison_chart_origin' not in _issues(events).values()
+    assert not [r for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] in {'compare_periods', 'create_chart'}]
+    assert answer is None or any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
+
+
+def test_failed_registration_pairs_dependencies_without_spending_six_error_allowances(tmp_path):
+    action = registration('object')
+    action[1]['comparison_charts']['comparison_text'] = COMPARISON_TEXT + '拼造'
+    _, reviewer, events, loop, _ = run_m03(tmp_path, 'invalid', actions=[action, *comparisons()])
+    issues = list(_issues(events).values())
+    assert issues.count('comparison_chart_origin') == 1
+    assert issues.count('registration_dependency_pending') == 6
+    assert not loop.context.analysis_state.tool_receipts
+    assert not reviewer.authorization_requests
+    assert not any(kind == 'error' and value.get('code') == 'consecutive_tool_errors'
+                   for kind, value in events)
 
 
 def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp_path):

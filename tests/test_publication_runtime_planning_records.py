@@ -211,7 +211,7 @@ def test_old_display_only_cold_shape_and_missing_display_original_cannot_execute
     from data_agent.agent.context import AgentContext,use_agent_context
     from data_agent.agent.workflow_projection import project_plan_to_workflow_tasks
     from data_agent.session.task_manager import task_manager
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.products import collect_products
     from data_agent.tools.analysis_flow import commit_analysis_plan
     loop,cfg=engine;sid=loop.session_id;root=cfg.sessions_resolved/sid
     assert _planning_invoke('record_data_requirement',_planning_payload('record_data_requirement','legacy_requirement'),route).get('saved')

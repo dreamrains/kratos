@@ -316,7 +316,7 @@ def get_session_trust_view(session_id: str):
     active = runs.snapshot(session_id) if runs is not None else {}
     root = None
     if state is not None and active.get('status') == 'running':
-        from data_agent.agent.publication.turns import current_request_root
+        from data_agent.agent.request_context import current_request_root
         from data_agent.session.history import load_canonical_history
         root = current_request_root(state, load_canonical_history(session_id).messages)
         if root is not None and getattr(loop, '_web_inflight_product_owner', None) != (

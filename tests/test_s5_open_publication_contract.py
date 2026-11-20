@@ -25,7 +25,7 @@ def original(number):
 
 def current_request(frozen):
     """Retain original bytes; the current author binds the explicit row count."""
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.answer_references import part_reference_catalog, verify_literal
     from data_agent.agent.publication.contracts import digest
     from data_agent.agent.publication.live_review import scoped_request
@@ -46,7 +46,7 @@ def current_request(frozen):
 
 @pytest.mark.parametrize('number,lengths,status', [(5,[732,626],'unavailable'),(7,[541,463],'incomplete')])
 def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,lengths,status):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.historical_documents import read_review_document
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError
@@ -81,7 +81,8 @@ def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,l
 
 
 def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.audit import review_frame
     from tests.support.audit_return import admit_review, review_parts
     from data_agent.agent.publication.live_review import review_view, INSTRUCTIONS
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
@@ -122,7 +123,8 @@ def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
 
 @pytest.mark.parametrize('fault',['text','mixed','duplicate_json','wrong_tool'])
 def test_audit_channel_never_repairs_or_falls_back(fault):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.audit import review_frame
     from tests.support.audit_return import admit_review, review_parts
     from data_agent.llm.client import Response,ToolCall,bind_request_frame,bind_request_purpose
     frozen,_=original(7);request=current_request(frozen)

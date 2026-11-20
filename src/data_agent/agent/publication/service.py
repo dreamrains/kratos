@@ -4,13 +4,14 @@ This service has no tool executor, planner, storage or Provider transport. The
 application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
-from .audit import review_parts, source_gap_products, AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.audit import review_parts, source_gap_products
+from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest,
                         strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
 from .renderer import Renderer
-from .review_contract import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
+from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
@@ -39,7 +40,6 @@ def _assembly_origin(node):
                 **origin['source'],
                 'unit_sha256': origin['substring_sha256'], 'text': origin['text']}
     return origin
-
 
 
 class PublicationService:
@@ -499,7 +499,7 @@ class PublicationService:
         reviewed_source_gaps = {rid:[] for rid in active}
         # The original business transaction fixes required state transitions.
         # Semantic decisions cannot add, remove or select these effects.
-        from .requirements import require_business_effects
+        from data_agent.agent.request_requirements import require_business_effects
         for rid, requirement in active.items():
             try: require_business_effects(requirement, effects.values())
             except ContractError as exc:
@@ -753,7 +753,7 @@ class PublicationService:
                    "requirement_outcomes":outcomes,"audit_status":audit_status,"issues":issues,
                    "artifact_refs":[artifacts[aid] for aid in sorted(published['artifact'])],
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}
-        from .live_review import PROTOCOL
+        from data_agent.agent.publication.review_contract import PROTOCOL
         payload['review_context']['wire_protocol'] = PROTOCOL
         if 'submission_trace' in draft: payload['submission_trace'] = draft['submission_trace']
         answer = AcceptedAnswer.create(payload)
