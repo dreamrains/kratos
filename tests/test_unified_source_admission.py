@@ -275,7 +275,10 @@ def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
         assert _turn_receipts(state, root['id'], 'preview_data') == []
         assert _turn_receipts(state, root['id'], 'describe_dataset') == []
         errors = ' '.join(str(m.get('content', '')) for m in loop.messages if m.get('role') == 'tool')
-        assert 'business_obligation_origin' in errors and 'execution_not_authorized' in errors
+        assert 'business_obligation_origin' in errors and 'registration_dependency_pending' in errors
+        issues = [row for kind, row in events if kind == 'tool_issue']
+        assert sum(row.get('code') == 'business_obligation_origin' for row in issues) == 1
+        assert sum(row.get('code') == 'registration_dependency_pending' for row in issues) == 1
 
 
 M02_PROMPT = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M02']['prompts'][0]
