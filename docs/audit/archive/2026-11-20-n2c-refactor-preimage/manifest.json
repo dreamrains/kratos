@@ -1,0 +1,34 @@
+{
+  "schema": "n2c.documentation_preimage.v1",
+  "date": "2026-11-20",
+  "timezone": "Asia/Shanghai",
+  "base_head": "ca066758a512b9253d23802016c552d942b909bc",
+  "branch": "claude/n2-protocol-20261106",
+  "scope": "Three documentation files only; preserve live bytes before consolidating the six-responsibility refactor package. No production/test/provider changes.",
+  "preexisting_unstaged": "Sole plan contains 8 added/2 removed lines of R10 final closure beyond HEAD; retained in its disk preimage and current evidence summary.",
+  "index_sha256": "ca91b431eb7a45dd34e1fe257e4c11bfe6232709eb7b6b3976816cc0cf207ead",
+  "files": [
+    {
+      "source": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md",
+      "preimage": "2026-11-04-requirements-convergence-plan-before.md",
+      "bytes": 67733,
+      "sha256": "bae4e5d0f0894b6192e4614923131664827e52fd70fd6cfe06d12677f5cbfb73",
+      "head_blob": "a669e59a067918e31b142bdc1de9d72299e8f13e"
+    },
+    {
+      "source": "docs/superpowers/specs/2026-11-16-full-user-chain-repair-design.md",
+      "preimage": "2026-11-16-full-user-chain-repair-design-before.md",
+      "bytes": 17583,
+      "sha256": "dff47e6ef6958ee5784247c9e2da75f06fd610aaef14478cc01106880fe3d80f",
+      "head_blob": "19f0c5c0d5e5e54b109f449850153f67d978e982"
+    },
+    {
+      "source": "docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md",
+      "preimage": "2026-11-18-n2c-core-delivery-improvement-design-before.md",
+      "bytes": 35181,
+      "sha256": "b9a78b28508fa3825ad84f2ca0ce59d876eb1842ca3457ca156856efc8069a47",
+      "head_blob": "7b59ef48f86f3af037a294ca1ad61f5bc726c4b0"
+    }
+  ],
+  "git_storage": "Archive-local .gitattributes marks *-before.md -text so committed blobs preserve captured bytes, including CRLF. Relative links in preimages retain their original document context."
+}
