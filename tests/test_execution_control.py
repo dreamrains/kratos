@@ -236,7 +236,7 @@ class _EvidenceThenFinalClient:
 
 def test_legacy_route_proposals_do_not_create_implicit_question_sync(engine):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;state=loop.context.analysis_state
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
@@ -270,7 +270,7 @@ def _request_window_question(loop):
 
 def test_registered_business_question_uses_durable_confirmation_runtime(engine):
     from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
 
     loop, cfg = engine
     question, result = _request_window_question(loop)
@@ -341,7 +341,7 @@ def test_ordinary_topic_does_not_duplicate_existing_legacy_suspension(engine):
 
 def test_current_business_question_does_not_promote_other_pending_record(engine):
     from copy import deepcopy
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
 
     loop, _ = engine
     state = loop.context.analysis_state
@@ -382,7 +382,7 @@ def test_ordinary_topic_does_not_promote_unregistered_preexisting_confirmation(e
 
 def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;state=loop.context.analysis_state
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]

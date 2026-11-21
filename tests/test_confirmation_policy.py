@@ -1,15 +1,7 @@
 from dataclasses import replace
 
-from data_agent.agent.confirmation import (
-    AnswerMode,
-    ConfirmationOption,
-    ConfirmationRecord,
-    ConfirmationRequest,
-    ConfirmationStatus,
-    QuestionCandidate,
-    QuestionPolicy,
-    RequestDisposition,
-)
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus, QuestionCandidate
+from data_agent.agent.confirmation.policy import QuestionPolicy, RequestDisposition
 from data_agent.agent.confirmation_policy import (
     OBSOLETE_CONFIRMATION_TYPES,
     is_actionable_pending_confirmation,
@@ -160,6 +152,10 @@ def test_obsolete_confirmation_types_are_centralized_and_not_actionable():
         "file_relationship_confirmation",
         "file_exclusion_confirmation",
         "join_logic_confirmation",
+        "method_confirmation",
+        "method",
+        "method_scope_clarification",
+        "method_approval",
     })
 
     for confirmation_type in OBSOLETE_CONFIRMATION_TYPES:
@@ -172,11 +168,11 @@ def test_obsolete_confirmation_types_are_centralized_and_not_actionable():
 def test_only_pending_non_obsolete_confirmation_is_actionable():
     assert is_actionable_pending_confirmation({
         "status": "pending",
-        "confirmation_type": "method_confirmation",
+        "confirmation_type": "metric_scope",
     })
     assert not is_actionable_pending_confirmation({
         "status": "resolved",
-        "confirmation_type": "method_confirmation",
+        "confirmation_type": "metric_scope",
     })
 
 

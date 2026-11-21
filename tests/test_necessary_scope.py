@@ -9,7 +9,7 @@ import pytest
 
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt, kernel_request_frame
-from data_agent.agent.loop import UserConfirmationRequired
+from data_agent.agent.confirmation.models import UserConfirmationRequired
 from data_agent.agent.publication.contracts import ContractError
 from data_agent.agent.request_requirements import load_confirmed_scope_requirements
 from data_agent.session.history import load_canonical_history
@@ -47,7 +47,7 @@ def scope_request(engine, *, results=None, route='direct',content='计算orders�
 @pytest.mark.parametrize('prior_business',[False,True])
 def test_current_root_scope_before_business_does_not_grant_execution_or_borrow_old_owner(engine,route,prior_business):
     from dataclasses import replace
-    from data_agent.agent.request_requirements import necessary_scope_binding
+    from data_agent.agent.local_analysis_permission import necessary_scope_binding
     from data_agent.agent.request_context import current_request_root
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     loop,_,frame,proposal,signal=scope_request(engine,route=route,bind_business=prior_business)
@@ -564,7 +564,7 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.request_requirements import necessary_scope_binding
+    from data_agent.agent.local_analysis_permission import necessary_scope_binding
     from data_agent.web.agent_manager import AgentManager
     loop, cfg, frame, proposal, signal = scope_request(
         engine, bind_business=False,
@@ -661,7 +661,7 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
     from jsonschema import Draft202012Validator
     from data_agent.agent.analysis_state import _state_path
     from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
-    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import validate_business_scope
     from data_agent.agent.request_requirements import necessary_scope_schema
     from tests.test_necessary_scope_amendment import _ORIGINAL, _CHANGE, _offer
 

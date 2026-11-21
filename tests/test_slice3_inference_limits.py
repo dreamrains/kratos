@@ -545,7 +545,8 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
 @pytest.mark.parametrize('case',['card_before_after','retention7'])
 def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strength(engine,tmp_path,route,case):
     from types import SimpleNamespace
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from data_agent.llm.client import Response

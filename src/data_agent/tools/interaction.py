@@ -6,9 +6,9 @@
 """
 
 from __future__ import annotations
+from typing import Optional
 
 import json
-from typing import Optional
 
 from rich.console import Console
 from rich.panel import Panel
@@ -309,7 +309,7 @@ def _ask_multiple(questions: list[dict]) -> dict:
 # ── 工具注册 ─────────────────────────────────────────────
 
 from data_agent.agent.request_requirements import necessary_scope_schema, scope_amendment_schema
-from data_agent.agent.confirmation.runtime import measurement_mapping_schema
+from data_agent.agent.confirmation.models import measurement_mapping_schema
 
 @registry.register(
     name="ask_user_question",
@@ -446,7 +446,7 @@ def ask_user_question(
 ) -> str:
     """向用户展示问题并获取回答。支持单问题和多问题模式。"""
 
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.publication.contracts import ContractError
 
     if upload_object_binding and any((question, options, multi_select, preview, questions,

@@ -1,11 +1,10 @@
 from __future__ import annotations
-
-import uuid
 from typing import Any
 
+import uuid
+
 from data_agent.agent.analysis_plan_contracts import STAGE3C0B_CONTRACT_VERSION, validate_analysis_plan_contract
-from data_agent.session.task_manager import TaskManager
-from data_agent.agent.publication.deliveries import OPEN_KINDS
+from data_agent.agent.analysis_plan_contracts import OPEN_KINDS
 
 
 def _text(value: Any) -> str:

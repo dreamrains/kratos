@@ -539,7 +539,8 @@ def _current_scenario_text(host,template):
 
 def _confirmed_observations(engine,name,values):
     import pandas as pd
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from data_agent.config import get_config

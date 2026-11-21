@@ -125,8 +125,8 @@ def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_int
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
 @pytest.mark.parametrize('change',['same','unrelated','related','renewal','window7'])
 def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload(engine,tmp_path,route,change):
-    from data_agent.agent.loop import SuspendedForConfirmation
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.tools.interaction import ask_user_question
     from tests.test_trusted_publication_runtime import request
     loop,_=engine;cards,payments=_f1_frames();loop.context.workspace.add('f1_cards',cards);loop.context.workspace.add('f1_payments',payments)

@@ -637,7 +637,7 @@ def test_context_kind_does_not_filter_original_provider_history(engine):
 def test_semantic_mapping_schedules_current_formula_before_any_model_computation(engine,monkeypatch,streaming):
     import pandas as pd
 
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.contracts import encode
     loop,cfg=engine
     loop.context.workspace.add("orders",pd.DataFrame({"amount":[110],"coupon":[14],"channel":[10]}))
@@ -1252,7 +1252,7 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
 def test_all_material_mappings_are_confirmed_serially_before_computation(engine,monkeypatch,restart):
     import pandas as pd
 
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
@@ -1386,7 +1386,7 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine,monk
 def test_ambiguous_selected_objects_preserve_original_demand_without_formula_authority(engine,monkeypatch):
     import io
     import pandas as pd
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app

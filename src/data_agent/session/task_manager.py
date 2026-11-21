@@ -5,14 +5,13 @@
 """
 
 from __future__ import annotations
+from typing import Optional
 
 import json
 import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
-from typing import Optional
 
 from data_agent.config import get_config
 
@@ -843,7 +842,7 @@ class TaskManager:
 
     def _task_delivery_inputs(self, task):
         from data_agent.agent.context import get_current_context
-        from data_agent.agent.publication.deliveries import OPEN_KINDS
+        from data_agent.agent.analysis_plan_contracts import OPEN_KINDS
         from data_agent.agent.request_context import _source
         from data_agent.session.history import load_canonical_history
         ctx=get_current_context()
@@ -867,7 +866,7 @@ class TaskManager:
         # root with a produced child's identity or trust a current alias alone.
         from data_agent.agent.publication.facts import load_receipt_result, load_execution_plan
         from data_agent.agent.request_requirements import receipt_input_identities, business_receipt_current
-        from data_agent.agent.operation_effects import operation_requested
+        from data_agent.agent.operation_contracts import operation_requested
         from data_agent.agent.publication.contracts import encode
         inputs = set(step.get('dataset_inputs', []))
         step_identities = {}

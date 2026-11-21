@@ -1,14 +1,13 @@
 """Explicit hypothesis candidates and their original evidence annotations."""
 
 from __future__ import annotations
+from typing import Any
 
 import json
 import hashlib
-import math
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
 
 from data_agent.agent.publication.source_archives import hydrate_refs
 from data_agent.config import get_config
@@ -102,8 +101,6 @@ def rebind_candidate_source(context, owner, data, replacement):
     return mapping
 
 
-
-
 def persist_hypothesis_set(session_id: str, hypothesis_set: dict[str, Any]) -> dict[str, Any]:
     """Persist a full hypothesis set artifact and return a compact ref."""
     hypothesis_set_id = _text(hypothesis_set.get("id")) or "hypotheses_analysis"
@@ -164,8 +161,6 @@ def _relation_proposals(record: dict[str, Any]) -> list[dict[str, Any]]:
         ):
             proposals.append(entry)
     return proposals
-
-
 
 
 def _finite_decimal(value: Any) -> Decimal | None:
@@ -482,7 +477,7 @@ def _candidate_execution_scope(state, candidate, execution_contexts):
 
 def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
     """Identity of current measurements offered to one semantic decision."""
-    from .publication.native import RESULT_FIELDS
+    from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
     tools = set(RESULT_FIELDS) | {'describe_dataset', 'compare_periods'}
     business = candidate.get('business_requirement_id')
     owners = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
@@ -608,14 +603,6 @@ def hypotheses_prompt_brief(state: Any, hydrated: list[dict[str, Any]] | None = 
     return "<competing_hypotheses>\n" + "\n".join(lines) + "\n</competing_hypotheses>"
 
 
-
-
-
-
-
-
-
-
 def hypothesis_distinguishing_step(hypothesis: dict[str, Any]) -> str:
     """Present a pending action from the registered host producer's roles.
 
@@ -644,10 +631,6 @@ def hypothesis_distinguishing_step(hypothesis: dict[str, Any]) -> str:
     return ""
 
 
-
-
-
-
 def _status_summary(hypotheses: list[dict[str, Any]]) -> dict[str, int]:
     summary: dict[str, int] = {}
     for hypothesis in hypotheses:
@@ -658,8 +641,6 @@ def _status_summary(hypotheses: list[dict[str, Any]]) -> dict[str, int]:
 
 def _artifact_path(session_id: str, hypothesis_set_id: str) -> Path:
     return get_config().sessions_resolved / session_id / "tool_outputs" / f"{hypothesis_set_id}.json"
-
-
 
 
 def _evidence_in_scope(record: dict[str, Any], set_plan: str, set_dataset: str) -> bool:
@@ -674,18 +655,6 @@ def _evidence_in_scope(record: dict[str, Any], set_plan: str, set_dataset: str) 
     if set_dataset and evidence_dataset and evidence_dataset != set_dataset:
         return False
     return True
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _list_attr(state: Any, name: str) -> list[dict[str, Any]]:

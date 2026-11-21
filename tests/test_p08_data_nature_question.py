@@ -13,17 +13,10 @@ tmp/p08-real-provider-20260921-8ca3985-r1/sessions/a3e5bd3e8eb3
 
 from dataclasses import replace
 
-from data_agent.agent.confirmation import (
-    AnswerMode,
-    ConfirmationOption,
-    ConfirmationRecord,
-    ConfirmationRequest,
-    ConfirmationStatus,
-    QuestionPolicy,
-    RequestDisposition,
-)
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus
+from data_agent.agent.confirmation.policy import QuestionPolicy, RequestDisposition
 from data_agent.agent.confirmation.runtime import build_direct_question_candidate
-from data_agent.agent.loop import UserConfirmationRequired
+from data_agent.agent.confirmation.models import UserConfirmationRequired
 
 
 def _m01_confirmation() -> UserConfirmationRequired:

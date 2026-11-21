@@ -55,7 +55,7 @@ def bind_plan_fixture(state, plan):
             if set(delivery)=={"id"}: continue
             delivery["requirement_id"] = rid
             if "scope" not in delivery:
-                from data_agent.agent.publication.deliveries import OPEN_KINDS
+                from data_agent.agent.analysis_plan_contracts import OPEN_KINDS
                 delivery["scope"]={} if delivery["kind"] in OPEN_KINDS else {"datasets":step["dataset_inputs"]}
                 if delivery["kind"]=="measurement": delivery["scope"]["quantity"]="rows"
     return plan

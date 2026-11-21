@@ -1,28 +1,17 @@
 """Single transition authority for durable confirmation lifecycles."""
 
 from __future__ import annotations
+import data_agent.agent.confirmation.models as _owned_models
+from typing import Any, Callable
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 import threading
-from typing import Any, Callable
 from uuid import uuid4
 
-from data_agent.agent.confirmation.actions import (
-    ResolutionActionRegistry,
-    ResolutionContext,
-)
-from data_agent.agent.confirmation.models import (
-    AnswerMode,
-    ConfirmationEvent,
-    ConfirmationRecord,
-    ConfirmationRequest,
-    ConfirmationStatus,
-    record_only_accepts_free_text,
-    QuestionCandidate,
-)
+from data_agent.agent.confirmation.actions import ResolutionContext
+from data_agent.agent.confirmation.models import ConfirmationEvent, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus
 from data_agent.agent.confirmation.policy import (
     QuestionPolicy,
     RequestDisposition,
@@ -37,10 +26,6 @@ class InvalidConfirmationTransition(RuntimeError):
 
 class ConfirmationVersionConflict(RuntimeError):
     """Raised when a caller attempts to mutate a stale record version."""
-
-
-class ConfirmationAnswerError(ValueError):
-    """Raised when an answer does not satisfy the request contract."""
 
 
 class SkipNotAllowed(InvalidConfirmationTransition):
@@ -237,16 +222,16 @@ class ConfirmationService:
     def bind_source_declaration(self, candidate: QuestionCandidate) -> ConfirmationRecord | None:
         """Resolve an existing canonical declaration without a user suspension."""
         from data_agent.agent.context import get_current_context
-        from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
+        from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
         from data_agent.session.history import load_canonical_history
         context=get_current_context()
         mapping=dict(candidate.resolution_params.get('measurement_mapping',{}))
         if context is None or context.session_id!=candidate.session_id or mapping.get('source_declaration') is not True:
-            raise ConfirmationAnswerError('Source declaration is not host bound.')
+            raise _owned_models.ConfirmationAnswerError('Source declaration is not host bound.')
         fresh=build_measurement_mapping_candidate(session_id=candidate.session_id,turn_id=candidate.turn_id,
             workspace=context.workspace,canonical_history=load_canonical_history(candidate.session_id),**mapping)
         if fresh is None or ConfirmationRequest.from_candidate(fresh).to_dict()!=ConfirmationRequest.from_candidate(candidate).to_dict():
-            raise ConfirmationAnswerError('Canonical source declaration changed.')
+            raise _owned_models.ConfirmationAnswerError('Canonical source declaration changed.')
         # Public checkpoint readers share this reentrant session lock. They
         # cannot expose the transient pending record as a new user question.
         with _session_lock(self.sessions_root,candidate.session_id):
@@ -274,7 +259,7 @@ class ConfirmationService:
             response_id = self._idempotency_key(idempotency_key)
 
             if record.status == ConfirmationStatus.RESOLVED:
-                normalized_answer = self._validate_answer(record, answer)
+                normalized_answer = _owned_models.normalize_confirmation_answer(record, answer)
                 if record.response_id == response_id and record.response == normalized_answer:
                     return record
                 raise ConfirmationVersionConflict("the confirmation was already resolved")
@@ -284,7 +269,7 @@ class ConfirmationService:
                 raise InvalidConfirmationTransition(
                     f"cannot answer a {record.status.value} confirmation"
                 )
-            normalized_answer = self._validate_answer(record, answer)
+            normalized_answer = _owned_models.normalize_confirmation_answer(record, answer)
 
             received = self._transition(
                 store,
@@ -461,96 +446,9 @@ class ConfirmationService:
     def _idempotency_key(value: str) -> str:
         key = str(value or "").strip()
         if not key:
-            raise ConfirmationAnswerError("idempotency_key is required")
+            raise _owned_models.ConfirmationAnswerError("idempotency_key is required")
         return key
 
-    @staticmethod
-    def _validate_answer(record: ConfirmationRecord, answer: Any) -> Any:
-        if record.resolution_params.get("question_bindings"):
-            return ConfirmationService._validate_question_answers(record, answer)
-        values = {option.value for option in record.options}
-        if record.answer_mode == AnswerMode.SINGLE_SELECT:
-            if isinstance(answer, str) and answer in values:
-                return answer
-            # Record-only confirmations (e.g. ask_user_question) accept a custom
-            # free-text answer, matching the CLI / web "type your own answer"
-            # affordance. State-driving actions stay strict (see
-            # FREE_TEXT_ANSWER_ACTIONS).
-            if (
-                record_only_accepts_free_text(record)
-                and isinstance(answer, str)
-                and answer.strip()
-            ):
-                return answer.strip()
-            raise ConfirmationAnswerError("answer must match one available option")
-        if record.answer_mode == AnswerMode.MULTI_SELECT:
-            if not isinstance(answer, (list, tuple)) or not answer:
-                raise ConfirmationAnswerError("answer must select one or more options")
-            normalized = [str(value).strip() for value in answer if str(value).strip()]
-            if not normalized:
-                raise ConfirmationAnswerError("answer must select one or more options")
-            if len(set(normalized)) != len(normalized):
-                raise ConfirmationAnswerError("answer contains duplicate options")
-            # Record-only confirmations accept free-text entries alongside
-            # option values (parity with single-select + CLI). State-driving
-            # actions stay strict because they key off specific option values.
-            if (
-                not record_only_accepts_free_text(record)
-                and any(value not in values for value in normalized)
-            ):
-                raise ConfirmationAnswerError("answer contains invalid options")
-            return normalized
-        if not isinstance(answer, str) or not answer.strip():
-            raise ConfirmationAnswerError("answer must contain text")
-        return answer.strip()
-
-    @staticmethod
-    def _validate_question_answers(record, answer):
-        try:
-            supplied = json.loads(answer) if isinstance(answer, str) else answer
-        except ValueError as exc:
-            raise ConfirmationAnswerError("multi-question answer must be JSON") from exc
-        bindings = record.resolution_params["question_bindings"]
-        pending = [b for b in bindings if b["disposition"] == "confirmation"]
-        if not isinstance(supplied, list) or len(supplied) != len(pending):
-            raise ConfirmationAnswerError("answer must cover each displayed question exactly once")
-        answers = {}
-        for binding, item in zip(pending, supplied):
-            payload = binding["request"]
-            if (not isinstance(item, dict) or item.get("question_id") != binding["question_id"]
-                    or item.get("question") != payload["question"]
-                    or type(item.get("is_free_input")) is not bool
-                    or "answer" not in item):
-                raise ConfirmationAnswerError("answer question identity or shape does not match")
-            raw = item["answer"]; free = item["is_free_input"]
-            status = raw if not free and isinstance(raw, str) and raw in {"skipped", "cancelled"} else "resolved"
-            if status != "resolved":
-                if not record.skippable:
-                    raise ConfirmationAnswerError("question cannot be skipped")
-                normalized = raw
-            else:
-                request = ConfirmationRequest.from_dict(payload)
-                child = ConfirmationRecord.from_request(request, now=record.updated_at)
-                options = {o.value for o in request.options}
-                if not free and options:
-                    valid = (isinstance(raw, str) and raw in options if request.answer_mode == AnswerMode.SINGLE_SELECT
-                             else isinstance(raw, list) and bool(raw) and all(isinstance(v,str) and v in options for v in raw))
-                    if not valid:
-                        raise ConfirmationAnswerError("selected answer must match the question options")
-                if free and child.answer_mode == AnswerMode.MULTI_SELECT and isinstance(raw,str):
-                    raw = [raw]
-                normalized = ConfirmationService._validate_answer(child, raw)
-            answers[binding["question_id"]] = dict(question_id=binding["question_id"],
-                question=payload["question"], answer=normalized, is_free_input=free, status=status,
-                **{key:payload[key] for key in ("decision_key","data_version","spec_version")})
-        result = []
-        for binding in bindings:
-            qid = binding["question_id"]; payload = binding["request"]
-            result.append(answers[qid] if qid in answers else dict(question_id=qid,
-                question=payload["question"], answer=binding.get("answer"), is_free_input=False,
-                status=binding["disposition"],
-                **{key:payload[key] for key in ("decision_key","data_version","spec_version")}))
-        return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     def _transition(
         self,

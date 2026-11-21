@@ -3,6 +3,8 @@
 These are local request views and an adapter to the original plan owner, not
 another planner, state machine or completion store.
 """
+import data_agent.agent.request_requirements as _owned_request_requirements
+import data_agent.agent.request_context as _owned_request_context
 from copy import deepcopy
 from dataclasses import dataclass, field
 from contextlib import contextmanager, nullcontext
@@ -22,10 +24,6 @@ def dispatch_guard_identity(frame_type):
         'keywords': {k: id(v) for k, v in (fn.__kwdefaults__ or {}).items()}}
         for name in ('require_offered_tool', 'validate_admission', 'validate', '_validate_owner')
         for fn in [getattr(frame_type, name)]})
-
-
-
-
 
 
 @contextmanager
@@ -505,7 +503,8 @@ class RequestFrame:
         current = loop.context.workspace._publication_source_identities()
         if current == expected:
             return
-        from data_agent.agent.operation_effects import resolve_operation_effect, INPUT_OPERATIONS
+        from data_agent.agent.operation_effects import resolve_operation_effect
+        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
         effect = resolve_operation_effect(session_id=self.session_id, receipt_id=receipt_id) if receipt_id else None
         writes = {}
         if effect and effect['action'] in INPUT_OPERATIONS:
@@ -591,8 +590,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     from data_agent.tools.analysis_flow import commit_analysis_plan
     from data_agent.agent.analysis_plan_contracts import normalize_delivery
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.operation_effects import direct_operation
-    from data_agent.agent.publication.deliveries import is_catalog_scope, is_file_scope
+    from data_agent.agent.operation_contracts import direct_operation
+    from data_agent.agent.analysis_plan_contracts import is_catalog_scope, is_file_scope
     errors = tool.argument_errors(arguments)
     if errors:
         raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'], fault_scope='call', recoverability='correct_proposal')
@@ -600,7 +599,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         raise ContractError('business_binding_required', '注解或候选须属于本次已明确选择的真实业务；不能从工具错误创建业务。',
                             fault_scope='call', recoverability='correct_proposal')
     if tool.name == 'read_file' and arguments.get('view') == 'accepted_answer':
-        from data_agent.agent.publication.answer_source import qualify_read
         qualify_read(loop, frame, arguments, fresh=True)
         root = _owned_request_context.ensure_request_root(loop)
         # Exact expression-source access belongs to the current canonical
@@ -642,7 +640,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         # A failed mutation retains this pending requirement, never a fake effect.
         input_retirement = None
         continuation = None
-        from data_agent.agent.operation_effects import INPUT_OPERATIONS
+        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
         with task_manager.authority_guard():
             if tool.name in INPUT_OPERATIONS:
                 from data_agent.tools.registry import registry
@@ -671,7 +669,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                             on_input_preparation(input_retirement, sources)
                     if tool.name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}:
                         from data_agent.tools.analysis_flow import _business_owner
-                        from data_agent.agent.operation_effects import operation_spec
+                        from data_agent.agent.operation_contracts import operation_spec
                         with bind_turn_owner(loop,frame):
                             owner = root if tool.name=='start_analysis' else _business_owner(
                                 data=arguments.get('data') if tool.name=='replace_current_analysis_source' else None,
@@ -942,7 +940,7 @@ def _select_rewrite_source(loop, response):
         raise ContractError('typed_terminal_schema', '请选择本次原答、范围和受众。该工具不接收正文。', path=list(error.absolute_path))
     if 'source_answers' in arguments:
         import json
-        from data_agent.agent.loop import SuspendedForConfirmation
+        from data_agent.agent.confirmation.models import SuspendedForConfirmation
         from data_agent.agent.publication.answer_source import build_rewrite_choice
 
         frame = response.request_frame
@@ -1280,5 +1278,31 @@ def _prepare_terminal_draft(loop, response):
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared
 
-import data_agent.agent.request_requirements as _owned_request_requirements
-import data_agent.agent.request_context as _owned_request_context
+
+
+import json
+from data_agent.agent.publication.contracts import ContractError
+from data_agent.agent.publication.contracts import ContractError
+from data_agent.agent.publication.contracts import ContractError
+
+def qualify_read(loop, frame, arguments, *, fresh=False):
+    """Explicit source selection before any source operand is offered."""
+    frame.validate_admission(loop)
+    from data_agent.tools.registry import registry
+    from data_agent.agent.execution_authorization import require_tool_permission
+    frame.require_offered_tool(loop, registry, 'read_file')
+    require_tool_permission(loop, 'read_file', arguments)
+    slots = json.loads(frame.view_json).get('answer_slots', {})
+    answer_id = slots.get(arguments.get('source_answer'))
+    if answer_id is None:
+        raise ContractError('answer_baseline', '来源读取须选择本次提供的准确原答槽。',
+                            path=['source_answer'], fault_scope='call', recoverability='correct_proposal')
+    pinned = json.loads(frame.products_json)['baseline_views'][answer_id]['answer_ref']
+    if (pinned['path'] != arguments['path'] or pinned['sha256'].removeprefix('sha256:') !=
+            arguments['expected_sha256'].removeprefix('sha256:') or arguments.get('scope', 'turn') not in {'turn', 'session'}):
+        raise ContractError('answer_source_identity', '原答路径、SHA或范围与本次明确选择不一致。')
+    if fresh:
+        # One full private freshness qualification in this invocation's native
+        # admission. Other guard/reader checks repeat identity and permission;
+        # no successful proof is cached across calls or requests.
+        frame.answer_baseline(loop, arguments['source_answer'], with_products=True,native_read=True)

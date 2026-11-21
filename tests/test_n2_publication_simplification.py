@@ -1085,7 +1085,7 @@ def test_original_1109_illegal_audit_aggregate_slots_are_not_translated_into_cur
 ])
 def test_saved_proposal_receipt_keeps_exact_identity_without_live_admission(member,receipt_id,tmp_path):
     from data_agent.tools import analysis_flow  # register current live contracts
-    from data_agent.agent.operation_effects import operation_spec
+    from data_agent.agent.operation_contracts import operation_spec
     from data_agent.agent.publication.contracts import ContractError
     manifest=json.loads((SEALED/'run-members.json').read_text('utf-8'))[member]
     with ZipFile(SEALED/'run-originals.zip') as archive:raw=archive.read(member)

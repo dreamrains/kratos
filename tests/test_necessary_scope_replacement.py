@@ -9,7 +9,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_necessary_scope import scope_request, effective, answer
 from tests.support.publication_runtime import native_operation_request,native_tool_receipt,kernel_request_frame
-from data_agent.agent.loop import UserConfirmationRequired
+from data_agent.agent.confirmation.models import UserConfirmationRequired
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

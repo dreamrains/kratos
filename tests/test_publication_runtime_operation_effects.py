@@ -154,7 +154,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         assert result["baseline"] == 200 and result["target"] == 400 and result["gap"] == 200
         assert result["projected"] is None and result["actual_pct"] is None and result["breakdown"] == []
         assert result["constraints"] == {"A": {"max": 5}} and result["default_bounds"] == {"min": -100, "max": 100}
-    from data_agent.agent.operation_effects import direct_operation
+    from data_agent.agent.operation_contracts import direct_operation
     assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
     assert receipt['required_delivery_ids'] and receipt['request_requirement_id'] in receipt['requirement_ids']
     if direct_operation(tool,args):

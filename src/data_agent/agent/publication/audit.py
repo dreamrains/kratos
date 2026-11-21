@@ -1,4 +1,6 @@
 """One bounded semantic request; it cannot change the host manifest."""
+import data_agent.agent.publication.review_contract as _owned_review_contract
+import data_agent.agent.publication.review_sources as _owned_review_sources
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cached_property
@@ -17,7 +19,7 @@ def source_gap_products(requirement):
     products=context.get('products',[])
     confirmed=requirement.get('necessary_scope')
     if not confirmed:return products
-    from data_agent.agent.request_requirements import _scope_subset
+    from data_agent.agent.publication.source_scope import _scope_subset
     return [product for product in products if any(
         _scope_subset(product['scope'],result['scope']) is not None
         for result in confirmed['results'])]
@@ -188,8 +190,3 @@ def _hypothesis_trace(part, row, decision):
     if row['disposition'] == 'accept' and relation != 'unresolved' and not set(decision['evidence_refs']).intersection(part['claim_refs']):
         raise ContractError('audit_hypothesis_evidence', '候选关系缺少实际当前测量。')
     decision.update(relation=relation, limitations=deepcopy(limits))
-
-
-import data_agent.agent.publication.review_contract as _owned_review_contract
-
-import data_agent.agent.publication.review_sources as _owned_review_sources

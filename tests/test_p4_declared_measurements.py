@@ -69,6 +69,30 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
     assert points['unit'] is None  # The mixed table's x/count/weight fields acquire no y unit.
     assert points['target']['curve_scale_binding']['confirmations'][0]['confirmation_id'] == record.confirmation_id
     assert all(p.read_bytes() == raw for p, raw in original_files.items()), 'Proof reads must not create decisions.'
+    if scale=='fraction':
+        from data_agent.agent.publication.service import PublicationService
+        from tests.test_trusted_publication_pipeline import accept_all
+        payload=json.loads(draft(_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)))
+        snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
+        payload['sections'][0]['parts'].append(_d7_percent_part(snapshot,points))
+        answer=compose_component(PublicationService(snapshot,auditor=accept_all),sections=payload['sections']).as_dict()
+        assert 'D7 为 10%，这是已核原观测。' in answer['body']
+
+
+def _d7_percent_part(snapshot, points):
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    leaf, = [c for c in snapshot.as_dict()['claims']
+             if c['basis_refs'][0]['receipt_id']==points['basis_refs'][0]['receipt_id']
+             and c['basis_refs'][0]['result_path']==['points',6,'y']]
+    catalog=build_reference_catalog([points,leaf])
+    coordinate, = [key for key,row in catalog.items()
+                    if row['kind']=='coordinate' and row['coordinate']['x']==7]
+    quantity, = [key for key,row in catalog.items()
+                  if row['kind']=='quantity' and row['claim_id']==leaf['id']]
+    return {'kind':'text','purpose':'interpretation','claim_refs':[points['id'],leaf['id']],
+            'runs':[{'text':'D'},{'ref':coordinate,'display':{'style':'raw','decimals':0}},
+                    {'text':' 为 '},{'ref':quantity,'display':{'style':'percent','decimals':0}},
+                    {'text':'，这是已核原观测。'}]}
 
 
 @pytest.mark.parametrize('declaration,column', [
@@ -94,19 +118,18 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
                and c['basis_refs'][0]['result_path'] == ['points']]
     assert points['unit'] is None and points['target']['curve_display']['source_unit_verified'] is False
     payload = json.loads(draft(snapshot))
-    text = 'D7 为 10%，这是已核原观测。'
-    payload['sections'][0]['parts'].append({'kind': 'text', 'purpose': 'interpretation',
-                                          'text': text, 'claim_refs': [points['id']]})
-    answer = compose_component(PublicationService(snapshot, auditor=accept_all), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
-    assert text not in answer['body']
-    assert any(issue['code'] == 'audit_numeric_coverage' for issue in answer['issues'])
+    from data_agent.agent.publication.contracts import ContractError
+    payload['sections'][0]['parts'].append(_d7_percent_part(snapshot,points))
+    with pytest.raises(ContractError) as rejected:
+        compose_component(PublicationService(snapshot, auditor=accept_all),sections=payload['sections'])
+    assert rejected.value.code=='answer_reference_unit'
 
 
 @pytest.mark.parametrize('fault', ['response', 'dataset', 'column', 'version', 'source_sha'])
 def test_forged_declaration_candidate_cannot_create_or_change_an_owner(engine, fault):
     from dataclasses import replace
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.confirmation.service import ConfirmationAnswerError
+    from data_agent.agent.confirmation.models import ConfirmationAnswerError
     from data_agent.session.history import load_canonical_history
     loop, cfg, _ = declared_input(engine, 'retention是小数比例')
     record, = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records.values()
@@ -192,17 +215,28 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     loop.context.workspace.add('orders', pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1]}))
     loop.context.workspace.persist_dataset(loop.session_id, 'orders');seed(loop)
     model = PublicModel([
+        ('start_analysis', {'datasets':['orders']}),
         ('ask_user_question', {'question': '请确认原字段尺度', 'measurement_mapping': {
             'exact_span': 'retention是小数比例', 'dataset': 'orders', 'column': 'retention',
             'x_column': 'day', 'x_start': 1, 'x_end': 7}}),
         ('curve_fitting', {'name': 'orders', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})])
+    model.coalesce_tools={'start_analysis','ask_user_question','curve_fitting'}
     loop.client = loop.auxiliary_llm_client = model
     loop.run_turn_structured('请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
     active = loop._confirmation_runtime().checkpoint(loop.session_id)
     assert active is not None and active.status.value == 'suspended'
+    assert len(model.authorization_requests)==1
+    assert {p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()}=={'ask_user_question','curve_fitting'}
+    # The same-response curve was physically terminated at the question. The
+    # resumed author re-proposes that exact already offered action on a fresh
+    # frame; the original C14 still supplies the only permission decision.
+    assert any(r['tool_name']=='start_analysis' for r in loop.context.analysis_state.tool_receipts)
+    model.business_started=True
+    model.actions=[('curve_fitting',{'name':'orders','x_col':'day','y_col':'retention','zero_values':'keep'})]
     loop.resume_turn(active.confirmation_id, 'percentage_points', expected_version=active.version,
                      idempotency_key='actual_reverse_choice')
     receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
+    assert len(model.authorization_requests)==1
     with pytest.raises(ContractError) as rejected:
         resolve_native_products(session_id=loop.session_id, receipt_id=receipt['id'])
     assert rejected.value.code == 'unit_scope_conflict'

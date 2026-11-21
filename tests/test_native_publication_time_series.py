@@ -27,23 +27,23 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     # requirement accidentally inherits the model's 128-reference limit.
     from tests.support.synthesis_publication import _curve_actual
     from data_agent.agent.publication.service import PublicationService
-    from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
-    from data_agent.agent.request_context import ensure_request_root
-    ensure_request_root(loop)
-    host=component_snapshot(loop)
+    initial=component_snapshot(loop)
+    scalar_ids=[c['id'] for c in initial.as_dict()['claims']
+                if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
+    # Explicit rootless component capacity: 365 host-owned required references.
+    # The model's authored-part limit does not limit this host binding.
+    host=component_snapshot(loop,bindings={initial.as_dict()['requirements'][0]['id']:{'claim_ids':scalar_ids}})
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]
     assert points[-1]['value']==round(.5*365**(-.4),4)
-    answer=compose_component(PublicationService(host), sections=_component_json.loads(draft(host)).get('sections', [])).as_dict()
+    assert len(host.as_dict()['requirements'][0]['claim_ids'])==365>128
+    answer=compose_component(PublicationService(host),sections=[]).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     assert {t['ref'] for t in answer['render_trace'] if t['kind']=='claim'}==set(host.as_dict()['requirements'][0]['claim_ids'])
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-    prompt=_publication_owner.publication_prompt(loop)
-    from data_agent.llm.request_policy import resolve_request_budget
     from data_agent.config import get_config
-    cfg=get_config();policy=resolve_request_budget(cfg.model_id,cfg,cfg.max_tokens)
-    assert policy.admit([{"role":"system","content":prompt}]+loop.messages)["tokens"]<=policy.input_allowance and 'snapshot_digest' not in json.loads(prompt.split('</accepted_answer_contract>\n',1)[1])
+    cfg=get_config()
 
     import hashlib
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
@@ -60,14 +60,100 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
         traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==point['id'] and t['disposition']=='accepted']
         assert traces
         assert all(answer['body'][t['start']:t['end']]==t['rendered_text'] and t['rendered_text'] for t in traces)
-    projected=json.loads(prompt.split('</accepted_answer_contract>\n',1)[1])
-    public={row[projected['claim_fields'].index('id')]:dict(zip(projected['claim_fields'],row)) for row in projected['claims']}
-    assert all(point['id'] in public and public[point['id']]['value']==point['value'] for point in points)
-
     from pathlib import Path
     import os
     evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
-    (evidence/'curve_year365_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,receipt=receipt,result=result,host=host.as_dict(),answer=answer,prompt=prompt,raw_sha256=hashlib.sha256(raw).hexdigest(),scope='original 365 scalar projection/PublicationService/prompt component only; no commit/HTTP'),ensure_ascii=False,indent=2),encoding='utf-8')
+    (evidence/'curve_year365_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,receipt=receipt,result=result,host=host.as_dict(),answer=answer,raw_sha256=hashlib.sha256(raw).hexdigest(),scope='original rootless 365 required scalar capacity/proofs/PublicationService component only; no canonical prompt/commit/HTTP'),ensure_ascii=False,indent=2),encoding='utf-8')
+
+
+def test_original_year_window_normal_request_preserves_every_current_quantity(engine,tmp_path):
+    from copy import deepcopy
+    import hashlib
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from tests.support.publication_runtime import _NativeProductModel, published_refs
+    from tests.support.review_observation import observed_turn
+    from tests.support.slice3_publication import _joint_trust_original
+
+    loop,cfg=engine;name='渠道 A'
+    original='解释 '+name+' D1 至 D365 的原观测及 D30 边界'
+    frame=pd.DataFrame({'day':range(1,366),'retention':[round(.5*day**(-.4),4) for day in range(1,366)]})
+    _joint_trust_original(loop,name,frame)
+    loop.context.workspace.persist_dataset(loop.session_id,name)
+    loop.context.workspace.save_meta(loop.session_id)
+    args={'name':name,'x_col':'day','y_col':'retention'}
+    specs=[{'kind':k,'scope':{'datasets':[name],**({'quantity':'value'} if k=='measurement' else {})}}
+           for k in ('series','fit','measurement')]
+    class OriginalYear(_NativeProductModel):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            if any(c.name=='submit_answer' for c in response.tool_calls):
+                self.terminal_view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            return response
+    model=OriginalYear(original,name,'curve_fitting',deepcopy(args),specs,
+        product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':name,'product_kind':'series'}],
+        terminal_content=[{'purpose':'interpretation','text':'完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}])
+    loop.client=loop.auxiliary_llm_client=model
+    response=observed_turn(loop,original)
+    assert [n for n in model.calls if n!='tool_search']==['start_analysis','curve_fitting']
+    assert len(model.authorization_requests)==len(model.audit_requests)==1
+    saved=load_session(loop.session_id)
+    message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
+    answer=read_answer(loop.session_id,message['answer_ref'])
+    assert answer['body']==message['content']==response.content and answer['audit_status']=='reviewed'
+    root,=[r for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
+    assert root['source_request']==original
+    assert not answer['issues'] and answer['requirement_outcomes']==[
+        {'requirement_id':root['id'],'source_turn':root['source_turn'],'status':'answered','reason':''}]
+    receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
+    assert receipt['arguments']==args and receipt['required_delivery_ids']
+    raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    result=json.loads(raw)
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
+    expected=[round(.5*day**(-.4),4) for day in range(1,366)]
+    assert result['effective_n']==365 and [p['x'] for p in result['points']]==list(range(1,366))
+    assert [p['y'] for p in result['points']]==expected and 'scenarios' not in result
+    public=published_refs(answer,'claim')
+    series,=[c for c in answer['source_snapshot']['claims'] if c['id'] in public
+             and c['basis_refs'][0]['receipt_id']==receipt['id'] and c['basis_refs'][0]['result_path']==['points']]
+    assert series['value']==result['points'] and series['unit'] is None
+    scalars={c['basis_refs'][0]['result_path'][1]:c for c in answer['source_snapshot']['claims']
+             if c['basis_refs'][0]['receipt_id']==receipt['id'] and len(c['basis_refs'][0]['result_path'])==3
+             and c['basis_refs'][0]['result_path'][0]=='points'}
+    refs=expand_reference_tables(model.terminal_view)
+    offered={r['path'][0]:r for r in refs.values() if r['kind']=='quantity'
+             and r.get('claim_id')==series['id'] and len(r.get('path',()))==2 and r['path'][1]=='y'}
+    assert set(offered)==set(scalars)==set(range(365))
+    for index in range(365):
+        point=scalars[index];proof,=point['basis_refs'];row=offered[index]
+        assert proof['result_path']==['points',index,'y']
+        assert proof['session_id']==loop.session_id and proof['receipt_id']==receipt['id']
+        assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
+        assert point['value']==row['value']==expected[index] and row.get('unit')==point['unit'] is None
+        assert row['coordinate']['x']==result['points'][index]['x']==index+1
+        assert point['target']['parameters']==args
+    traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==series['id'] and t['disposition']=='accepted']
+    assert traces and all(answer['body'][t['start']:t['end']]==t['rendered_text'] for t in traces)
+    from tests.support.rendered_text import has_record
+    assert all(any(has_record(t['rendered_text'],{'x（原值）':i+1,'观测值（原值）':expected[i]}) for t in traces) for i in range(365))
+    aa_path=cfg.sessions_resolved/loop.session_id/message['answer_ref']['path'];aa_raw=aa_path.read_bytes()
+    exported=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=message['reply_id'])
+    assert exported['status']=='exported'
+    markdown=cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]
+    assert answer['body'].replace('\r\n','\n') in markdown.read_text('utf-8').replace('\r\n','\n')
+    app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    with app.test_client() as http:cold=http.get('/api/sessions/'+loop.session_id).get_json()
+    assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
+    with use_agent_context(loop.context):assert read_answer(loop.session_id,message['answer_ref'])==answer
+    assert aa_path.read_bytes()==aa_raw and 'sha256:'+hashlib.sha256(aa_raw).hexdigest()==message['answer_ref']['sha256']
+    (tmp_path/'original-year365-normal.json').write_text(json.dumps(dict(original=original,receipt=receipt,result=result,
+        answer=answer,terminal_view=model.terminal_view,quantity_refs=offered,cold=cold,export=exported,
+        authorization_requests=model.authorization_requests,review_requests=model.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize("method",["simple","prophet"])

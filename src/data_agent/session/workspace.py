@@ -766,7 +766,7 @@ def _create_workspace_registry(
         if operation == "publication_measurement":
             # Rebuild only a host decision against current source bytes/schema.
             # Synthesis raw-read restrictions still apply to every model API.
-            from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
+            from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
             return build_measurement_mapping_candidate(workspace=storage, **args[0])
         if operation == "bound_upload_inventory":
             # Ingestion control plane: names and original-object eligibility

@@ -52,7 +52,7 @@ def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeyp
 def test_retired_null_proposal_is_rejected_without_mutating_original_arguments(action,args):
     from data_agent.tools import analysis_flow
     from data_agent.tools.registry import registry
-    from data_agent.agent.operation_effects import operation_spec
+    from data_agent.agent.operation_contracts import operation_spec
     from data_agent.agent.publication.contracts import ContractError
     receipt={'tool_name':action,'arguments':dict(args,response_projection=None)}
     before=deepcopy(receipt)

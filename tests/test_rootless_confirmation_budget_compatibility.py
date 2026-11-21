@@ -26,7 +26,7 @@ def _cold(loop):
 
 def _question(loop, *, empty=False, state_action=False):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation, UserConfirmationRequired
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation, UserConfirmationRequired
     if empty:
         # A genuine host component with no captured requirements, not a fake record.
         loop.context.turn_requirement_ids = []
@@ -213,7 +213,7 @@ def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legac
     from data_agent.agent.publication.contracts import ContractError, digest, encode
     from tests.test_execution_authorization import CHOICE_REQUEST, _confirmation_author, install
     from tests.test_execution_budget_selection import BudgetAuthor
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     monkeypatch.setattr(module, '_interaction_mode', 'web')
     loop, _ = engine
     base = _confirmation_author(loop)

@@ -1,5 +1,5 @@
 """Private structure reuse, never cached business validation or authority."""
-import data_agent.agent.operation_effects as _owner_data_agent_agent_operation_effects
+import data_agent.agent.operation_contracts as _owner_data_agent_agent_operation_contracts
 from copy import deepcopy
 import hashlib
 import json
@@ -102,7 +102,7 @@ def test_changed_structure_vocabulary_is_not_hidden_by_an_old_template(monkeypat
     before = plans.delivery_schema()
     marker = 'structure_test_only_not_an_executable_tool'
     with monkeypatch.context() as context:
-        context.setattr(_owner_data_agent_agent_operation_effects, 'OPERATION_TOOLS', frozenset(_owner_data_agent_agent_operation_effects.OPERATION_TOOLS) | {marker})
+        context.setattr(_owner_data_agent_agent_operation_contracts, 'OPERATION_TOOLS', frozenset(_owner_data_agent_agent_operation_contracts.OPERATION_TOOLS) | {marker})
         changed = plans.delivery_schema()
         op = next(v for v in changed['oneOf'] if v.get('properties', {}).get('kind') == {'const': 'operation'})
         assert marker in op['properties']['scope']['properties']['operation']['properties']['action']['enum']

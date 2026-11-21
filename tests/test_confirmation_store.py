@@ -5,14 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from data_agent.agent.confirmation import (
-    AnswerMode,
-    ConfirmationEvent,
-    ConfirmationOption,
-    ConfirmationRecord,
-    ConfirmationRequest,
-    ConfirmationStatus,
-)
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationEvent, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus
 from data_agent.agent.confirmation.store import (
     ConfirmationStore,
     StoreIntegrityError,

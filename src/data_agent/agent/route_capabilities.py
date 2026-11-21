@@ -461,7 +461,7 @@ def _risk_fields_for_route(route: dict[str, Any]) -> list[str]:
 
 def _host_required_metrics():
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.confirmation.runtime import _host_confirmation_binding
+    from data_agent.agent.request_requirements import _host_confirmation_binding
     ctx = get_current_context()
     if ctx is None:
         return None

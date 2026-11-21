@@ -53,7 +53,8 @@ class _Ac25Continue(_NativeProductModel):
         if _summary_response is not None:
             return _summary_response
         response = super().chat(messages, system=system, **kwargs)
-        if self.addition and any(c.name == 'distribution_analysis' for c in response.tool_calls):
+        if any(c.name == ('distribution_analysis' if self.addition else 'continue_analysis')
+               for c in response.tool_calls):
             self.pre_compute = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         return response
 

@@ -4,6 +4,7 @@ A returned field proves what a tool returned; it does not prove causality,
 statistical inference or an externally validated forecast. Native adapters
 must supply those method contracts before application cutover.
 """
+import data_agent.agent.operation_contracts as _owner_data_agent_agent_operation_contracts
 from copy import deepcopy
 import hashlib
 
@@ -364,3 +365,255 @@ def _snapshot_receipt_ids(host):
     return ({basis['receipt_id'] for claim in host['claims'] for basis in claim['basis_refs']}
             | {a['target']['receipt_id'] for a in host['artifacts'] if a.get('target', {}).get('receipt_id')}
             | {e['receipt_id'] for e in host.get('effects', [])})
+
+
+def _create_authorization_original_reader():
+    from contextlib import contextmanager
+    from contextvars import ContextVar
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from data_agent.agent.authorization_contracts import validate_record_header, validate_record_originals, validate_contract_owner
+    from data_agent.agent.publication.contracts import strict_loads
+
+    _dispatch_originals = ContextVar('dispatch_authorization_originals', default=None)
+
+    @contextmanager
+    def execution_originals():
+        """Share immutable proof checks while each admission verifies live bindings and bytes."""
+        token = _dispatch_originals.set(({}, {}))
+        try:
+            yield
+        finally:
+            _dispatch_originals.reset(token)
+
+    def authorization_session_root(loop):
+        from data_agent.config import get_config
+        base = get_config().sessions_resolved.resolve()
+        root = (base / loop.session_id).resolve()
+        if not root.is_relative_to(base):
+            raise ContractError('execution_authorization_path', '授权原件会话路径越界。')
+        return root
+
+    def read_authorization_original(loop, reference):
+        validate_reader_owner()
+        if (not isinstance(reference, dict) or set(reference) != {'path', 'sha256'}
+                or not all(isinstance(reference[k], str) for k in reference)):
+            raise ContractError('execution_authorization_original', '授权原件引用无效。')
+        phase = 'execution_authorization_original_resolve'
+        try:
+            root = authorization_session_root(loop)
+            path = (root / reference['path']).resolve()
+            if not path.is_relative_to(root / 'request_execution_authorization') or path.suffix != '.json':
+                raise ContractError('execution_authorization_path', '授权原件引用越界。')
+            phase = 'execution_authorization_original_read'
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise ContractError('execution_authorization_storage', '授权原件读取未完成。',
+                                path=[reference['path']], phase=phase) from exc
+        if 'sha256:' + hashlib.sha256(raw).hexdigest() != reference['sha256']:
+            raise ContractError('execution_authorization_original', '授权原件SHA不一致。')
+        # Request originals are already bounded by the real request-capacity owner;
+        # do not silently add a smaller context cap to this read-only copy.
+        dispatch = _dispatch_originals.get()
+        if dispatch is None:
+            return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        decoded = dispatch[0]
+        key = (path, reference['sha256'])
+        if key not in decoded:
+            decoded[key] = strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        return decoded[key]
+
+    def read_authorization_record(session_id, root, binding):
+        validate_reader_owner()
+        record = root.get('execution_authorization')
+        if record is None:
+            return None
+        validate_record_header(record, binding)
+        loop = SimpleNamespace(session_id=session_id)
+        original = read_authorization_original(loop, record.get('request_ref'))
+        dispatch = _dispatch_originals.get()
+        verified = dispatch[1] if dispatch is not None else {}
+        previous = verified.get(id(original))
+        if previous is not None and previous[0] == record:
+            read_authorization_original(loop, record['response_ref'])
+            return previous[1]
+        response = (read_authorization_original(loop, record.get('response_ref'))
+                    if record['status'] in {'decided', 'rejected'} else None)
+        failure = (read_authorization_original(loop, record.get('failure_ref'))
+                   if record['status'] == 'unavailable' else None)
+        checked = validate_record_originals(record, binding, original, response=response, failure=failure)
+        if record['status'] == 'decided':
+            verified[id(original)] = (deepcopy(record), checked)
+        return checked
+
+    def validate_reader_owner():
+        if any(fn.__code__ is not code for fn, code in reader_codes):
+            raise ContractError('execution_authorization_owner', '原执行许可原件读取代码身份已变化。')
+
+    reader_codes = tuple((fn, fn.__code__) for fn in (execution_originals, authorization_session_root, read_authorization_original, read_authorization_record, validate_reader_owner, validate_record_header, validate_record_originals, validate_contract_owner))
+    return execution_originals, authorization_session_root, read_authorization_original, read_authorization_record
+
+(execution_originals, authorization_session_root, read_authorization_original, read_authorization_record) = _create_authorization_original_reader()
+del _create_authorization_original_reader
+
+
+from copy import deepcopy
+from data_agent.agent.publication.contracts import ContractError
+
+def _operation_origin(context, receipt, spec):
+    session_id = context.session_id
+    action=receipt["tool_name"]
+    before=receipt.get("operation_binding")
+    domain_only=_owner_data_agent_agent_operation_contracts.direct_operation(action,receipt['arguments'])
+    plan = load_execution_plan(context, receipt)
+    declared=[d for step in plan.get('method_plan', []) if step['step_id']==receipt.get('step_id')
+        for d in step.get('required_deliveries', [])
+        if d['id'] in receipt.get('required_delivery_ids', []) and d['kind']=='operation' and d['scope'].get('operation')==spec]
+    if not plan and domain_only:
+        from data_agent.agent.analysis_plan_contracts import normalize_delivery
+        outputs = receipt.get('execution_deliveries', [])
+        if (outputs and [d['id'] for d in outputs] == receipt.get('required_delivery_ids')
+                and all(normalize_delivery(d) == d and d['requirement_id'] in receipt.get('requirement_ids', []) for d in outputs)):
+            declared = [d for d in outputs if d['kind'] == 'operation' and d['scope'].get('operation') == spec]
+    if (not isinstance(before,dict) or before.get("session_id")!=session_id or before.get("operation")!=spec
+            or not receipt.get("required_delivery_ids") or (not declared if domain_only else not receipt.get('plan_id'))):
+        raise ContractError("operation_predispatch","操作效果缺少执行前的计划、对象、参数和权限绑定。")
+    return before
+
+def historical_source_operation(context, receipt, raw):
+    """Validate original structured result bytes and pre-dispatch identity."""
+    import json
+    from data_agent.tools.result_reference import structured_result_digest
+
+    result = json.loads(raw)
+    if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
+            or structured_result_digest(result) != receipt.get('structured_result_sha256')):
+        raise ContractError('archive_receipt', '原换版工具结果不可核。')
+    spec = _owner_data_agent_agent_operation_contracts.operation_spec(receipt['tool_name'], receipt['arguments'])
+    return result, _operation_origin(context, receipt, spec), spec
+
+def _resample_effect_details(context,args,result):
+    from data_agent.tools.data_transform import _transform_parameters
+    actual=context.workspace._publication_resample_audit(args["name"],_transform_parameters(args).get("date_col",""))
+    if actual is None or result.get("resample_audit")!=actual or result.get("status")!=("partial" if actual["excluded_rows"] else "complete"):
+        raise ContractError("native_resample_scope","重采样有效/排除范围与实际来源或完成状态不一致。")
+    extra={"details":{"resample_audit":deepcopy(actual)}}
+    if actual["excluded_rows"]:
+        extra["completion_gap"]={"status":"evidence_insufficient","reason":f"新表已创建；{actual['effective_rows']} 条有效日期记录已计算，{actual['excluded_rows']} 条日期缺失或无法解析的记录已排除，原请求范围未完整覆盖。"}
+    return extra
+
+def _conversion_effect_details(context,args,result,target):
+    rows=result.get("conversion_audit")
+    def reject():raise ContractError("operation_conversion","类型转换审计与实际新表、参数或完成状态不一致。")
+    if not isinstance(rows,list) or any(not isinstance(r,dict) for r in rows):reject()
+    if len({r.get("column") for r in rows})!=len(rows):reject()
+    if not args["auto"] and (len(rows)!=1 or rows[0].get("column")!=args["column"] or rows[0].get("to")!=args["target_type"]):reject()
+    applied={r["column"]:r for r in result.get("auto_applied",[])} if args["auto"] else {}
+    if args["auto"] and set(applied)!={r.get("column") for r in rows}:reject()
+    from data_agent.tools.registry import registry
+    allowed=registry.get("apply_type_conversion").parameters["properties"]["target_type"]["enum"]
+    requests=[]
+    for row in rows:
+        if not row.get("to") or row["to"] not in allowed:reject()
+        item=applied.get(row.get("column"),{})
+        if args["auto"] and "error" not in item and item.get("converted_to")!=row.get("to"):reject()
+        requests.append((row.get("column"),row.get("to"),item.get("error","")))
+    actual=context.workspace._publication_conversion_audit(args["name"],target,requests)
+    if actual is None or actual!=rows:reject()
+    partial=any(r["conversion_failures"] or r["reason"] for r in actual)
+    if result.get("status")!=("partial" if partial else "complete"):reject()
+    extra={"details":{"conversion_audit":deepcopy(actual)}}
+    if args["auto"]:extra["details"]["skipped"]=deepcopy(result.get("skipped",[]))
+    if partial:
+        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；部分类型转换未完成："+"；".join(str(r["column"])+"："+str(r["conversion_failures"])+" 条无法转换（"+r["reason"]+"）" for r in actual if r["conversion_failures"] or r["reason"])}
+    return extra
+
+def _cleaning_effect_details(context,args,result,target):
+    columns=[c.strip() for c in args["columns"].split(",") if c.strip()] if args["columns"] else ()
+    source=context.workspace._publication_cleaning_state(args["name"],columns,args["deduplicate"])
+    child=context.workspace._publication_cleaning_state(target,columns)
+    report=result.get("missing_handling",{});rows=report.get("columns",[])
+    def reject():raise ContractError("operation_cleaning","清洗回执计数、范围或完成状态与实际对象不一致。")
+    if not source or not child or report.get("strategy")!=args["missing_strategy"] or not isinstance(rows,list):reject()
+    if [r.get("column") for r in rows]!=[r["column"] for r in source["columns"]]:reject()
+    if result.get("final_rows")!=child["rows"] or result.get("rows_removed")!=result.get("original_rows",-1)-child["rows"]:reject()
+    stage_rows=report.get("rows_after_strategy")
+    if type(stage_rows) is not int or not child["rows"]<=stage_rows<=source["rows"]:reject()
+    for row,before,after in zip(rows,source["columns"],child["columns"]):
+        if any(type(row.get(k)) is not int or row[k]<0 for k in ("missing_before","filled","missing_after_strategy","missing_after")):reject()
+        if row["missing_before"]!=before["missing"] or row["missing_after"]!=after["missing"] or not isinstance(row.get("reason"),str):reject()
+        stage=row["missing_after_strategy"]
+        if not row["missing_after"]<=stage<=row["missing_before"]:reject()
+        expected=row["missing_before"]-stage if args["missing_strategy"].startswith("fill_") else 0
+        if row["filled"]!=expected:reject()
+        if args["missing_strategy"]=="drop" and stage:reject()
+        if args["missing_strategy"]=="keep" and stage!=row["missing_before"]:reject()
+        if args["outlier_strategy"]!="drop" and row["missing_after"]!=stage:reject()
+    if report.get("filled")!=sum(r["filled"] for r in rows) or report.get("remaining")!=sum(r["missing_after"] for r in rows):reject()
+    partial=args["missing_strategy"]!="keep" and bool(report["remaining"])
+    if result.get("status")!=("partial" if partial else "complete"):reject()
+    extra={"details":{"missing_handling":deepcopy(report)}}
+    if partial:
+        unresolved=[str(r["column"])+"："+str(r["missing_after"])+" 条缺失（"+r["reason"]+"）" for r in rows if r["missing_after"]]
+        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；所选范围仍有未解决缺失："+"；".join(unresolved)}
+    return extra
+
+_EXACT_WORKSPACE_RESULTS = {
+    "forecast": ("_publication_forecast_result", "预测时间戳、点值、留出误差、残差启发带、真实筛样或参数与原来源不一致。"),
+    "analyze_time_series": ("_publication_time_series_result", "时间序列原统计、逐记录趋势、完整窗口、自相关候选或有效范围与实际来源不一致。"),
+    "synthesize_time_series": ("_publication_time_synthesis_result", "多来源日聚合原值、有限范围、参数、来源身份或实际派生对象与原回执不一致。"),
+    "attribution_analysis": ("_publication_factor_result", "因素系数、HC3/Holm 推断、VIF、真实筛样或单位/时间范围与原来源不一致。"),
+    "contribute_decomposition": ("_publication_contribution_result", "贡献分解的原算法、均值/条数、窗口、百分比分母或排除范围与真实来源不一致。"),
+    "top_n": ("_publication_top_n_result", "TopN 原值、排序范围、参数或真实派生对象与来源不一致。"),
+    "segmentation_analysis": ("_publication_segmentation_result", "分群实际簇数、原特征/算法参数、样本描述或缺失排除范围与真实来源不一致。"),
+    "cohort_analysis": ("_publication_cohort_result", "留存月份轴、原参数、去重人数/比例或观测排除范围与真实来源不一致。"),
+    "funnel_analysis": ("_publication_funnel_result", "漏斗路径、总体/分组、计数/比例与原派发和实际范围不一致。"),
+}
+
+def _validate_workspace_result(context, receipt, result):
+    tool = receipt["tool_name"]
+    owner, reason = _EXACT_WORKSPACE_RESULTS[tool]
+    actual = getattr(context.workspace, owner)(receipt["arguments"])
+    if tool == "funnel_analysis":
+        result = {key: value for key, value in result.items() if key != "_suggested_next"}
+    if actual is None or result != actual or (tool == "cohort_analysis" and "error" in actual):
+        raise ContractError("result_contract_mismatch", reason)
+
+
+def _source_operation_effect(context, receipt, result, binding):
+    from data_agent.agent import operation_contracts as source_contracts
+    session_id, receipt_id = context.session_id, receipt['id']
+    action = receipt['tool_name']
+    if action not in source_contracts.INPUT_OPERATIONS | source_contracts.DATASET_OPERATIONS:
+        return None
+    if not source_contracts.operation_requested(action, receipt['arguments']):
+        return None
+    spec = source_contracts.operation_spec(action, receipt['arguments'])
+    before = _operation_origin(context, receipt, spec)
+    if not isinstance(result, dict):
+        raise ContractError('operation_result', '操作结果不是结构对象。')
+    args = spec['arguments']; extra = {}
+    if action in source_contracts.INPUT_OPERATIONS:
+        obj, extra = source_contracts._input_effect(action, args, before, result, context.workspace._receipt_identity_matches)
+    else:
+        target=result.get("dataset");identity=binding["data_identities"].get(target)
+        sources=before.get("source_data_identities",{});names=source_contracts.operation_sources(action,args)
+        if action=="transform_data":source_contracts._validate_transform_result(receipt,result,binding)
+        if action in {"top_n", "synthesize_time_series"}:
+            _validate_workspace_result(context, receipt, result)
+        source_matches=(result.get("source_datasets")==names if action=="synthesize_time_series" else result.get("source_dataset")==args["name"])
+        if not identity or target in before.get("existing_objects",[]) or not source_matches or not sources or set(sources)!=set(names) or identity.get("parent_version_ids")!=[sources.get(n,{}).get("version_id") for n in names] or any(binding["data_identities"].get(n)!=i for n,i in sources.items()):
+            raise ContractError("operation_parent","实际新对象与执行前来源/父版本不一致。")
+        if args.get("save_as") and args["save_as"]!=target:raise ContractError("operation_target","新对象不是指定目标。")
+        obj={"kind":"dataset","name":target,"identity":deepcopy(identity)}
+        if action=="synthesize_time_series":
+            extra={"details":{"observation":deepcopy(result["observation"]),"missing_aligned_dates":deepcopy(result["missing_aligned_dates"])}}
+            if result["completion_gaps"]:extra["completion_gap"]={"status":"evidence_insufficient","reason":"新对齐表已创建；"+" ".join(result["completion_gaps"])}
+        elif action=="clean_data":extra=_cleaning_effect_details(context,args,result,target)
+        elif action=="apply_type_conversion":extra=_conversion_effect_details(context,args,result,target)
+        elif action=="transform_data" and args["operation"]=="resample":extra=_resample_effect_details(context,args,result)
+    return source_contracts._effect_record(session_id, receipt_id, spec, obj, before, binding, extra)
+
+def resolve_source_operation(*, session_id, receipt_id):
+    """Read the one actual input/derived-source effect from its original receipt."""
+    return _source_operation_effect(*load_receipt_result(session_id=session_id, receipt_id=receipt_id, operation=True))

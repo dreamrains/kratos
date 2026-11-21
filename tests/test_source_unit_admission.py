@@ -175,7 +175,7 @@ def test_ac25_source_unit_label_cannot_invoke_renderer_protocol_or_rescale(engin
 @pytest.mark.parametrize('case',['missing_metrics','count_quantity','valid'])
 def test_ac25_published_scope_schema_matches_static_unit_requirements(case):
     from jsonschema import Draft7Validator
-    from data_agent.agent.publication.deliveries import business_scope_schema,validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import business_scope_schema, validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
     if case=='missing_metrics':scope.pop('metrics')

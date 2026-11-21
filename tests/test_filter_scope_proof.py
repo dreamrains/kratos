@@ -8,7 +8,6 @@ import data_agent.agent.publication.facts as _owner_data_agent_agent_publication
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
-import data_agent.agent.publication.source_scope as _owner_data_agent_agent_publication_source_scope
 from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.rewrite_author import rewrite_response
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
@@ -777,7 +776,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
 
 def _confirm_real_product_scope(loop, scope, observations):
     """The original visible card, exact durable user choice and Store replay."""
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
     from data_agent.tools.registry import registry

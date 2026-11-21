@@ -46,12 +46,8 @@ def get_session(session_id: str):
     data["token_usage"] = request_budget_status(cfg, loop.messages if loop else data.get("messages", []),
                     getattr(loop,"_request_budget_estimate",None) if loop else None)
 
-    from data_agent.agent.confirmation.runtime import (
-        build_action_registry,
-        confirmation_ids_for_request,
-        confirmation_session_state,
-        historical_confirmation_payloads,
-    )
+    from data_agent.agent.confirmation.runtime import build_action_registry, confirmation_session_state, historical_confirmation_payloads
+    from data_agent.agent.request_requirements import confirmation_ids_for_request
     from data_agent.agent.confirmation.service import ConfirmationService
 
     service = ConfirmationService(

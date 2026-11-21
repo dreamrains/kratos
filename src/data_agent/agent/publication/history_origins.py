@@ -37,7 +37,7 @@ class CanonicalAnswerOrigins:
         if any(not isinstance(response, str) or not response.startswith('<confirmation_response ')
                for response in responses):
             return False
-        from data_agent.agent.confirmation.runtime import confirmation_response_origin
+        from data_agent.agent.confirmation.models import confirmation_response_origin
         from data_agent.agent.confirmation.store import ConfirmationStore
 
         if self._confirmations is None:

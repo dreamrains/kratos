@@ -1,4 +1,7 @@
 """Closed adapters for original descriptive measurements; no prose parsing."""
+import data_agent.agent.operation_contracts as _owner_data_agent_agent_operation_contracts
+import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
+import data_agent.agent.analysis_plan_contracts as _owned_analysis_plan_contracts
 from copy import deepcopy
 from datetime import datetime
 import math
@@ -6,91 +9,11 @@ import math
 from data_agent.agent.publication.contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, digest
 from data_agent.agent.publication.facts import MAX_RESULT_BYTES, load_receipt_result, resolve_artifact
 
-DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
-DESCRIBE_NUMERIC_STATISTICS = ("sum", "mean", "std", "min", "25%", "50%", "75%", "max")
-
-RESULT_FIELDS = {
-    "list_mcp_servers": ("servers","health"),
-    "list_skills": ("skills",),
-    "read_file": ("content",),
-    "list_files": ("entries",),
-    "interpret_dataset": ("columns_classified","column_role_basis","grain_basis","theme_basis","date_observation","time_range","analysis_signals","data_shape","suggested_analyses","cross_dataset_hints"),
-    "suggest_column_types": ("suggestions","observation"),
-    "list_data": ("datasets", "transform_history"),
-    "curve_fitting": ("points","fits","scenarios","sensitivity","effective_n","parameters","zero_value_semantics","claim_ceiling","status"),
-    "derive_field": ("rows","preserved_columns"),
-    "transform_data": ("rows","columns","measurement_records","operation","source_observation","resample_audit"),
-    "run_python": ("result_data",),
-    "analyze_time_series": ("data_points","statistics","trend","window_comparisons","change_points","autocorrelation","seasonality","date_range","observation"),
-    "synthesize_time_series": ("aligned_data","aligned_rows","coverage","observation","missing_aligned_dates","source_identities"),
-    "top_n": ("records","n","sort_by","ascending","parameters","observation"),
-    "preview_data": ("data","rows","columns","shape"),
-    "quick_profile": ("shape","columns","quality","grain","grain_hint","readiness","warnings","summary","column_diagnostics","suggested_next","suggested_analyses"),
-    "assess_readiness": ("overall","findings","recommendations","rows","cols","column_diagnostics"),
-    "detect_data_quality": ("issues","total_issues","summary"),
-    "correlation_analysis": ("columns_analyzed","correlation_matrix","pairwise_counts","excluded_columns","high_correlations","method"),
-    "distribution_analysis": ("columns",),
-    "segmentation_analysis": ("clusters","requested_n_clusters","n_clusters","total_samples","observation","parameters","analysis_unit","status"),
-    "cohort_analysis": ("cohorts","observation","age_axis","observation_window","analysis_unit","cohort_definition","right_censoring","final_month_incomplete","parameters","status"),
-    "contribute_decomposition": ("decomposition","total_change","total_change_pct","period_a","period_b","comparability","daily_normalized","observation","parameters","status"),
-    "funnel_analysis": ("steps","overall_conversion","biggest_drop","dimension_funnels","analysis_unit","temporal_order_verified","step_order","parameters","status"),
-    "ab_test": ("groups","difference","test","method","design","analysis_unit","unit_aggregation","paired_sample_size","excluded_unpaired_units","contingency_table","wilcoxon_signed_rank","limitations"),
-    "forecast": ("forecast","backtest","interval","observation","date_range"),
-    "classification": ("metrics","feature_importance","method","n_classes","train_size","test_size","cv","validation","class_metrics","label_mapping","positive_class","confusion_matrix","coefficients_by_class"),
-    "regression_analysis": ("metrics","coefficients","feature_importance","method","train_size","test_size","cv","validation"),
-    "causal_analysis": ("did_effect","ci_95","standard_error","p_value","group_means","cell_counts","total_observations","assumptions","status","reason_code","method"),
-    "shap_analysis": ("shap_importance","per_class_importance","aggregation","unexplained_classes","model_identity","model_type","target","n_observations","status","claim_ceiling"),
-    "attribution_analysis": ("estimates","bivariate_associations","observation","excluded_features","unstable_features","vif","unit_observation","time_observation","effective_n"),
-    "what_if_simulation": ("baseline","projected","impact","breakdown","optimal_changes","achieved_target","constraints","mode","target","goal_pct","status","baseline_total","gap","required_total_pct"),
-}
-
 
 # Published producer contracts point to this unique closed adapter. They do not
 # authorize model-selected paths or confer method validity beyond native proofs.
-MINIMAL_PRODUCT_CONTRACTS={
-    "list_mcp_servers":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "list_skills":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "read_file":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "list_files":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "interpret_dataset":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "suggest_column_types":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "detect_data_quality":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{}},
-    "preview_data":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"n":"preview_n"}},
-    "list_data":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
-    "analyze_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"date_col":"time_series_date_col","value_col":"time_series_value_col"}},
-    "attribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"features":"factor_features","unit_col":"factor_unit_col","time_col":"factor_time_col"}},
-    "contribute_decomposition":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"dimension":"decomposition_dimension","agg_func":"decomposition_aggregation","date_col":"decomposition_date_col","period_a":"period_a","period_b":"period_b"}},
-    "top_n":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement","operation"],"parameters":{"sort_by":"topn_sort_by","ascending":"topn_ascending","n":"topn_n","columns":"topn_columns"}},
-    "segmentation_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"features":"segmentation_features","n_clusters":"segmentation_n_clusters"}},
-    "cohort_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"user_col":"cohort_user_col","time_col":"cohort_time_col","event_col":"cohort_event_col"}},
-    "funnel_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"mode":"funnel_mode","steps":"funnel_steps","dimension":"funnel_dimension","window_hours":"funnel_window_hours"}},
-    "what_if_simulation":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["scenario"],"parameters":{"mode":"simulation_mode","goal_pct":"goal_pct","constraints":"allocation_constraints"}},
-    "classification":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["fit","measurement"],"parameters":{"requested_method":"classification_method","cv_folds":"cv_folds"}},
-    "regression_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["fit","measurement"],"parameters":{"requested_method":"regression_method","cv_folds":"cv_folds"}},
-    "shap_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"model_identity.kind":"model_kind","aggregation":"shap_aggregation"}},
-    "ab_test":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{"requested_method":"ab_method","design":"ab_design","analysis_unit":"ab_unit","unit_aggregation":"unit_aggregation"}},
-    "causal_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{"method":"causal_method"}},
-    "correlation_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"method":"correlation_method"},"quantities":["value"]},
-    "compare_periods":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{"date_col":"comparison_date_col","dimensions":"comparison_dimensions","metric_formulas":"comparison_formulas","period_a":"period_a","period_b":"period_b"}},
-    "quick_profile":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"compact":"profile_compact"}},
-    "assess_readiness":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"intent":"readiness_intent"}},
-    "describe_dataset":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement"],"parameters":{},
-        "statistics":{"dataset":["rows","calendar_days"],"column":list(DESCRIBE_FIELD_STATISTICS + DESCRIBE_NUMERIC_STATISTICS)},
-        "business_parameters":["source_unit_columns"],"dataset_count":1},
-    "distribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{}},
-    "forecast":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["forecast","table"],"parameters":{"periods":"forecast_periods","date_col":"forecast_date_col","method":"forecast_method"}},
-    "synthesize_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","table","measurement"],"parameters":{"date_col":"synthesis_date_col","metrics":"synthesis_metrics"}},
-    "curve_fitting":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","fit","scenario","measurement","table"],"parameters":{"zero_values":"zero_values","scenario_points":"scenario_points","weight_col":"curve_weight_col","mature_through_col":"curve_mature_through_col","value_scale":"curve_value_scale","compare_weights":"curve_compare_weights"}},
-    "derive_field":{"version":"native_business_product.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"],"effect":"derived_dataset_with_verified_parent"},
-}
 
 
-MINIMAL_PRODUCT_CONTRACTS['run_python']={'version':'native_business_product.v1',
-    'adapter':'data_agent.agent.publication.native.resolve_native_products',
-    'kinds':['table','measurement','series','fit','forecast','scenario'],'parameters':{}}
-MINIMAL_PRODUCT_CONTRACTS['transform_data']={'version':'native_business_product.v1',
-    'adapter':'data_agent.agent.publication.native.resolve_native_products',
-    'kinds':['operation','table','measurement'], 'parameters':{'operation':'transform_operation','parameters':'transform_parameters'}}
 
 
 def declared_input_fields(declarations):
@@ -139,36 +62,6 @@ def declared_unit_fields(declarations):
         for name in scope.get('datasets', []):
             result.setdefault(name, set()).update(columns)
     return {name: fields for name, fields in result.items() if fields}
-
-
-def validate_producer_scope(contract, kind, scope):
-    """Producer meaning used before execution and on its statistical products.
-
-    No data read, normalization, aliases or inferred tool semantics. Unmigrated
-    families retain their existing verifier and explicit migration status.
-    """
-    from data_agent.agent.publication.deliveries import OPEN_KINDS
-    def reject(code, reason, field):
-        raise ContractError(code, reason, path=['scope', field],
-                            fault_scope='call', recoverability='correct_proposal')
-    if kind in OPEN_KINDS or not contract:
-        return
-    if contract.get('kinds') and kind not in contract['kinds']:
-        reject('business_kind', '所选生产者没有声明此类交付。', 'kind')
-    statistics = contract.get('statistics')
-    if statistics and kind == 'measurement':
-        quantity = scope.get('quantity')
-        if quantity not in statistics['dataset'] + statistics['column']:
-            reject('business_quantity', '所选生产者没有声明此统计量。', 'quantity')
-        expected = 0 if quantity in statistics['dataset'] else 1
-        if len(scope.get('metrics', [])) != expected:
-            reject('business_metric', '数据集统计量不绑定列；列统计量须逐项绑定一个真实列。', 'metrics')
-        if len(scope.get('datasets', [])) != contract['dataset_count']:
-            reject('business_source', '此生产者的单项产品只对应一个数据集。', 'datasets')
-        if set(scope.get('parameters', {})) - set(contract['business_parameters']):
-            reject('business_parameters', '交付声明含此生产者不支持的业务参数；不能静默忽略。', 'parameters')
-    if kind == 'measurement' and contract.get('quantities') and scope.get('quantity') not in contract['quantities']:
-        reject('business_quantity', '所选生产者没有声明此测量含义。', 'quantity')
 
 
 def _number(value):
@@ -241,7 +134,7 @@ _PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预
 
 def _native_products(context, receipt, result, binding, *, dependencies=None, effect=None):
     session_id, tool = context.session_id, receipt['tool_name']
-    if receipt["tool_name"] in _owned_operation_effects.DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
+    if receipt["tool_name"] in _owner_data_agent_agent_operation_contracts.DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
     if dependencies is None:
@@ -250,7 +143,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     # Reject a mismatched execution dataset before accepting any field.
     _claim(receipt,binding,["dataset"],None,"范围")
     if tool == "transform_data" and effect is None:
-        _owned_operation_effects._validate_transform_result(receipt,result,binding)
+        _owner_data_agent_agent_operation_contracts._validate_transform_result(receipt,result,binding)
     if receipt["tool_name"]=="what_if_simulation":
         if result.get("mode")=="optimize":_validate_allocation_result(receipt,result)
         elif result.get("mode") in {"sensitivity","sensitivity_reverse"}:_validate_sensitivity_result(receipt,result)
@@ -300,7 +193,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             labels = {key: '基础质量诊断：' + key for key in ('issues', 'total_issues', 'column_diagnostics', 'observation', 'rows')}
         else:
             prefix = '数据解释候选与观测：' if tool == 'interpret_dataset' else '列级基础诊断：'
-            labels = {key: prefix + key for key in RESULT_FIELDS[tool]}
+            labels = {key: prefix + key for key in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]}
         for key, label in labels.items():
             if tool in {'quick_profile', 'assess_readiness'} and key not in result:
                 continue
@@ -336,8 +229,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 # Legacy incidental detail never expands this explicit call.
                 # New executions use the same producer selection above.
                 continue
-            measured={key:field[key] for key in DESCRIBE_FIELD_STATISTICS if key in field}
-            measured.update({key:value for key,value in field.get("stats",{}).items() if key in DESCRIBE_NUMERIC_STATISTICS})
+            measured={key:field[key] for key in _owned_analysis_plan_contracts.DESCRIBE_FIELD_STATISTICS if key in field}
+            measured.update({key:value for key,value in field.get("stats",{}).items() if key in _owned_analysis_plan_contracts.DESCRIBE_NUMERIC_STATISTICS})
             for statistic,value in measured.items():
                 # Undefined statistics are local gaps, never a reason to lose row/date facts.
                 if value is None or (type(value) is float and not math.isfinite(value)): continue
@@ -424,7 +317,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             elif item:claim["target"].pop("completion_gap",None)
 
     else:
-        selected=RESULT_FIELDS.get(receipt["tool_name"])
+        selected=_owned_analysis_plan_contracts.RESULT_FIELDS.get(receipt["tool_name"])
         if selected is None:
             raise ContractError("native_unsupported", "该工具没有公开测量适配；原产物仍可保留，不能自动提升任意字段。")
         if result.get("method_contract"):
@@ -449,8 +342,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             _validate_did_result(receipt,result)
         if receipt["tool_name"]=="correlation_analysis":
             _validate_correlation_result(receipt,result)
-        if tool in _owned_operation_effects._EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
-            _owned_operation_effects._validate_workspace_result(context, receipt, result)
+        if tool in _owner_data_agent_agent_publication_facts._EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
+            _owner_data_agent_agent_publication_facts._validate_workspace_result(context, receipt, result)
         if receipt["tool_name"]=="distribution_analysis":
             _validate_distribution_result(context,receipt,result)
             selected=[key for key in result if key!="_suggested_next"]
@@ -659,7 +552,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 add(path,_days(window["min"],window["max"]),"源观测日期含首尾日数","天",window["min"]+"/"+window["max"],
                     {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
         if result["operation"]=="resample":
-            details = effect if effect is not None else _owned_operation_effects._resample_effect_details(context, receipt["arguments"], result)
+            details = effect if effect is not None else _owner_data_agent_agent_publication_facts._resample_effect_details(context, receipt["arguments"], result)
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"] in (["measurement_records"],["resample_audit"]):
                     claim["limitations"].append("空日期桶或全缺失 sum 为未知；真实观测零保留为零。")
@@ -1062,7 +955,7 @@ def _validate_correlation_result(receipt,result):
 def _minimal_business_product(claim,receipt,result):
     """Unique closed adapter for declared producers; no type inference from values."""
     tool=receipt["tool_name"]; target=claim["target"]
-    if tool not in MINIMAL_PRODUCT_CONTRACTS: return None
+    if tool not in _owned_analysis_plan_contracts.MINIMAL_PRODUCT_CONTRACTS: return None
     path=claim["basis_refs"][0]["result_path"]
     parameters={}; metrics=[target["metric"]] if target.get("metric") else []
     quantity=target.get("statistic","value");kind=None
@@ -1116,7 +1009,7 @@ def _minimal_business_product(claim,receipt,result):
             quantity="count" if kind=="measurement" else "value";metrics=list(dict.fromkeys(result["parameters"]["metric_map"].values()))
             parameters={"synthesis_date_col":result["parameters"]["date_col"],"synthesis_metrics":deepcopy(result["parameters"]["metric_map"]),"synthesis_output":path[0]}
     elif tool in {'interpret_dataset', 'suggest_column_types'}:
-        if len(path) == 1 and path[0] in RESULT_FIELDS[tool]:
+        if len(path) == 1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
             kind = 'table'
             parameters = {('interpret_output' if tool == 'interpret_dataset' else 'type_advice_output'): path[0]}
     elif tool=="detect_data_quality":
@@ -1129,7 +1022,7 @@ def _minimal_business_product(claim,receipt,result):
         if tool=="quick_profile":parameters["profile_compact"]=receipt["arguments"].get("compact",False)
         else:parameters["readiness_intent"]=receipt["arguments"].get("intent","")
     elif tool in METADATA_RECEIPT_BINDINGS:
-        if len(path) == 1 and path[0] in RESULT_FIELDS[tool]:
+        if len(path) == 1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
             kind = 'table'
             parameters = (deepcopy(receipt['file_binding']['parameters']) if METADATA_RECEIPT_BINDINGS[tool] == 'file_binding'
                           else {'catalog_scope': 'current_visible',
@@ -1138,7 +1031,7 @@ def _minimal_business_product(claim,receipt,result):
         kind="measurement"
         # Date derivations retain their separate original operand proof.
         if claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
-            validate_producer_scope(MINIMAL_PRODUCT_CONTRACTS[tool], kind,
+            _owned_analysis_plan_contracts.validate_producer_scope(_owned_analysis_plan_contracts.MINIMAL_PRODUCT_CONTRACTS[tool], kind,
                 {'datasets':[receipt['arguments']['name']], 'metrics':metrics,
                  'quantity':quantity, 'parameters':parameters})
     elif tool in {"classification","regression_analysis"}:
@@ -1178,12 +1071,12 @@ def _minimal_business_product(claim,receipt,result):
     elif tool=="analyze_time_series":
         args=result["parameters"];metrics=[args["value_col"]]
         parameters={"time_series_date_col":args["date_col"],"time_series_value_col":args["value_col"]}
-        if len(path)==1 and path[0] in RESULT_FIELDS[tool]:
+        if len(path)==1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
             kind="measurement" if path==["data_points"] else "table";quantity="count" if path==["data_points"] else "value";parameters["time_series_output"]=path[0]
     elif tool=="attribution_analysis":
         args=result["parameters"];metrics=[args["target"]]
         parameters={"factor_features":args["features"],"factor_unit_col":args["analysis_unit"],"factor_time_col":args["time_col"]}
-        if len(path)==1 and path[0] in RESULT_FIELDS[tool]:
+        if len(path)==1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
             kind="measurement" if path==["effective_n"] else "table";quantity="count" if path==["effective_n"] else "value";parameters["factor_output"]=path[0]
     elif tool=="contribute_decomposition":
         args=result["parameters"];metrics=[args["metric"]]
@@ -1599,5 +1492,3 @@ def _confirmed_aggregate_claims(receipt, binding, result, inputs):
         except (ValueError, OSError, KeyError, TypeError, OverflowError):
             continue
     return facts
-
-import data_agent.agent.operation_effects as _owned_operation_effects

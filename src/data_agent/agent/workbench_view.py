@@ -304,7 +304,6 @@ def build_workbench_view(state, *, current_request=None):
                     'gap': '未审核不等于证据不足后的未决', 'next_step': ''})
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    from data_agent.agent.workbench_view import current_results
     return {"current_results": current_results(state, current_request=current_request,
                 accepted_claims=accepted_claims, completed_receipts=completed_receipts),
             "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}
@@ -365,7 +364,7 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 fresh_receipts.clear()
     active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
     from data_agent.agent.request_requirements import business_receipt_current
-    from data_agent.agent.publication.native import RESULT_FIELDS
+    from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
     for receipt in state.tool_receipts:
         if receipt['id'] in completed_receipts:
             continue

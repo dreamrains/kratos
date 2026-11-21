@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from data_agent.agent.loop import SuspendedForConfirmation, SuspensionManager
+from data_agent.agent.confirmation.models import SuspendedForConfirmation
+from data_agent.agent.loop import SuspensionManager
 
 
 def test_suspension_manager_uses_utf8_when_locale_cannot_encode_variation_selector(tmp_path, monkeypatch):

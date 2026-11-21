@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 
 import numpy as np
 import pandas as pd
 
-from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.tools._utils import get_df
 from data_agent.tools.method_contract import method_receipt
 from data_agent.tools.registry import ToolResult, registry

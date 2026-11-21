@@ -17,6 +17,15 @@ from tests.support.source_units import _Ac25Continue, _Ac25MultiInitial, _ac25_u
 from tests.test_trusted_publication_semantics import engine
 
 
+def _assert_current_unit_business_prefix(loop, first, names, *, tool='describe_dataset'):
+    state=loop.context.analysis_state
+    owner=state.active_business_requirement_id
+    assert owner and any(r['id']==owner for r in first['source_snapshot']['requirements']), first
+    actual={r['arguments']['name'] for r in state.tool_receipts
+            if r['tool_name']==tool and r.get('required_delivery_ids')}
+    assert set(names)<=actual, (names,actual,first)
+
+
 def _ac25_register_same_deliveries(loop,route,marker):
     from data_agent.tools.registry import registry
     from data_agent.tools.analysis_flow import commit_analysis_plan
@@ -100,6 +109,7 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     first_model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec])
     loop,first=_joint_http_answer(engine,tmp_path,first_model,['sales'],[pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))],'unit_plan_normal')
+    _assert_current_unit_business_prefix(loop,first,['sales'])
     _,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     model=_Ac25Continue(['sales']);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=factory()
@@ -119,7 +129,11 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
     assert all(p.read_bytes()==raw for p,raw in originals.items())
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
     assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-    assert answer['requirement_outcomes'][0]['status']=='answered' and '30.0 CNY' in answer['body']
+    assert answer['requirement_outcomes'][0]['status']=='answered'
+    first_message=next(m for m in saved['messages'] if m.get('answer_ref',{}).get('answer_id')==first['answer_id'])
+    assert '30.0 CNY' in first['body'] and read_answer(loop.session_id,first_message['answer_ref'])==first
+    assert '/?session_id='+loop.session_id+'&reply_id='+first_message['reply_id'] in answer['body']
+    assert any(m.get('answer_ref')==first_message['answer_ref'] and m['content']==first['body'] for m in cold['messages'])
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -227,6 +241,7 @@ def test_ac25_normal_append_and_multisource_original_unit_continuity(engine,tmp_
     content='加载附件将其命名为sales；沿原范围交付amount统计，币种字段currency，先交付合计。' if case=='append' else '加载两附件将其命名为sales_a；将其命名为sales_b；分别交付amount同币合计，不合并金额；各单位字段currency和unit_b。'
     initial=_NativeProductModel(content,names[0],'describe_dataset',{'name':names[0]},specs) if case=='append' else _Ac25MultiInitial(content,specs)
     loop,first=_joint_http_answer(engine,tmp_path,initial,names,frames,'units_continuity_'+case);_,cfg=engine;root=cfg.sessions_resolved/loop.session_id
+    _assert_current_unit_business_prefix(loop,first,names)
     originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     receipts=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset' and r.get('required_delivery_ids')]
     addition=dict(kind='measurement',scope=dict(specs[0]['scope'],quantity='mean')) if case=='append' else None;model=_Ac25Continue(names,addition,expected_result_available=case=='append');factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=factory()
@@ -244,11 +259,33 @@ def test_ac25_normal_append_and_multisource_original_unit_continuity(engine,tmp_
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
     assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
     assert any(c['scope']['dataset']==names[0] and c.get('target',{}).get('statistic')=='sum' and c['value']==30 and c['unit']=='CNY' for c in old_claims)
+    first_message=next(m for m in saved['messages'] if m.get('answer_ref',{}).get('answer_id')==first['answer_id'])
+    first_raw=(root/first_message['answer_ref']['path']).read_bytes()
+    import hashlib
+    assert 'sha256:'+hashlib.sha256(first_raw).hexdigest()==first_message['answer_ref']['sha256']
+    assert json.loads(first_raw)==first and read_answer(loop.session_id,first_message['answer_ref'])==first
+    assert '30.0 CNY' in first['body']
+    view=model.pre_compute
+    slot,=[slot for slot,aid in view['answer_slots'].items() if aid==first['answer_id']]
+    detail=view['answer_details'][slot]
+    assert detail=={'path':first_message['answer_ref']['path'],
+        'expected_sha256':hashlib.sha256(first_raw).hexdigest(),
+        'source_view':{'view':'accepted_answer','source_answer':slot,'scopes':['turn','session']}}
+    carried,=[a for a in view['reusable_answers'] if a['answer_id']==first['answer_id']]
+    assert carried['content_sha256']==first['content_sha256']
+    assert carried['original_requests']==[initial.content]
+    business,=[b for b in view['business_tasks']['tasks'] if b['id']==loop.context.analysis_state.active_business_requirement_id]
+    assert business['original_text']==initial.content and business['source_data_identities']==view['business_tasks']['sources']
     if case=='append':
-        visible=[dict(zip(model.pre_compute['claim_fields'],row)) for row in model.pre_compute['claims']]
-        assert any(c['value']==30 and c['unit']=='CNY' for c in visible)
         assert [c for c in model.calls if c!='tool_search']==['continue_analysis','distribution_analysis'] and answer['requirement_outcomes'][0]['status']=='answered' and '15.0 CNY' in answer['body']
-    else:assert model.calls==['continue_analysis'] and '30.0 CNY' in answer['body'] and '混合源单位' in answer['body'] and answer['requirement_outcomes'][0]['status']!='answered'
+        means=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='distribution_analysis']
+        assert len(means)==1 and means[0]['arguments']['source_unit_columns']=={'amount':'currency'}
+        with use_agent_context(loop.context):mean_claims=resolve_native_products(session_id=loop.session_id,receipt_id=means[0]['id'])[0]
+        assert any(c['value']==15 and c['unit']=='CNY' and c['target'].get('statistic')=='mean' for c in mean_claims)
+    else:
+        assert model.calls==['continue_analysis'] and '混合源单位' in answer['body'] and answer['requirement_outcomes'][0]['status']!='answered'
+        assert '/?session_id='+loop.session_id+'&reply_id='+first_message['reply_id'] in answer['body']
+        assert all(not(c['scope']['dataset']=='sales_b' and c.get('target',{}).get('statistic')=='sum' and c['value'] is not None) for c in old_claims)
 
 
 def _ac25_window_inputs(case):
@@ -320,6 +357,7 @@ def test_ac25_normal_compare_multisource_window_proofs_survive_original_replan(e
         def __init__(self):
             super().__init__(content,specs,tool='compare_periods',args=args[1],preparatory_calls=[('compare_periods',args[0])])
     model=Compare();loop,first=_joint_http_answer(engine,tmp_path,model,names,frames,'ac25_multi_compare');_,cfg=engine;root=cfg.sessions_resolved/loop.session_id
+    _assert_current_unit_business_prefix(loop,first,names,tool='compare_periods')
     assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','compare_periods','compare_periods']
     originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     receipts=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods' and r.get('required_delivery_ids')]
@@ -334,7 +372,19 @@ def test_ac25_normal_compare_multisource_window_proofs_survive_original_replan(e
     (tmp_path/'compare-multisource-normal.json').write_text(json.dumps(dict(first=first,answer=answer,events=events,refresh=refresh,cold=cold,export=export,calls=continued.calls,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert continued.calls==['continue_analysis'] and all(p.read_bytes()==raw for p,raw in originals.items())
     assert loop.context.analysis_state.active_business_requirement_id==first['source_snapshot']['requirements'][0]['id']
-    _ac25_assert_window_proofs(first,receipts,True);_ac25_assert_window_proofs(answer,receipts,True)
+    _ac25_assert_window_proofs(first,receipts,True)
+    first_message=next(m for m in cold['messages'] if m.get('answer_ref',{}).get('answer_id')==first['answer_id'])
+    assert first_message['content']==first['body']
+    assert '/?session_id='+loop.session_id+'&reply_id='+first_message['reply_id'] in answer['body']
+    from data_agent.agent.publication.native import resolve_native_products
+    with use_agent_context(loop.context):
+        assert read_answer(loop.session_id,first_message['answer_ref'])==first
+        current_claims={c['id']:c for rid in receipts for c in resolve_native_products(
+            session_id=loop.session_id,receipt_id=rid)[0]}
+    for claim in first['source_snapshot']['claims']:
+        if claim.get('target',{}).get('source_unit_proof'):
+            assert current_claims[claim['id']]==claim
+    assert '混合源单位' in answer['body'] and all(o['status']!='answered' for o in answer['requirement_outcomes'])
     ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
     assert not any(k in {'error','confirmation_required','suspended'} for k,v in events)
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])

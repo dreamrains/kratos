@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from data_agent.agent.loop import UserConfirmationRequired
+from data_agent.agent.confirmation.models import UserConfirmationRequired
 from data_agent.tools.interaction import ask_user_question
 from data_agent.tools.registry import registry
 

@@ -6,16 +6,15 @@ from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 import warnings as py_warnings
-from typing import Optional
 
 import numpy as np
 import pandas as pd
 
 from data_agent.session.workspace import workspace
-from data_agent.tools._utils import get_df, persist_detail, validate_pandas_expr
+from data_agent.tools._utils import get_df, validate_pandas_expr
 from data_agent.tools.registry import ToolResult, registry, field_uses
-from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
-from data_agent.agent.publication.deliveries import business_scope_schema
+from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.analysis_plan_contracts import business_scope_schema
 
 
 def understanding_deliveries(context, arguments, tool):
@@ -1170,8 +1169,6 @@ def _interpret_result(df: pd.DataFrame, name: str, other_dfs: dict) -> dict:
         "日期识别沿用前20条非缺失与80%可解析率；解释不转换原列，时间范围仅含可解析值；坏日期使范围不完整。",
         "跨表共享列与重合率只作线索，不证明关联键、可合并性、来源独立性或因果关系；overlap_pct沿用0—1比例：非缺失去重值交集数除以两侧较小集合大小，原检测器保留4位小数。"]
     return data
-
-
 
 
 @registry.register(

@@ -630,7 +630,7 @@ def _memory_effect_capture(name,value):
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])
 def test_memory_native_registry_write_has_an_operation_contract(engine,monkeypatch,action):
     from data_agent.tools.registry import registry
-    from data_agent.agent.operation_effects import operation_requested
+    from data_agent.agent.operation_contracts import operation_requested
     _,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action);before=_memory_effect_rows(store.root)
     result=registry.execute(action,args);after=_memory_effect_rows(store.root)
     _memory_effect_capture('registry_'+action+'.json',{'before':before,'after':after,'result':result.to_web(),'arguments':args,'storage_root':str(store.root)})

@@ -97,7 +97,7 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply

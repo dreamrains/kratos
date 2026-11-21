@@ -3,11 +3,9 @@ import pytest
 from dataclasses import replace
 from types import SimpleNamespace
 
-from data_agent.agent.confirmation import (
-    AnswerMode,
-    ConfirmationContractError,
-)
-from data_agent.agent.loop import AgentLoop, FinalResponse, UserConfirmationRequired
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationContractError
+from data_agent.agent.loop import AgentLoop, FinalResponse
+from data_agent.agent.confirmation.models import UserConfirmationRequired
 
 
 def _append_ledger_record(
@@ -19,14 +17,7 @@ def _append_ledger_record(
     confirmation_type,
     resolution_action,
 ):
-    from data_agent.agent.confirmation import (
-        AnswerMode,
-        ConfirmationEvent,
-        ConfirmationOption,
-        ConfirmationRecord,
-        ConfirmationRequest,
-        QuestionCandidate,
-    )
+    from data_agent.agent.confirmation.models import AnswerMode, ConfirmationEvent, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, QuestionCandidate
     from data_agent.agent.confirmation.store import ConfirmationStore
 
     candidate = QuestionCandidate(
@@ -342,7 +333,7 @@ def test_runtime_does_not_register_resolve_file_relationship_action():
 
 
 def test_checkpoint_restore_and_new_turn_ignore_obsolete_ledger_records(tmp_path, monkeypatch):
-    from data_agent.agent.confirmation import ConfirmationStatus
+    from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.config import get_config
@@ -377,7 +368,7 @@ def test_checkpoint_restore_and_new_turn_ignore_obsolete_ledger_records(tmp_path
 
 
 def test_cached_obsolete_confirmation_id_is_not_projected_for_resume(tmp_path, monkeypatch):
-    from data_agent.agent.confirmation import ConfirmationStatus
+    from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.config import get_config
 
     session_id = "obsolete_cached_resume"
@@ -400,7 +391,7 @@ def test_cached_obsolete_confirmation_id_is_not_projected_for_resume(tmp_path, m
 
 
 def test_current_scope_ledger_record_remains_actionable(tmp_path):
-    from data_agent.agent.confirmation import ConfirmationStatus
+    from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
 
@@ -424,13 +415,8 @@ def test_current_scope_ledger_record_remains_actionable(tmp_path):
 
 
 def test_service_rejects_new_obsolete_candidate_and_cannot_revive_old_action(tmp_path):
-    from data_agent.agent.confirmation import (
-        AnswerMode,
-        ConfirmationOption,
-        ConfirmationStatus,
-        QuestionCandidate,
-        RequestDisposition,
-    )
+    from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, ConfirmationStatus, QuestionCandidate
+    from data_agent.agent.confirmation.policy import RequestDisposition
     from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import (
         ConfirmationService,
@@ -802,7 +788,8 @@ def test_resume_turn_uses_client_idempotency_key(tmp_path, monkeypatch):
 
 
 def test_resume_turn_rejects_legacy_suspension_file(tmp_path, monkeypatch):
-    from data_agent.agent.loop import SuspendedForConfirmation, SuspensionManager
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
+    from data_agent.agent.loop import SuspensionManager
 
     _patch_direct_question_tool(monkeypatch, tmp_path)
     SuspensionManager(tmp_path).save(
@@ -925,7 +912,7 @@ def test_s3_business_reuse_has_one_disposition_across_adapters(tmp_path, monkeyp
     import os, json
     from pathlib import Path
     import data_agent.agent.loop as module
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     cfg = module.get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
     monkeypatch.setattr(cfg, "mcp_enabled", False)
@@ -1009,7 +996,7 @@ def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
 def test_s3_multi_question_only_unresolved_item_is_displayed_and_answer_reuses(tmp_path,monkeypatch,route,include_method):
     import json,os
     from pathlib import Path
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     loop,service,cost,method,window,invoke=_s3_mixed_question_loop(tmp_path,monkeypatch,route)
     if include_method:
         from data_agent.agent.confirmation.models import ConfirmationContractError
@@ -1041,7 +1028,7 @@ def test_s3_multi_question_only_unresolved_item_is_displayed_and_answer_reuses(t
 @pytest.mark.parametrize("fault",["missing","wrong_id","wrong_question","bad_option","duplicate","not_json","not_array"])
 def test_s3_multi_question_rejects_unbound_answers_without_transition(tmp_path,monkeypatch,fault):
     import json
-    from data_agent.agent.confirmation.service import ConfirmationAnswerError
+    from data_agent.agent.confirmation.models import ConfirmationAnswerError
     loop,service,cost,method,window,invoke=_s3_mixed_question_loop(tmp_path,monkeypatch,"direct")
     result=invoke([cost,window]);visible=json.loads(result.context);active=service.checkpoint(loop.session_id)
     row={"question_id":visible[0]["question_id"],"question":window["question"],"answer":"window7","is_free_input":False};answer=[row]
@@ -1078,7 +1065,7 @@ def test_s3_confirmed_state_action_has_one_owner_on_resume(tmp_path,monkeypatch)
 def test_s3_skipped_batch_item_cannot_apply_global_state_action(tmp_path,monkeypatch):
     import json
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     loop,service,cost,method,window,invoke=_s3_mixed_question_loop(tmp_path,monkeypatch,"direct")
     before=load_analysis_state(loop.session_id).stage
     suspended=loop._suspend_for_confirmation_request(UserConfirmationRequired(question=window["question"],options=[],context=json.dumps([window],ensure_ascii=False),confirmation_type="metric_scope",state_updates='{"stage":"plan"}'),turn_id="skip_batch")
@@ -1118,7 +1105,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     import os,json,pandas as pd
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
@@ -1173,7 +1160,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
 def test_s3_model_origin_tags_cannot_supply_a_multi_question_safe_default(tmp_path,monkeypatch,route,origin):
     import json
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools import discover_tools
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
@@ -1241,7 +1228,8 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
 @pytest.mark.parametrize("comma_values",[False,True])
 def test_s3_cli_numeric_selection_keeps_original_values_before_service_action(tmp_path,monkeypatch,route,multi,state_action,comma_values):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import UserConfirmationRequired,FinalResponse
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
+    from data_agent.agent.loop import FinalResponse
     import data_agent.tools.interaction as ui
     loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
     values=["window,7","window,30"] if comma_values else ["window7","window30"]
@@ -1267,8 +1255,9 @@ def test_s3_cli_numeric_selection_keeps_original_values_before_service_action(tm
 def test_s3_cli_mixed_selected_and_free_answer_is_preserved_and_state_gate_remains_strict(tmp_path,monkeypatch,grouped,state_action):
     import json
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import UserConfirmationRequired,FinalResponse
-    from data_agent.agent.confirmation.service import ConfirmationAnswerError
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
+    from data_agent.agent.loop import FinalResponse
+    from data_agent.agent.confirmation.models import ConfirmationAnswerError
     import data_agent.tools.interaction as ui
     loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
     options=[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]
@@ -1310,7 +1299,7 @@ def test_s3_cli_mixed_collector_keeps_typed_values_and_explicit_free_text():
 def test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound(tmp_path,monkeypatch,route,bound,new_request):
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     from data_agent.session.history import save_session
     from data_agent.tools.interaction import ask_user_question
@@ -1357,7 +1346,7 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
 def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_original_child(tmp_path,monkeypatch,route):
     import json
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.confirmation.decision import resolved_question_records
     from data_agent.session.history import save_session
     from data_agent.tools.interaction import ask_user_question
@@ -1511,7 +1500,7 @@ def test_s3_r09_concurrent_bound_adapters_have_one_pending_card(tmp_path, monkey
     import json, os
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="r09_"+route)
@@ -1545,7 +1534,7 @@ def test_s3_q12_top_mapping_does_not_discard_material_batch_question(tmp_path, m
     import json, os
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_mixed_"+route)
@@ -1577,7 +1566,7 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     from pathlib import Path
     from types import SimpleNamespace
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from tests.test_stage3c0b_execution_scope import _scoped_task
@@ -1620,7 +1609,7 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
     import os, json
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="original_scope")
@@ -1666,7 +1655,7 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
     from copy import deepcopy
     import pandas as pd
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch)
     if fault == "unbound": loop.context.turn_requirement_ids = []
     options = [{"label": "first week", "value": "7"}, {"label": "two weeks", "value": "14"}]
@@ -1694,7 +1683,7 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
 @pytest.mark.parametrize("reference_kind", ["child", "parent", "group"])
 def test_s3_p3_group_reuse_keeps_original_question_identity(tmp_path, monkeypatch, reference_kind):
     import json
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch)
     options = [{"label": "7 days", "value": "7"}, {"label": "14 days", "value": "14"}]
     questions = [{"question": label, "options": options, "confirmation_type": "time_window"} for label in ("Original prior window?", "Original later window?")]

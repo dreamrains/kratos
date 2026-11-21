@@ -193,7 +193,7 @@ def test_partial_scope_requires_resolved_same_session_business_confirmation(engi
     if fault=="missing_response_id": _change_record(loop,cfg,service,candidate,response_id="")
     if fault=="changed_source":
         frame=loop.context.workspace.get("promo");frame.loc[0,"increment"]+=1;loop.context.workspace.add("promo",frame)
-        from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
+        from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
         from data_agent.session.history import load_canonical_history
         candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id=candidate.turn_id,workspace=loop.context.workspace,canonical_history=load_canonical_history(loop.session_id),**candidate.resolution_params["measurement_mapping"])
         current=ConfirmationRequest.from_candidate(candidate)
@@ -474,7 +474,8 @@ def _open(loop,snapshot,req,text):
 
 
 def _formula(engine,*,choice="both",columns=None,missing=False):
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     loop,cfg=engine

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Callable, Optional
 
 import inspect
 import json
@@ -8,7 +9,7 @@ from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Callable, Optional, get_type_hints, get_origin, get_args, Union
+from typing import Any, get_type_hints, get_origin, get_args, Union
 from types import UnionType
 
 
@@ -184,7 +185,6 @@ class ToolTimeoutError(Exception):
 
 
 # === Default error recovery hint ===
-
 
 
 # === Tool groups and phases ===
@@ -856,7 +856,7 @@ class ToolRegistry:
             )
         except Exception as e:
             # UserConfirmationRequired 必须透传给 AgentLoop 的 suspension 机制
-            from data_agent.agent.loop import UserConfirmationRequired as _UCC
+            from data_agent.agent.confirmation.models import UserConfirmationRequired as _UCC
             if isinstance(e, _UCC):
                 raise
             from data_agent.agent.publication.contracts import ContractError

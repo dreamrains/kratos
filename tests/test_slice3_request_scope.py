@@ -224,7 +224,7 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
 @pytest.mark.parametrize("route,case",[(r,c) for r in ["direct","registry"] for c in ["no_data","missing_column","high_risk"]]+[("automatic","high_risk")])
 def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_path,route,case):
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine;frame,args,spec=_p1_comparison()
@@ -857,7 +857,7 @@ def test_original_e01_reused_six_questions_normal_current_app(engine,tmp_path,ca
 def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_path,monkeypatch,caplog,route,case):
     from tests.test_confirmation_runtime import _s3_bound_question_fixture
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     import logging

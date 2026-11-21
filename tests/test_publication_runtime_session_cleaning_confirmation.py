@@ -217,7 +217,7 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     content="分析上传数据，将其命名为comparison，计算前后两个窗口amount的差值，由我确认窗口。"

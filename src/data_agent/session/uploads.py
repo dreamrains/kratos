@@ -619,7 +619,8 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     import hashlib
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
-    from data_agent.agent.operation_effects import _input_effect, historical_source_operation, source_change_effect_matches
+    from data_agent.agent.operation_contracts import _input_effect, source_change_effect_matches
+    from data_agent.agent.publication.facts import historical_source_operation
     from data_agent.agent.request_context import canonical_request_sources
     from data_agent.agent.publication.answer_source import business_task_binding
     from data_agent.agent.request_requirements import selected_business_owners
@@ -830,7 +831,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             return matches[0]
 
         def accepted_record(source, receipt, action):
-            from data_agent.agent.execution_authorization import verify_recorded_source_change
+            from data_agent.agent.publication.source_archives import verify_recorded_source_change
 
             root = root_for(source)
             original = originals[source]
@@ -1047,7 +1048,7 @@ def _object_proof_reference(record, row):
 
 def _object_verified_reload(context, record, row):
     """Only an original selected-card reference in a real receipt advances identity."""
-    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.facts import resolve_source_operation
     payload = record.resolution_params["upload_object_binding"]
     ticket = payload["uploads"][row["upload_id"]]
     expected = _object_proof_reference(record, row)
@@ -1062,7 +1063,7 @@ def _object_verified_reload(context, record, row):
                 or before.get("input_file", {}).get("sha256") != ticket["sha256"]
                 or before.get("input_file", {}).get("source_id") != ticket["source_id"]):
             continue
-        effect = resolve_operation_effect(session_id=context.session_id, receipt_id=receipt["id"])
+        effect = resolve_source_operation(session_id=context.session_id, receipt_id=receipt["id"])
         if (effect and effect["action"] == "reload_data" and effect["object"]["name"] == row["dataset"]
                 and effect["object"]["identity"] == context.workspace._publication_data_identity(row["dataset"])):
             found.append((receipt, effect))
@@ -1276,7 +1277,7 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
 
 def _object_actual_input(context, replacement, request_id, root_id):
     """Identify only this request's actual uploaded input effect, including a new alias."""
-    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.facts import resolve_source_operation
     from data_agent.tools.data_io import _resolve_source
     from data_agent.agent.publication.contracts import digest
     own = (get_config().sessions_resolved / context.session_id / "uploads").resolve()
@@ -1299,7 +1300,7 @@ def _object_actual_input(context, replacement, request_id, root_id):
         if (ticket["source_id"] != digest(str(path)) or input_file.get("source_id") != ticket["source_id"]
                 or input_file.get("sha256") != ticket["sha256"]):
             raise _object_contract("upload_object_ticket", "实际加载回执与该上传原件不一致。")
-        effect = resolve_operation_effect(session_id=context.session_id, receipt_id=receipt["id"])
+        effect = resolve_source_operation(session_id=context.session_id, receipt_id=receipt["id"])
         if (effect and effect["action"] == receipt["tool_name"] and effect["object"]["name"] == replacement
                 and effect["object"]["identity"] == context.workspace._publication_data_identity(replacement)):
             found.append((ticket, receipt, effect))

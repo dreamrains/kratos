@@ -465,7 +465,8 @@ def test_plan_preserves_consultation_and_style_goal_roles(bound_goal_plan, kind)
 
 
 def test_required_delivery_declaration_cannot_inherit_completion_from_old_selectors(bound_goal_plan):
-    from data_agent.agent.publication.deliveries import project_deliveries, OPEN_KINDS
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.analysis_plan_contracts import OPEN_KINDS
     state, plan = bound_goal_plan
     result = _validate_bound(state, plan)
     assert result.ok
@@ -527,9 +528,13 @@ def test_display_analysis_spec_cannot_replace_executable_plan(bound_goal_plan,tm
     state,plan=bound_goal_plan
     state.analysis_plan={"id":"sealed","plan_sha256":"sha256:original","contract_version":STAGE3C0B_CONTRACT_VERSION}
     before=deepcopy(state.analysis_plan)
+    from data_agent.session.task_manager import task_manager
+    tasks_before=deepcopy(task_manager.list_all(include_stale=True))
     with use_agent_context(AgentContext(session_id=state.session_id,analysis_state=state,workspace=Workspace())):
         response=json.loads(record_analysis_spec(json.dumps({"goal":"Display only","question_type":"description","metrics":[],"dimensions":[],"required_data":[],"method_plan":[],"limitations":[]})))
-        assert response["workflow"]["created"]==0 and state.analysis_plan==before
+        assert response.get('error') is None and response['type']=='analysis_spec'
+        assert state.analysis_spec['goal']=='Display only' and state.analysis_plan==before
+        assert task_manager.list_all(include_stale=True)==tasks_before
         rejected=json.loads(record_analysis_spec(json.dumps(dict(plan,question_type="description",metrics=[],dimensions=[],required_data=[],limitations=[]))))
         assert rejected["error_type"]=="analysis_spec_display_only" and state.analysis_plan==before
 

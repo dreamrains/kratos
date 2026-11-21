@@ -1,20 +1,20 @@
 """数据类型智能推断与清洗。"""
 
 from __future__ import annotations
+from typing import Optional
 
 from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 import re
 from datetime import date
-from typing import Optional
 
 import numpy as np
 import pandas as pd
 
 from data_agent.session.workspace import workspace
-from data_agent.tools.registry import registry, field_uses
-from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.tools.registry import registry
+from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.utils.column_semantics import is_identifier_name, is_monetary_name
 
 

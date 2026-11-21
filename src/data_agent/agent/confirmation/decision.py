@@ -287,3 +287,25 @@ def resolved_question_records(record):
         return tuple(result)
     except (ValueError, KeyError, TypeError):
         return ()
+
+
+from data_agent.agent.confirmation.models import QuestionCandidate
+from dataclasses import fields as dataclass_fields
+
+def _apply_stable_decision_key(candidate: QuestionCandidate) -> QuestionCandidate:
+    """Swap the per-occurrence key for the semantic reuse key when available.
+
+    Same decision + same business scope across turns then maps to one key, so
+    a resolved answer is reused (R01) and message counts never re-ask (R02).
+    Candidates without a semantic scope keep the per-occurrence key - nothing
+    unverifiable gets reused (design §6).
+    """
+    logical_key = stable_decision_key(candidate, session_id=candidate.session_id)
+    if not logical_key:
+        return candidate
+    values = {
+        field.name: getattr(candidate, field.name)
+        for field in dataclass_fields(QuestionCandidate)
+    }
+    values["decision_key"] = logical_key
+    return QuestionCandidate(**values)

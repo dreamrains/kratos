@@ -4,7 +4,7 @@ import io
 
 import pytest
 
-from data_agent.agent.local_analysis_permission import recorded_local_input_allowed
+from data_agent.agent.publication.source_archives import recorded_local_input_allowed
 from data_agent.agent.publication.contracts import ContractError
 from data_agent.agent.execution_authorization import require_tool_permission
 from tests.test_shared_contract_normal_chains import _Main, _app, _events
@@ -624,3 +624,66 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
         'inputs':inputs, 'uploads':uploads, 'first':first, 'active':active, 'resumed':resumed,
         'selected':selections, 'measured':measured, 'answer':answer, 'Provider':0},
         ensure_ascii=False, indent=2), encoding='utf-8')
+@pytest.mark.parametrize('count,separator', [('两','；'),('两份','；'),('两个','和'),('2',';'),('','、')])
+def test_same_named_upload_set_binds_exact_count_and_semicolon_sequence(count,separator):
+    from copy import deepcopy
+    from data_agent.agent.request_requirements import _declared_upload_set,upload_input_requested
+    uploads={name:{'filename':name+'.csv'} for name in ('sales_a','sales_b')}
+    original=f'加载{count}附件将其命名为sales_a{separator}将其命名为sales_b；分别交付amount同币合计，不合并金额。'
+    root={'original_text':original,'request_upload_sources':uploads}
+    before=deepcopy(root)
+    assert _declared_upload_set(original,uploads) is True
+    assert all(upload_input_requested(root,name,'load_data',name) for name in uploads)
+    assert not upload_input_requested(root,'sales_a','load_data','sales_b')
+    assert root==before
+
+
+@pytest.mark.parametrize('fault',['count','leading_zero','duplicate','foreign_alias','conditional','quoted','negative','standby'])
+def test_counted_upload_sequence_cannot_select_wrong_or_unrequested_inputs(fault):
+    from data_agent.agent.request_requirements import _declared_upload_set,upload_input_requested
+    uploads={name:{'filename':name+'.csv'} for name in ('sales_a','sales_b')}
+    original='加载两附件将其命名为sales_a；将其命名为sales_b；分别交付amount同币合计，不合并金额。'
+    if fault=='count':original=original.replace('两附件','三附件')
+    if fault=='leading_zero':original=original.replace('两附件','02附件')
+    if fault=='duplicate':original=original.replace('将其命名为sales_b','将其命名为sales_a')
+    if fault=='foreign_alias':original=original.replace('将其命名为sales_b','将其命名为other')
+    if fault=='conditional':original='如果'+original
+    if fault=='quoted':original='原文“'+original+'”'
+    if fault=='negative':original='不要'+original
+    if fault=='standby':original+='sales_b.csv仅供备用，不要读取或加载sales_b.csv。'
+    root={'original_text':original,'request_upload_sources':uploads}
+    if fault!='standby':assert not _declared_upload_set(original,uploads)
+    assert not upload_input_requested(root,'sales_b','load_data','sales_b')
+
+
+@pytest.mark.parametrize('declaration', [
+    '加载2.0份附件将其命名为sales_a；将其命名为sales_b',
+    '加载两附件将其命名为sales_a',
+    '加载两附件将其命名为sales_a；将其命名为sales_b；将其命名为',
+    '加载两附件将其命名为sales_a；将其命名为sales_b；将其命名为other',
+])
+def test_invalid_explicit_upload_set_cannot_use_footer_collective_fallback(declaration):
+    from data_agent.agent.request_context import _upload_reference_lines
+    from data_agent.agent.request_requirements import (
+        _declared_upload_set, original_analysis_clauses, upload_input_requested)
+
+    uploads = {name:{'filename':name + '.csv'} for name in ('sales_a', 'sales_b')}
+    original = declaration + '；交付各表amount合计。'
+    root = {'original_text':original + '\n' + '\n'.join(sorted(_upload_reference_lines(uploads))),
+            'request_upload_sources':uploads}
+    assert _declared_upload_set(original, uploads) is False
+    assert all(original_analysis_clauses(root, name) == [] for name in uploads)
+    assert all(not upload_input_requested(root, name, 'load_data', name) for name in uploads)
+
+
+def test_absent_upload_declaration_keeps_annotation_only_collective_binding():
+    from data_agent.agent.request_context import _upload_reference_lines
+    from data_agent.agent.request_requirements import _declared_upload_set, original_analysis_clauses
+
+    uploads = {name:{'filename':name + '.csv'} for name in ('sales_a', 'sales_b')}
+    original = '交付各表amount合计。'
+    root = {'original_text':original + '\n' + '\n'.join(sorted(_upload_reference_lines(uploads))),
+            'request_upload_sources':uploads}
+    assert _declared_upload_set(original, uploads) is None
+    assert original_analysis_clauses(root, 'sales_b') == [original]
+    assert _declared_upload_set('加载这些附件将其命名为sales_a。', uploads) is None

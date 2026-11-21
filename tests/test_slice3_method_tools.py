@@ -608,7 +608,8 @@ def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmatio
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate,build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     loop,cfg=engine;frame=pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1],'other':[.9]*7})

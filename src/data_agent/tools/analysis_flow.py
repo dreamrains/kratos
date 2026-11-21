@@ -4,10 +4,8 @@ from __future__ import annotations
 from data_agent.agent.operation_effects import operation_deliveries
 
 from data_agent.tools.evidence_input import EVIDENCE_INPUT_SCHEMA
-from data_agent.agent.analysis_plan_contracts import analysis_plan_tool_schema
 
 import json
-from datetime import datetime
 
 from data_agent.tools.registry import registry
 
@@ -85,7 +83,7 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
             resolution_params={'decision_kind':'goal_choice','missing_value':'业务分析对象','affected_operations':['select_business_task'],
                 'business_scope':fingerprint,'business_task_binding':binding},
             data_version=fingerprint,spec_version=fingerprint)
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         request=UserConfirmationRequired(candidate.question,[o.to_dict() for o in candidate.options])
         request.business_candidate=candidate
         raise request
@@ -156,7 +154,7 @@ def _business_obligations_schema(*, scope_required=False):
     properties = {'dataset': {'type':'string', 'minLength':1, 'maxLength':128},
                   'source_text': {'type':'string', 'minLength':1, 'maxLength':128000}}
     if scope_required:
-        from data_agent.agent.publication.deliveries import business_scope_schema
+        from data_agent.agent.analysis_plan_contracts import business_scope_schema
         required.append('scope')
         properties['scope'] = business_scope_schema(required=True, measurement=True)
     return {'type':'array', 'minItems':1, 'maxItems':32, 'items':{
@@ -252,7 +250,7 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
 def _withdrawal(loop,frame,owner,scope):
     """Resolve only original obligations or an offered whole continuation."""
     from copy import deepcopy
-    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.request_requirements import withdrawal_directive
     roots=loop.context.analysis_state.answer_requirements
@@ -340,7 +338,8 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
         raise ContractError('business_source_missing','分析换源需要两个明确、已真实加载且可核的对象。',recoverability='correct_proposal')
     reload_receipt_id = None
     if data == replacement:
-        from data_agent.agent.operation_effects import INPUT_OPERATIONS, resolve_operation_effect
+        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
+        from data_agent.agent.operation_effects import resolve_operation_effect
         if current_identity == replacement_identity:
             raise ContractError('business_source_unchanged', '同名业务换版须有与原业务绑定不同的实际新版本。', recoverability='correct_proposal')
         current_ids = {r['id'] for r in state.answer_requirements if r.get('source_message_ref')==frame.request_id}

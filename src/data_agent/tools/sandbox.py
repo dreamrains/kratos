@@ -22,7 +22,7 @@ import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools.registry import registry
-from data_agent.agent.publication.deliveries import business_scope_schema, validate_business_scope
+from data_agent.agent.analysis_plan_contracts import business_scope_schema, validate_business_scope
 from data_agent.agent.publication.contracts import ContractError, encode
 
 

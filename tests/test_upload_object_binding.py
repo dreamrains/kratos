@@ -133,7 +133,7 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
         loop.context.workspace.save_meta(loop.session_id)
         assert not validate_upload_object_binding_candidate(loop.context, card)
     else:
-        from data_agent.agent.confirmation.service import ConfirmationAnswerError
+        from data_agent.agent.confirmation.models import ConfirmationAnswerError
         before_identities = deepcopy(loop.context.workspace._publication_source_identities())
         before_receipts = deepcopy(loop.context.analysis_state.tool_receipts)
         events_path = service._store(loop.session_id).events_path
@@ -161,7 +161,7 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
         assert receipt and result['status'] == 'loaded', result
 
 
-def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(engine, tmp_path):
+def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(engine, tmp_path, monkeypatch):
     from data_agent.session.uploads import validate_upload_object_binding_candidate
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2, filename='same-replacement.csv')
@@ -206,6 +206,32 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
         assert state.active_business_requirement_id == owner_id
         assert validate_upload_object_binding_candidate(loop.context, record)
     assert len([r for r in state.tool_receipts if r['tool_name'] == 'reload_data']) == 2
+    from data_agent.agent.request_context import current_request_root, _source
+    from data_agent.session.history import load_canonical_history
+    from data_agent.agent.publication import facts
+    from data_agent.agent.publication.source_archives import verify_recorded_source_change
+    from data_agent.agent.publication.contracts import ContractError
+    history = load_canonical_history(loop.session_id)
+    current = current_request_root(state, history.messages)
+    original = _source(history, current['source_message_ref'])
+    completed = tuple(r for r in state.tool_receipts if r.get('request_requirement_id') == current['id']
+                      and r['tool_name'] in {'reload_data', 'replace_current_analysis_source'})
+    assert len(completed) == 4 and verify_recorded_source_change(loop.context, current, original, completed)
+    checked = facts.read_authorization_record(loop.session_id, current, current['execution_authorization']['binding'])
+    # A module alias returning a formerly valid decision cannot replace the
+    # captured original reader or excuse changed physical C14 bytes.
+    reference = current['execution_authorization']['response_ref']
+    original_sha = reference['sha256']
+    try:
+        reference['sha256'] = 'sha256:' + '0' * 64
+        with monkeypatch.context() as changed_reader:
+            changed_reader.setattr(facts, 'read_authorization_record', lambda *args, **kwargs: checked)
+            with pytest.raises(ContractError) as rejected:
+                verify_recorded_source_change(loop.context, current, original, completed)
+            assert rejected.value.code == 'execution_authorization_original'
+    finally:
+        reference['sha256'] = original_sha
+    assert verify_recorded_source_change(loop.context, current, original, completed)
     assert read_answer(loop.session_id, original_ref) == original_answer
     assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_bytes
     assert len(loop._confirmation_runtime()._store(loop.session_id).read_only().records) == 1
@@ -1248,7 +1274,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
             assert cold.run_turn_structured('继续第二个业务，并复制 m06_promo 的 amount 列为 b_view。').content
             assert preparation.offered_task and cold.context.analysis_state.active_business_requirement_id == preparation.offered_task
             assert cold.context.workspace._publication_data_identity('b_view')
-            from data_agent.agent.loop import SuspendedForConfirmation
+            from data_agent.agent.confirmation.models import SuspendedForConfirmation
 
             def rename_author():
                 return _NativeProductModel('', None, None, None, [], [

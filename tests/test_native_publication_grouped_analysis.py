@@ -68,7 +68,11 @@ def test_funnel_aggregate_invalid_counts_are_rejected(engine,counts):
 @pytest.mark.parametrize("counts,steps,expected",[([0,0],"A,B",[0,0]),([10],"A,B",[10,None])])
 def test_funnel_missing_step_and_zero_denominator_stay_unknown(engine,counts,steps,expected):
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","B"][:len(counts)],"count":counts}))
-    _s1_register(loop,"交付漏斗步骤及整体比例",[{"kind":"table","scope":{"datasets":["orders"]}}])
+    parameters={'funnel_mode':'aggregate','funnel_steps':steps,'funnel_step_col':'step','funnel_count_col':'count'}
+    _s1_register(loop,"交付漏斗步骤及整体比例",[
+        {'kind':'table','scope':{'datasets':['orders'],'parameters':dict(parameters,funnel_output='steps')}},
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value',
+                                     'parameters':dict(parameters,funnel_output='overall_conversion')}}])
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":steps})
     assert [s["count"] for s in r["steps"]]==expected and r["overall_conversion"] is None
     assert component_snapshot(loop).as_dict()["requirements"][0]["gap"]["status"]=="evidence_insufficient"
@@ -199,7 +203,8 @@ def test_cohort_exclusion_audit_counts_union_without_losing_valid_months(engine)
     loop,_=engine;frame=_cohort_axis_frame()
     bad=pd.DataFrame({"user":[None,"u4","u5",None],"day":["2026-03-02",None,"bad-date","bad-date"]})
     loop.context.workspace.add("orders",pd.concat([frame,bad],ignore_index=True))
-    _s1_register(loop,"交付留存矩阵",[{"kind":"table","scope":{"datasets":["orders"]}}])
+    _s1_register(loop,"交付留存矩阵",[{'kind':'table','scope':{'datasets':['orders'],
+        'parameters':{'cohort_user_col':'user','cohort_time_col':'day','cohort_event_col':'','cohort_output':'cohorts'}}}])
     _,r=execute(loop,"cohort_analysis",{"name":"orders","user_col":"user","time_col":"day"})
     assert r["observation"]=={"source_rows":8,"effective_rows":4,"excluded_rows":4,"missing_user_rows":2,"missing_time_rows":1,"invalid_time_rows":2}
     assert r["status"]=="partial" and r["cohorts"][0]["retention"]["month_2"]==50.
@@ -617,7 +622,8 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
     elif fault=="changed_object":
         loop.prepare_for_bound_upload();loop.context.workspace.add("ranked",pd.DataFrame({"amount":[-1.]}))
     after_receipt=deepcopy(receipt);after_child=loop.context.workspace._publication_data_identity("ranked")
-    original_loader=native.load_receipt_result;load_attempts=[]
+    from data_agent.agent import operation_effects
+    original_loader=operation_effects.load_receipt_result;load_attempts=[]
     def observe_load(**kwargs):
         observation={"arguments":dict(kwargs),"returned":False};load_attempts.append(observation)
         try:loaded=original_loader(**kwargs)
@@ -627,7 +633,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
         observation.update(returned=True,receipt_id=actual_receipt["id"],detail_ref=dict(actual_receipt["detail_ref"]),
             result_sha256=binding["result_sha256"],data_identities=deepcopy(binding["data_identities"]),actual_result=deepcopy(actual_result))
         return loaded
-    monkeypatch.setattr(native,"load_receipt_result",observe_load)
+    monkeypatch.setattr(operation_effects,"load_receipt_result",observe_load)
     if fault:
         with pytest.raises(ValueError) as rejected:resolve_operation_effect(session_id="foreign" if fault=="foreign_session" else loop.session_id,receipt_id=rid)
         _save_native_case_observation(tmp_path,loop,"topn-operation-rejection",fault=fault,before_receipt=before_receipt,after_receipt=after_receipt,
@@ -673,7 +679,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
 
 
 def test_topn_operation_without_new_target_refuses_and_collision_keeps_original(engine):
-    from data_agent.agent.operation_effects import operation_spec
+    from data_agent.agent.operation_contracts import operation_spec
     from data_agent.tools.eda import top_n
     loop,_=engine
     with pytest.raises(ValueError):operation_spec("top_n",{"name":"orders","n":1})

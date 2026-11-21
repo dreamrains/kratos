@@ -96,43 +96,88 @@ class TestUnitPollutionIsReceiptBound:
     """
     def _snapshot(self,engine,confirm=False):
         import pandas as pd
-        from tests.test_trusted_publication_runtime import request
-        from tests.test_trusted_publication_semantics import execute
+        from tests.support.publication_runtime import native_tool_receipt,kernel_request_frame
+        from data_agent.agent.publication.snapshots import snapshot_for_turn
+        from data_agent.llm.client import ToolCall
+        from data_agent.tools.data_io import _record_trust_workflow
         loop,cfg=engine
+        self.loop=loop
         loop.context.workspace.add("orders",pd.DataFrame({"amount":[10]*12}))
-        request(loop,"计算金额并解释单位",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}},kind="result",purposes=["interpretation"])
+        loop.context.workspace.persist_dataset(loop.session_id,'orders')
+        loop.context.workspace.save_meta(loop.session_id)
+        _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
+            df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        loop._reset_turn_tracking()
+        loop.messages.append({'role':'user','content':'计算金额并解释单位','request_id':'msg_unit_original'})
+        frame=kernel_request_frame(loop,['start_analysis','describe_dataset'],'计算金额并解释单位')
+        loop._publication_turn_id=frame.request_id
         if confirm:
-            from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+            from data_agent.agent.confirmation.runtime import build_action_registry
+            from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
             from data_agent.agent.confirmation.service import ConfirmationService
             from data_agent.session.history import load_canonical_history
             h=load_canonical_history(loop.session_id)
             candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=h,
                 source_message_ref=h.messages[-1]["request_id"],exact_span="金额",dataset="orders",column="amount")
             service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate)
-            service.respond(loop.session_id,candidate.confirmation_id,"raw",service.checkpoint(loop.session_id).version,"raw-choice")
-        execute(loop,"describe_dataset",{"name":"orders"})
-        snapshot=component_snapshot(loop)
+            resolved=service.respond(loop.session_id,candidate.confirmation_id,"raw",service.checkpoint(loop.session_id).version,"raw-choice")
+            persisted=service._record(service._store(loop.session_id),candidate.confirmation_id)
+            assert persisted==resolved and resolved.response=='raw' and resolved.status.value=='resolved'
+            assert resolved.resolution_params['measurement_mapping']['source_message_ref']==h.messages[-1]['request_id']
+            assert resolved.resolution_params['measurement_mapping']==candidate.resolution_params['measurement_mapping']
+            self.raw_confirmation=resolved
+        arguments={'name':'orders','record_count':False,'sum_columns':['amount']}
+        kernel_request_frame(loop,['start_analysis','describe_dataset'],proposed=[
+            ToolCall('unit-start','start_analysis',{'datasets':['orders']}),
+            ToolCall('unit-statistic','describe_dataset',arguments)])
+        started,result=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+        assert started and result['status']=='started'
+        rid,result=native_tool_receipt(loop,'automatic','describe_dataset',arguments)
+        assert rid and 'error' not in result
+        snapshot=snapshot_for_turn(loop)
         claim=next(c for c in snapshot.as_dict()["claims"] if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
         assert claim["value"]==120 and claim["unit"] is None
         return snapshot,claim
 
-    def _answer(self,snapshot,claim,text,disposition,extra=None,*,runs=None):
+    def _answer(self,snapshot,claim,text,disposition,extra=None):
+        import json
         from data_agent.agent.publication.service import PublicationService
-        from data_agent.agent.publication.contracts import encode
-        row=snapshot.as_dict()["requirements"][0]
-        parts=[{"kind":"claim","ref":claim["id"]},{"kind":"text","purpose":"interpretation","text":text,"claim_refs":[claim["id"]]}]
-        if runs is not None:
-            parts[1].pop('text')
-            parts[1]['runs'] = runs
-        if extra:parts[0].update(extra)
+        from data_agent.agent.publication import runtime,turns
+        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.answer_references import expand_reference_tables
+        from data_agent.llm.client import Response,ToolCall
+        loop=self.loop
+        runtime.publication_prompt(loop)
+        frame=turns.RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        loop._active_request_frame=frame
+        before=snapshot.as_dict()['claims']
+        if extra:
+            bad={'content':[],**extra}
+            response=Response(tool_calls=[ToolCall('unit-override','submit_answer',bad)])
+            response.request_frame=frame
+            with pytest.raises(ContractError) as rejected:turns.prepare_terminal_draft(loop,response)
+            assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==[next(iter(extra))]
+            assert response.tool_calls[0].arguments==bad
+            assert not getattr(loop,'_turn_finalization_recovery_used',False)
+        view=json.loads(frame.view_json)
+        slot,=[key for key,row in expand_reference_tables(view).items()
+               if row['kind']=='quantity' and row.get('claim_id')==claim['id']
+               and row.get('path')==[] and row['value']==120 and row.get('unit') is None]
+        assert text.count('120')==1
+        prefix,suffix=text.split('120')
+        content=[{'purpose':'interpretation','runs':[{'text':prefix},{'ref':slot},{'text':suffix}]}]
+        products=[key for key,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+        response=Response(tool_calls=[ToolCall('unit-terminal','submit_answer',{'content':content,'products':products})])
+        response.request_frame=frame
+        prepared=turns.prepare_terminal_draft(loop,response)
         calls=[]
         def audit(q):
             calls.append(q)
             from tests.support.audit_return import bind,document
             return bind(q,document(q,[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen original unit oracle","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in q["parts"]]))
-        answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
-            "sections":[{"requirement_ids":[row["id"]],"parts":parts}]})).get('sections', [])).as_dict()
-        assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
+        answer=PublicationService(prepared.snapshot,auditor=audit).publish(prepared).as_dict()
+        assert answer["source_snapshot"]["claims"]==before
+        assert len(calls)==1 and any(p.get('text')==text for p in calls[0]['parts'])
         assert any(t["ref"]==claim["id"] and t["disposition"]=="accepted" for t in answer["render_trace"])
         return answer,calls
 
@@ -140,9 +185,13 @@ class TestUnitPollutionIsReceiptBound:
         snapshot,claim=self._snapshot(engine)
         answer,calls=self._answer(snapshot,claim,"当前订单合计约 120 块。","reject")
         assert len(calls)==1 and "120 块" not in answer["body"] and "单位未知" in answer["body"]
-        answer,calls=self._answer(snapshot,claim,"当前订单合计约 120 块。","reject",{"unit":"CNY"})
-        assert len(calls)==1 and any(i["code"]=="invalid_fields" and i["part_id"]=="s0p0" for i in answer["issues"])
         assert claim["unit"] is None and "120 块" not in answer["body"]
+
+    def test_public_model_cannot_override_unknown_unit_before_the_once_review(self,engine):
+        snapshot,claim=self._snapshot(engine)
+        answer,calls=self._answer(snapshot,claim,"当前订单合计约 120 块。","reject",{"unit":"CNY"})
+        assert len(calls)==1 and claim["unit"] is None
+        assert "120 块" not in answer["body"] and "单位未知" in answer["body"]
 
     def test_declared_unknown_blocks_currency_attachment(self,engine):
         snapshot,claim=self._snapshot(engine)
@@ -152,19 +201,17 @@ class TestUnitPollutionIsReceiptBound:
     def test_confirmed_unit_allows_currency(self,engine):
         # Historical name retained; a real raw choice is not a currency grant.
         snapshot,claim=self._snapshot(engine,confirm=True)
-        assert snapshot.as_dict()["confirmation_refs"][0]["response"]=="raw"
+        assert self.raw_confirmation.response=='raw'
+        assert self.raw_confirmation.resolution_params['measurement_mapping']['dataset']=='orders'
+        assert self.raw_confirmation.resolution_params['measurement_mapping']['column']=='amount'
         answer,calls=self._answer(snapshot,claim,"合计 120 元。","reject",{"unit_status":"confirmed"})
-        assert len(calls)==1 and any(i["code"]=="invalid_fields" and i["part_id"]=="s0p0" for i in answer["issues"])
+        assert len(calls)==1
         assert claim["unit"] is None and "120 元" not in answer["body"]
 
     def test_plain_number_without_currency_token_passes(self,engine):
         snapshot,claim=self._snapshot(engine)
         text="合计 120（单位未声明）。"
-        from data_agent.agent.publication.answer_references import build_reference_catalog
-        catalog = build_reference_catalog([claim])
-        ref, = [key for key, row in catalog.items() if row['kind']=='quantity' and row['path']==[]]
-        answer,calls=self._answer(snapshot,claim,text,"accept",runs=[
-            {'text':'合计 '},{'ref':ref},{'text':'（单位未声明）。'}])
+        answer,calls=self._answer(snapshot,claim,text,"accept")
         assert len(calls)==1 and text in answer["body"] and not answer["issues"]
 
     def test_non_currency_word_elements_do_not_trigger(self,engine):

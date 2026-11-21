@@ -207,12 +207,12 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
     before_value=before_payload;after_value=after_payload
     for part in changed_path:before_value=before_value[part];after_value=after_value[part]
     assert before_value!=after_value
-    actual_native=native.resolve_native_products;native_observations=[];actual_snapshot=None
+    actual_native=native._native_products;native_observations=[];actual_snapshot=None
     @wraps(actual_native)
-    def observe_native(**kwargs):
-        observation={"arguments":deepcopy(kwargs)}
+    def observe_native(context, receipt, result, binding, **kwargs):
+        observation={"arguments":{"session_id":context.session_id,"receipt_id":receipt["id"]}}
         try:
-            value=actual_native(**kwargs)
+            value=actual_native(context,receipt,result,binding,**kwargs)
         except ContractError as exc:
             observation.update(status="rejected",exception_type=type(exc).__name__,code=exc.code,reason=str(exc))
             native_observations.append(observation)
@@ -220,7 +220,7 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
         observation.update(status="returned",claim_ids=[c["id"] for c in value[0]],gaps=deepcopy(value[1]))
         native_observations.append(observation)
         return value
-    monkeypatch.setattr(native,"resolve_native_products",observe_native)
+    monkeypatch.setattr(native,"_native_products",observe_native)
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         assert not req["claim_ids"] and req["gap"]["status"]=="failed",req
@@ -267,12 +267,12 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     before_value=before_payload;after_value=after_payload
     for part in changed_path:before_value=before_value[part];after_value=after_value[part]
     assert before_value!=after_value
-    actual_native=native.resolve_native_products;native_observations=[];actual_snapshot=None
+    actual_native=native._native_products;native_observations=[];actual_snapshot=None
     @wraps(actual_native)
-    def observe_native(**kwargs):
-        observation={"arguments":deepcopy(kwargs)}
+    def observe_native(context, receipt, result, binding, **kwargs):
+        observation={"arguments":{"session_id":context.session_id,"receipt_id":receipt["id"]}}
         try:
-            value=actual_native(**kwargs)
+            value=actual_native(context,receipt,result,binding,**kwargs)
         except ContractError as exc:
             observation.update(status="rejected",exception_type=type(exc).__name__,code=exc.code,reason=str(exc))
             native_observations.append(observation)
@@ -280,7 +280,7 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
         observation.update(status="returned",claim_ids=[c["id"] for c in value[0]],gaps=deepcopy(value[1]))
         native_observations.append(observation)
         return value
-    monkeypatch.setattr(native,"resolve_native_products",observe_native)
+    monkeypatch.setattr(native,"_native_products",observe_native)
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         assert req["gap"]["status"]==("evidence_insufficient" if fault=="identity" else "failed"),req
@@ -376,7 +376,7 @@ def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_so
 def test_ml_public_cv_schema_and_business_scope_share_the_actual_input_boundary(engine,tool,folds,valid):
     from jsonschema import Draft7Validator
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.deliveries import business_scope_schema
+    from data_agent.agent.analysis_plan_contracts import business_scope_schema
     args={"name":"orders","target_col":"target","cv_folds":folds}
     assert Draft7Validator(registry.get(tool).parameters).is_valid(args) is valid
     scope={"datasets":["orders"],"parameters":{"cv_folds":folds}}

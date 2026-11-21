@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
-from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+from data_agent.agent.confirmation.runtime import build_action_registry
+from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
 from data_agent.agent.confirmation.service import ConfirmationService
 from data_agent.session.history import load_canonical_history
 from data_agent.agent.publication.native import resolve_native_products

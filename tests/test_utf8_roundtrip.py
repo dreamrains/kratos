@@ -1,7 +1,8 @@
 import json
 
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
-from data_agent.agent.loop import SuspendedForConfirmation, SuspensionManager
+from data_agent.agent.confirmation.models import SuspendedForConfirmation
+from data_agent.agent.loop import SuspensionManager
 from data_agent.session.task_manager import TaskManager
 
 

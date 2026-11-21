@@ -32,7 +32,7 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,tmp_path,route):
     from data_agent.tools.report import export_conversation
-    from data_agent.agent.operation_effects import operation_spec
+    from data_agent.agent.operation_contracts import operation_spec
     from tests.test_trusted_publication_runtime import request,draft
     loop,cfg=engine;args={"title":"Current complete analysis","format":"markdown","include_charts":False,"reply_target":"current_answer"}
     from data_agent.tools.data_io import load_data
@@ -342,7 +342,7 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
     question={'question':'是否批准使用合计分析方法？','confirmation_type':'method_confirmation',
         'options':[{'label':'继续','value':'yes'}]}
     from data_agent.agent.confirmation.models import ConfirmationContractError
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     fixture_loop,_=engine
     before=fixture_loop._confirmation_runtime()._store(fixture_loop.session_id).read_only().records
     with pytest.raises(ConfirmationContractError):
@@ -991,7 +991,8 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
 def test_original_i02_normal_export_uses_current_display_author_and_preserves_all_effect_witnesses(engine,tmp_path,monkeypatch,format,fault):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from data_agent.agent.operation_effects import operation_spec, resolve_operation_effect
+    from data_agent.agent.operation_contracts import operation_spec
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session

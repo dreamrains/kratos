@@ -1,4 +1,8 @@
 """Application ownership of one current publication snapshot and answer."""
+import data_agent.agent.publication.products as _owned_products
+import data_agent.agent.publication.answer_source as _owned_answer_source
+import data_agent.agent.publication.snapshots as _owned_snapshots
+import data_agent.agent.publication.facts as _owned_facts
 from copy import deepcopy
 import logging
 from time import monotonic
@@ -714,7 +718,8 @@ def _commit(loop,assistant_msg,final_text):
 def export_current_answer_deliveries(loop, _require_permission=_require_execution_permission):
     """Approved post-commit operation: preserve the sole AcceptedAnswer bytes."""
     from data_agent.tools.report import export_assistant_reply,_conversation_outputs
-    from data_agent.agent.operation_effects import operation_spec, resolve_operation_effect
+    from data_agent.agent.operation_contracts import operation_spec
+    from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.renderer import effect_text
     from data_agent.utils.atomic_files import rollback_atomic_writes
     answer=getattr(loop,"_accepted_answer",None)
@@ -836,7 +841,7 @@ def require_writable(session_id):
 
 def resumed_answer(loop,confirmation_id):
     """Resolved replay cannot execute another continuation or reinterpret a choice."""
-    from data_agent.agent.confirmation.runtime import confirmation_reference
+    from data_agent.agent.confirmation.models import confirmation_reference
 
     records = _owned_snapshots._read_confirmation_records(loop)
     record = records.records.get(confirmation_id)
@@ -868,11 +873,3 @@ def resumed_answer(loop,confirmation_id):
 
 # The post-commit effect uses the original captured permission owner.
 del _require_execution_permission
-
-
-import data_agent.agent.publication.products as _owned_products
-
-import data_agent.agent.publication.answer_source as _owned_answer_source
-
-import data_agent.agent.publication.snapshots as _owned_snapshots
-import data_agent.agent.publication.facts as _owned_facts

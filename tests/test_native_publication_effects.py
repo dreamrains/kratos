@@ -174,7 +174,7 @@ def test_operation_invalid_or_nonexistent_skill_cannot_produce_success_receipt(e
 
 def test_operation_effect_producers_are_serialized_write_capabilities():
     from data_agent.tools.registry import registry,get_read_only_tools
-    from data_agent.agent.operation_effects import OPERATION_TOOLS
+    from data_agent.agent.operation_contracts import OPERATION_TOOLS
     overlap = OPERATION_TOOLS & get_read_only_tools(registry)
     assert not overlap, sorted(overlap)
 

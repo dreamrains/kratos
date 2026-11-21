@@ -10,7 +10,7 @@ import pytest
 
 
 def _candidate(session_id, *, source="host_upload_object.v1", action="bind_uploaded_objects"):
-    from data_agent.agent.confirmation import AnswerMode, ConfirmationOption, QuestionCandidate
+    from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, QuestionCandidate
     return QuestionCandidate(
         confirmation_id="old_upload_choice", session_id=session_id, turn_id="old_turn",
         decision_key=session_id+":old-upload", source=source, operation="bind_uploaded_objects",
@@ -25,7 +25,8 @@ def _candidate(session_id, *, source="host_upload_object.v1", action="bind_uploa
 @pytest.mark.parametrize("marker", ["source", "action"])
 @pytest.mark.parametrize("status", ["pending", "suspended", "resolved", "failed"])
 def test_retired_upload_originals_are_readable_but_never_actionable(tmp_path, monkeypatch, marker, status):
-    from data_agent.agent.confirmation import ConfirmationEvent, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus, RequestDisposition
+    from data_agent.agent.confirmation.models import ConfirmationEvent, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus
+    from data_agent.agent.confirmation.policy import RequestDisposition
     from data_agent.agent.confirmation.actions import ResolutionContext, UnknownResolutionAction
     from data_agent.agent.confirmation.runtime import build_action_registry, confirmation_session_state
     from data_agent.agent.confirmation.service import ConfirmationService, InvalidConfirmationTransition
@@ -75,7 +76,8 @@ def test_retired_upload_originals_are_readable_but_never_actionable(tmp_path, mo
 
 
 def test_current_record_only_file_scope_is_not_retired(tmp_path):
-    from data_agent.agent.confirmation import RequestDisposition, ConfirmationStatus
+    from data_agent.agent.confirmation.policy import RequestDisposition
+    from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.confirmation_policy import is_obsolete_confirmation_record

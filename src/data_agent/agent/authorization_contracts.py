@@ -1,0 +1,245 @@
+"""The existing C14 mechanical protocol, without request selection, I/O or grants."""
+
+def _create_authorization_contracts():
+    from copy import deepcopy
+    from data_agent.agent.publication.contracts import ContractError, digest, encode, fields, strict_loads
+    from data_agent.agent.execution_control import ToolExecutionBudget as BudgetDefinition
+    SCOPED_SCHEMA = 'request_execution_authorization.v3'
+    CHANNEL = 'submit_authorization'
+    MAX_RESPONSE_BYTES = 64000
+    INSTRUCTION_PREFIX = (
+        '独立核对本请求允许的操作，只通过唯一submit_authorization返回，不执行操作、不制定计划、不判完成。'
+        'current_request是本次原文，prior_requests及prior_business仅帮助解析继续/代词，不能沿用历史授权。'
+    )
+    BUDGET_POLICY_SCHEMA = 'turn_budget_policy.v1'
+    BUDGET_SELECTION_SCHEMA = 'turn_budget_selection.v1'
+    BUDGET_PROFILES = {}
+    for profile in ('interactive', 'analysis', 'deep'):
+        original_budget = BudgetDefinition(profile=profile)
+        BUDGET_PROFILES[profile] = {key: getattr(original_budget, key)
+                                    for key in ('max_tool_calls', 'max_fallback_calls')}
+    BUDGET_INSTRUCTIONS = (
+        '同一次许可还可用budget_profile选择原有预算档位：interactive用于简短交流、咨询、表达或数据操作，'
+        'analysis用于针对问题分析，deep仅用于当前原问明确要求的综合报告。'
+        '按current_request及合法上下文判断，不按模型打算调用多少工具、附件数量或结果升级。'
+        '只能选择给定三档，不能返回数值额度；省略沿当前analysis兼容默认。'
+        '档位不授工具、来源、字段、方法或完成权限，不重置恢复中的额度。'
+    )
+
+    def _budget_policy(request):
+        policy = request.get('budget_policy')
+        if policy is None and 'budget_policy' not in request:
+            return None  # Exact original v1 protocol, including its old parser.
+        if (not isinstance(policy, dict) or set(policy) != {'schema', 'profiles', 'host_restrictions'}
+                or policy['schema'] != BUDGET_POLICY_SCHEMA or policy['profiles'] != BUDGET_PROFILES
+                or not isinstance(policy['host_restrictions'], dict)
+                or set(policy['host_restrictions']) - set(BUDGET_PROFILES['analysis'])
+                or any(type(v) is not int or v < 0 or v > BUDGET_PROFILES['deep'][k]
+                       for k, v in policy['host_restrictions'].items())):
+            raise ContractError('execution_authorization_budget_policy', '原预算政策版本或宿主限制不可核。')
+        return policy
+
+    def _request_instructions(request):
+        instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
+                        '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
+        if _budget_policy(request) is not None:
+            instructions += BUDGET_INSTRUCTIONS
+        if request.get('proposed_rewrite'):
+            instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
+        if request.get('rewrite_confirmation'):
+            instructions += ' rewrite_confirmation 是本轮原卡的已核用户选择；只核所选原答及本轮表达范围，不再消歧。'
+        if request.get('rewrite_material_requested'):
+            instructions += ' 所选范围内的同一正式原答将用于本轮改写，不授权读取其他回复或数据。'
+        if any('source_identities' in row for row in request.get('prior_business', ())):
+            instructions += ' prior_business 行中的 source_identities 对应该条正式答复的来源版本。'
+        if any('effective_source_identities' in row for row in request.get('prior_business', ())):
+            instructions += (' effective_source_identities 是该业务经本行原换源生效、且与本次目录同版的来源。'
+                             'text_sha256 标记因预算只提供原文引用的换源行。这些历史依据只用于消歧。')
+        if any('text_excerpt' in row for row in request.get('prior_business', ())):
+            instructions += (' text_excerpt 是同一历史原文的首尾逐字摘录，tail_start 是尾段起始字符位置，'
+                             'original_chars 和 sha256 标识完整原文。中间未显示的条件不得推定；仍只按本次原问授权。')
+        if any(row.get('text_excerpt', {}).get('reference_spans') for row in request.get('prior_business', ())):
+            instructions += (' reference_spans 是同一历史原文中与本次字面指代相符的完整原句及字符位置。'
+                             '相同字面可能出现在不同业务、引用或否定中，由你根据原句消歧。')
+        if request.get('history_selection'):
+            instructions += ' 历史动作要绑定所指对象时，从 prior_business 核本次原问确指的 history_business_id。'
+            if request.get('rewrite_authorization'):
+                instructions += ('改写须从 prior_business 或 prior_requests 选择原问所指的准确 history_answer_id。'
+                                 '仅选择能独立确定的对象，单一候选也不能默认授予改写。依据不足留空。')
+            else:
+                instructions += '改写须同时给准确 history_answer_id。仅选择能独立确定的对象，依据不足留空。'
+        if request.get('history_candidates_incomplete'):
+            instructions += ' 字面匹配的业务依据超限或不全，不能凭剩余历史确定该指代；需依赖该指代的许可保持未确定。'
+        if request.get('cross_round_proposals'):
+            instructions += (' proposed_actions 的 provenance 标明每项提出轮次、归属帧与时间。'
+                             '本请求待许可的动作可由多轮组成；逐项核其对象、参数和原问依据，而不是只核本轮。'
+                             '旧帧只表归属，实际来源版本和前序效果按当前请求核。')
+        return instructions
+
+    def _reason_schema(request):
+        schema = {'type':'string','minLength':1,'maxLength':500}
+        binding = request['binding']
+        expected = {'current_request': {'source_message_ref':binding['request_id'],
+                    'source_sha256':binding['source_sha256']}}
+        if request.get('reason_sources') != expected:
+            raise ContractError('execution_authorization_origin','短依据引用没有绑定本次完整规范原问。')
+        # Narrow the same required bounded field. Never truncate an SDK
+        # response, accept partial decisions, or infer permission from it.
+        schema['enum'] = list(expected)
+        return schema
+
+    def _selected_budget(request, decisions):
+        policy = _budget_policy(request)
+        if policy is None:
+            return None
+        profile = decisions.get('budget_profile', 'analysis')
+        limits = {key: min(value, policy['host_restrictions'].get(key, value))
+                  for key, value in BUDGET_PROFILES[profile].items()}
+        return {'schema': BUDGET_SELECTION_SCHEMA, 'profile': profile,
+                'origin': 'explicit' if 'budget_profile' in decisions else 'default',
+                'policy_sha256': digest(encode(policy)), **limits}
+
+    def _catalog_view(catalog):
+        index = {}
+        for slot, row in catalog.items():
+            contract = row['contract']
+            capability = contract['capability'] or {}
+            description = contract['definition']['description'].split('\n能力与前提：', 1)[0]
+            index[slot] = {'name': row['name'], 'description': description[:200], 'origin': contract['origin']}
+            index[slot].update({key: capability[key] for key in
+                ('category', 'risk_level', 'requires_confirmation') if key in capability})
+        return index
+
+    def _source_view(sources):
+        return {name: {key: identity.get(key) for key in ('version_id', 'fingerprint', 'role')}
+                for name, identity in sources.items()}
+
+    def _offered_answer_refs(request):
+        return {row['answer_ref']['answer_id']:row['answer_ref']
+                for key in ('prior_business','prior_requests') for row in request.get(key, ())
+                if 'answer_ref' in row}
+
+    def tool_definition(request):
+        slots = sorted(request['tool_catalog'])
+        selection = {'type': 'array', 'uniqueItems': True, 'maxItems': len(slots)}
+        if slots:
+            selection['items'] = {'type': 'string', 'enum': slots}
+        tool = {'name': CHANNEL, 'description': '提交本次独立执行许可；不是主回答、执行计划或完成裁决。',
+            'parameters': {'type': 'object', 'additionalProperties': False,
+                'required': ['allowed_slots', 'reason'],
+                'properties': {'allowed_slots': selection, 'reason': _reason_schema(request)}}}
+        if _budget_policy(request) is not None:
+            tool['parameters']['properties']['budget_profile'] = {'enum': list(BUDGET_PROFILES)}
+        if request.get('history_selection'):
+            rows = request['prior_business']
+            if rows:
+                tool['parameters']['properties']['history_business_id'] = {
+                    'enum':sorted({row['business_id'] for row in rows})}
+            answers = sorted(_offered_answer_refs(request))
+            if answers:
+                tool['parameters']['properties']['history_answer_id'] = {'enum':answers}
+        return tool
+
+    def _parse_decisions(request, original):
+        if original.get('finish_reason') not in {'stop', 'tool_calls'}:
+            raise ContractError('execution_authorization_truncated', '前置许可没有完整结束，不能使用其中的许可。')
+        calls = original.get('tool_calls')
+        if (not isinstance(calls, list) or len(calls) != 1
+                or not isinstance(calls[0], dict) or calls[0].get('name') != CHANNEL):
+            raise ContractError('typed_execution_authorization', '前置许可须由唯一submit_authorization返回。')
+        call = calls[0]
+        raw = call.get('raw_arguments')
+        raw = encode(call.get('arguments')) if raw is None else raw
+        value = strict_loads(raw, max_bytes=MAX_RESPONSE_BYTES)
+        if value != call.get('arguments'):
+            raise ContractError('execution_authorization_arguments', '授权原始参数与SDK实际解码参数不一致。')
+        from jsonschema import Draft7Validator
+        errors = list(Draft7Validator(tool_definition(request)['parameters']).iter_errors(value))
+        if errors:
+            raise ContractError('execution_authorization_contract', '授权槽位、裁决或结构不符合本次合同。',
+                                path=list(errors[0].absolute_path))
+        return value
+
+    def _allowed(request, catalog, decisions):
+        return {slot: digest(encode([catalog[slot]['contract_sha256'], request['proposed_actions'][slot]]))
+                for slot in decisions['allowed_slots']}
+
+    def validate_record_header(record, binding):
+        validate_contract_owner()
+        if record is None:
+            return None
+        if isinstance(record, dict):
+            fields(record, {'schema', 'binding', 'status', 'input_digest', 'request_ref', 'allowed_contracts'},
+                   {'response_ref', 'error_code', 'failure_ref', 'budget_selection'})
+        if (not isinstance(record, dict) or record.get('binding') != binding
+                or record.get('status') not in {'requested', 'decided', 'rejected', 'unavailable'}):
+            raise ContractError('execution_authorization_identity', '本次执行许可身份或状态无效。')
+        if record['schema'] != SCOPED_SCHEMA:
+            raise ContractError('execution_not_authorized', '历史按名许可仅供查阅。',
+                                fault_scope='call', recoverability='correct_proposal')
+
+
+    def validate_record_originals(record, binding, original, *, response=None, failure=None):
+        validate_contract_owner()
+        request = original.get('input')
+        catalog = original.get('tool_catalog_original')
+        if (not isinstance(request, dict) or request.get('binding') != binding
+                or request.get('schema') != record['schema']
+                or digest(encode(request)) != record.get('input_digest')
+                or original.get('system') != _request_instructions(request)
+                or original.get('tools') != [tool_definition(request)]
+                or not isinstance(catalog, dict) or digest(encode(catalog)) != request.get('catalog_sha256')
+                or _catalog_view(catalog) != request.get('tool_catalog')
+                or digest(encode(original.get('source_identities_original'))) != request.get('source_identities_sha256')
+                or _source_view(original['source_identities_original']) != request.get('source_identities')):
+            raise ContractError('execution_authorization_original', '授权请求原件与本次原根不一致。')
+        decisions = {}
+        if record['status'] == 'decided':
+            decisions = _parse_decisions(request, response)
+            allowed = _allowed(request, catalog, decisions)
+            if allowed != record.get('allowed_contracts'):
+                raise ContractError('execution_authorization_original', '许可集合与原SDK裁决不一致。')
+            selected = _selected_budget(request, decisions)
+            if ((selected is None and 'budget_selection' in record)
+                    or selected is not None and record.get('budget_selection') != selected):
+                raise ContractError('execution_authorization_original', '原预算选择与实际SDK响应不一致。')
+        else:
+            if record.get('allowed_contracts') != {} or 'budget_selection' in record:
+                raise ContractError('execution_authorization_original', '未取得有效授权的原请求不能含许可集合。')
+            if record['status'] == 'rejected':
+                original_response = response
+                try:
+                    _parse_decisions(request, original_response)
+                except ContractError as exc:
+                    if exc.code != record.get('error_code'):
+                        raise ContractError('execution_authorization_original', '原授权拒绝原因与原响应不一致。')
+                else:
+                    raise ContractError('execution_authorization_original', '有效授权不能伪装为非法响应。')
+            elif record['status'] == 'unavailable':
+                fields(failure, {'error_type', 'code', 'physical_outcome'})
+                if (not isinstance(failure.get('error_type'), str) or not failure['error_type']
+                        or failure.get('physical_outcome') != 'not_determined_here'):
+                    raise ContractError('execution_authorization_original', '失败调用原件不可核定。')
+            if record['status'] in {'requested', 'unavailable'}:
+                # The original physical request is unclosed or failed. It is not
+                # a closed semantic deny/unknown, and cannot fund a fresh attempt
+                # or let a cold/resumed loop continue to a new main request.
+                raise ContractError('execution_authorization_unclosed',
+                    '本请求的前置调用未取得可用闭合响应；停止本轮，保留原请求及失败原件。')
+        checked = {**record, 'request_original': original,
+                'history_candidates_incomplete': bool(request.get('history_candidates_incomplete')),
+                'historical_bindings': original.get('historical_bindings', {}),
+                'history_business_id': decisions.get('history_business_id'),
+                'history_answer_id': decisions.get('history_answer_id'),
+                'offered_history_answers': _offered_answer_refs(request)}
+        return checked
+
+    def validate_contract_owner():
+        if any(fn.__code__ is not code for fn, code in contract_codes):
+            raise ContractError('execution_authorization_owner', '原执行许可机械合同代码身份已变化。')
+
+    contract_codes = tuple((fn, fn.__code__) for fn in (_budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner))
+    return SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, deepcopy(BUDGET_PROFILES), BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner
+
+(SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner) = _create_authorization_contracts()
+del _create_authorization_contracts

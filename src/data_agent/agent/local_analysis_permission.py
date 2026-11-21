@@ -1,4 +1,7 @@
 """Host permission for bounded analysis of this request's verified uploads."""
+import data_agent.session.uploads as _owned_uploads
+import data_agent.agent.request_requirements as _owned_request_requirements
+import data_agent.agent.request_context as _owned_request_context
 from importlib.resources import files
 import json
 
@@ -156,9 +159,6 @@ def scoped_child_permission(loop, root, name, arguments):
     return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
 
 
-def _upload_origins(uploads):
-    return {origin['source_id']: name for name, ticket in uploads.items()
-            for origin in ticket['identity'].get('source_origins', ()) if origin.get('source_id')}
 
 
 def _source_tickets(identity, origins):
@@ -179,7 +179,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
     uploads = root.get('request_upload_sources', {})
     identities = loop.context.workspace._publication_source_identities() if uploads else {}
     from data_agent.agent.execution_scope import dataset_arguments_for_tool
-    from data_agent.agent.operation_effects import INPUT_OPERATIONS, operation_sources
+    from data_agent.agent.operation_contracts import INPUT_OPERATIONS, operation_sources
     from data_agent.agent.request_context import _without_upload_footer
     from data_agent.agent.request_requirements import _analysis_source_excluded, _named_upload_alias_clauses
     from data_agent.tools.registry import registry
@@ -234,7 +234,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
             if any(_analysis_source_excluded(request_text,dataset,uploads,aliases,
                     identity=identities.get(dataset)) for dataset in reads):
                 deny_action()
-    origins = _upload_origins(uploads)
+    origins = _owned_request_requirements._upload_origins(uploads)
     input_tickets = {dataset: tickets for dataset, identity in identities.items()
                      if (tickets := _source_tickets(identity, origins))}
     if name in {'load_data', 'reload_data', 'read_file'} and origins:
@@ -354,7 +354,7 @@ def authorized_request_inputs(loop, root):
     if not uploads:
         return {}
     replacement = replacement_analysis_sources(loop, root)
-    origins = _upload_origins(uploads)
+    origins = _owned_request_requirements._upload_origins(uploads)
     inputs = {dataset: ticket['identity'] for dataset, ticket in uploads.items()
               if dataset in replacement or _requested_load(root, dataset, _source_tickets(ticket['identity'], origins))}
     # Registration preserves the actual alias of an explicitly requested load.
@@ -391,7 +391,7 @@ def local_upload_load_allowed(loop, root, arguments):
         alias = registry.get('load_data').effective_arguments(arguments)['name']
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
-    dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
+    dataset = _owned_request_requirements._upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
     if not dataset or not isinstance(alias, str):
         return False
     if not upload_input_requested(root, dataset, 'load_data', alias):
@@ -401,30 +401,6 @@ def local_upload_load_allowed(loop, root, arguments):
     return alias == dataset or alias not in (loop.context.workspace.list_datasets() or {})
 
 
-def recorded_local_input_allowed(loop, root, receipt):
-    """Recheck an existing local load grant at its actual pre-write boundary."""
-    if receipt.get('tool_name') != 'load_data':
-        return False
-    from data_agent.agent.context import use_agent_context
-    from data_agent.tools.data_io import _resolve_source
-    from data_agent.tools.registry import registry
-    arguments = receipt.get('arguments') or {}
-    try:
-        with use_agent_context(loop.context):
-            path = _resolve_source(arguments.get('source')).resolve()
-        alias = registry.get('load_data').effective_arguments(arguments)['name']
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
-    dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
-    binding = receipt.get('operation_binding') or {}
-    origins = [origin for origin in root.get('request_upload_sources', {}).get(dataset, {}).get('identity', {}).get('source_origins', ())
-               if origin.get('source_id') == digest(str(path))]
-    return bool(dataset and isinstance(alias, str)
-                and len(origins) == 1
-                and binding.get('input_file') == {'source_id': origins[0]['source_id'],
-                                                 'sha256': origins[0]['file_sha256']}
-                and upload_input_requested(root, dataset, 'load_data', alias)
-                and (alias == dataset or not binding.get('target_before')))
 
 
 def current_request_local_permission(loop, root, name, arguments, sources, replaced):
@@ -644,7 +620,7 @@ def request_loaded_sources(loop, root):
     uploads = root.get('request_upload_sources', {})
     if not uploads:
         return set()
-    origins = _upload_origins(uploads)
+    origins = _owned_request_requirements._upload_origins(uploads)
     binding = _positional_alias_binding(_without_upload_footer(root['original_text'], uploads), uploads)
     allowed = set(binding) if binding else set(uploads)
     return {dataset for dataset, identity in
@@ -712,4 +688,185 @@ def deny_action():
         '该工具及其实际来源或参数没有本次独立执行许可。',
         fault_scope='call', recoverability='correct_proposal')
 
-import data_agent.session.uploads as _owned_uploads
+
+
+
+from copy import deepcopy
+from data_agent.agent.publication.contracts import encode, digest
+from data_agent.agent.request_requirements import METADATA_SCOPE_AUTHORITY, _necessary_scope_owner, business_input_current, business_receipt_current, necessary_scope_choices, selected_business_owners
+
+def build_necessary_scope_metadata_authority(context, scope, owner, names):
+    """Fresh, record-only source identities; never widen WorkspaceScope.
+
+    The actual nonempty terminal plan, current independent C14 decision and
+    source receipts jointly authorize this one metadata card. An execution
+    scope with an empty allowed set never gains this alternative authority.
+    """
+    from types import SimpleNamespace
+    from data_agent.agent.execution_scope import resolve_workspace_scope
+    from data_agent.session.task_manager import task_manager
+    from data_agent.agent.execution_authorization import require_tool_permission
+    from data_agent.session.history import load_canonical_history
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.operation_contracts import OPERATION_TOOLS
+    try:
+        actual = resolve_workspace_scope(task_manager, context.session_id, context.project_name or '')
+        if scope is None or scope != actual or actual.phase != 'synthesis':
+            return None
+        tasks = [t for t in task_manager.list_all(include_stale=True)
+                 if t.get('session_id') == context.session_id
+                 and (t.get('project_name') or '') == (context.project_name or '')
+                 and t.get('plan_id') == actual.plan_id
+                 and (t.get('analysis_plan_id') or t.get('step_id'))
+                 and t.get('status') not in {'deleted', 'archived', 'superseded'}]
+        if (not tasks or any(t.get('status') != 'completed'
+                or t.get('completed_by') != 'verified_deliveries' for t in tasks)):
+            return None
+        state = context.analysis_state
+        # A changed/malformed live method plan cannot borrow terminal tasks
+        # from the previous plan. Pure validation here checks the real plan
+        # digest; original receipt readers independently verify sealed plans.
+        from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+        live_plan = state.analysis_plan or {}
+        # Reuse admission's current business/producer proof. Plan-declared
+        # inputs are candidates only; they cannot grant their own membership.
+        plan_inputs = {name for step in live_plan.get('method_plan', [])
+                       for name in step.get('dataset_inputs', [])}
+        business_inputs = {root['id']: {name for name in plan_inputs
+            if business_input_current(state, root, name,
+                context.workspace._publication_data_identity(name))}
+            for root in state.answer_requirements if root.get('request_root')
+            and root.get('business_requirement_id') == root['id']}
+        checked_plan = validate_analysis_plan_contract(deepcopy(live_plan),
+            answer_requirements=state.answer_requirements,
+            requirement_revision=live_plan.get('requirement_revision'),
+            business_inputs=business_inputs)
+        last_task = max(tasks, key=lambda t: int(t['id']))
+        if (not checked_plan.ok or checked_plan.plan.get('id') != last_task.get('analysis_plan_id')
+                or checked_plan.plan.get('plan_sha256') != last_task.get('plan_sha256')):
+            return None
+        # Terminal status is necessary, never sufficient. Retain exact original
+        # successful step receipts/current input proof for every real stage.
+        verified_tasks, originals = {}, {}
+
+        def original_receipt(receipt):
+            rid = receipt['id']
+            if rid not in originals:
+                _, checked, result, binding = load_receipt_result(session_id=context.session_id,
+                    receipt_id=rid, operation=receipt['tool_name'] in OPERATION_TOOLS)
+                proof = {'receipt_id': checked['id'], 'detail_ref': deepcopy(checked['detail_ref']),
+                         'result_sha256': binding['result_sha256']}
+                originals[rid] = checked, result, binding, proof
+            return originals[rid]
+
+        non_exploratory = [receipt for receipt in state.tool_receipts if not receipt.get('exploration_only')]
+        for task in tasks:
+            deliveries, references = set(), []
+            for receipt in non_exploratory:
+                if any(receipt.get(key) != task.get(task_key) for key, task_key in
+                       (('task_id', 'id'), ('task_plan_id', 'plan_id'), ('plan_id', 'analysis_plan_id'),
+                        ('plan_sha256', 'plan_sha256'), ('step_id', 'step_id'))) or not business_receipt_current(state, receipt):
+                    continue
+                checked, result, _, proof = original_receipt(receipt)
+                if isinstance(result, dict) and result.get('status') == 'partial':
+                    return None
+                deliveries.update(checked.get('required_delivery_ids', []))
+                references.append(proof)
+            if not references or not set(task.get('required_delivery_ids', [])).issubset(deliveries):
+                return None
+            verified_tasks[str(task['id'])] = sorted(references, key=lambda item: item['receipt_id'])
+        history = load_canonical_history(context.session_id)
+        root = current_request_root(state, history.messages)
+        if (root is None or owner.get('lifecycle_status') != 'active'
+                or owner['id'] not in selected_business_owners(state, [root['id']])
+                or not set(names).issubset(owner.get('source_data_identities', {}))):
+            return None
+        # The original owner checks the actual canonical C14 originals and
+        # unchanged tool contract. No classifier, cached success or new call.
+        require_tool_permission(SimpleNamespace(session_id=context.session_id, context=context), 'ask_user_question', {})
+        originals.clear()
+        by_id = {r['id']: r for r in state.answer_requirements}
+        owned = [receipt for receipt in non_exploratory if receipt.get('plan_id') and receipt.get('step_id')
+                 and any(by_id.get(rid, {}).get('business_requirement_id', rid) == owner['id']
+                         for rid in receipt.get('requirement_ids', []))]
+        sources = {}
+        for name in names:
+            identity = owner['source_data_identities'][name]
+            if (not context.workspace._receipt_identity_matches(name, identity)
+                    or not context.workspace._publication_persisted_identity_matches(name, identity)):
+                return None
+            matches = []
+            for receipt in owned:
+                if (receipt.get('data_identities', {}).get(name) != identity
+                        or not business_receipt_current(state, receipt)):
+                    continue
+                _, _, binding, proof = original_receipt(receipt)
+                if binding['data_identities'].get(name) == identity:
+                    matches.append(proof)
+            if not matches:
+                return None
+            # All original matching receipts are recorded in stable identity
+            # order; a later read does not pick a newer/first arbitrary proof.
+            sources[name] = sorted(matches, key=lambda item: item['receipt_id'])
+        closure = [{k: deepcopy(t.get(k)) for k in ('id', 'plan_id', 'analysis_plan_id', 'plan_sha256',
+            'step_id', 'requirement_ids', 'required_delivery_ids', 'dataset_inputs',
+            'status', 'completed_by', 'completed_at')} for t in sorted(tasks, key=lambda t: int(t['id']))]
+        return {'schema': METADATA_SCOPE_AUTHORITY, 'request_id': root['source_message_ref'],
+            'business_requirement_id': owner['id'], 'plan_id': actual.plan_id,
+            'task_closure_sha256': digest(encode({'tasks': closure, 'receipts': verified_tasks})), 'scope_sha256': actual.fingerprint,
+            'authorization_sha256': digest(encode(root['execution_authorization'])),
+            'source_receipts': sources}
+    except (ValueError, OSError, KeyError, TypeError, PermissionError):
+        return None
+
+def necessary_scope_binding(context, scope, payload, *, history=None, current_request=True, choices=None,
+                            metadata_authority=None, allow_metadata=True, record_only_resume=False):
+    """Freeze original request or selected-business ownership and read proof."""
+    from data_agent.session.history import load_canonical_history
+    from data_agent.agent.request_context import current_request_root
+    history = history or load_canonical_history(context.session_id)
+    state = context.analysis_state
+    by_id = {r['id']:r for r in state.answer_requirements}
+    root = by_id.get(payload['requirement_id'])
+    owner,request_owned=_necessary_scope_owner(state,root,payload['business_requirement_id'])
+    current=current_request_root(state,history.messages) if current_request else root
+    continuing=(not request_owned and current is not None
+                and current.get('business_request',{}).get('action')=='continue_analysis'
+                and current.get('business_requirement_id')==payload['business_requirement_id'])
+    if (root is None or owner is None
+            or (current_request and (current is None or (current!=root and not continuing)
+                or (not request_owned and owner['id'] not in selected_business_owners(state,[current['id']]))))):
+        return None
+    if any(root.get(k) != value for k,value in payload['request_source'].items()):return None
+    choices=necessary_scope_choices(payload) if choices is None else choices
+    for source in [payload['request_source'],*[r['source'] for c in choices for r in c['results']],
+                   *[s for c in choices for s in c['explicit_limits']]]:
+        original = _owned_request_context._source(history,source['source_message_ref'])
+        a,b=source['source_start'],source['source_end']
+        if (source['source_message_ref'] != root['source_message_ref'] or type(a) is not int
+                or type(b) is not int or not 0<=a<b<=len(original) or original[a:b]!=source['original_text']):return None
+    names = sorted({n for c in choices for result in c['results'] for n in result['scope'].get('datasets',[])})
+    # Request-owned cards freeze only currently permission-visible real
+    # source metadata. They do not copy a previous business's identity map.
+    expected=(context.workspace._publication_source_identities() if request_owned
+              else owner.get('source_data_identities',{}))
+    if scope is None or scope.phase == 'error' or not set(names).issubset(expected):return None
+    authority = None
+    raw_visible = scope.phase == 'legacy' or set(names).issubset(scope.allowed_datasets)
+    # The typed resume validator has already proved the original record-only
+    # action and persisted identities. This leaves the live read scope intact.
+    if metadata_authority is not None or (not raw_visible and not record_only_resume):
+        # Only a fresh marked basis may use this explicit metadata alternative.
+        # Unmarked old cards must never be upgraded by a new replay/current read.
+        if request_owned or not allow_metadata:return None
+        authority = build_necessary_scope_metadata_authority(context, scope, owner, names)
+        if authority is None or (metadata_authority is not None and authority != metadata_authority):return None
+    objects = {n:context.workspace._publication_data_identity(n) for n in names}
+    if any(not i.get('version_id') or not i.get('fingerprint')
+           or not context.workspace._receipt_identity_matches(n,expected[n]) for n,i in objects.items()):return None
+    binding = {'session_id':context.session_id, 'project_name':context.project_name or '',
+        'proposal_sha256':digest(encode(payload)), 'objects':objects,
+        'business_changes':deepcopy(owner.get('business_changes',[]))}
+    if authority is not None:binding['metadata_authority'] = authority
+    return binding

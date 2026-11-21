@@ -10,6 +10,34 @@ from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import _NativeProductModel
 
 
+def test_fresh_tools_have_complete_contracts_before_loading_native_adapter():
+    import subprocess
+    import sys
+    check = subprocess.run([sys.executable, '-c', '''
+import json,sys
+from copy import deepcopy
+from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+original=deepcopy(MINIMAL_PRODUCT_CONTRACTS)
+assert 'data_agent.agent.publication.native' not in sys.modules
+assert original['run_python']['kinds']==['table','measurement','series','fit','forecast','scenario']
+assert original['transform_data']['kinds']==['operation','table','measurement']
+from data_agent.tools import sandbox,data_transform
+from data_agent.tools.registry import registry
+published={name:deepcopy(registry.capability_for(name)['output_contract']) for name in ('run_python','transform_data')}
+assert published['run_python']=={}
+assert published['transform_data']=={'version':'native_business_product.v1',
+    'adapter':'data_agent.agent.publication.native.resolve_native_products',
+    'effect_adapter':'data_agent.agent.operation_effects.resolve_operation_effect',
+    'kinds':['operation','measurement','table']}
+from data_agent.agent.publication import native
+assert MINIMAL_PRODUCT_CONTRACTS==original
+assert all(registry.capability_for(name)['output_contract']==value for name,value in published.items())
+print(json.dumps({'actual_tools':['run_python','transform_data'],'adapter_mutations':False}))
+'''], capture_output=True, text=True, timeout=30)
+    assert check.returncode==0, check.stdout+check.stderr
+    assert json.loads(check.stdout)['adapter_mutations'] is False
+
+
 @pytest.mark.parametrize('tool,field,args',[
     ('search_knowledge','limit',{'query':'scope','limit':1}),
     ('preview_data','n',{'name':'orders','n':1}),
@@ -361,7 +389,7 @@ def test_withdrawal_uses_original_state_effect_and_keeps_accepted_history(engine
 
 @pytest.mark.parametrize('changed',[False,True])
 def test_ambiguous_continue_uses_the_original_confirmation_store(engine,monkeypatch,changed):
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent import loop as module
     loop,_=engine
     seed(loop)
@@ -882,7 +910,7 @@ def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,
 @pytest.mark.parametrize('selection', ['new_business', 'continue', 'new_question',
     'new_business_other_source', 'new_business_source_changed'])
 def test_pending_confirmation_is_owned_by_selected_original_business(engine,monkeypatch,tmp_path,route,selection):
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent import loop as module
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.web.app import create_app

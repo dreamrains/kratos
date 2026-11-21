@@ -20,8 +20,8 @@ def _rewrite_choice_rows(context, original, answer_ids):
     from data_agent.config import get_config
     from data_agent.session.history import load_canonical_history
     from data_agent.session.public_messages import _expanded_public_history
-    from .history_origins import CanonicalAnswerOrigins
-    from .accepted_answers import read_answer
+    from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
+    from data_agent.agent.publication.accepted_answers import read_answer
 
     history = load_canonical_history(context.session_id)
     messages = _expanded_public_history(history.messages, context.session_id, strict=True)
@@ -87,7 +87,7 @@ def rewrite_choice_is_current(context, record):
 
 
 def selected_rewrite_is_current(loop, record, selected):
-    from .accepted_answers import answer_sources_current, read_answer
+    from data_agent.agent.publication.accepted_answers import answer_sources_current, read_answer
 
     refs = [row['answer_ref'] for row in record.resolution_params['rewrite_choice']['answers']
             if row['answer_ref']['answer_id'] == selected]
@@ -99,31 +99,11 @@ def selected_rewrite_is_current(loop, record, selected):
         return False
 
 
-def authorize_confirmed_rewrite(loop, record):
-    """Resolve a durable choice into the same one-shot exact rewrite permission."""
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.confirmation.runtime import confirmation_reference
-    from data_agent.agent.execution_authorization import authorize_once, require_resolved_reference
-    from data_agent.agent.request_context import current_request_message
-
-    binding = record.resolution_params['rewrite_choice']
-    if (record.status != ConfirmationStatus.RESOLVED or not rewrite_choice_is_current(loop.context, record)
-            or current_request_message(loop.session_id, loop.messages).get('request_id') != binding['request_id']):
-        raise ContractError('execution_reference_unresolved', '尚未取得本次有效的原答选择。')
-    refs = [row['answer_ref'] for row in binding['answers'] if row['answer_ref']['answer_id'] == record.response]
-    if len(refs) != 1:
-        raise ContractError('execution_reference_unresolved', '确认回答未选中本次提供的准确原答。')
-    proposal = {'answer_ref': refs[0], 'scope': binding['scope'], 'audience': binding['audience']}
-    confirmed = confirmation_reference(record)
-    authorize_once(loop, rewrite=proposal, confirmation={key: confirmed[key] for key in (
-        'confirmation_id', 'response_id', 'record_version', 'response')})
-    require_resolved_reference(loop, refs[0], arguments=proposal)
-    loop._prompt_cache_dirty = True
 
 
 def build_view(answer, scope):
     """Project saved render identities, never match prose to equal numbers."""
-    from .answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots
+    from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots
     if scope not in {'turn', 'session'}:
         raise ContractError('answer_source_scope', '原答读取范围须为turn或session。')
     claims = {c['id']: c for c in answer['source_snapshot']['claims']}
@@ -162,7 +142,7 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
     Actual dispatch separately qualifies its offered slot through RequestFrame;
     a historical read receipt itself grants neither data access nor fact trust.
     """
-    from .accepted_answers import read_answer
+    from data_agent.agent.publication.accepted_answers import read_answer
     refs = [r for r in context.analysis_state.accepted_answers
             if r['path'] == path and r['sha256'].removeprefix('sha256:') == expected_sha256.removeprefix('sha256:')]
     if len(refs) != 1 or not source_answer:
@@ -191,7 +171,7 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
 
 def carried_source_read(loop, frame, root, arguments):
     """Bind explicit paging to the selected business's actual delivered members."""
-    from .contracts import prior_delivery_records
+    from data_agent.agent.publication.contracts import prior_delivery_records
 
     if not frame or not isinstance(arguments, dict):
         return False
@@ -230,27 +210,6 @@ def carried_source_read(loop, frame, root, arguments):
                for r in loop.context.analysis_state.tool_receipts)
 
 
-def qualify_read(loop, frame, arguments, *, fresh=False):
-    """Explicit source selection before any source operand is offered."""
-    frame.validate_admission(loop)
-    from data_agent.tools.registry import registry
-    from data_agent.agent.execution_authorization import require_tool_permission
-    frame.require_offered_tool(loop, registry, 'read_file')
-    require_tool_permission(loop, 'read_file', arguments)
-    slots = json.loads(frame.view_json).get('answer_slots', {})
-    answer_id = slots.get(arguments.get('source_answer'))
-    if answer_id is None:
-        raise ContractError('answer_baseline', '来源读取须选择本次提供的准确原答槽。',
-                            path=['source_answer'], fault_scope='call', recoverability='correct_proposal')
-    pinned = json.loads(frame.products_json)['baseline_views'][answer_id]['answer_ref']
-    if (pinned['path'] != arguments['path'] or pinned['sha256'].removeprefix('sha256:') !=
-            arguments['expected_sha256'].removeprefix('sha256:') or arguments.get('scope', 'turn') not in {'turn', 'session'}):
-        raise ContractError('answer_source_identity', '原答路径、SHA或范围与本次明确选择不一致。')
-    if fresh:
-        # One full private freshness qualification in this invocation's native
-        # admission. Other guard/reader checks repeat identity and permission;
-        # no successful proof is cached across calls or requests.
-        frame.answer_baseline(loop, arguments['source_answer'], with_products=True,native_read=True)
 
 
 def _page(content):
@@ -363,7 +322,7 @@ def complete_reads(loop, request_id):
     Pending pages belong to the outgoing frame; only that frame's validated
     response can use them. The meta index never proves a page by itself.
     """
-    from .facts import load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
     roots = {r['id'] for r in loop.context.analysis_state.answer_requirements
              if r.get('source_message_ref') == request_id}
     receipts = [r for r in loop.context.analysis_state.tool_receipts
@@ -419,7 +378,7 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
     source side decides which historical members are readable; it never decides
     whether those products are currently trustworthy.
     """
-    from .accepted_answers import answer_sources_current
+    from data_agent.agent.publication.accepted_answers import answer_sources_current
     expected_views, product_views = baseline_views
     claims, catalogs, selections, read_paths = {}, {}, [], set()
     sources = [(*source, False) for source in sorted(complete)]
@@ -601,42 +560,6 @@ def _answer_origins(loop, read=None, *, confirmations=None):
     return CanonicalAnswerOrigins(loop.context.analysis_state, read or (lambda ref: accepted_answers.read_answer(loop.session_id, ref)),
                                   sessions_root=get_config().sessions_resolved, confirmations=confirmations)
 
-def _selected_rewrite_basis(loop, history, effective_requirements, read=None):
-    """Only the current canonical root/style can select an exact baseline."""
-    from data_agent.agent.request_context import current_request_root
-
-    state = loop.context.analysis_state
-    root = current_request_root(state, history.messages)
-    if not root or not (answer_id := root.get('source_answer_id')):
-        return None
-    relations = root.get('context_sources', ())
-    styles = [r for r in effective_requirements if r.get('lifecycle_status') == 'active'
-              and r.get('presentation_role') == 'style' and r['source_message_ref'] == root['source_message_ref']]
-    if not styles or any(r.get('source_answer_id') != answer_id or r.get('context_sources') != relations for r in styles):
-        raise ContractError('answer_baseline', '当前改写原答案与规范范围登记不一致。')
-    roots = rewrite_original_targets(loop, history, [rel['requirement_id'] for rel in relations])
-    by_id = {r['id']: r for r in roots}
-    if any(any(by_id[rel['requirement_id']].get(k, {}) != rel[k]
-               for k in ('source_message_ref','business_scope','source_data_identities')) for rel in relations):
-        raise ContractError('answer_baseline', '本次已选原目标来源或范围变化。')
-    refs = [ref for ref in state.accepted_answers if ref['answer_id'] == answer_id]
-    if len(refs) != 1:
-        raise ContractError('answer_baseline', '当前改写没有唯一原接受对象。')
-    ref, = refs
-    from data_agent.agent.execution_authorization import require_resolved_reference
-    require_resolved_reference(loop, ref)
-    if read is None:
-        query = _answer_origins(loop)
-        expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
-        headers = [h for h in query.headers(expanded, before_request=root['source_message_ref'])
-                   if h[2]['answer_ref'] == ref]
-        answer = query.open(headers[0], strict=True).answer if len(headers) == 1 else None
-    else:
-        answer = read(ref)
-    if (answer is None or root.get('source_data_identities') != answer['source_snapshot']['data_identities']
-            or not by_id.keys() <= {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}):
-        raise ContractError('answer_baseline', '本次所选原接受对象、原目标或来源身份不可核。')
-    return ref, answer, roots
 
 def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=None, settlement=None, reused=None):
     """Project only canonically associated accepted replies as comparison."""
@@ -738,7 +661,7 @@ def _published_obligation_checks(answer, requirement, visible, *, settlement=Non
                 if (check['outcome'] == 'satisfied' and check['support_refs']
                         and set(check['support_refs']) <= visible and check not in checks):
                     checks.append(deepcopy(check))
-    from .continuation_view import remaining_request_ranges
+    from data_agent.agent.publication.continuation_view import remaining_request_ranges
     if not completed and not remaining_request_ranges(requirement.get('source_request', requirement['text']), checks):
         return []  # A semantic accept cannot supersede the host's final gap.
     return checks

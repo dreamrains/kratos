@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import hashlib
-from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -12,8 +11,8 @@ import pandas as pd
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df
 from data_agent.tools.registry import registry, field_uses
-from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
-from data_agent.agent.publication.deliveries import CV_FOLDS_SCHEMA
+from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.analysis_plan_contracts import CV_FOLDS_SCHEMA
 
 
 # 存储trained models
@@ -300,8 +299,6 @@ def _infer_forecast_date_col(df: pd.DataFrame) -> str:
     return ""
 
 
-
-
 @registry.register(
     name="forecast",
     input_fields=lambda context,arguments:model_input_fields(context,arguments,'forecast'),
@@ -334,7 +331,6 @@ def forecast(name: str, target_col: str, date_col: str = "", periods: int = 7, m
     try:payload=_forecast_result(df,{"name":name,"target_col":target_col,"date_col":date_col,"periods":periods_value,"method":method},workspace.get_data_identity(name))
     except (ValueError,TypeError,OverflowError) as exc:return _forecast_error(str(exc),"forecast_failed")
     return json.dumps(payload,ensure_ascii=False,allow_nan=False)
-
 
 
 @registry.register(

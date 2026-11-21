@@ -382,5 +382,5 @@ def test_catalog_metadata_does_not_allow_empty_identity_for_other_tool(engine):
 
 @pytest.mark.parametrize("scope",[{"datasets":[]},{"parameters":{"catalog_output":"datasets"},"datasets":[]},{"parameters":{"catalog_scope":"current_visible"},"datasets":[]}])
 def test_catalog_metadata_required_table_scope_needs_explicit_selector_and_output(scope):
-    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import validate_business_scope
     with pytest.raises(ValueError):validate_business_scope(scope,required=True,metadata=True)

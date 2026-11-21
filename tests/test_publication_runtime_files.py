@@ -902,14 +902,14 @@ def test_file_delivery_rejects_tampered_receipt_range_permission_and_source(engi
 
 @pytest.mark.parametrize("kind",["measurement","chart","forecast","fit","series","scenario"])
 def test_file_delivery_cannot_supply_dataset_or_method_identity(kind):
-    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import validate_business_scope
     scope=_file_spec()["scope"]
     with pytest.raises(ValueError):validate_business_scope(scope,required=True,measurement=kind=="measurement",metadata=kind=="table")
 
 
 @pytest.mark.parametrize("fault",["no_path","no_offset","data_identity","mixed_catalog","wrong_output","statistic"])
 def test_file_delivery_required_scope_rejects_ambiguous_or_borrowed_identity(fault):
-    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import validate_business_scope
     scope=_file_spec()["scope"];p=scope["parameters"]
     if fault=="no_path":p.pop("file_path")
     elif fault=="no_offset":p.pop("file_offset")

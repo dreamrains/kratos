@@ -69,21 +69,40 @@ def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fa
 
 @pytest.mark.parametrize("rate,expected",[(.051,1142.4),(.01417,317.408)])
 def test_registered_python_product_uses_original_operands_and_model_cannot_replace_value(engine,rate,expected):
-    from tests.test_trusted_publication_runtime import request,draft
+    from data_agent.agent.publication import runtime, turns
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.llm.client import Response, ToolCall
+    from tests.support.publication_runtime import native_terminal_draft
+    from data_agent.tools.data_io import _record_trust_workflow
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
-    request(loop,"Compute product of current operands",{'kind': 'table', 'scope': {'datasets': ['orders']}})
+    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
+        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     code="df=get_dataset('orders'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}"
-    rid,result=execute(loop,"run_python",{"code":code+"\nresult={'calculation':result}","purpose":"original product","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]})
-    snapshot=component_snapshot(loop)
+    args={"code":code+"\nresult={'calculation':result}","purpose":"original product","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]}
+    native_operation_request(loop,'Compute product of current operands',['start_analysis','run_python'],
+        proposed=[ToolCall('numeric-start','start_analysis',{'datasets':['orders']}),ToolCall('numeric-product','run_python',args)])
+    started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+    assert started and selection['status']=='started'
+    rid,result=native_tool_receipt(loop,'automatic','run_python',args)
+    assert rid and result['result_data_status']=='available'
+    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     claim=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==rid)
     assert claim["value"]["users"]==22400 and claim["value"]["rate"]==rate
     assert claim["value"]["product"]==pytest.approx(expected,abs=1e-10)
     assert claim["unit"] is None
-    proposal=json.loads(draft(snapshot));proposal["sections"][0]["parts"][0]["value"]=11400 if rate==.051 else 3200
-    # A local value override is rejected once; original host operands survive.
-    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(json.dumps(proposal)).get('sections', []));assert error is None
-    assert loop._accepted_answer["issues"][0]["code"]=="invalid_fields"
+    runtime.publication_prompt(loop)
+    frame=turns.RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+    loop._active_request_frame=frame
+    bad={'content':[],'value':11400 if rate==.051 else 3200}
+    response=Response(tool_calls=[ToolCall('numeric-value-override','submit_answer',bad)])
+    response.request_frame=frame
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    # The actual offered terminal accepts product slots, never model values.
+    with pytest.raises(ContractError) as rejected:turns.prepare_terminal_draft(loop,response)
+    assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==['value']
+    assert response.tool_calls[0].arguments==bad and loop.context.analysis_state.tool_receipts==before
+    body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('claim',claim['id'])]));assert error is None
     assert loop._accepted_answer["source_snapshot"]["claims"][0]["value"]["product"]==pytest.approx(expected,abs=1e-10)
     assert all(has_number(body, key, value) for key, value in claim["value"].items()) and not getattr(loop,"_turn_finalization_recovery_used",False)
 
@@ -187,13 +206,15 @@ def _oversized_program_output_case(engine,tmp_path):
     import hashlib
     from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_native_business_contracts import seed
+    from data_agent.llm.client import ToolCall
     loop,cfg=engine;seed(loop)
     original='保留超大分组及最后必答组'
-    root=native_operation_request(loop,original,['start_analysis','run_python'])
-    started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
-    assert started and selection.get('status')=='started',selection
     args={'code':"df=get_dataset('orders'); result={'first':int(df['amount'].sum()),'oversized_group':['detail-'+str(i)+'x'*210 for i in range(280)],'last_required_group':{'name':'final','amount':999}}; result={'report':result}",
         'purpose':'original bounded group output','inputs':['orders'],'outputs':[{'key':'report','kind':'table'}]}
+    root=native_operation_request(loop,original,['start_analysis','run_python'],proposed=[
+        ToolCall('oversized-start','start_analysis',{'datasets':['orders']}),ToolCall('oversized-program','run_python',args)])
+    started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+    assert started and selection.get('status')=='started',selection
     rid,result=native_tool_receipt(loop,'automatic','run_python',args)
     state=loop.context.analysis_state
     _save_native_case_observation(tmp_path,loop,'python-dispatch',original=original,root=root,
@@ -292,7 +313,8 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
         return _oversized_program_review(request,original)
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],
         'parts':[{'kind':'effect','ref':effect['id']},{'kind':'claim','ref':claim['id']}]}]})
-    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(proposal).get('sections', [])).as_dict()
+    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(proposal).get('sections', []),
+        selected={('claim',claim['id']):[root['id']],('effect',effect['id']):[root['id']]}).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert len(audits)==1 and not answer['issues']
     retained=next(c for c in answer['source_snapshot']['claims'] if c['id']==claim['id'])
@@ -314,7 +336,8 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
         return _oversized_program_review(request,original,professional=True)
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],
         'parts':[{'kind':'effect','ref':effect['id']},{'kind':'claim','ref':claim['id']}]}]})
-    answer=compose_component(PublicationService(host,auditor=overclaim), sections=_component_json.loads(proposal).get('sections', [])).as_dict()
+    answer=compose_component(PublicationService(host,auditor=overclaim), sections=_component_json.loads(proposal).get('sections', []),
+        selected={('claim',claim['id']):[root['id']],('effect',effect['id']):[root['id']]}).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert len(audits)==1 and any(issue['code']=='invalid_fields' for issue in answer['issues'])
     assert all(row['status']!='answered' for row in answer['requirement_outcomes'])
@@ -493,12 +516,12 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
     if fault=="internal_contract":
         # Actual original three-period producer output precedes fault injection.
         assert [row['yhat'] for row in result['forecast']]==[31.,32.,33.]
-        def broken(**kwargs):
-            native_calls.append(kwargs)
+        def broken(context,receipt,result,binding,**kwargs):
+            native_calls.append({'session_id':context.session_id,'receipt_id':receipt['id']})
             raise ContractError("result_contract_mismatch","测试原生合同故障")
-        # read_products imports the actual native owner; this witnesses only
+        # read_products invokes the actual native owner; this witnesses only
         # consumer propagation of that owner's contract failure, not forecasting.
-        monkeypatch.setattr("data_agent.agent.publication.native.resolve_native_products",broken)
+        monkeypatch.setattr("data_agent.agent.publication.native._native_products",broken)
     req=component_snapshot(loop).as_dict()["requirements"][0]
     if fault=="internal_contract":
         assert native_calls and all(c['session_id']==loop.session_id and c['receipt_id']==rid for c in native_calls)

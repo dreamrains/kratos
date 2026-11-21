@@ -1,11 +1,12 @@
 """Immutable contracts for the confirmation runtime."""
 
 from __future__ import annotations
+from typing import Any
 
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Mapping
 
 
 class ConfirmationContractError(ValueError):
@@ -391,3 +392,285 @@ class ConfirmationEvent:
         values = _known_fields(cls, payload)
         values["record"] = ConfirmationRecord.from_dict(values["record"])
         return cls(**values)
+
+
+from dataclasses import dataclass
+
+@dataclass
+class SuspendedForConfirmation:
+    """Agent paused at ask_user_question; awaiting user response."""
+    suspension_id: str
+    question: str
+    options: list[dict]
+    context: str
+    snapshot: dict  # serialized messages
+    confirmation_id: str = ""
+    version: int = 1
+    multi_select: bool = False
+    allow_free_text: bool = True
+    confirmation_type: str = ""
+    blocking_reason: str = ""
+    state_updates: str = ""
+    related_task_id: int = 0
+    related_spec_id: str = ""
+
+class UserConfirmationRequired(Exception):
+    """Raised by ask_user_question in non-CLI mode to trigger suspension."""
+    def __init__(
+        self,
+        question: str,
+        options: list[dict],
+        context: str = "",
+        multi_select: bool = False,
+        confirmation_type: str = "",
+        blocking_reason: str = "",
+        state_updates: str = "",
+        related_task_id: int = 0,
+        related_spec_id: str = "",
+        decision_context: dict | None = None,
+        measurement_mapping: dict | str = "",
+        reuse_decision_id: str = "",
+        necessary_scope: dict | str = "",
+        upload_object_binding: str = "",
+    ):
+        self.reuse_decision_id = reuse_decision_id
+        self.question = question
+        self.options = options
+        self.context = context
+        self.multi_select = multi_select
+        self.confirmation_type = confirmation_type
+        self.blocking_reason = blocking_reason
+        self.state_updates = state_updates
+        self.related_task_id = related_task_id
+        self.related_spec_id = related_spec_id
+        # IC1：直接询问携带结构化决策上下文（decision_kind/missing_value/
+        # affected_operations/scope_data_version），模型自报字段仍经宿主校验。
+        self.decision_context = dict(decision_context or {})
+        from copy import deepcopy
+        self.measurement_mapping = deepcopy(measurement_mapping) if isinstance(measurement_mapping,dict) else str(measurement_mapping or "")
+        self.necessary_scope = deepcopy(necessary_scope)
+        self.upload_object_binding = upload_object_binding
+        super().__init__(question)
+
+
+def confirmation_record_belongs_to_request(record, *, session_id, root, associated, sources):
+    """Read original card membership independently of the current task cursor."""
+    if record.session_id != session_id:
+        return False
+    continuation = record.continuation_context
+    if record.source == 'rewrite_answer_choice.v1':
+        choice = record.resolution_params.get('rewrite_choice', {})
+        return (root['id'] in continuation.get('requirement_ids', ())
+                and root['source_message_ref'] == continuation.get('request_id') == choice.get('request_id'))
+    binding = record.resolution_params.get('host_binding', {})
+    original_ids = set(continuation.get('requirement_ids', []))
+    if binding.get('status') == 'request_only':
+        return (root['id'] in original_ids and binding.get('session_id') == session_id
+                and binding.get('request_id') == continuation.get('turn_id'))
+    original_ids.update(r['id'] for r in binding.get('requirements', []))
+    mapping = record.resolution_params.get('measurement_mapping', {})
+    return bool(associated.intersection(original_ids)
+                or (record.source == 'host_measurement_mapping.v1'
+                    and mapping.get('source_message_ref') in sources))
+
+def confirmation_reference(record):
+    """Exact durable response identity shared by publication and replay."""
+
+    if record is None or not record.response_id or record.status not in {
+            ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
+        return None
+    return dict({key: getattr(record, key) for key in ('confirmation_id', 'response_id',
+        'session_id', 'decision_key', 'data_version', 'spec_version', 'response', 'status')},
+        record_version=record.version)
+
+
+import json
+
+def normalize_confirmation_answer(record: ConfirmationRecord, answer: Any) -> Any:
+    if record.resolution_params.get("question_bindings"):
+        return normalize_question_answers(record, answer)
+    values = {option.value for option in record.options}
+    if record.answer_mode == AnswerMode.SINGLE_SELECT:
+        if isinstance(answer, str) and answer in values:
+            return answer
+        # Record-only confirmations (e.g. ask_user_question) accept a custom
+        # free-text answer, matching the CLI / web "type your own answer"
+        # affordance. State-driving actions stay strict (see
+        # FREE_TEXT_ANSWER_ACTIONS).
+        if (
+            record_only_accepts_free_text(record)
+            and isinstance(answer, str)
+            and answer.strip()
+        ):
+            return answer.strip()
+        raise ConfirmationAnswerError("answer must match one available option")
+    if record.answer_mode == AnswerMode.MULTI_SELECT:
+        if not isinstance(answer, (list, tuple)) or not answer:
+            raise ConfirmationAnswerError("answer must select one or more options")
+        normalized = [str(value).strip() for value in answer if str(value).strip()]
+        if not normalized:
+            raise ConfirmationAnswerError("answer must select one or more options")
+        if len(set(normalized)) != len(normalized):
+            raise ConfirmationAnswerError("answer contains duplicate options")
+        # Record-only confirmations accept free-text entries alongside
+        # option values (parity with single-select + CLI). State-driving
+        # actions stay strict because they key off specific option values.
+        if (
+            not record_only_accepts_free_text(record)
+            and any(value not in values for value in normalized)
+        ):
+            raise ConfirmationAnswerError("answer contains invalid options")
+        return normalized
+    if not isinstance(answer, str) or not answer.strip():
+        raise ConfirmationAnswerError("answer must contain text")
+    return answer.strip()
+
+def normalize_question_answers(record, answer):
+    try:
+        supplied = json.loads(answer) if isinstance(answer, str) else answer
+    except ValueError as exc:
+        raise ConfirmationAnswerError("multi-question answer must be JSON") from exc
+    bindings = record.resolution_params["question_bindings"]
+    pending = [b for b in bindings if b["disposition"] == "confirmation"]
+    if not isinstance(supplied, list) or len(supplied) != len(pending):
+        raise ConfirmationAnswerError("answer must cover each displayed question exactly once")
+    answers = {}
+    for binding, item in zip(pending, supplied):
+        payload = binding["request"]
+        if (not isinstance(item, dict) or item.get("question_id") != binding["question_id"]
+                or item.get("question") != payload["question"]
+                or type(item.get("is_free_input")) is not bool
+                or "answer" not in item):
+            raise ConfirmationAnswerError("answer question identity or shape does not match")
+        raw = item["answer"]; free = item["is_free_input"]
+        status = raw if not free and isinstance(raw, str) and raw in {"skipped", "cancelled"} else "resolved"
+        if status != "resolved":
+            if not record.skippable:
+                raise ConfirmationAnswerError("question cannot be skipped")
+            normalized = raw
+        else:
+            request = ConfirmationRequest.from_dict(payload)
+            child = ConfirmationRecord.from_request(request, now=record.updated_at)
+            options = {o.value for o in request.options}
+            if not free and options:
+                valid = (isinstance(raw, str) and raw in options if request.answer_mode == AnswerMode.SINGLE_SELECT
+                         else isinstance(raw, list) and bool(raw) and all(isinstance(v,str) and v in options for v in raw))
+                if not valid:
+                    raise ConfirmationAnswerError("selected answer must match the question options")
+            if free and child.answer_mode == AnswerMode.MULTI_SELECT and isinstance(raw,str):
+                raw = [raw]
+            normalized = normalize_confirmation_answer(child, raw)
+        answers[binding["question_id"]] = dict(question_id=binding["question_id"],
+            question=payload["question"], answer=normalized, is_free_input=free, status=status,
+            **{key:payload[key] for key in ("decision_key","data_version","spec_version")})
+    result = []
+    for binding in bindings:
+        qid = binding["question_id"]; payload = binding["request"]
+        result.append(answers[qid] if qid in answers else dict(question_id=qid,
+            question=payload["question"], answer=binding.get("answer"), is_free_input=False,
+            status=binding["disposition"],
+            **{key:payload[key] for key in ("decision_key","data_version","spec_version")}))
+    return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+class ConfirmationAnswerError(ValueError):
+    """Raised when an answer does not satisfy the request contract."""
+
+
+
+def confirmation_response_origin(raw, loaded, *, root, associated, sources, answer):
+    """Recognize a stored resume message through the card and the actual AA."""
+    import ast
+    import re
+
+    if loaded.integrity_status != 'ok' or not isinstance(raw, str):
+        return None
+    header = re.match(r'<confirmation_response confirmation_id="([^"\r\n]+)" '
+                      r'suspension_id="\1" version="([1-9][0-9]{0,17})">\n', raw)
+    if header is not None:
+        version = int(header.group(2))
+    else:
+        # The native CLI writer stores the same durable card without an inline
+        # version. The exact version then comes from the AA's Store reference.
+        header = re.match(r'<confirmation_response suspension_id="([^"\r\n]+)">\n', raw)
+        if header is None:
+            return None
+        version = None
+    card_id = header.group(1)
+    record = loaded.records.get(card_id)
+    ref = confirmation_reference(record)
+    if (ref is None
+            or not confirmation_record_belongs_to_request(record, session_id=answer['session_id'],
+                root=root, associated=associated, sources=sources)
+            or record.continuation_context.get('turn_id', record.turn_id) != answer['turn_id']):
+        return None
+    refs = [ref for ref in answer['source_snapshot'].get('confirmation_refs', [])
+            if ref.get('confirmation_id') == card_id]
+    if refs != [ref]:
+        return None
+    if version is not None and version != record.version:
+        # Earlier wrappers can name the persisted open checkpoint. Require the
+        # last actual open event preceding this exact terminal record.
+        open_versions = [event.version for event in (loaded.events_by_id or {}).values()
+            if event.confirmation_id == card_id and event.version < record.version
+            and event.record.status in {ConfirmationStatus.PENDING, ConfirmationStatus.SUSPENDED}]
+        if not open_versions or version != max(open_versions):
+            return None
+    prefix = f'Question: {record.question}\nUser answered: '
+    suffix = '\n</confirmation_response>'
+    payload = raw[header.end():]
+    if not payload.startswith(prefix) or not payload.endswith(suffix):
+        return None
+    response = payload[len(prefix):-len(suffix)]
+    if record.status in {ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
+        return card_id if response.strip().lower() == record.response else None
+    if record.resolution_params.get('question_bindings'):
+        return card_id if response == record.response else None
+    if record.answer_mode == AnswerMode.MULTI_SELECT:
+        values = [part.strip() for part in response.split(',') if part.strip()]
+        if response.lstrip().startswith(('[', '(')):
+            try:
+                sequence = ast.literal_eval(response)
+            except (ValueError, SyntaxError, RecursionError):
+                sequence = None
+            if isinstance(sequence, (list, tuple)):
+                try:
+                    if normalize_confirmation_answer(record, sequence) == record.response:
+                        return card_id
+                except ConfirmationAnswerError:
+                    pass
+        response = values
+    else:
+        response = response.strip()
+    try:
+        return card_id if normalize_confirmation_answer(record, response) == record.response else None
+    except ConfirmationAnswerError:
+        return None
+
+
+import json
+
+def measurement_mapping_schema():
+    """The same bounded proposal fields consumed by the original mapping owner."""
+    text = {'type':'string','minLength':1,'maxLength':120}
+    properties = {key:dict(text) for key in ('exact_span','dataset','column','x_column')}
+    properties.update(source_message_ref={**text,'pattern':r'^msg_'},
+        x_start={'type':'integer'}, x_end={'type':'integer'},
+        cost_scopes={'type':'array','minItems':1,'maxItems':4,'items':{
+            'type':'array','minItems':1,'maxItems':2,'uniqueItems':True,'items':dict(text)}})
+    return {'type':'object','additionalProperties':False,'properties':properties,
+        'oneOf':[{'required':list(keys),'not':{'anyOf':[{'required':[key]} for key in excluded]}}
+            for keys,excluded in [
+                (('exact_span','dataset','column'), ('cost_scopes','x_column','x_start','x_end')),
+                (('exact_span','dataset','column','cost_scopes'), ('x_column','x_start','x_end')),
+                (('exact_span','dataset','column','x_column','x_start','x_end'), ('cost_scopes',))]]}
+
+def metric_scope_formula_description(formula: dict[str, Any]) -> str:
+    """One user-visible arithmetic choice; it claims no causal attribution."""
+    quoted = lambda value: json.dumps(value, ensure_ascii=False)
+    expression = " - ".join(
+        f"SUM({quoted(column)})" for column in
+        [formula["effect_column"], *formula["cost_columns"]]
+    )
+    return (f"按数据集 {quoted(formula['dataset'])}：账面净收益 = {expression}。"
+            "所选列的业务对应关系由本次选择确认；文件列名不证明促销因果。")

@@ -246,7 +246,7 @@ def run(loop,content,streaming):
     if streaming:
         events=list(loop.stream_turn(content))
         return ''.join(e['text'] for e in events if e['type']=='text_delta'),events
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     response=loop.run_turn_structured(content)
     assert not isinstance(response,SuspendedForConfirmation)
     return response.content,[]
@@ -335,7 +335,9 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
 
 @pytest.mark.parametrize('tamper', [False, True])
 def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes(engine, tmp_path, monkeypatch, caplog, tamper):
-    from data_agent.agent.execution_authorization import _dispatch_originals
+    from inspect import getclosurevars
+    from data_agent.agent.publication.facts import read_authorization_original
+    _dispatch_originals = getclosurevars(read_authorization_original).nonlocals['_dispatch_originals']
     from data_agent.tools.registry import registry
     from io import BytesIO
     from data_agent.llm.client import LLMClient
@@ -636,7 +638,7 @@ def test_same_text_new_request_requires_new_authorization_and_preserves_old_answ
 @pytest.mark.parametrize('streaming',[False,True])
 def test_actual_question_resume_uses_same_original_authorization_without_second_call(engine,streaming,monkeypatch):
     import data_agent.agent.loop as loop_module
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     monkeypatch.setattr(loop_module,'_interaction_mode','web')
     loop,_=engine;author=_confirmation_author(loop);install(loop,author,'direct')
     first=loop.run_turn_structured(CHOICE_REQUEST)

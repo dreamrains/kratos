@@ -160,7 +160,8 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     from io import StringIO
     from pathlib import Path
     import pandas as pd
-    from data_agent.agent.confirmation.runtime import build_action_registry, build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.publication.service import PublicationService
     from data_agent.session.history import load_canonical_history
@@ -1041,7 +1042,7 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
 @pytest.mark.parametrize("fault",["wrong_policy","receipt_policy"])
 def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault,monkeypatch):
     import pandas as pd
-    from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine

@@ -2,25 +2,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from data_agent.agent.confirmation import (
-    AnswerMode,
-    ConfirmationEvent,
-    ConfirmationOption,
-    ConfirmationRecord,
-    ConfirmationRequest,
-    ConfirmationStatus,
-    QuestionCandidate,
-    RequestDisposition,
-)
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationEvent, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus, QuestionCandidate
+from data_agent.agent.confirmation.policy import RequestDisposition
 from data_agent.agent.confirmation.actions import ResolutionActionRegistry
-from data_agent.agent.confirmation.service import (
-    ConfirmationAnswerError,
-    ConfirmationResolutionFailed,
-    ConfirmationService,
-    ConfirmationVersionConflict,
-    InvalidConfirmationTransition,
-    SkipNotAllowed,
-)
+from data_agent.agent.confirmation.models import ConfirmationAnswerError
+from data_agent.agent.confirmation.service import ConfirmationResolutionFailed, ConfirmationService, ConfirmationVersionConflict, InvalidConfirmationTransition, SkipNotAllowed
 from data_agent.agent.confirmation.store import ConfirmationStore, StoreIntegrityError
 
 

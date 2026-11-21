@@ -40,7 +40,7 @@ def _request_runtime_confirmation(
     resolution_action="record_confirmation_answer",
     registry=None,
 ):
-    from data_agent.agent.confirmation import AnswerMode, ConfirmationOption, QuestionCandidate
+    from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, QuestionCandidate
     from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
 
@@ -182,15 +182,7 @@ def test_session_detail_ignores_legacy_pending_confirmations(tmp_path, monkeypat
 
 
 def test_session_detail_ignores_obsolete_runtime_ledger_states(tmp_path, monkeypatch):
-    from data_agent.agent.confirmation import (
-        AnswerMode,
-        ConfirmationEvent,
-        ConfirmationOption,
-        ConfirmationRecord,
-        ConfirmationRequest,
-        ConfirmationStatus,
-        QuestionCandidate,
-    )
+    from data_agent.agent.confirmation.models import AnswerMode, ConfirmationEvent, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus, QuestionCandidate
     from data_agent.agent.confirmation.store import ConfirmationStore
 
     cfg = _use_tmp_config(monkeypatch, tmp_path)
@@ -250,9 +242,10 @@ def test_session_detail_ignores_obsolete_runtime_ledger_states(tmp_path, monkeyp
 @pytest.mark.parametrize("legacy_kind", ["template", "window", "unknown_source", "future_empty", "previous_current"])
 def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_path, monkeypatch, legacy_kind):
     """Original F5 shapes, produced here; not a recovered historical run."""
-    from data_agent.agent.confirmation import AnswerMode, ConfirmationOption, ConfirmationRequest, ConfirmationRecord, ConfirmationEvent
+    from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, ConfirmationRequest, ConfirmationRecord, ConfirmationEvent
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.loop import AgentLoop, SuspensionManager, SuspendedForConfirmation
+    from data_agent.agent.loop import AgentLoop, SuspensionManager
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.runtime import require_writable, ReadOnlySessionError
     from data_agent.session.history import save_session, load_session
     from data_agent.web.agent_manager import AgentManager

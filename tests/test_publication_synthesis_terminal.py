@@ -171,7 +171,7 @@ def _v2_comparison(engine):
 
 
 def _v2_confirmed_without_result(engine,content):
-    from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.session.history import load_canonical_history

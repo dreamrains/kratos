@@ -89,7 +89,7 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
     try:
         if view == 'accepted_answer':
             from data_agent.agent.publication.turns import current_turn_owner
-            from data_agent.agent.publication.answer_source import qualify_read
+            from data_agent.agent.publication.turns import qualify_read
             loop, frame = current_turn_owner()
             args = dict(path=path, limit=limit, offset=offset, max_chars=max_chars,
                         expected_sha256=expected_sha256, view=view, source_answer=source_answer, scope=scope)

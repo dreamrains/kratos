@@ -182,7 +182,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         for delivery in required:
             fields(delivery, {'id','requirement_id','kind','label','scope'})
             from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
-            from data_agent.agent.publication.deliveries import OPEN_KINDS, validate_business_scope
+            from data_agent.agent.analysis_plan_contracts import OPEN_KINDS, validate_business_scope
             if delivery['requirement_id'] != req['id'] or delivery['kind'] not in DELIVERY_KINDS:
                 raise ContractError('required_delivery_contracts', '原必要交付定义不属于该原义务。')
             text(delivery['label'], limit=512)
@@ -302,7 +302,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     or gap_context['code'] != 'dataset_missing' or len(gap_context['datasets']) != 1):
                 raise ContractError('public_gap', '下一步须绑定单个已核缺失数据集。')
             if 'products' in req['gap_context']:
-                from data_agent.agent.publication.deliveries import validate_business_scope
+                from data_agent.agent.analysis_plan_contracts import validate_business_scope
                 products=req['gap_context']['products']
                 if (req['gap_context']['code']!='source_trust_unavailable' or not req.get('request_root')
                         or not isinstance(products,list) or len(products)>2048):
@@ -447,7 +447,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 if product.get("kind") is None: fields(product,{"kind"})
                 else:
                     from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
-                    from data_agent.agent.publication.deliveries import validate_business_scope
+                    from data_agent.agent.analysis_plan_contracts import validate_business_scope
                     fields(product,{"kind","metrics","quantity","parameters"})
                     if product["kind"] not in DELIVERY_KINDS: raise ContractError("invalid_product","Unknown product type.")
                     validate_business_scope({k:v for k,v in product.items() if k in {"quantity","parameters"} or k=="metrics" and v})
@@ -568,7 +568,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for effect in effects:
         fields(effect,{"id","session_id","action","arguments","object","before","permission_scope","receipt_id","result_sha256","data_identities"},{"details","completion_gap","source_writes"})
         if 'source_writes' in effect:
-            from data_agent.agent.operation_effects import INPUT_OPERATIONS
+            from data_agent.agent.operation_contracts import INPUT_OPERATIONS
             writes=effect['source_writes']
             if (effect['action'] not in INPUT_OPERATIONS or not isinstance(writes,dict) or not 2<=len(writes)<=3
                     or any(not isinstance(n,str) or not n or not isinstance(proof,dict)
@@ -578,7 +578,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if "details" in effect and not isinstance(effect["details"],dict):raise ContractError("effect_details","操作详情必须为对象。")
         if "completion_gap" in effect:
             _validate_gap(effect['completion_gap'], '操作缺口状态未知。', code='effect_gap')
-        from data_agent.agent.operation_effects import OPERATION_TOOLS
+        from data_agent.agent.operation_contracts import OPERATION_TOOLS
         if effect["session_id"]!=session_id or effect["action"] not in OPERATION_TOOLS or not effect["receipt_id"] or effect["before"].get("session_id")!=session_id:
             raise ContractError("effect_scope","操作效果不属于当前会话和已知操作。")
         if any(data_identities.get(n)!=i for n,i in effect["data_identities"].items()):raise ContractError("effect_identity","操作对象来源身份变化。")
@@ -833,7 +833,8 @@ from data_agent.agent.publication.source_archives import verify_publication_sour
 from data_agent.agent.publication import products as product_owner
 from data_agent.agent.publication.products import _product_identities, _product_maps, _product_subject, _restrict_catalogue
 from data_agent.agent.publication import answer_source
-from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _host_settlement_current, _review_context, _rewrite_candidates, _selected_rewrite_basis, _verify_carried_checks, source_lookups
+from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _host_settlement_current, _review_context, _rewrite_candidates, _verify_carried_checks, source_lookups
+from data_agent.agent.execution_authorization import _selected_rewrite_basis
 
 class _PublicationRead(NamedTuple):
     projection: dict
@@ -1580,7 +1581,8 @@ def _read_confirmation_records(loop):
     return ConfirmationStore(get_config().sessions_resolved, loop.session_id).read_only()
 
 def current_confirmation_refs(loop, *, records=None, current_request=False, requirements=()):
-    from data_agent.agent.confirmation.runtime import confirmation_reference, confirmation_ids_for_request
+    from data_agent.agent.confirmation.models import confirmation_reference
+    from data_agent.agent.request_requirements import confirmation_ids_for_request
     loaded = _read_confirmation_records(loop) if records is None else records
     if loaded.integrity_status!="ok": return []
     eligible = confirmation_ids_for_request(loop.context.analysis_state, loop.messages,

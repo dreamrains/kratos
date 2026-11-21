@@ -1,6 +1,9 @@
 """Runtime adapters that connect direct questions to the confirmation kernel."""
 
 from __future__ import annotations
+import data_agent.agent.confirmation.decision as _owned_decision
+import data_agent.agent.request_requirements as _owned_request_requirements
+from typing import Any
 
 import hashlib
 import json
@@ -175,7 +178,8 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
                             fault_scope='call',recoverability='correct_proposal') from error
     if isinstance(parsed,dict) and parsed.get('schema')=='necessary_scope_amendment.v1':
         return build_scope_amendment_candidate(loop,frame,parsed,turn_id=turn_id)
-    from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding, necessary_scope_binding_version, necessary_scope_choices, propose_necessary_scope
+    from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding_version, necessary_scope_choices, propose_necessary_scope
+    from data_agent.agent.local_analysis_permission import necessary_scope_binding
     from data_agent.agent.publication.contracts import ContractError, digest, encode
     from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
@@ -269,169 +273,8 @@ def build_required_question_candidate(
     )
 
 
-def measurement_mapping_schema():
-    """The same bounded proposal fields consumed by the original mapping owner."""
-    text = {'type':'string','minLength':1,'maxLength':120}
-    properties = {key:dict(text) for key in ('exact_span','dataset','column','x_column')}
-    properties.update(source_message_ref={**text,'pattern':r'^msg_'},
-        x_start={'type':'integer'}, x_end={'type':'integer'},
-        cost_scopes={'type':'array','minItems':1,'maxItems':4,'items':{
-            'type':'array','minItems':1,'maxItems':2,'uniqueItems':True,'items':dict(text)}})
-    return {'type':'object','additionalProperties':False,'properties':properties,
-        'oneOf':[{'required':list(keys),'not':{'anyOf':[{'required':[key]} for key in excluded]}}
-            for keys,excluded in [
-                (('exact_span','dataset','column'), ('cost_scopes','x_column','x_start','x_end')),
-                (('exact_span','dataset','column','cost_scopes'), ('x_column','x_start','x_end')),
-                (('exact_span','dataset','column','x_column','x_start','x_end'), ('cost_scopes',))]]}
 
 
-def build_measurement_mapping_candidate(
-    *, session_id: str, turn_id: str, workspace: Any,
-    canonical_history: Any, source_message_ref: str,
-    exact_span: str, dataset: str, column: str, x_column: str = "",
-    x_start: int | None = None, x_end: int | None = None, cost_scopes: list[list[str]] | None = None,
-    source_declaration: bool = False,
-) -> QuestionCandidate | None:
-    """Offer one version-scoped business mapping decision from a real user span.
-
-    The caller proposes the source span and column. This host check proves
-    their identity, not their semantic equivalence. Ordinary mappings need the
-    user's selected answer. An explicit canonical scale declaration has its
-    separately rebuilt host proof; neither path schedules a question here.
-    """
-    from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
-    from data_agent.session.workspace import Workspace, WorkspaceProxy
-    from pandas.api.types import is_numeric_dtype
-
-    if (not isinstance(canonical_history, CanonicalHistorySnapshot)
-            or not isinstance(canonical_history.messages, list)
-            or canonical_history.message_count != len(canonical_history.messages)
-            or canonical_history.sha256 != _history_sha256(canonical_history.messages)
-            or not isinstance(canonical_history.revision, int)
-            or canonical_history.revision < 0
-            or not all(isinstance(value, str) and value and len(value) <= 120
-                       and not any(ord(char) < 32 for char in value)
-                       for value in (session_id, turn_id, source_message_ref,
-                                     exact_span, dataset, column))
-            or not isinstance(x_column, str)
-            or len(x_column) > 120
-            or any(ord(char) < 32 for char in x_column)
-            or (bool(x_column) != (x_start is not None and x_end is not None))
-            or (x_column and (isinstance(x_start, bool) or not isinstance(x_start, int)
-                              or isinstance(x_end, bool) or not isinstance(x_end, int)
-                              or x_start > x_end or x_end - x_start >= 128))
-            or not source_message_ref.startswith("msg_")
-            or not isinstance(workspace, (Workspace, WorkspaceProxy))):
-        return None
-    # The same byte-bound canonical source resolver is used before and after compaction.
-    from data_agent.agent.request_context import _source
-    try:
-        content = _source(canonical_history, source_message_ref)
-    except (ValueError, OSError, KeyError, TypeError):
-        return None
-    if content.count(exact_span) != 1:
-        return None
-    try:
-        frame = workspace.get(dataset)
-        identity = workspace.get_data_identity(dataset)
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return None
-    if (frame is None or not isinstance(identity, dict)
-            or list(frame.columns).count(column) != 1
-            or not is_numeric_dtype(frame[column])
-            or (x_column and (x_column == column
-                              or list(frame.columns).count(x_column) != 1
-                              or not is_numeric_dtype(frame[x_column])))
-            or not isinstance(identity.get("version_id"), str)
-            or not identity["version_id"]
-            or not identity.get("source_fingerprint")
-            or identity.get("fingerprint") != Workspace._frame_fingerprint(frame)):
-        return None
-    if cost_scopes is not None:
-        if (x_column or not isinstance(cost_scopes,list) or not 1<=len(cost_scopes)<=4
-                or any(not isinstance(costs,list) or not 1<=len(costs)<=2
-                    or any(not isinstance(c,str) or not c or len(c)>96 or any(ord(ch)<32 for ch in c)
-                        or c==column or list(frame.columns).count(c)!=1 or not is_numeric_dtype(frame[c]) for c in costs)
-                    or len(set(costs))!=len(costs) for costs in cost_scopes)
-                or len({tuple(costs) for costs in cost_scopes})!=len(cost_scopes)):
-            return None
-    if x_column:
-        try:
-            in_range = frame[frame[x_column].between(x_start, x_end, inclusive="both")]
-            values = list(in_range[x_column])
-            integer_values = [int(value) for value in values]
-        except (TypeError, ValueError):
-            return None
-        if (len(values) != x_end - x_start + 1
-                or set(integer_values) != set(range(x_start, x_end + 1))
-                or any(value != integer for value, integer in zip(values, integer_values))):
-            return None
-    if type(source_declaration) is not bool:return None
-    declaration = None
-    if source_declaration:
-        from data_agent.agent.confirmation.declared_measurements import declaration_proof
-        declaration = declaration_proof(session_id=session_id, canonical_history=canonical_history,
-            source_message_ref=source_message_ref, dataset=dataset, column=column)
-        if declaration is None or declaration['text'] != exact_span or cost_scopes is not None:
-            return None
-    version_id = identity["version_id"]
-    seed = json.dumps([session_id, source_message_ref, exact_span, dataset,
-                       column, x_column, x_start, x_end, version_id] + ([cost_scopes] if cost_scopes is not None else []),
-                      ensure_ascii=False, separators=(",", ":"))
-    if declaration is not None:
-        seed += json.dumps(declaration,ensure_ascii=False,sort_keys=True,separators=(',',':'))
-    decision_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
-    occurrence_id = hashlib.sha256(f"{decision_id}|{turn_id}".encode("utf-8")).hexdigest()[:24]
-    options = (
-        ConfirmationOption("对应，小数比例（例如 0.10 表示 10%）", "fraction"),
-        ConfirmationOption("对应，百分数原值（例如 0.10 表示 0.10%）", "percentage_points"),
-        ConfirmationOption("对应，但单位或尺度尚未确认", "raw"),
-        ConfirmationOption("不对应或无法确认", "unconfirmed"),
-    )
-    if cost_scopes is not None:
-        formulas=[{"schema_version":"metric_scope_formula.v1","dataset":dataset,"effect_column":column,"cost_columns":costs} for costs in cost_scopes]
-        options=tuple(ConfirmationOption("口径 "+str(i+1)+"（成本："+"、".join(formula["cost_columns"])+"）",json.dumps(formula,ensure_ascii=False,sort_keys=True,separators=(",",":")),metric_scope_formula_description(formula)) for i,formula in enumerate(formulas))+(ConfirmationOption("不对应或无法确认","unconfirmed"),)
-    candidate = QuestionCandidate(
-        confirmation_id=f"measurement_{occurrence_id}",
-        session_id=session_id, turn_id=turn_id,
-        decision_key=f"measurement:{decision_id}",
-        source="host_measurement_mapping.v1", operation="confirm_measurement",
-        question=(f"请确认「{exact_span}」在当前数据「{dataset}」中的账面计算公式；每项公式与成本列见选项。" if cost_scopes is not None else (f"你提到的「{exact_span}」是否对应数据「{dataset}」中的"
-                  + (f"「{x_column}」列从 {x_start} 到 {x_end} 的每个整数点，"
-                     f"及「{column}」数值列？"
-                     if x_column else f"「{column}」列？")
-                  + "如果对应，请选择数值列的尺度。")),
-        decision_impact="该映射会改变回答的指标身份和数值呈现。",
-        answer_mode=AnswerMode.SINGLE_SELECT, options=options,
-        blocking_surfaces=("measurement_mapping",), skippable=True,
-        resolution_action="record_confirmation_answer",
-        resolution_params={
-            "confirmation_type": "metric_definition",
-            "decision_kind": "metric_definition",
-            "missing_value": exact_span,
-            "affected_operations": ["answer_claim"],
-            "business_scope": f"{source_message_ref}|{exact_span}|{dataset}|{column}",
-            "measurement_mapping": {
-                "dataset": dataset, "column": column,
-                "source_message_ref": source_message_ref,
-                "exact_span": exact_span,
-                **({"cost_scopes":cost_scopes} if cost_scopes is not None else {}),
-                **({"x_column": x_column, "x_start": x_start, "x_end": x_end}
-                   if x_column else {}),
-            },
-        },
-        data_version=version_id,
-        spec_version="measurement_spec:" + hashlib.sha256(seed.encode("utf-8")).hexdigest(),
-    )
-    if declaration is not None:
-        from copy import deepcopy
-        from dataclasses import replace
-        parameters=deepcopy(dict(candidate.resolution_params))
-        parameters['measurement_mapping']['source_declaration']=True
-        parameters['source_declaration']=declaration
-        candidate=replace(candidate,question=f"沿用规范原问已声明的源尺度：「{exact_span}」。",
-                          resolution_params=parameters)
-    return _apply_stable_decision_key(candidate)
 
 
 def _build_question_candidate(
@@ -500,7 +343,7 @@ def _build_question_candidate(
         spec_version=str(_request_value(request, "related_spec_id", "") or "").strip(),
         safe_default=str(_request_value(request, "safe_default", "") or "").strip(),
     )
-    return _apply_stable_decision_key(candidate)
+    return _owned_decision._apply_stable_decision_key(candidate)
 
 
 _FALLBACK_OPERATIONS = ("agent_turn",)
@@ -559,23 +402,6 @@ def _text_items(value: Any) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
-def _apply_stable_decision_key(candidate: QuestionCandidate) -> QuestionCandidate:
-    """Swap the per-occurrence key for the semantic reuse key when available.
-
-    Same decision + same business scope across turns then maps to one key, so
-    a resolved answer is reused (R01) and message counts never re-ask (R02).
-    Candidates without a semantic scope keep the per-occurrence key - nothing
-    unverifiable gets reused (design §6).
-    """
-    logical_key = stable_decision_key(candidate, session_id=candidate.session_id)
-    if not logical_key:
-        return candidate
-    values = {
-        field.name: getattr(candidate, field.name)
-        for field in dataclass_fields(QuestionCandidate)
-    }
-    values["decision_key"] = logical_key
-    return QuestionCandidate(**values)
 
 
 def confirmation_record_to_suspended_event(record: ConfirmationRecord) -> dict[str, Any]:
@@ -604,7 +430,7 @@ def _allows_free_text(record: ConfirmationRecord) -> bool:
     whose answer is only recorded (e.g. ask_user_question). False for
     state-driving selects (set_analysis_stage), whose
     action needs specific option values. Kept consistent with
-    service._validate_answer via record_only_accepts_free_text. Object-binding
+    models.normalize_confirmation_answer via record_only_accepts_free_text. Object-binding
     protocol records require the actual offered mapping option.
     """
     if record.answer_mode == AnswerMode.FREE_TEXT:
@@ -621,157 +447,6 @@ def confirmation_record_to_session_payload(record: ConfirmationRecord) -> dict[s
     return payload
 
 
-def confirmation_record_belongs_to_request(record, *, session_id, root, associated, sources):
-    """Read original card membership independently of the current task cursor."""
-    if record.session_id != session_id:
-        return False
-    continuation = record.continuation_context
-    if record.source == 'rewrite_answer_choice.v1':
-        choice = record.resolution_params.get('rewrite_choice', {})
-        return (root['id'] in continuation.get('requirement_ids', ())
-                and root['source_message_ref'] == continuation.get('request_id') == choice.get('request_id'))
-    binding = record.resolution_params.get('host_binding', {})
-    original_ids = set(continuation.get('requirement_ids', []))
-    if binding.get('status') == 'request_only':
-        return (root['id'] in original_ids and binding.get('session_id') == session_id
-                and binding.get('request_id') == continuation.get('turn_id'))
-    original_ids.update(r['id'] for r in binding.get('requirements', []))
-    mapping = record.resolution_params.get('measurement_mapping', {})
-    return bool(associated.intersection(original_ids)
-                or (record.source == 'host_measurement_mapping.v1'
-                    and mapping.get('source_message_ref') in sources))
-
-
-def confirmation_reference(record):
-    """Exact durable response identity shared by publication and replay."""
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-
-    if record is None or not record.response_id or record.status not in {
-            ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
-        return None
-    return dict({key: getattr(record, key) for key in ('confirmation_id', 'response_id',
-        'session_id', 'decision_key', 'data_version', 'spec_version', 'response', 'status')},
-        record_version=record.version)
-
-
-def confirmation_response_origin(raw, loaded, *, root, associated, sources, answer):
-    """Recognize a stored resume message through the card and the actual AA."""
-    import ast
-    import re
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.confirmation.service import ConfirmationService, ConfirmationAnswerError
-
-    if loaded.integrity_status != 'ok' or not isinstance(raw, str):
-        return None
-    header = re.match(r'<confirmation_response confirmation_id="([^"\r\n]+)" '
-                      r'suspension_id="\1" version="([1-9][0-9]{0,17})">\n', raw)
-    if header is not None:
-        version = int(header.group(2))
-    else:
-        # The native CLI writer stores the same durable card without an inline
-        # version. The exact version then comes from the AA's Store reference.
-        header = re.match(r'<confirmation_response suspension_id="([^"\r\n]+)">\n', raw)
-        if header is None:
-            return None
-        version = None
-    card_id = header.group(1)
-    record = loaded.records.get(card_id)
-    ref = confirmation_reference(record)
-    if (ref is None
-            or not confirmation_record_belongs_to_request(record, session_id=answer['session_id'],
-                root=root, associated=associated, sources=sources)
-            or record.continuation_context.get('turn_id', record.turn_id) != answer['turn_id']):
-        return None
-    refs = [ref for ref in answer['source_snapshot'].get('confirmation_refs', [])
-            if ref.get('confirmation_id') == card_id]
-    if refs != [ref]:
-        return None
-    if version is not None and version != record.version:
-        # Earlier wrappers can name the persisted open checkpoint. Require the
-        # last actual open event preceding this exact terminal record.
-        open_versions = [event.version for event in (loaded.events_by_id or {}).values()
-            if event.confirmation_id == card_id and event.version < record.version
-            and event.record.status in {ConfirmationStatus.PENDING, ConfirmationStatus.SUSPENDED}]
-        if not open_versions or version != max(open_versions):
-            return None
-    prefix = f'Question: {record.question}\nUser answered: '
-    suffix = '\n</confirmation_response>'
-    payload = raw[header.end():]
-    if not payload.startswith(prefix) or not payload.endswith(suffix):
-        return None
-    response = payload[len(prefix):-len(suffix)]
-    if record.status in {ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
-        return card_id if response.strip().lower() == record.response else None
-    if record.resolution_params.get('question_bindings'):
-        return card_id if response == record.response else None
-    if record.answer_mode == AnswerMode.MULTI_SELECT:
-        values = [part.strip() for part in response.split(',') if part.strip()]
-        if response.lstrip().startswith(('[', '(')):
-            try:
-                sequence = ast.literal_eval(response)
-            except (ValueError, SyntaxError, RecursionError):
-                sequence = None
-            if isinstance(sequence, (list, tuple)):
-                try:
-                    if ConfirmationService._validate_answer(record, sequence) == record.response:
-                        return card_id
-                except ConfirmationAnswerError:
-                    pass
-        response = values
-    else:
-        response = response.strip()
-    try:
-        return card_id if ConfirmationService._validate_answer(record, response) == record.response else None
-    except ConfirmationAnswerError:
-        return None
-
-
-def confirmation_ids_for_request(state, messages, records, *, include_retired=False):
-    """Select existing cards by canonical request and committed business ownership.
-
-    None retains the explicit low-level, non-native checkpoint contract. A native
-    request with no selected business has no authority over another request's card.
-    This view never changes a record or borrows an execution cursor as ownership.
-    """
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.request_requirements import selected_business_owners
-    if not any(m.get('role') == 'user' and m.get('request_id') for m in messages):
-        return set() if any(r.get('request_root') for r in state.answer_requirements) else None
-    root = current_request_root(state, messages)
-    if root is None:
-        return set()
-    selected = selected_business_owners(state, [root['id']])
-    associated = {root['id']}
-    associated.update(r['id'] for r in state.answer_requirements
-                      if r.get('business_requirement_id') in selected or r['id'] in selected)
-    if include_retired:
-        # This field is written inside the successful withdrawal transaction.
-        # Proposed business_request parameters cannot invalidate a prior card.
-        associated.update(root.get('business_withdrawal', {}).get('requirement_ids', []))
-    sources = {r.get('source_message_ref') for r in state.answer_requirements if r['id'] in associated}
-    eligible = set()
-    for record in records.values():
-        if record.session_id != state.session_id:
-            continue
-        continuation = record.continuation_context
-        original_ids = set(continuation.get('requirement_ids', []))
-        if include_retired and record.source=='host_necessary_scope.v1':
-            payload=record.resolution_params.get('necessary_scope',{})
-            owner=next((r for r in state.answer_requirements if r['id']==payload.get('requirement_id')),None)
-            if (owner is not None and owner.get('request_root')
-                    and not owner.get('business_requirement_id')
-                    and payload.get('business_requirement_id')==owner['id']
-                    and owner['id'] in original_ids
-                    and payload.get('request_source',{}).get('source_message_ref')==owner.get('source_message_ref')):
-                # Expiry maintenance must also recheck an unbound original
-                # request's pending scope card when the current root changes.
-                # It is not eligible for this new root's checkpoint or resume;
-                # linked business cards still use only actual selected owners.
-                eligible.add(record.confirmation_id)
-        if confirmation_record_belongs_to_request(record, session_id=state.session_id,
-                root=root, associated=associated, sources=sources):
-            eligible.add(record.confirmation_id)
-    return eligible
 
 
 def original_confirmation_request(state, messages, record):
@@ -785,7 +460,7 @@ def original_confirmation_request(state, messages, record):
     original = canonical_request_message(state.session_id, messages, request_id)
     root = current_request_root(state, [original])
     if (root is None or root['id'] not in prepared.get('requirement_ids', ())
-            or record.confirmation_id not in (confirmation_ids_for_request(
+            or record.confirmation_id not in (_owned_request_requirements.confirmation_ids_for_request(
                 state, [original], {record.confirmation_id: record}) or set())):
         return None
     return request_id
@@ -874,7 +549,7 @@ def confirmation_record_to_loop_result(
     record: ConfirmationRecord,
     snapshot: dict[str, Any],
 ) -> Any:
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
 
     event = confirmation_record_to_suspended_event(record)
     return SuspendedForConfirmation(
@@ -1098,91 +773,20 @@ def _state_updates(value: Any) -> dict[str, Any]:
     return {}
 
 
-def metric_scope_formula_description(formula: dict[str, Any]) -> str:
-    """One user-visible arithmetic choice; it claims no causal attribution."""
-    quoted = lambda value: json.dumps(value, ensure_ascii=False)
-    expression = " - ".join(
-        f"SUM({quoted(column)})" for column in
-        [formula["effect_column"], *formula["cost_columns"]]
-    )
-    return (f"按数据集 {quoted(formula['dataset'])}：账面净收益 = {expression}。"
-            "所选列的业务对应关系由本次选择确认；文件列名不证明促销因果。")
 
 
-def _host_confirmation_binding(context, scope, requirement_ids=None):
-    """Bind only uniquely declared current needs and existing read permissions."""
-    from data_agent.agent.request_context import ORIGIN
-    from data_agent.agent.request_context import _source
-    from data_agent.agent.request_requirements import target_datasets
-    from data_agent.session.history import load_canonical_history
-    state = context.analysis_state
-    if state is None or scope is None or scope.phase == "error":
-        return None
-    records = getattr(state, "answer_requirements", None)
-    if not isinstance(records, list) or any(not isinstance(r, dict) for r in records):
-        return None
-    current = set(context.turn_requirement_ids if requirement_ids is None else requirement_ids)
-    requirements = [r for r in records
-                    if r.get("id") in current and r.get("lifecycle_status") == "active"]
-    if not requirements or len(requirements) != len(current) or {r["id"] for r in requirements} != current:
-        return None
-    try:
-        history = load_canonical_history(context.session_id)
-        groups = {}
-        for requirement in requirements:
-            if requirement.get("origin") != ORIGIN or requirement.get("scope_issue"):
-                return None
-            source = _source(history, requirement["source_message_ref"])
-            start, end = requirement["source_start"], requirement["source_end"]
-            if (type(start) is not int or type(end) is not int or not 0 <= start < end <= len(source)
-                    or source[start:end] != requirement["original_text"]):
-                return None
-            for ref in requirement.get("continuation_refs", []):
-                original = _source(history, ref["source_message_ref"])
-                start, end = ref["source_start"], ref["source_end"]
-                if (type(start) is not int or type(end) is not int or not 0 <= start < end <= len(original)
-                        or original[start:end] != ref["original_text"]):
-                    return None
-            names = tuple(target_datasets(requirement))
-            if names:
-                groups.setdefault(names, []).append(requirement)
-            elif requirement.get("semantic_kind") in {"result", "gap"}:
-                return None
-        if len(groups) != 1:
-            return None
-        names, selected = next(iter(groups.items()))
-        if scope.phase != "legacy" and not set(names).issubset(scope.allowed_datasets):
-            return None
-        objects = {name: context.workspace._publication_data_identity(name) for name in names}
-        if any(not value.get("version_id") or not value.get("fingerprint") for value in objects.values()):
-            return None
-        if any(not context.workspace._receipt_identity_matches(name, expected)
-               for r in selected for name, expected in r.get("source_data_identities", {}).items()):
-            return None
-        return {"status": "host_bound", "session_id": context.session_id,
-                "project_name": context.project_name or "", "objects": objects,
-                "requirements": [{"id": r["id"], "business_scope": r.get("business_scope", {})}
-                                 for r in sorted(selected, key=lambda r:r["id"])],
-                "requirement_sources": [{key:r[key] for key in
-                    ("id", "source_message_ref", "source_start", "source_end", "original_text")}
-                    for r in sorted(selected, key=lambda r:r["id"])],
-                "permission_scope": {"phase": scope.phase, "plan_id": scope.plan_id,
-                    "task_id": scope.task_id, "step_id": scope.step_id,
-                    "allowed_datasets": sorted(scope.allowed_datasets)}}
-    except (ValueError, OSError, KeyError, TypeError, PermissionError):
-        return None
 
 
 def host_curve_sensitivity_without_window(context=None, scope=None):
     """Prove the current bound native deliveries, not a model dependency label."""
     from data_agent.agent.context import get_current_context
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
     from pandas.api.types import is_numeric_dtype
     context=context or get_current_context()
     if context is None:return False
     scope=scope or context.workspace_scope
-    binding=_host_confirmation_binding(context,scope)
+    binding=_owned_request_requirements._host_confirmation_binding(context,scope)
     if binding is None:return False
     if (registry.capability_for("curve_fitting") or {}).get("output_contract")!=MINIMAL_PRODUCT_CONTRACTS["curve_fitting"]:return False
     ids={r["id"] for r in binding["requirements"]}
@@ -1224,7 +828,7 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
     from dataclasses import replace
     if candidate.source == "host_measurement_mapping.v1":
         return candidate  # This producer already validates exact source/version/permission.
-    binding = _host_confirmation_binding(context, scope)
+    binding = _owned_request_requirements._host_confirmation_binding(context, scope)
     params = dict(candidate.resolution_params)
     related_task = params.get("related_task_id")
     related_spec = params.get("related_spec_id")
@@ -1388,7 +992,8 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
         from data_agent.session.uploads import validate_upload_object_binding_candidate
         return validate_upload_object_binding_candidate(context, record)
     if record.source=='host_necessary_scope.v1':
-        from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding, necessary_scope_binding_version, necessary_scope_choices, resolve_necessary_replacement, selected_necessary_scope_choices
+        from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding_version, necessary_scope_choices, resolve_necessary_replacement, selected_necessary_scope_choices
+        from data_agent.agent.local_analysis_permission import necessary_scope_binding
         from data_agent.agent.publication.contracts import encode
         from data_agent.agent.confirmation.models import ConfirmationStatus
         from data_agent.agent.confirmation.store import ConfirmationStore
@@ -1485,7 +1090,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
                 and _confirmation_binding_version(binding) == record.data_version)
     if not binding or binding.get("status") != "host_bound":
         return True  # Existing explicitly versioned producers retain their own checks.
-    current = _host_confirmation_binding(context, scope,
+    current = _owned_request_requirements._host_confirmation_binding(context, scope,
         requirement_ids=[r["id"] for r in binding["requirements"]])
     return current is not None and _confirmation_binding_version(current) == record.data_version
 

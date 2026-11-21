@@ -51,7 +51,7 @@ def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_a
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
-    from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
     loop,_=engine;frame=_correlation_frame();loop.context.workspace.add("orders",frame)
     from tests.support.publication_runtime import _NativeProductModel
@@ -180,7 +180,10 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
     else:assert req["gap"]["status"]=="evidence_insufficient"
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     status=loop._accepted_answer["requirement_outcomes"][0]["status"]
-    assert status==({"complete":"answered","singletons":"partial","missing_cell":"partial"}[case])
+    assert status==({"complete":"answered","singletons":"partial","missing_cell":"evidence_insufficient"}[case])
+    if case=='missing_cell':
+        assert result['group_means']=={'treatment=0_period=0':10.,'treatment=0_period=1':11.,
+                                      'treatment=1_period=0':20.,'treatment=1_period=1':None}
     if case!="complete":assert "未知" in body and "显著" not in body
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
@@ -210,7 +213,7 @@ def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(
 @pytest.mark.parametrize("tool",["correlation_analysis","causal_analysis","compare_periods"])
 def test_method_capability_evidence_fields_exist_in_actual_result_and_contract(engine,tool):
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
     loop,_=engine
     if tool=="correlation_analysis":
         loop.context.workspace.add("orders",_correlation_frame());args={"name":"orders"}

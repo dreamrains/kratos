@@ -1,14 +1,6 @@
 import pytest
 
-from data_agent.agent.confirmation import (
-    AnswerMode,
-    ConfirmationContractError,
-    ConfirmationEvent,
-    ConfirmationOption,
-    ConfirmationRecord,
-    ConfirmationRequest,
-    ConfirmationStatus,
-)
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationContractError, ConfirmationEvent, ConfirmationOption, ConfirmationRecord, ConfirmationRequest, ConfirmationStatus
 
 
 def _valid_request(**overrides):

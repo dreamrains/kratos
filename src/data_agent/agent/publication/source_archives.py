@@ -7,7 +7,8 @@ publication admission for current authority.
 from data_agent.session.history import load_canonical_history
 
 from .facts import _load_receipt_result_originals
-from data_agent.agent.operation_effects import _input_effect, historical_source_operation, source_change_effect_matches
+from data_agent.agent.operation_contracts import _input_effect, source_change_effect_matches
+from data_agent.agent.publication.facts import historical_source_operation
 from data_agent.agent.request_context import _source
 
 
@@ -18,7 +19,6 @@ def _read_operation(context, receipt):
 
 
 def _reload_archive(context, history, owner, change, dataset, target):
-    from data_agent.agent.execution_authorization import verify_recorded_source_change
     from data_agent.session.uploads import _object_ticket
 
     state = context.analysis_state
@@ -120,7 +120,8 @@ def load_filter_historical_basis(claim, receipt_id):
     """
     import json
     from data_agent.agent.publication.source_scope import validate_filter_source_scope, filter_claim_current_identities
-    from data_agent.agent.operation_effects import _validate_transform_result, operation_spec
+    from data_agent.agent.operation_contracts import _validate_transform_result
+    from data_agent.agent.operation_contracts import operation_spec
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.request_context import _source
     proof = validate_filter_source_scope(claim)
@@ -651,8 +652,8 @@ def verified_child_contract_producer(context, dataset, receipt_id):
     """Original operation proof for a new child; no tool scope or unit grant."""
     if context is None or not isinstance(receipt_id,str) or not receipt_id:return None
     try:
-        from data_agent.agent.operation_effects import resolve_operation_effect
-        effect=resolve_operation_effect(session_id=context.session_id,receipt_id=receipt_id)
+        from data_agent.agent.publication.facts import resolve_source_operation
+        effect=resolve_source_operation(session_id=context.session_id,receipt_id=receipt_id)
         supported=bool(effect and (effect['action'] in {'top_n','derive_field','synthesize_time_series'} or effect['action']=='transform_data' and effect['arguments'].get('operation') in {'filter','select','rename','sort','group_aggregate','resample','pivot','merge'}))
         target=effect['object'].get('name') if supported else None
         if (not supported or not target or dataset is not None and dataset!=target
@@ -716,7 +717,6 @@ def verified_filter_scope(context, dataset, requirement_ids, *, request_requirem
     return True, proof
 
 
-
 def _product_trust_gaps(state, rows, *, read_proof):
 
     for row in rows:
@@ -740,3 +740,98 @@ def verify_publication_source_trust(state, rows, *, metadata_selection):
             raise ContractError('source_trust_changed', '当前来源证明无法复核。')
     finally:
         proof.close()
+
+
+
+
+from data_agent.agent.publication.contracts import digest
+from data_agent.agent.request_requirements import upload_input_requested
+from data_agent.agent.request_requirements import _upload_origins
+
+def recorded_local_input_allowed(loop, root, receipt):
+    """Recheck an existing local load grant at its actual pre-write boundary."""
+    if receipt.get('tool_name') != 'load_data':
+        return False
+    from data_agent.agent.context import use_agent_context
+    from data_agent.tools.data_io import _resolve_source
+    from data_agent.tools.registry import registry
+    arguments = receipt.get('arguments') or {}
+    try:
+        with use_agent_context(loop.context):
+            path = _resolve_source(arguments.get('source')).resolve()
+        alias = registry.get('load_data').effective_arguments(arguments)['name']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
+    binding = receipt.get('operation_binding') or {}
+    origins = [origin for origin in root.get('request_upload_sources', {}).get(dataset, {}).get('identity', {}).get('source_origins', ())
+               if origin.get('source_id') == digest(str(path))]
+    return bool(dataset and isinstance(alias, str)
+                and len(origins) == 1
+                and binding.get('input_file') == {'source_id': origins[0]['source_id'],
+                                                 'sha256': origins[0]['file_sha256']}
+                and upload_input_requested(root, dataset, 'load_data', alias)
+                and (alias == dataset or not binding.get('target_before')))
+
+
+def _create_recorded_source_reader():
+    # Historical proof uses the same original reader as current permission,
+    # captured once; public module replacement cannot substitute a verdict.
+    from data_agent.agent.publication.facts import read_authorization_record
+    from data_agent.agent.publication.contracts import ContractError
+    local_input_allowed = recorded_local_input_allowed
+
+    def verify_recorded_source_change(context, root, original, receipts):
+        """Verify authorization provenance of completed same-request effects."""
+        from types import SimpleNamespace
+        from data_agent.config import get_config
+        from data_agent.agent.authorization_contracts import SCOPED_SCHEMA
+        from data_agent.agent.operation_contracts import operation_spec
+
+        if any(fn.__code__ is not code for fn, code in proof_reader_codes):
+            raise ContractError('execution_authorization_owner', '原来源变更证明的读取代码身份已变化。')
+
+        authorization = root.get('execution_authorization')
+        if root.get('original_text') != original:
+            return False
+        operations = []
+        local = []
+        for receipt in receipts:
+            name = receipt.get('tool_name')
+            if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
+                    or receipt.get('request_requirement_id') != root['id']
+                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')):
+                return False
+            action = operation_spec(name, receipt['arguments'])
+            before = receipt.get('operation_binding', {})
+            if before.get('session_id') != context.session_id or before.get('operation') != action:
+                return False
+            operations.append({'name': name, 'action': action})
+            local.append(local_input_allowed(SimpleNamespace(context=context),root,receipt))
+        if not operations:
+            return False
+        if authorization is None:
+            return all(local)  # Only the original exact local load; never reload/replace.
+        if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
+            return False
+        cfg = get_config()
+        binding = {'session_id': context.session_id, 'request_id': root['source_message_ref'],
+                   'source_sha256': digest(original), 'project_name': context.project_name,
+                   'project_root': str(cfg.project_resolved.resolve()),
+                   'sessions_root': str(cfg.sessions_resolved.resolve())}
+        record = read_authorization_record(context.session_id, root, binding)
+        if record is None or record['status'] != 'decided':
+            return False
+        allowed = record['allowed_contracts']
+        request = record['request_original']['input']
+        proposed = request['proposed_actions']
+        # Provenance is attribution for the permission set, not part of the
+        # approved action. Compare the canonical name and exact action only.
+        return all(locally_allowed or any(operation['name'] == proposed[slot].get('name')
+                       and operation['action'] == proposed[slot].get('action')
+                       for slot in allowed) for operation,locally_allowed in zip(operations,local))
+    proof_reader_codes = tuple((fn, fn.__code__) for fn in (read_authorization_record, local_input_allowed))
+    return verify_recorded_source_change
+
+verify_recorded_source_change = _create_recorded_source_reader()
+del _create_recorded_source_reader

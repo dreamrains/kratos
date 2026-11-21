@@ -217,7 +217,7 @@ def test_budget_projection_and_post_authorization_state_drift_reject_at_real_own
 @pytest.mark.parametrize('cold', [False, True])
 def test_actual_confirmation_checkpoint_keeps_selected_profile_counts_elapsed_and_once_front(engine, monkeypatch, cold):
     import data_agent.agent.loop as loop_module
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.web.agent_manager import AgentManager
     monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
     loop, _ = engine

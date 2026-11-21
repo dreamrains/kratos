@@ -195,7 +195,7 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
 @pytest.mark.parametrize('parameter', ['measurement_mapping','necessary_scope'])
 def test_structured_confirmation_uses_original_card_owner_without_stringifying_objects(engine, parameter, monkeypatch):
     from tests.test_necessary_scope import scope_request
-    from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.tools.registry import registry
     loop, _, frame, scope, _ = scope_request(engine,
         content='计算orders全表记录数；销售额对应amount，先确认映射。')
@@ -211,7 +211,7 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
         # The earlier low-level helper deliberately has native_operation IDs.
         # Exercise the real entry for a mapping source; never rename an already
         # persisted request or relax the producer's canonical msg_ guard.
-        from data_agent.agent.loop import SuspendedForConfirmation
+        from data_agent.agent.confirmation.models import SuspendedForConfirmation
         from data_agent.llm.client import Response, ToolCall
         from tests.support.execution_authorization import is_authorization_request
         import data_agent.agent.loop as loop_module

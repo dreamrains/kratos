@@ -293,7 +293,7 @@ class TestAskUserQuestionTool:
 
     def test_single_question_with_options(self):
         """单问题 + 选项：抛出异常，携带正确的 question/options/multi_select。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(
                 question="选择数据类型",
@@ -307,7 +307,7 @@ class TestAskUserQuestionTool:
 
     def test_single_question_no_options(self):
         """无选项：抛出异常，options 为空。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(question="描述你的需求")
         e = exc_info.value
@@ -316,7 +316,7 @@ class TestAskUserQuestionTool:
 
     def test_single_question_multi_select(self):
         """multi_select=True 时传递到异常。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(
                 question="选择分析类型",
@@ -329,7 +329,7 @@ class TestAskUserQuestionTool:
 
     def test_multi_question_mode(self):
         """多问题模式：context 携带完整 questions JSON。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         questions = [
             {"question": "选择数据类型", "options": SAMPLE_OPTIONS[:2]},
             {"question": "选择分析类型", "options": SAMPLE_MULTI_OPTIONS[:2]},
@@ -349,7 +349,7 @@ class TestAskUserQuestionTool:
 
     def test_options_comma_separated_fallback(self):
         """选项 JSON 解析失败时回退到逗号分隔。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(
                 question="选择颜色",
@@ -361,14 +361,14 @@ class TestAskUserQuestionTool:
 
     def test_empty_options_string(self):
         """空 options 字符串。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(question="Q1", options="")
         assert exc_info.value.options == []
 
     def test_invalid_json_options_fallback_to_comma(self):
         """无效 JSON 选项回退到逗号分隔。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(question="Q1", options="a,b,c")
         e = exc_info.value
@@ -383,7 +383,7 @@ class TestAskUserQuestionTool:
 
     def test_multi_question_suspension_keeps_options_per_question_only(self):
         """Multi-question suspensions should not flatten every option into one prompt."""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         questions = [
             {"question": "Q1", "options": [{"label": "A1"}, {"label": "B1"}]},
             {"question": "Q2", "options": [{"label": "A2"}, {"label": "B2"}]},
@@ -398,7 +398,8 @@ class TestAskUserQuestionTool:
 
 class TestCliSuspensionHandling:
     def test_cli_multi_question_suspension_prompts_sequentially(self, tmp_path, monkeypatch):
-        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired, FinalResponse, SuspendedForConfirmation
+        from data_agent.agent.loop import AgentLoop, FinalResponse
+        from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
         from data_agent.config import get_config
         cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
         questions=[{"question":"Q1","options":[{"label":"A1"},{"label":"B1"}]},{"question":"Q2","options":[{"label":"A2"},{"label":"B2"}]}]
@@ -436,7 +437,8 @@ class TestCliSuspensionHandling:
         assert record.continuation_context["turn_id"]==loop._publication_turn_id
 
     def test_cli_suspension_preserves_multi_select(self, tmp_path, monkeypatch):
-        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired, FinalResponse, SuspendedForConfirmation
+        from data_agent.agent.loop import AgentLoop, FinalResponse
+        from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
         from data_agent.config import get_config
         cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
         loop=AgentLoop(client=None,session_id="cli_multi_select_test")
@@ -469,7 +471,7 @@ class TestCliSuspensionHandling:
 
     def test_options_without_description(self):
         """选项无 description 字段。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         opts = [{"label": "选项A"}, {"label": "选项B"}]
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(question="选择", options=json.dumps(opts))
@@ -525,7 +527,7 @@ class TestOptionParsing:
 
     def test_two_options_minimum(self):
         """至少 2 个选项。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         opts = [{"label": "是"}, {"label": "否"}]
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(question="确认？", options=json.dumps(opts))
@@ -533,7 +535,7 @@ class TestOptionParsing:
 
     def test_four_options_maximum(self):
         """最多 4 个选项。"""
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         opts = [{"label": f"选项{i}"} for i in range(1, 5)]
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(question="选择", options=json.dumps(opts))

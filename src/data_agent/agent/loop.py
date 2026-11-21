@@ -1,16 +1,16 @@
 from __future__ import annotations
+import data_agent.agent.confirmation.models as _owned_models
+from typing import Any, Optional
 
 import copy
 import hashlib
 import json
-import os
 import re
 import threading
 import uuid
 import weakref
 from dataclasses import dataclass
 from contextlib import contextmanager
-from typing import Any, Optional
 
 import pandas as pd
 
@@ -28,13 +28,7 @@ from data_agent.agent.publication.turns import dispatch_guard_identity as _frame
 from data_agent.skills.loader import SkillLoader
 from data_agent.tools.registry import registry
 from data_agent.utils.logging import get_logger
-from data_agent.agent.compact import (
-    CompactState,
-    persist_large_output,
-    micro_compact,
-    compact_history,
-    estimate_tokens,
-)
+from data_agent.agent.compact import CompactState, persist_large_output, micro_compact, estimate_tokens
 
 from data_agent.tools._utils import persist_detail
 
@@ -50,14 +44,7 @@ def _structured_detail_identity(tool_call_id: str, data: Any) -> tuple[str, str]
     return f"result-{call_digest[:12]}-{payload_digest[:12]}", f"sha256:{payload_digest}"
 
 
-from data_agent.agent.context import (
-    AgentContext,
-    _claim_authoritative_scope_controller,
-    get_current_context,
-    set_current_context,
-    reset_current_context,
-    use_agent_context,
-)
+from data_agent.agent.context import AgentContext, _claim_authoritative_scope_controller, get_current_context, set_current_context, use_agent_context
 from data_agent.agent.execution_control import (
     BudgetExceeded,
     ToolExecutionBudget,
@@ -170,26 +157,7 @@ class FinalResponse:
     execution_notice: str = ""
 
 
-@dataclass
-class SuspendedForConfirmation:
-    """Agent paused at ask_user_question; awaiting user response."""
-    suspension_id: str
-    question: str
-    options: list[dict]
-    context: str
-    snapshot: dict  # serialized messages
-    confirmation_id: str = ""
-    version: int = 1
-    multi_select: bool = False
-    allow_free_text: bool = True
-    confirmation_type: str = ""
-    blocking_reason: str = ""
-    state_updates: str = ""
-    related_task_id: int = 0
-    related_spec_id: str = ""
-
-
-LoopResult = FinalResponse | SuspendedForConfirmation
+LoopResult = FinalResponse | _owned_models.SuspendedForConfirmation
 
 
 class SuspensionManager:
@@ -199,7 +167,7 @@ class SuspensionManager:
         self._dir = sessions_dir
         self._dir.mkdir(parents=True, exist_ok=True)
 
-    def save(self, suspension: SuspendedForConfirmation) -> str:
+    def save(self, suspension: _owned_models.SuspendedForConfirmation) -> str:
         path = self._dir / f"suspension_{suspension.suspension_id}.json"
         path.write_text(json.dumps({
             "suspension_id": suspension.suspension_id,
@@ -219,12 +187,12 @@ class SuspensionManager:
         }, default=str, ensure_ascii=False), encoding="utf-8")
         return str(path)
 
-    def load(self, suspension_id: str) -> SuspendedForConfirmation | None:
+    def load(self, suspension_id: str) -> _owned_models.SuspendedForConfirmation | None:
         path = self._dir / f"suspension_{suspension_id}.json"
         if not path.exists():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-        return SuspendedForConfirmation(
+        return _owned_models.SuspendedForConfirmation(
             suspension_id=data["suspension_id"],
             question=data["question"],
             options=data["options"],
@@ -244,45 +212,6 @@ class SuspensionManager:
     def remove(self, suspension_id: str):
         path = self._dir / f"suspension_{suspension_id}.json"
         path.unlink(missing_ok=True)
-
-
-class UserConfirmationRequired(Exception):
-    """Raised by ask_user_question in non-CLI mode to trigger suspension."""
-    def __init__(
-        self,
-        question: str,
-        options: list[dict],
-        context: str = "",
-        multi_select: bool = False,
-        confirmation_type: str = "",
-        blocking_reason: str = "",
-        state_updates: str = "",
-        related_task_id: int = 0,
-        related_spec_id: str = "",
-        decision_context: dict | None = None,
-        measurement_mapping: dict | str = "",
-        reuse_decision_id: str = "",
-        necessary_scope: dict | str = "",
-        upload_object_binding: str = "",
-    ):
-        self.reuse_decision_id = reuse_decision_id
-        self.question = question
-        self.options = options
-        self.context = context
-        self.multi_select = multi_select
-        self.confirmation_type = confirmation_type
-        self.blocking_reason = blocking_reason
-        self.state_updates = state_updates
-        self.related_task_id = related_task_id
-        self.related_spec_id = related_spec_id
-        # IC1：直接询问携带结构化决策上下文（decision_kind/missing_value/
-        # affected_operations/scope_data_version），模型自报字段仍经宿主校验。
-        self.decision_context = dict(decision_context or {})
-        from copy import deepcopy
-        self.measurement_mapping = deepcopy(measurement_mapping) if isinstance(measurement_mapping,dict) else str(measurement_mapping or "")
-        self.necessary_scope = deepcopy(necessary_scope)
-        self.upload_object_binding = upload_object_binding
-        super().__init__(question)
 
 
 # Module-level interaction mode: "cli" (blocking) or "web" (suspension)
@@ -306,7 +235,6 @@ def _estimate_tokens(messages: list[dict]) -> int:
 def _microcompact(session_id: str, messages: list[dict], *, provided=()) -> None:
     """Module-level wrapper for micro_compact."""
     micro_compact(session_id, messages, provided=provided)
-
 
 
 # 模块级 SkillLoader 实例（参考 s_full.py line 546: SKILLS = SkillLoader(SKILLS_DIR)）
@@ -447,7 +375,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
         if source_read:
             # D permits exact presentation-source access, not data execution.
             # C14/offered-contract checks precede this original scope guard.
-            from data_agent.agent.publication.answer_source import qualify_read
+            from data_agent.agent.publication.turns import qualify_read
             try:
                 qualify_read(loop, loop._active_request_frame, arguments)
             except (ValueError, OSError, KeyError, TypeError) as exc:
@@ -475,7 +403,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
             # Use the existing authoritative guard checkpoint. A second refresh
             # can erase its failure or observe a different task than the guard.
             scope = loop.context.workspace_scope
-            from data_agent.agent.operation_effects import DATASET_OPERATIONS, direct_operation, operation_spec, operation_requested
+            from data_agent.agent.operation_contracts import DATASET_OPERATIONS, direct_operation, operation_spec, operation_requested
             if (scope is not None and tool_name not in EXPLORATION_TOOLS and scope.phase in {"legacy","planning"}
                     and not direct_operation(tool_name,arguments)
                     and (tool_name=="run_python" or dataset_arguments_for_tool(tool_registry,tool_name,arguments))):
@@ -1159,9 +1087,6 @@ class AgentLoop:
         return set()
 
 
-
-
-
     def _maybe_inject_quality_reminder(self) -> None:
         """Inject user quality requirements as a reminder when execution budget is converging."""
         if getattr(self, '_quality_reminder_injected', False):
@@ -1558,7 +1483,8 @@ class AgentLoop:
         mcp_binding=_capture_mcp_catalog_binding(self.context) if tool_name=="list_mcp_servers" else None
         inputs = {name: identity for name in names
                   if (identity := self.context.workspace.get_data_identity(name))}
-        from data_agent.agent.operation_effects import capture_operation_binding, RECORD_OPERATIONS, BUSINESS_OPERATIONS
+        from data_agent.agent.operation_effects import capture_operation_binding
+        from data_agent.agent.operation_contracts import RECORD_OPERATIONS, BUSINESS_OPERATIONS
         capture_options = {'frame': self._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
         if capture_operation and tool_name in RECORD_OPERATIONS.keys() | BUSINESS_OPERATIONS:
             from data_agent.agent.request_context import current_request_message
@@ -1679,7 +1605,7 @@ class AgentLoop:
                     raise
         # A typed, predeclared configuration/export failure belongs to its necessary
         # delivery. It grants no successful receipt, effect or data claim.
-        from data_agent.agent.operation_effects import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
+        from data_agent.agent.operation_contracts import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
         if state is not None and execution_binding is not None and tool_name in MCP_CONFIG_OPERATIONS | CONVERSATION_OPERATIONS:
             before_requirements = copy.deepcopy(state.answer_requirements)
             spec = operation_spec(tool_name, tool_args or {})
@@ -1726,7 +1652,7 @@ class AgentLoop:
                                requirement_ids=[], required_delivery_ids=[])
             input_identities = binding.pop("input_data_identities", {})
             args = dict(tool_args or {})
-            from data_agent.agent.operation_effects import OPERATION_TOOLS, DATASET_OPERATIONS
+            from data_agent.agent.operation_contracts import OPERATION_TOOLS, DATASET_OPERATIONS
             nondata_operation=tool_name in OPERATION_TOOLS-DATASET_OPERATIONS
             dataset_refs = [
                 str(args[key])
@@ -1857,9 +1783,6 @@ class AgentLoop:
             return ""
 
 
-
-
-
     def _close_ledger_for_published_turn(self) -> None:
         """Host-owned bookkeeping at successful publication.
 
@@ -1893,10 +1816,6 @@ class AgentLoop:
         return error
 
 
-
-
-
-
     @staticmethod
     def _budget_truncation_message(response) -> str | None:
         """Explicit guidance when reasoning exhausted the output budget.
@@ -1915,11 +1834,6 @@ class AgentLoop:
         )
 
 
-
-
-
-
-
     def _last_external_user_message(self) -> str:
         for msg in reversed(self.messages):
             if msg.get("role") != "user":
@@ -1931,7 +1845,7 @@ class AgentLoop:
             return content
         return ""
 
-    def _build_resume_user_input(self, susp: SuspendedForConfirmation, answer: str) -> str:
+    def _build_resume_user_input(self, susp: _owned_models.SuspendedForConfirmation, answer: str) -> str:
         original = (current_request_message(self.session_id, self.messages).get('content')
                     or self._last_external_user_message())
         confirmation = (
@@ -1960,18 +1874,15 @@ class AgentLoop:
 
     def _suspend_for_confirmation_request(
         self,
-        request: UserConfirmationRequired,
+        request: _owned_models.UserConfirmationRequired,
         *,
         turn_id: str,
         frame=None,
-    ) -> SuspendedForConfirmation:
+    ) -> _owned_models.SuspendedForConfirmation:
         from data_agent.agent.confirmation.models import ConfirmationStatus
         from data_agent.agent.confirmation.policy import RequestDisposition
-        from data_agent.agent.confirmation.runtime import (
-            build_direct_question_candidate,
-            build_measurement_mapping_candidate,
-            confirmation_record_to_loop_result,
-        )
+        from data_agent.agent.confirmation.runtime import build_direct_question_candidate, confirmation_record_to_loop_result
+        from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
 
         business_candidate=getattr(request,'business_candidate',None)
         if business_candidate is not None:
@@ -2036,7 +1947,7 @@ class AgentLoop:
                 messages, len(messages), _history_sha256(messages), len(messages),
             )
             if target.get("cost_scopes"):
-                from .local_analysis_permission import require_current_formula_source
+                from data_agent.agent.local_analysis_permission import require_current_formula_source
                 require_current_formula_source(self, target["dataset"])
             # Refresh the real task permission before the producer reads a frame.
             self.__context_operation("refresh")
@@ -2150,7 +2061,7 @@ class AgentLoop:
             record,
             {"messages": self._serialize_messages()},
         )
-        log_decision(isinstance(result, SuspendedForConfirmation))
+        log_decision(isinstance(result, _owned_models.SuspendedForConfirmation))
         return result
 
     def _nonblocking_confirmation_response(self, request_result) -> str:
@@ -2193,7 +2104,7 @@ class AgentLoop:
         source: str,
         operation: str,
         producer_spec_version: str = "",
-    ) -> SuspendedForConfirmation | None:
+    ) -> _owned_models.SuspendedForConfirmation | None:
         from data_agent.agent.confirmation.runtime import build_required_question_candidate
 
         candidate = build_required_question_candidate(
@@ -2208,10 +2119,11 @@ class AgentLoop:
             from dataclasses import replace
             candidate = replace(candidate, spec_version=producer_spec_version)
         result = self._request_confirmation_candidate(candidate)
-        return result if isinstance(result, SuspendedForConfirmation) else None
+        return result if isinstance(result, _owned_models.SuspendedForConfirmation) else None
 
     def _expire_stale_confirmation_bindings(self, service, scope, request_id=None):
-        from data_agent.agent.confirmation.runtime import confirmation_binding_is_current, confirmation_ids_for_request
+        from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
+        from data_agent.agent.request_requirements import confirmation_ids_for_request
         from data_agent.agent.confirmation.models import ConfirmationStatus
         if request_id is None:
             request_id = getattr(self,"_publication_turn_id",None)
@@ -2224,8 +2136,9 @@ class AgentLoop:
                 service.expire(self.session_id, record.confirmation_id, record.version,
                     "confirmation_host_binding_changed: 本次请求、原需求、相关对象版本或原权限已变化，未应用用户回答。")
 
-    def _runtime_confirmation_checkpoint(self, *, scope=None) -> SuspendedForConfirmation | None:
-        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result, confirmation_ids_for_request
+    def _runtime_confirmation_checkpoint(self, *, scope=None) -> _owned_models.SuspendedForConfirmation | None:
+        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
+        from data_agent.agent.request_requirements import confirmation_ids_for_request
 
         service = self._confirmation_runtime()
         records = service._store(self.session_id).load_records()
@@ -2248,7 +2161,7 @@ class AgentLoop:
             {"messages": self._serialize_messages()},
         )
 
-    def _suspended_event(self, susp: SuspendedForConfirmation) -> dict[str, Any]:
+    def _suspended_event(self, susp: _owned_models.SuspendedForConfirmation) -> dict[str, Any]:
         confirmation_id = susp.confirmation_id or susp.suspension_id
         return {
             "type": "suspended",
@@ -2269,7 +2182,7 @@ class AgentLoop:
     def _runtime_suspension_for_resume(
         self,
         confirmation_id: str,
-    ) -> SuspendedForConfirmation | None:
+    ) -> _owned_models.SuspendedForConfirmation | None:
         from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
         from data_agent.agent.confirmation_policy import is_obsolete_confirmation_record
 
@@ -2287,7 +2200,7 @@ class AgentLoop:
     def _load_confirmation_for_resume(
         self,
         confirmation_id: str,
-    ) -> SuspendedForConfirmation | None:
+    ) -> _owned_models.SuspendedForConfirmation | None:
         return self._runtime_suspension_for_resume(confirmation_id)
 
     def _rootless_control_checkpoint(self, record):
@@ -2382,12 +2295,12 @@ class AgentLoop:
 
     def _resolve_runtime_confirmation(
         self,
-        susp: SuspendedForConfirmation,
+        susp: _owned_models.SuspendedForConfirmation,
         user_response: str,
         *,
         expected_version: int | None = None,
         idempotency_key: str = "",
-    ) -> SuspendedForConfirmation:
+    ) -> _owned_models.SuspendedForConfirmation:
         from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
 
         confirmation_id = susp.confirmation_id or susp.suspension_id
@@ -2395,7 +2308,7 @@ class AgentLoop:
         record = service.get(self.session_id, confirmation_id)
         rootless_control = self._rootless_control_checkpoint(record)
         if any(r.get('request_root') for r in self.context.analysis_state.answer_requirements):
-            from data_agent.agent.confirmation.runtime import confirmation_ids_for_request
+            from data_agent.agent.request_requirements import confirmation_ids_for_request
             from data_agent.agent.confirmation.service import ConfirmationVersionConflict
             eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages,
                 {record.confirmation_id: record})
@@ -2471,7 +2384,7 @@ class AgentLoop:
                     request_id=getattr(self,"_publication_turn_id",None), explicit_resume=True)
                 from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current
                 if binding_current and record.source == REWRITE_CHOICE:
-                    selected = service._validate_answer(record, response_text)
+                    selected = _owned_models.normalize_confirmation_answer(record, response_text)
                     binding_current = selected_rewrite_is_current(self, record, selected)
             if not binding_current:
                 service.expire(self.session_id, confirmation_id, record.version,
@@ -2576,7 +2489,7 @@ class AgentLoop:
             self.messages.append({"role": "assistant", "content": fallback})
             self._auto_save()
             return fallback
-        if isinstance(result, SuspendedForConfirmation):
+        if isinstance(result, _owned_models.SuspendedForConfirmation):
             # CLI mode: handle suspension inline by prompting user
             reply = self._handle_cli_suspension(result)
             self._maybe_archive(user_input, reply)
@@ -2764,7 +2677,8 @@ class AgentLoop:
         self._track_confirmed_result_for_publication(susp)
         resumed_input = self._build_resume_user_input(susp, answer)
         self._append_confirmation_response(susp, answer, record)
-        from data_agent.agent.publication.answer_source import REWRITE_CHOICE, authorize_confirmed_rewrite
+        from data_agent.agent.publication.answer_source import REWRITE_CHOICE
+        from data_agent.agent.execution_authorization import authorize_confirmed_rewrite
         if record.source == REWRITE_CHOICE:
             self._auto_save()
             authorize_confirmed_rewrite(self, record)
@@ -2789,7 +2703,7 @@ class AgentLoop:
         ), "confirmation_display": {"question": record.question, "answer": display},
             **({'confirmation_request_id': owner_id} if owner_id else {})})
 
-    def _track_confirmed_result_for_publication(self, susp: SuspendedForConfirmation) -> None:
+    def _track_confirmed_result_for_publication(self, susp: _owned_models.SuspendedForConfirmation) -> None:
         """Carry original result identity through a business-scope resume."""
         self._resumed_result_requirement_ids = []
         self._resumed_analysis_goal_id = ""
@@ -2831,7 +2745,7 @@ class AgentLoop:
                 return option.get("value", option.get("label"))
         return result.get("answer", "cancelled")
 
-    def _handle_cli_suspension(self, susp: SuspendedForConfirmation) -> str:
+    def _handle_cli_suspension(self, susp: _owned_models.SuspendedForConfirmation) -> str:
         """Handle a suspension in CLI mode by prompting the user directly.
 
         Pauses CLI output before displaying the question so it's not overwritten.
@@ -2885,7 +2799,7 @@ class AgentLoop:
 
             if isinstance(loop_result, FinalResponse):
                 return loop_result.content
-            elif isinstance(loop_result, SuspendedForConfirmation):
+            elif isinstance(loop_result, _owned_models.SuspendedForConfirmation):
                 # Another suspension — loop again
                 susp = loop_result
                 continue
@@ -2893,7 +2807,7 @@ class AgentLoop:
                 # None (max rounds) or unexpected
                 return loop_result.content if hasattr(loop_result, "content") else "达到最大轮次限制。"
 
-    def _resolve_confirmation(self, susp: SuspendedForConfirmation, answer: str) -> None:
+    def _resolve_confirmation(self, susp: _owned_models.SuspendedForConfirmation, answer: str) -> None:
         """Refresh the live projection of the one service-owned resolution."""
         from data_agent.agent.analysis_state import load_analysis_state
         from data_agent.agent.confirmation.models import ConfirmationStatus
@@ -3161,7 +3075,7 @@ class AgentLoop:
                      _require_permission=_require_execution_permission, *, _admission_error=None,
                      _carried=False):
         """The normal owner and kernel routes share one input cleanup scope."""
-        from data_agent.agent.execution_authorization import execution_originals
+        from data_agent.agent.publication.facts import execution_originals
 
         before = len(self.messages)
         with execution_originals(), self._input_preparation_transaction(frame, tc) as (retain, finish):
@@ -3254,7 +3168,7 @@ class AgentLoop:
                 from data_agent.agent.publication.turns import admit_native_call
                 admission=admit_native_call(self, frame, tc, definition, args,
                     on_input_preparation=on_input_preparation)
-                if isinstance(admission, SuspendedForConfirmation):
+                if isinstance(admission, _owned_models.SuspendedForConfirmation):
                     self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
                         'content': 'Suspended for user confirmation. confirmation_id=' +
                                    (admission.confirmation_id or admission.suspension_id)})
@@ -3309,7 +3223,7 @@ class AgentLoop:
                 post_scope = self.__context_operation("refresh")
                 if post_scope.phase == "error":
                     raise ContractError(post_scope.error_type or "tool_scope", post_scope.message)
-        except UserConfirmationRequired as exc:
+        except _owned_models.UserConfirmationRequired as exc:
             with self._tool_lock:
                 try:
                     suspension = self._suspend_for_confirmation_request(exc, turn_id=tc.id,frame=frame)
@@ -3591,7 +3505,7 @@ class AgentLoop:
                 result.add((receipt['tool_name'], _encode(receipt['arguments'])))
             return result
         executed.update(receipt_identities())
-        from data_agent.agent.operation_effects import INPUT_OPERATIONS, DATASET_OPERATIONS
+        from data_agent.agent.operation_contracts import INPUT_OPERATIONS, DATASET_OPERATIONS
         changing_sources = any(call.name in INPUT_OPERATIONS | DATASET_OPERATIONS for call in calls)
         duplicates = {}
         for call in (() if changing_sources else calls):
@@ -3809,7 +3723,7 @@ class AgentLoop:
                 from data_agent.agent.publication.contracts import ContractError
                 try:
                     final_text = prepare_terminal_draft(self, response)
-                    if isinstance(final_text, SuspendedForConfirmation):
+                    if isinstance(final_text, _owned_models.SuspendedForConfirmation):
                         yield self._suspended_event(final_text)
                         return
                     if final_text is None:
@@ -3935,10 +3849,10 @@ class AgentLoop:
                 if event["type"] == "text_delta":
                     text += event["text"]
                 elif event["type"] == "suspended":
-                    names = {f.name for f in fields(SuspendedForConfirmation)}
+                    names = {f.name for f in fields(_owned_models.SuspendedForConfirmation)}
                     values = {k: v for k, v in event.items() if k in names}
                     values.setdefault("snapshot", {"messages": self._serialize_messages()})
-                    return SuspendedForConfirmation(**values)
+                    return _owned_models.SuspendedForConfirmation(**values)
                 elif event["type"] == "error":
                     self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
                     self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
@@ -3954,18 +3868,6 @@ class AgentLoop:
         owned = getattr(self, '_turn_owned_step_ids', None)
         task_manager.finish_execution(self.session_id, self.context.project_name or '',
                                       status=status, step_ids=owned)
-
-
-
-
-
-
-
-
-
-
-
-
 
 
     def _maybe_archive(self, user_input: str, reply: str) -> None:

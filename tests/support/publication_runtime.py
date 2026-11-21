@@ -142,7 +142,7 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
             require_tool_permission(loop,name,arguments)
             admission=admit_native_call(loop,frame,call,registry.get(name),arguments,
                 on_input_preparation=retain)
-            from data_agent.agent.loop import SuspendedForConfirmation
+            from data_agent.agent.confirmation.models import SuspendedForConfirmation
             if isinstance(admission,SuspendedForConfirmation):
                 return '',{'status':'suspended',**loop._suspended_event(admission)}
             error=_scope_guard(loop,name,arguments)
@@ -204,7 +204,7 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
     if purposes: proposed["purposes"]=purposes
     specs=delivery if isinstance(delivery,list) else [delivery] if delivery else []
     if specs:
-        from data_agent.agent.publication.deliveries import validate_business_scope
+        from data_agent.agent.analysis_plan_contracts import validate_business_scope
         for d in specs:validate_business_scope(d["scope"],required=True,operation=d["kind"]=="operation")
         proposed["business_scope"]=deepcopy(specs[0]["scope"]) if len(specs)==1 else {"datasets":sorted({n for d in specs for n in d["scope"].get("datasets",[])})}
     from tests.support.publication_inputs import requirement_fixture,install_requirement_fixtures

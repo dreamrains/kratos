@@ -344,7 +344,7 @@ def _run(loop, request, streaming):
         events = list(loop.stream_turn(request))
         assert not [e for e in events if e["type"] in {"error", "suspended", "tool_call", "tool_result"}], events
         return "".join(e["text"] for e in events if e["type"] == "text_delta")
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     response = loop.run_turn_structured(request)
     assert not isinstance(response, SuspendedForConfirmation)
     return response.content

@@ -1,11 +1,11 @@
 from __future__ import annotations
+from typing import Any, Optional
 from data_agent.agent.operation_effects import operation_deliveries
 
 import json
 import hashlib
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Optional
 
 import pandas as pd
 
@@ -14,7 +14,7 @@ from data_agent.session.workspace import workspace, validate_dataset_alias
 from data_agent.tools._utils import validate_path_in_allowed, validate_sql_query, sanitize_filename
 from data_agent.tools.registry import registry
 from data_agent.file_formats import DATA_EXTENSION_TO_FORMAT
-from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
 
 
 def _resolve_source(source: str) -> Path:
@@ -444,7 +444,7 @@ def _validate_native_input_commit(action, arguments):
     binding = admission[2] if admission and len(admission) > 2 and admission[0] is frame else None
     if not isinstance(binding, dict) or binding.get('method') != action:
         raise ContractError('input_admission', 'Input producer has no matching original action admission.')
-    from data_agent.agent.operation_effects import operation_spec
+    from data_agent.agent.operation_contracts import operation_spec
     if operation_spec(action, arguments) != operation_spec(action, binding.get('method_parameters')):
         raise ContractError('input_admission', 'Input producer parameters differ from the original admitted operation.')
     from data_agent.agent.execution_authorization import require_tool_permission

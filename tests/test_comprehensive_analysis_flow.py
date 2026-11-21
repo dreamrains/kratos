@@ -276,7 +276,8 @@ class TestMultiTurnConversation:
         original='帮我加载这个数据看看'
         model=_NativeProductModel('数据包含50行销售记录，包含金额、渠道等字段。有什么想深入了解的吗？',
             'sales','describe_dataset',{'name':'sales','record_count':True},[],
-            [('load_data',{'source':str(csv_path),'name':'sales'})])
+            [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})])
+        model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
         loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='original_load_overview')
         r1=loop.run_turn(original)
         assert 'Error' not in r1 or '50' in r1 or 'sales' in r1
@@ -284,6 +285,9 @@ class TestMultiTurnConversation:
         assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
         assert model.request_sources and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
         assert sum(name=='load_data' for name in model.calls)==1
+        assert len(model.authorization_requests)==1
+        assert [p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()]==[
+            'load_data','start_analysis','describe_dataset']
 
 
 
@@ -297,6 +301,20 @@ def _original_profile_only_model(csv_path):
     from tests.support.publication_runtime import _NativeProductModel
     profile='The dataset has 50 rows. Suggested next analyses: trend and channel comparison.'
     class Model(_NativeProductModel):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            for call in response.tool_calls:
+                if call.name!='submit_answer':continue
+                from data_agent.agent.publication.answer_references import expand_reference_tables
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                claims=[dict(zip(view['claim_fields'],row)) for row in view['claims']]
+                claim,=[c for c in claims if c['label']=='记录数' and c['value']==50]
+                slot,=[key for key,row in expand_reference_tables(view).items()
+                       if row.get('claim_id')==claim['id'] and row['kind']=='quantity' and row.get('path')==[]]
+                call.arguments['content']=[{'purpose':'interpretation','runs':[
+                    {'text':'The dataset has '},{'ref':slot},
+                    {'text':' rows. Suggested next analyses: trend and channel comparison.'}]}]
+            return response
         def review_live(self,view):
             import json
             response=super().review_live(view);doc=json.loads(response.text)
@@ -308,8 +326,9 @@ def _original_profile_only_model(csv_path):
             return response
 
     model=Model(profile,'sales','describe_dataset',{'name':'sales','record_count':True},[],
-        [('load_data',{'source':str(csv_path),'name':'sales'})],expected_result_available=False,
+        [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})],expected_result_available=False,
         expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}])
+    model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
     return model,profile
 
 
@@ -372,6 +391,8 @@ class TestConversationFlow:
             assert loop.context.workspace.list_datasets()=={}
         self._assert_final_guard_history_is_not_user_visible(loop)
         assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert any(p.get('text')==profile for p in model.audit_requests[0]['parts'].values())
+        assert len(model.authorization_requests)==1
         assert not any(name in model.calls for name in ['analyze_time_series','compare_periods','create_chart'])
 
     def test_streaming_guard_does_not_emit_profile_only_text(self,tmp_path,clean_workspace):
@@ -394,6 +415,8 @@ class TestConversationFlow:
         assert 'Suggested next analyses' not in streamed_text
         terminal=load_session(loop.session_id)['messages'][-1];accepted=read_answer(loop.session_id,terminal['answer_ref'])
         assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
+        assert len(model.authorization_requests)==len(model.audit_requests)==1
+        assert any(p.get('text')==profile for p in model.audit_requests[0]['parts'].values())
         assert accepted['requirement_outcomes'][0]['status']!='answered'
         assert 'Final analysis' not in accepted['body']
         self._assert_final_guard_history_is_not_user_visible(loop)
@@ -444,7 +467,7 @@ class TestSuspensionFlow:
     def test_ask_user_question_raises_suspension(self, clean_workspace):
         """ask_user_question 应该抛出 UserConfirmationRequired。"""
         from data_agent.tools.interaction import ask_user_question
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
 
         with pytest.raises(UserConfirmationRequired) as exc_info:
             ask_user_question(
@@ -465,7 +488,7 @@ class TestSuspensionFlow:
     def test_ask_multi_question_suspension(self, clean_workspace):
         """多问题模式悬挂。"""
         from data_agent.tools.interaction import ask_user_question
-        from data_agent.agent.loop import UserConfirmationRequired
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
 
         questions = json.dumps([
             {"question": "时间范围？", "options": [{"label": "全部"}, {"label": "近30天"}]},
@@ -481,7 +504,8 @@ class TestSuspensionFlow:
 
     def test_suspension_save_and_load(self, tmp_path, clean_workspace):
         """SuspensionManager 保存和加载。"""
-        from data_agent.agent.loop import SuspensionManager, SuspendedForConfirmation
+        from data_agent.agent.loop import SuspensionManager
+        from data_agent.agent.confirmation.models import SuspendedForConfirmation
 
         mgr = SuspensionManager(tmp_path)
         susp = SuspendedForConfirmation(
@@ -505,7 +529,8 @@ class TestSuspensionFlow:
 
     def test_web_suspension_resume(self, tmp_path, clean_workspace):
         """Web 模式：run_turn_structured 返回 SuspendedForConfirmation。"""
-        from data_agent.agent.loop import AgentLoop, SuspendedForConfirmation, set_interaction_mode
+        from data_agent.agent.loop import AgentLoop, set_interaction_mode
+        from data_agent.agent.confirmation.models import SuspendedForConfirmation
         from data_agent.llm.client import Response, ToolCall
 
         set_interaction_mode("web")

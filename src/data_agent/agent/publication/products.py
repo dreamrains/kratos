@@ -4,6 +4,7 @@ Only contracts whose verification can be reused without losing proof are
 sealed. Other native families use the existing original verifier on read;
 available products never require a mandatory-delivery or accepted-body label.
 """
+import data_agent.agent.publication.facts as _owned_facts
 from copy import deepcopy
 import hashlib
 import json
@@ -254,7 +255,6 @@ def verify_product_seal(context, receipt):
     return sealed
 
 
-import data_agent.agent.publication.facts as _owned_facts
 
 
 from data_agent.agent.publication.contracts import ContractError, encode, digest
@@ -270,8 +270,9 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
     measurements, native_checks, checked_frames = {}, {}, set()
     previous_checks = previous_checks or {}
-    from data_agent.agent.operation_effects import OPERATION_TOOLS, operation_requested, _operation_effect
-    from data_agent.agent.publication.native import RESULT_FIELDS
+    from data_agent.agent.operation_contracts import OPERATION_TOOLS, operation_requested
+    from data_agent.agent.operation_effects import _operation_effect
+    from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
     receipts = (state.tool_receipts if receipt_originals is None else
                 (original[1] for original in receipt_originals.values()))
     for receipt in receipts:

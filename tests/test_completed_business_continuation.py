@@ -521,7 +521,7 @@ def test_required_delivery_projection_is_strictly_an_original_contract(fault):
 def completed_confirmed_original(engine, monkeypatch):
     """The required result is selected durably before the first producer runs."""
     from data_agent.agent import loop as loop_module
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import PublicModel
     loop, cfg = engine

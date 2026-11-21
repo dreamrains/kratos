@@ -203,7 +203,8 @@ def test_group_comparison_preserves_all_groups_including_new_group(engine):
 
 @pytest.mark.parametrize("response,unit,shown",[("fraction","proportion","10%"),("percentage_points","percent","0.1%"),("skipped",None,"单位未知")])
 def test_actual_curve_points_use_only_current_durable_scale(engine,response,unit,shown):
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.native import resolve_native_products
@@ -230,7 +231,8 @@ def test_actual_curve_points_use_only_current_durable_scale(engine,response,unit
 @pytest.mark.parametrize("streaming",[False,True])
 @pytest.mark.parametrize("answer",["raw","skipped","cancelled"])
 def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_execute(engine,monkeypatch,streaming,answer):
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history,load_session
     loop,cfg=engine
@@ -444,7 +446,8 @@ def test_workbench_invalidates_only_claims_using_changed_source(engine):
 
 
 def test_curve_scale_original_confirmation_survives_compaction(engine):
-    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.compact import compact_history,CompactState
     from data_agent.session.history import load_canonical_history,save_session

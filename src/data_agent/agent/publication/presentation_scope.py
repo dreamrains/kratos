@@ -3,42 +3,7 @@
 No prose classifier selects products, grants an exemption or settles meaning.
 The original request remains the denominator for the one semantic review.
 """
-import re
-
-_SOLE_DIFFERENCE = re.compile(r'(?:只|仅|只需|只要|仅需)\s*(?:报告|给出|要|需)?\s*(?:差值|差额)')
-
-
-def _sole_difference_scope(root, receipts):
-    """The request asks only for the difference and one compare receipt proves it."""
-    from data_agent.agent.request_context import _without_upload_footer
-    from data_agent.agent.request_requirements import analysis_obligation_sources, _DIRECTIVE_CLAUSES, _REQUEST
-    from ..request_language import affirmative_directive
-
-    original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
-    clauses=[clause[0] for clause in _DIRECTIVE_CLAUSES.finditer(original)]
-    directives=[(index,match) for index,clause in enumerate(clauses)
-                for match in _SOLE_DIFFERENCE.finditer(clause)]
-    if not directives:
-        return None
-    index,match=directives[-1]
-    if (not re.fullmatch(_REQUEST+r'(?:现在\s*)?'+_SOLE_DIFFERENCE.pattern,clauses[index].strip())
-            or any(re.search(r'(?:报告|输出|展示|给出)\s*(?:差值|差额)',clause)
-                   and not affirmative_directive(clause)
-                   for clause in clauses[index+1:])):
-        return None
-    sources = analysis_obligation_sources(root)
-    if len(sources) != 1:
-        return None
-    name, identity = next(iter(sources.items()))
-    matched = [row for row in receipts
-               if row.get('tool_name') == 'compare_periods' and not row.get('exploration_only')
-               and row.get('data_identities') == {name: identity}]
-    if len(matched) != 1:
-        return None
-    arguments = matched[0].get('arguments') or {}
-    return {'datasets': [name], 'metrics': list(arguments.get('metrics') or ()),
-            'quantity': 'difference',
-            'parameters': {key: arguments[key] for key in ('period_a', 'period_b') if key in arguments}}
+import data_agent.agent.request_requirements as _owned_request_requirements
 
 
 def row_quantity(row):
@@ -53,7 +18,7 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
     """
     if not root:
         return [], []
-    from .deliveries import delivery_candidates, matches, matches_withdrawn_scope
+    from data_agent.agent.publication.deliveries import delivery_candidates, matches, matches_withdrawn_scope
     from data_agent.agent.request_requirements import analysis_obligation_sources, confirmed_delivery, request_measurement_scope
     business = business or root
     expected = business.get('source_data_identities', {})
@@ -70,7 +35,7 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
             for measure in binding.get('measurements', ()):
                 if measure.get('quantity'):
                     bound_scopes.append(request_measurement_scope(name, measure))
-        if not bound_scopes and (scope := _sole_difference_scope(root, receipts)):
+        if not bound_scopes and (scope := _owned_request_requirements._sole_difference_scope(root, receipts)):
             # "只报告差值": the sole verified comparison receipt proves the
             # requested difference even before the author selects a product.
             bound_scopes.append(scope)
@@ -140,7 +105,7 @@ def _derived_companion(row, obligations, expected):
     if not inputs or any(not identity for identity in inputs):
         return False
     versions = {identity['version_id'] for identity in inputs}
-    from .contracts import encode
+    from data_agent.agent.publication.contracts import encode
     origins = {encode(origin) for identity in inputs for origin in identity.get('source_origins', ())}
     identities = row.get('data_identities', {})
     return bool(origins and identities) and all(
@@ -178,7 +143,7 @@ def _measure_refs(scope, rows, expected):
 
 def _companion_comparison(row, obligations, owners, expected):
     """Permit an exact whole-window table alongside its confirmed measurement."""
-    from .deliveries import matches
+    from data_agent.agent.publication.deliveries import matches
     parameters = row['parameters']
     if (row['kind'] != 'table' or len(owners) != 1 or owners[0]['tool_name'] != 'compare_periods'
             or parameters.get('comparison_output') != 'comparison'
@@ -263,7 +228,7 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
             or requirement.get('pending_deliveries') or requirement.get('answer_style')):
         return [], spans
     required = {ref for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in requirement.get(key, ())}
-    from .deliveries import chart_publication_gap
+    from data_agent.agent.publication.deliveries import chart_publication_gap
     valid = {row['id'] for row in list(claims) + [a for a in artifacts if not chart_publication_gap(a)] + list(effects)
              if not row.get('completion_gap') and not row.get('target', {}).get('completion_gap')
              and ('value' not in row or row['value'] is not None)}

@@ -4,10 +4,9 @@ Measurement-only layer. Not imported by agent runtime synthesis.
 """
 
 from __future__ import annotations
+from typing import Any
 
 import json
-from pathlib import Path
-from typing import Any
 
 GOLDEN_MANIFEST_SCHEMA = "golden_answer_scenarios.v1"
 ALLOWED_SOFT_DIMENSIONS = {
@@ -104,7 +103,8 @@ def write_baseline(baseline_dir: Path, scenario_id: str, answer_text: str) -> No
 
 def drive_agent_for_scenario(scenario: dict[str, Any], data_dir: Path, *, client=None) -> tuple[str, Any, str | None]:
     from data_agent.tools import discover_tools  # ensure tools registered
-    from data_agent.agent.loop import AgentLoop, FinalResponse, SuspendedForConfirmation
+    from data_agent.agent.loop import AgentLoop, FinalResponse
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.tools.data_io import load_data
@@ -146,7 +146,7 @@ def drive_agent_for_scenario(scenario: dict[str, Any], data_dir: Path, *, client
                 )
             resumes += 1
             # Structured state-driving selects (allow_free_text=False) reject
-            # free text via _validate_answer; answer with the first option's
+            # free text via normalize_confirmation_answer; answer with the first option's
             # value so resume resolves cleanly instead of surfacing an
             # "Error: ..." FinalResponse as the scenario's answer.
             if not getattr(result, "allow_free_text", True) and getattr(result, "options", None):

@@ -2,7 +2,7 @@
 
 import pytest
 
-from data_agent.agent.confirmation import QuestionPolicy, RequestDisposition
+from data_agent.agent.confirmation.policy import QuestionPolicy, RequestDisposition
 from data_agent.agent.confirmation.runtime import (
     build_direct_question_candidate,
     build_required_question_candidate,

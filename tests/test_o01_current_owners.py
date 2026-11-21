@@ -86,7 +86,7 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
 @pytest.mark.parametrize('streaming', [False, True])
 def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
         engine, streaming, monkeypatch):
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     import data_agent.agent.loop as loop_module
     from data_agent.session.history import load_canonical_history
     from data_agent.web.agent_manager import AgentManager

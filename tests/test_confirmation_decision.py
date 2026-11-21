@@ -253,7 +253,8 @@ class TestLoopDirectAskIntegration:
 
     def test_retired_method_ask_cannot_create_a_loop_suspension(self,tmp_path,monkeypatch):
         import data_agent.agent.loop as loop_module
-        from data_agent.agent.loop import AgentLoop,UserConfirmationRequired
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         monkeypatch.setattr(loop_module.get_config(),'sessions_dir',tmp_path)
         loop=AgentLoop(client=None,session_id='retired_method_ask')
         request=UserConfirmationRequired(question='是否使用留存方法继续分析？',
@@ -263,7 +264,8 @@ class TestLoopDirectAskIntegration:
 
     def test_q10_real_semantic_ask_still_suspends(self, tmp_path, monkeypatch):
         import data_agent.agent.loop as loop_module
-        from data_agent.agent.loop import AgentLoop, SuspendedForConfirmation, UserConfirmationRequired
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.confirmation.models import SuspendedForConfirmation, UserConfirmationRequired
 
         cfg = loop_module.get_config()
         monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
@@ -290,7 +292,8 @@ class TestLoopDirectAskIntegration:
 
     def test_reused_answer_returns_prior_answer_text(self, tmp_path, monkeypatch):
         import data_agent.agent.loop as loop_module
-        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.confirmation.models import UserConfirmationRequired
         from data_agent.agent.confirmation.decision import decision_context_from_payload
 
         from tests.test_confirmation_runtime import _s3_bound_question_fixture

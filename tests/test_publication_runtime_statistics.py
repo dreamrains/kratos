@@ -108,7 +108,7 @@ def test_mixed_consultation_keeps_explicit_result_obligation(engine,monkeypatch,
 @pytest.mark.parametrize("streaming",[False,True])
 def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monkeypatch,choice,expected,streaming):
     import pandas as pd
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
@@ -162,7 +162,8 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monke
 
 def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     import pandas as pd
-    from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate,build_action_registry
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
@@ -210,7 +211,7 @@ def test_confirmation_record_change_before_commit_preserves_prior_history(engine
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.review_observation import observed_turn,observe_commit
     from tests.test_native_business_contracts import seed
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from dataclasses import replace
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.models import ConfirmationEvent,ConfirmationOption
@@ -249,7 +250,7 @@ def test_confirmation_record_change_before_commit_preserves_prior_history(engine
 def test_actual_question_tool_generates_host_accounting_options_and_resumes_same_obligation(engine,monkeypatch,streaming,prior_message):
     import pandas as pd
     from data_agent.tools import interaction  # Register the original question tool in this isolated harness.
-    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine

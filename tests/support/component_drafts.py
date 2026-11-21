@@ -68,6 +68,15 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
                         'quantity':scope.get('quantity'),'status':result['gap']['status'],
                         'hypothesis_ids':scope.get('hypothesis_ids',[])})
             if pending:data['pending_deliveries']=pending
+            projected_gaps=[projection[d['id']]['gap'] for d in record.get('necessary_deliveries',())
+                            if d['id'] in projection and projection[d['id']]['gap'] is not None]
+            if projected_gaps and len({gap['status'] for gap in projected_gaps})==1:
+                # Transfer the actual delivery result; this fixture does not
+                # invent a priority between different missing obligations.
+                # Mixed statuses stay explicit in pending_deliveries; callers
+                # owning a root verdict supply bindings themselves.
+                data['gap']={'status':projected_gaps[0]['status'],
+                             'reason':'；'.join(dict.fromkeys(gap['reason'] for gap in projected_gaps))}
             if record.get('purposes'):data['open_purposes']=list(record['purposes'])
             bindings[record['id']]=data
     requirements=project_requirements(state,history,bindings)

@@ -3,6 +3,7 @@
 This is not a value_scale inference. Reads only rebuild the original proof;
 the successful producer receipt is the sole entry that may persist a choice.
 """
+from typing import Any
 from copy import deepcopy
 import re
 
@@ -103,7 +104,6 @@ def receipt_declaration(context, receipt):
 
 
 def bind_receipt_declaration(loop, receipt):
-    from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
     from data_agent.session.history import load_canonical_history
 
     proof = receipt_declaration(loop.context, receipt)
@@ -144,3 +144,157 @@ def bind_receipt_declaration(loop, receipt):
     # The owner validates the exact canonical proof again. It records the
     # already-provided declaration without creating a user suspension/reply.
     service.bind_source_declaration(candidate)
+
+
+import hashlib
+import json
+from data_agent.agent.confirmation.models import AnswerMode, ConfirmationOption, QuestionCandidate
+from data_agent.agent.confirmation.decision import _apply_stable_decision_key
+from data_agent.agent.confirmation.models import metric_scope_formula_description
+
+def build_measurement_mapping_candidate(
+    *, session_id: str, turn_id: str, workspace: Any,
+    canonical_history: Any, source_message_ref: str,
+    exact_span: str, dataset: str, column: str, x_column: str = "",
+    x_start: int | None = None, x_end: int | None = None, cost_scopes: list[list[str]] | None = None,
+    source_declaration: bool = False,
+) -> QuestionCandidate | None:
+    """Offer one version-scoped business mapping decision from a real user span.
+
+    The caller proposes the source span and column. This host check proves
+    their identity, not their semantic equivalence. Ordinary mappings need the
+    user's selected answer. An explicit canonical scale declaration has its
+    separately rebuilt host proof; neither path schedules a question here.
+    """
+    from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
+    from data_agent.session.workspace import Workspace, WorkspaceProxy
+    from pandas.api.types import is_numeric_dtype
+
+    if (not isinstance(canonical_history, CanonicalHistorySnapshot)
+            or not isinstance(canonical_history.messages, list)
+            or canonical_history.message_count != len(canonical_history.messages)
+            or canonical_history.sha256 != _history_sha256(canonical_history.messages)
+            or not isinstance(canonical_history.revision, int)
+            or canonical_history.revision < 0
+            or not all(isinstance(value, str) and value and len(value) <= 120
+                       and not any(ord(char) < 32 for char in value)
+                       for value in (session_id, turn_id, source_message_ref,
+                                     exact_span, dataset, column))
+            or not isinstance(x_column, str)
+            or len(x_column) > 120
+            or any(ord(char) < 32 for char in x_column)
+            or (bool(x_column) != (x_start is not None and x_end is not None))
+            or (x_column and (isinstance(x_start, bool) or not isinstance(x_start, int)
+                              or isinstance(x_end, bool) or not isinstance(x_end, int)
+                              or x_start > x_end or x_end - x_start >= 128))
+            or not source_message_ref.startswith("msg_")
+            or not isinstance(workspace, (Workspace, WorkspaceProxy))):
+        return None
+    # The same byte-bound canonical source resolver is used before and after compaction.
+    from data_agent.agent.request_context import _source
+    try:
+        content = _source(canonical_history, source_message_ref)
+    except (ValueError, OSError, KeyError, TypeError):
+        return None
+    if content.count(exact_span) != 1:
+        return None
+    try:
+        frame = workspace.get(dataset)
+        identity = workspace.get_data_identity(dataset)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if (frame is None or not isinstance(identity, dict)
+            or list(frame.columns).count(column) != 1
+            or not is_numeric_dtype(frame[column])
+            or (x_column and (x_column == column
+                              or list(frame.columns).count(x_column) != 1
+                              or not is_numeric_dtype(frame[x_column])))
+            or not isinstance(identity.get("version_id"), str)
+            or not identity["version_id"]
+            or not identity.get("source_fingerprint")
+            or identity.get("fingerprint") != Workspace._frame_fingerprint(frame)):
+        return None
+    if cost_scopes is not None:
+        if (x_column or not isinstance(cost_scopes,list) or not 1<=len(cost_scopes)<=4
+                or any(not isinstance(costs,list) or not 1<=len(costs)<=2
+                    or any(not isinstance(c,str) or not c or len(c)>96 or any(ord(ch)<32 for ch in c)
+                        or c==column or list(frame.columns).count(c)!=1 or not is_numeric_dtype(frame[c]) for c in costs)
+                    or len(set(costs))!=len(costs) for costs in cost_scopes)
+                or len({tuple(costs) for costs in cost_scopes})!=len(cost_scopes)):
+            return None
+    if x_column:
+        try:
+            in_range = frame[frame[x_column].between(x_start, x_end, inclusive="both")]
+            values = list(in_range[x_column])
+            integer_values = [int(value) for value in values]
+        except (TypeError, ValueError):
+            return None
+        if (len(values) != x_end - x_start + 1
+                or set(integer_values) != set(range(x_start, x_end + 1))
+                or any(value != integer for value, integer in zip(values, integer_values))):
+            return None
+    if type(source_declaration) is not bool:return None
+    declaration = None
+    if source_declaration:
+        declaration = declaration_proof(session_id=session_id, canonical_history=canonical_history,
+            source_message_ref=source_message_ref, dataset=dataset, column=column)
+        if declaration is None or declaration['text'] != exact_span or cost_scopes is not None:
+            return None
+    version_id = identity["version_id"]
+    seed = json.dumps([session_id, source_message_ref, exact_span, dataset,
+                       column, x_column, x_start, x_end, version_id] + ([cost_scopes] if cost_scopes is not None else []),
+                      ensure_ascii=False, separators=(",", ":"))
+    if declaration is not None:
+        seed += json.dumps(declaration,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+    decision_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
+    occurrence_id = hashlib.sha256(f"{decision_id}|{turn_id}".encode("utf-8")).hexdigest()[:24]
+    options = (
+        ConfirmationOption("对应，小数比例（例如 0.10 表示 10%）", "fraction"),
+        ConfirmationOption("对应，百分数原值（例如 0.10 表示 0.10%）", "percentage_points"),
+        ConfirmationOption("对应，但单位或尺度尚未确认", "raw"),
+        ConfirmationOption("不对应或无法确认", "unconfirmed"),
+    )
+    if cost_scopes is not None:
+        formulas=[{"schema_version":"metric_scope_formula.v1","dataset":dataset,"effect_column":column,"cost_columns":costs} for costs in cost_scopes]
+        options=tuple(ConfirmationOption("口径 "+str(i+1)+"（成本："+"、".join(formula["cost_columns"])+"）",json.dumps(formula,ensure_ascii=False,sort_keys=True,separators=(",",":")),metric_scope_formula_description(formula)) for i,formula in enumerate(formulas))+(ConfirmationOption("不对应或无法确认","unconfirmed"),)
+    candidate = QuestionCandidate(
+        confirmation_id=f"measurement_{occurrence_id}",
+        session_id=session_id, turn_id=turn_id,
+        decision_key=f"measurement:{decision_id}",
+        source="host_measurement_mapping.v1", operation="confirm_measurement",
+        question=(f"请确认「{exact_span}」在当前数据「{dataset}」中的账面计算公式；每项公式与成本列见选项。" if cost_scopes is not None else (f"你提到的「{exact_span}」是否对应数据「{dataset}」中的"
+                  + (f"「{x_column}」列从 {x_start} 到 {x_end} 的每个整数点，"
+                     f"及「{column}」数值列？"
+                     if x_column else f"「{column}」列？")
+                  + "如果对应，请选择数值列的尺度。")),
+        decision_impact="该映射会改变回答的指标身份和数值呈现。",
+        answer_mode=AnswerMode.SINGLE_SELECT, options=options,
+        blocking_surfaces=("measurement_mapping",), skippable=True,
+        resolution_action="record_confirmation_answer",
+        resolution_params={
+            "confirmation_type": "metric_definition",
+            "decision_kind": "metric_definition",
+            "missing_value": exact_span,
+            "affected_operations": ["answer_claim"],
+            "business_scope": f"{source_message_ref}|{exact_span}|{dataset}|{column}",
+            "measurement_mapping": {
+                "dataset": dataset, "column": column,
+                "source_message_ref": source_message_ref,
+                "exact_span": exact_span,
+                **({"cost_scopes":cost_scopes} if cost_scopes is not None else {}),
+                **({"x_column": x_column, "x_start": x_start, "x_end": x_end}
+                   if x_column else {}),
+            },
+        },
+        data_version=version_id,
+        spec_version="measurement_spec:" + hashlib.sha256(seed.encode("utf-8")).hexdigest(),
+    )
+    if declaration is not None:
+        from copy import deepcopy
+        from dataclasses import replace
+        parameters=deepcopy(dict(candidate.resolution_params))
+        parameters['measurement_mapping']['source_declaration']=True
+        parameters['source_declaration']=declaration
+        candidate=replace(candidate,question=f"沿用规范原问已声明的源尺度：「{exact_span}」。",
+                          resolution_params=parameters)
+    return _apply_stable_decision_key(candidate)

@@ -3,6 +3,9 @@
 Semantic operations are intent proposals; exact origin validates identity,
 not their linguistic interpretation. This module does not decide completion.
 """
+import data_agent.agent.request_context as _owned_request_context
+import data_agent.agent.request_requirements as _owned_request_requirements
+import data_agent.agent.publication.presentation_scope as _owned_presentation_scope
 from copy import deepcopy
 
 from data_agent.agent.publication.contracts import ContractError, fields
@@ -134,7 +137,8 @@ def project_current_uses(state, bindings, delivery_projection):
 
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
                       request_id=None, allow_original_duties=True,metadata_selection=None):
-    from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_comparison_charts, project_original_comparisons, project_deliveries, project_original_measurements, OPEN_KINDS
+    from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_comparison_charts, project_original_comparisons, project_deliveries, project_original_measurements
+    from data_agent.agent.analysis_plan_contracts import OPEN_KINDS
     if catalogue_projection is None:
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
                                                product_gaps=product_gaps,state=state,metadata_selection=metadata_selection)
@@ -342,9 +346,3 @@ def continued_original_bindings(state, root, projected, baselines, rows, project
 
 # Only a later explicit cancellation matters.  The words themselves never
 # create or remove a chart duty; the structured proposal owns that decision.
-
-
-import data_agent.agent.request_context as _owned_request_context
-import data_agent.agent.request_requirements as _owned_request_requirements
-
-import data_agent.agent.publication.presentation_scope as _owned_presentation_scope

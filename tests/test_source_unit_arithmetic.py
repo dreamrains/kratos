@@ -102,7 +102,7 @@ def test_ac25_explicit_original_ratio_operand_units_keep_exact_numeric_and_scope
 
 @pytest.mark.parametrize('fault',['missing_formula','wrong_operator','overlap','wrong_metric','missing_operand','quantity_count'])
 def test_explicit_formula_unit_declaration_rejects_ambiguous_or_unbound_input(fault):
-    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.analysis_plan_contracts import validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
     formula=dict(operator='ratio_of_sums',numerator='amount',denominator='cost');p=dict(comparison_formulas={'rate':formula},formula_unit_columns={'rate':dict(numerator='currency',denominator='cost_currency')});scope=dict(datasets=['sales'],metrics=['rate'],parameters=p)
     if fault=='missing_formula':p.pop('comparison_formulas')

@@ -1539,7 +1539,7 @@ class ScriptedClient:
         if marker in {"IC-B03-DATA"}:
             if step == 0:
                 if marker == "IC-B03-DATA":
-                    from data_agent.agent.confirmation.runtime import metric_scope_formula_description
+                    from data_agent.agent.confirmation.models import metric_scope_formula_description
 
                     def scope_option(label: str, costs: list[str]) -> dict[str, str]:
                         formula = {

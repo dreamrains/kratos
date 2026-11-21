@@ -171,7 +171,7 @@ def test_skills_catalog_cannot_borrow_dataset_or_method_authority(kind):
 
 @pytest.mark.parametrize('fault',['datasets','metrics','quantity','no_scope','wrong_scope','wrong_output'])
 def test_skills_catalog_scope_requires_exact_metadata_only_boundary(fault):
- from data_agent.agent.publication.deliveries import validate_business_scope
+ from data_agent.agent.analysis_plan_contracts import validate_business_scope
  scope=_skills_catalog_spec()['scope']
  if fault=='datasets':scope['datasets']=['orders']
  elif fault=='metrics':scope['metrics']=['amount']
@@ -479,7 +479,7 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
 
 @pytest.mark.parametrize('case',['clear_after_success','wrong_arguments','unbound','save_failure'])
 def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annotation(engine,tmp_path,monkeypatch,case):
- from data_agent.agent.operation_effects import operation_spec
+ from data_agent.agent.operation_contracts import operation_spec
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];action='disable_mcp_server';args={'name':'old'}
  request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=loop._capture_tool_execution_binding(action,args)
  binding.update(plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
@@ -629,14 +629,14 @@ def test_mcp_catalogue_final_commit_rechecks_original_configuration_and_cache_pr
 
 @pytest.mark.parametrize('kind',['measurement','fit','forecast','chart','series','operation'])
 def test_mcp_catalogue_cannot_borrow_data_or_method_authority(kind):
- from data_agent.agent.publication.deliveries import validate_business_scope
+ from data_agent.agent.analysis_plan_contracts import validate_business_scope
  value=_mcp_catalog_specs()[0]['scope']
  with pytest.raises(ValueError):validate_business_scope(value,required=True,measurement=kind=='measurement',operation=kind=='operation',metadata=kind=='table')
 
 
 @pytest.mark.parametrize('change',['dataset','metric','quantity','scope','unknown_output'])
 def test_mcp_catalogue_scope_is_metadata_only_and_explicit(change):
- from data_agent.agent.publication.deliveries import validate_business_scope
+ from data_agent.agent.analysis_plan_contracts import validate_business_scope
  scope=_mcp_catalog_specs()[0]['scope']
  if change=='dataset':scope['datasets']=['orders']
  elif change=='metric':scope['metrics']=['amount']
@@ -980,7 +980,7 @@ def test_conv_export_caught_storage_failure_preserves_existing_files_and_manifes
 
 @pytest.mark.parametrize('case',['undeclared','other_action','wrong_title','wrong_chart_option'])
 def test_conv_export_normal_guard_requires_matching_operation_before_writing(engine,monkeypatch,case):
- from data_agent.agent.operation_effects import operation_spec
+ from data_agent.agent.operation_contracts import operation_spec
  loop,cfg=engine;args={'title':'Exact','format':'html','include_charts':False}
  if case=='undeclared':request(loop,'请导出会话')
  else:
@@ -995,7 +995,7 @@ def test_conv_export_normal_guard_requires_matching_operation_before_writing(eng
 
 @pytest.mark.parametrize('kind',['measurement','table','fit','forecast','chart'])
 def test_conv_export_effect_cannot_be_used_as_data_fact(kind):
- from data_agent.agent.publication.deliveries import validate_business_scope
+ from data_agent.agent.analysis_plan_contracts import validate_business_scope
  scope={'operation':{'action':'export_conversation','arguments':{'format':'html'}}}
  with pytest.raises(ValueError):validate_business_scope(scope,required=True,measurement=kind=='measurement',metadata=kind=='table')
 
