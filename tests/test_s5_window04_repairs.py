@@ -12,7 +12,7 @@ from tests.test_trusted_publication_semantics import engine, history, source_ref
 
 
 def test_soft_compaction_does_not_treat_utf8_upper_bound_as_tokens(engine, monkeypatch):
-    import data_agent.agent.loop as module
+    import data_agent.agent.compact as module
     import data_agent.llm.request_policy as policy
     loop, cfg = engine
     for key, value in dict(model_context_tokens=1_000_000, model_max_input_tokens=1_000_000,

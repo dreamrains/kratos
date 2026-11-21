@@ -55,6 +55,7 @@ class QuestionMain(_Main):
 
 def _run(engine,monkeypatch,form,wire,*,prohibited):
     import data_agent.agent.confirmation.runtime as runtime
+    import data_agent.agent.confirmation.declared_measurements as declared_measurements
     author=QuestionMain(form,wire);review=RemainingReview()
     main_client=LLMClient(model_id='private/source-veto',max_tokens=65536,
         transport=_sdk_transport(author),request_policy=ONE_SHOT)
@@ -62,12 +63,13 @@ def _run(engine,monkeypatch,form,wire,*,prohibited):
         transport=_sdk_transport(review),request_policy=ONE_SHOT)
     app,manager=_app(main_client,auxiliary)
     sid='structured_veto';constructors=[]
-    for name in ('build_measurement_mapping_candidate','build_necessary_scope_candidate','build_scope_amendment_candidate'):
-        original=getattr(runtime,name)
+    for owner,name in ((declared_measurements,'build_measurement_mapping_candidate'),
+                       (runtime,'build_necessary_scope_candidate'),(runtime,'build_scope_amendment_candidate')):
+        original=getattr(owner,name)
         def observed(*a,_original=original,_name=name,**kw):
             constructors.append(_name)
             return _original(*a,**kw)
-        monkeypatch.setattr(runtime,name,observed)
+        monkeypatch.setattr(owner,name,observed)
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n'+b'10\n'*12),'M06-promo.csv')},
             content_type='multipart/form-data').get_json()
