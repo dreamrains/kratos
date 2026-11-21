@@ -1,6 +1,6 @@
 # 可信交付统一验收契约
 
-版本：3.0；更新：2026-10-25。依据[产品PRD](../../product/data-agent-product-requirements.md)、[发布PRD](../../product/trusted-answer-publication-requirements.md)与[现行设计](../specs/2026-09-30-trusted-answer-pipeline-redesign.md)。全部既定能力、声明模式及180个原行为保留，统一验收；本文规定判据，实际状态与顺序只见[唯一计划](../plans/2026-09-22-analysis-agent-trust-reset-plan.md)。2026-10-25用户已明确开始G1/G2实施；开发验证与正式阶段证据分别核定。
+版本：3.0；更新：2026-10-25。依据[产品PRD](../../product/data-agent-product-requirements.md)、[发布PRD](../../product/trusted-answer-publication-requirements.md)与[现行设计](../specs/2026-09-30-trusted-answer-pipeline-redesign.md)。全部既定能力、声明模式及180个原行为保留，统一验收；本文规定判据，实际状态与顺序只见[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)。2026-10-25用户已明确开始G1/G2实施；开发验证与正式阶段证据分别核定。
 
 当前正常入口是原请求→原生业务/工具准入→宿主内部计划/TaskManager→真实回执→同一发布服务/一次typed审核→AcceptedAnswer。下文“执行前内部绑定”均指宿主执行证明，**不要求模型调用旧公开record_analysis_plan/record_answer_targets，也不允许产品/步骤生成用户必答分母**。旧机制的负例与内部算法合同保留，不能用恢复旧正例获得绿测。
 

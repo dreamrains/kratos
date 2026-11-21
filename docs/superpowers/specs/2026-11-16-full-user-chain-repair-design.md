@@ -2,7 +2,7 @@
 
 2026-11-21 更新（Asia/Shanghai）。本设计规定保留功能、完整用户链合同及独立验收；结构、符号、全部消费者与删除方式见[核心交付改进设计](2026-11-18-n2c-core-delivery-improvement-design.md)。当前现场、授权、阶段、任务和下一出口只归[唯一实施计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)及原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。生成到发布与多轮旧设计只承接未被本文明确替换的政策，不承接其历史“下一步”。
 
-本轮仅更新三份文档，实施继续暂停，不改代码、不跑任何产品测试或真实模型、不提交／合入／推送。后续按用户新裁定：先清理，后完整实施，静态阶段报告经用户确认后才进入测试修复；任何合同或目标调整先讨论。主工作区 main 的保护整合安排见唯一计划，不以更换工作目录恢复实施。
+本轮用户已恢复 S0—S3 实施，当前权威三文档与生产现场统一到主工作区 main；不跑任何产品测试或真实模型、不推送。按用户新裁定：先清理，后完整实施，静态阶段报告经用户确认后才进入测试修复；任何合同或目标调整先讨论。主工作区 main 的保护整合安排见唯一计划，不以更换工作目录恢复实施。
 
 ## 1. 已批准规则与边界
 

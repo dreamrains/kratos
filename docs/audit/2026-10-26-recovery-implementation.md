@@ -220,3 +220,103 @@ typed-consumers29四文件54原节点/8旧F已按独审34精确整合：公开�
 [consumer-contracts39](../../artifacts/trusted-answer-recovery-20261027-r2/checks/consumer-contracts39/receipt.json)七完整文件205/205、无failure/error/skip，外层75.335秒闭合；[核验](../../artifacts/trusted-answer-recovery-20261027-r2/consumer-contracts39-verification.json)确认原节点并集/唯一终局/JUnit、全部ZIP成员SHA及候选/原索引/环境完全一致。该批使13个观察构造早停真正到达原反例、四typed旧作者同合同通过，不签全局/自然/浏览器。33余四文件392节点374P/18F逐原件归属：五格式真实跨请求附件污染5项；其他13作者/观察项仅准备，未修改生产断言求绿。lifecycle34四源/一测试停放，原request_id一次绑定/统一只读投影及fallback真实物化证明待独审，C22证明/全局旧uid解析/既有同根选择和冷卡保持；不重建缺失冷前卡prior对象。
 
 依用户C23（D3统一裁决），所有本批验证与服务闭合后准备具名本地恢复检查点，保存当前完整恢复候选及已知未核项，不宣称release/G3/S5。原索引79274字节/2b869122…、所有源文件原字节和未关联SaaS草稿先保全；只按prepared清单逐名暂存，核暂存路径集合与每个实际Git blob，不包含.env/证据目录或无关草稿。分支/提交/前后索引/实际工作区字节结果以local-checkpoint-pre-input-owners.prepared.json及完成收据为准；未批准外部推送或整树回退。
+
+## 10-27 C23本地恢复检查点及浏览器路线核对
+
+[具名检查点已完成](../../artifacts/trusted-answer-recovery-20261027-r2/local-checkpoint-pre-input-owners.completed.json)：分支codex/trusted-answer-recovery-20261027-c24，提交2d55f867f97f12d20fb2d9bd8994c917e160aca9，父883297d，精确382恢复路径。869工作文件及.env摘要前后完全不变；无关SaaS草稿仍未跟踪，main未变，无外部推送。原索引及新102098字节/d207aca4…索引均独立保存，暂存为空。后续验证必须核新索引身份，不能沿旧2b869122…预期；该提交仅WIP恢复点，不签G3或发布完成。
+
+按用户最新提示重新阅读tests/TESTING.md，核原run_p7隔离入口、health/provider_enabled=false、同会话实际可见交付/刷新/导出及官方IAB路线。[控制预检](../../artifacts/trusted-answer-recovery-20261027-r2/browser-control-preflight27.json)保两官方REPL在执行任何浏览器动作前的kernel assets路径错误；未打开浏览器或采得视觉证据，HTTP六链仍只签其非视觉范围。控制初始化故障不归产品上传缺陷，不安装新浏览器框架或用Codex窗口代验收；继续不依赖视觉的已授权修复。
+
+## 10-27 原输入事务、附件归属与剩余作者整合47
+
+输入29限定修订经[input独审46](../../artifacts/trusted-answer-recovery-20261027-r2/input-admission-independent46.json)核闭35三处缺口：原data_io提交回调在真实native owner存在时独立核同context/frame准入、原operation_spec实际参数与当前C14，随后才install；裸host沿原scope，无新模型/权限。CSV保原data_load_error，SQL保原except包装并如实归tool_execution_error。新增真实外部300在独立调用context经原HTTP/票据/host载入，原100、外300完整identity/parent/namespace/盘上原件都保；持久化fault委托原writer真正写成200及新trust后抛一次OSError，严格要求原atomic和loop所有者恢复100、原计划/task/scope/文件/历史。仅静态可达，未签实际通过。
+
+[生命周期独审40](../../artifacts/trusted-answer-recovery-20261027-r2/lifecycle-independent40.json)核真实附件批只在规范原root新建成功后绑定现request_id，C14和公开视图共用只读精确归属；host别名fallback还核真实原件/完整已准入identity及唯一uploaded_file origin。原全局旧uid解析、对象卡、同根/cold选择和D10谓词保持。三新增反例保错票据/普通文件不能消费真选择，以及普通reload不能借旧host别名冒票据；不重构未知冷前卡数据。
+
+[作者独审43](../../artifacts/trusted-answer-recovery-20261027-r2/remaining-authors-independent43.json)核四完整文件原392节点、13旧失败及7原函数迁移：两真实负例一次审核、public reject/missing与真实原件；count2单位按quantity；两表原12/2→1/2/99及stable完整identity/旧答；同请求一次审核；Python7真实程序effect与专业gap、六源60比较claim并存。5格式真实生产失败及6故障原16节点函数字节不改。原CSV前置只材料化原fixture，不冒充实际两轮有限C14。
+
+根以共同原像逐hunk合成owners45，只有turns和domain两文件有不重叠所有者，46再次独立重建13文件全部精确，无额外delta。[应用47](../../artifacts/trusted-answer-recovery-20261027-r2/owners-application47.completed.json)保前后原字节及新d207索引，精确改13路径、其他工作区/.env/HEAD/暂存全部不变。修正归原P2/P3输入/附件所有者，未再修D10证明，C22原两次失败/27原件及old_uid/coldV3未核状态不清零。正常通道空asyncio预检0.000715秒退出；同通道CIM核无旧测试/服务进程（受限通道CIM不可用）。下一步统一冻结完整受影响矩阵，未以独审或应用签运行/阶段通过；Provider及浏览器调用0。
+
+## 10-27 同候选53完整文件48闭合与限定作者61
+
+candidate-owners48把869文件及d207原索引逐SHA冻结，scope44按实际所有者列53完整文件，分20/33两个无交集进程。49独立核六历史collection/ZIP，2400原完整node ID/参数/相对顺序无缺失，恰多3生命周期及9输入反例；两批31目录各自唯一且跨批0交集，两个before逐字节等freeze，869 ZIP每成员SHA一致。收集不签运行通过。
+
+[A原件](../../artifacts/trusted-answer-recovery-20261027-r2/checks/owners-core48/receipt.json)1004项981P/23F，0error/skip，原runner1091.230秒、JUnit1089.141秒、外层1120.855秒；[55独审](../../artifacts/trusted-answer-recovery-20261027-r2/owners-core48-verification55.json)核原collect、唯一start/finish/三阶段、JUnit/result/events同一终局及13847封存成员全部SHA。原pytest进程exit1，父封存wrapper exit0仅证明收据生成并闭合。B原件1408项1400P/8F，0error/skip，原pytest摘要2207.56秒、外层2257.889秒；session50938已实际退出，原子进程exit1、父wrapper0；[64独审](../../artifacts/trusted-answer-recovery-20261027-r2/owners-consumers48-verification64.json)核21526成员及完整原生/JUnit/三阶段终局。两批源码/原索引/.env/HEAD/分支/暂存前后完全相同。没有中断、拼绿或Provider/MCP调用。
+
+五种格式正常换源与原故障函数完整16项均过，原HTTP五参数/真实对象与公式确认、96/86及cold链保持。53独立核长例四份AcceptedAnswer、真实100/200/300字节SHA、3次reload/replace和V1→V2→旧uidV1→coldV3实际到达；duplicate与order两个反例真到upload_object_selection，第三missing被原重试阈值挡，changed及末端完整性未执行。原两次核心失败和本长例失败都保留，不能把execution_guard签为C19反例通过。
+
+31个失败按实际原件归属：storage14是旧测试fault shim不接受on_input_preparation，在首tool_search或直接准入前抛TypeError，原业务guard尚未到达，52保206成员和四份真实TypeError；两表1项在本轮1/2结果/一次审核/旧答/完整身份已核后raw读取返回None，51保真实[99]/[5,6]持久原件，失败时实时phase未保存，synthesis按完成任务与原scope源码推定；新增输入8项中7项先误把native analysis_plan ID等同独立task cursor，真实task与receipt其实有完整跨绑定，另1项在C14授权后改注册callable导致真实外300未入producer，实际返回错误未持久，不补造具体code。其余7项均为streaming_context_cleanup的resume首事件error/无delta，普通stream七项过；第一error正文当前失败栈未存，63沿真实记录核定，不预断生产或作者。
+
+[作者应用61](../../artifacts/trusted-answer-recovery-20261027-r2/test-authors-application61.completed.json)只改四测试文件，所有生产字节、其他工作文件及d207索引/HEAD/.env/暂存完全保留。51持久观察者经independent56核原273与后缀断言；52两行具名kw透明委托经根58完整AST规范对照；54经59核338原件、native分析与task cursor真实关联、synthesis拒raw、真实CSV200委托后独立host300依赖注入及原持久化fault，保9节点和100/200/300；C22-56经60核26断言与四fault原调用AST，原main保duplicate，order/missing/changed各独立新fixture完整真链并本root只尝试一次，新增3必要节点。重附同票据会把400自身加入真实prior_objects而破坏闭链，已明确拒用，不隐藏候选/清counter/改生产或宽code。全部只是实施，尚未证明修正后通过；原失败及未到达边界保留。
+
+## 10-27 流式恢复真实错误65与原所有者夹具69
+
+63静读七个真实SUSPENDED v2记录发现无host_binding/continuation_context，原规范msg_runtime_0与C14虽存在，裸service记录仍未进入本原请求eligible集合；原失败没有error正文。根仅让两个原测试断言携实际event/seen，原14参数、fixture与生产全不变，冻结candidate-resume65后正常通道预检并执行[完整14诊断](../../artifacts/trusted-answer-recovery-20261027-r2/checks/resume-payload65/receipt.json)：7P/7F，原runner12.955秒/外14.978秒，子pytest1/父wrapper0，正常闭合。[66独审](../../artifacts/trusted-answer-recovery-20261027-r2/resume-payload65-verification66.json)核116成员SHA/原14完整ID/三阶段/JUnit及869冻结前后，七真实event一致为“确认不属于当前原请求或其实际选定业务；未恢复旧续接或应用回答。”至此原payload缺口补齐，不再仅按枚举猜停点。
+
+67具体提案经[68独审](../../artifacts/trusted-answer-recovery-20261027-r2/stream-resume-owner-independent68.json)核定，只迁configure_resume到原loop._request_confirmation_candidate：在真实loop.context下沿原request/frame、原同candidate由已有所有者绑定request_only(runtime_turn)、真实continuation/root并request/checkpoint一张SUSPENDED v2卡。只读核绑定，不手写source/eligibility/权限/续接；保全部14参数、close/exception/外context恢复和delta先持久及63诊断。该夹具原本只核kernel生命周期，不改变产品知识首问政策、C14、C12或默认发卡行为。[69应用](../../artifacts/trusted-answer-recovery-20261027-r2/stream-resume-application69.completed.json)仅改一个测试文件，生产/其余工作区及索引/.env/HEAD保持，无新运行。
+
+下一批冻结39项完整input/object与448项完整tabular/storage/stream，五测试文件487为原484加3必要独立反例的静态预测，实际原生收集须逐ID核同。覆盖48全部31失败与完整原参数；不将定点重跑拼为旧2412批通过，不追加纯性能长跑。相关矩阵合格后才冻结新的完整full-offline；原失败、当前未到达的9个输入/持久化及修正后resume边界均待实际证明。
+
+## 10-28 输入39通过与共享夹具所有者75
+
+candidate-replay69全869文件/新d207原索引冻结，原runner内部expected-collection核原484完整ID及3个独立反例，39/448无缺/重复/新增异常；71复核两套31真实目录独立、所有source与freeze相同。为及时反馈，完整输入/admission与stream/storage排前，没有裁参数或减少原文件。
+
+[input70](../../artifacts/trusted-answer-recovery-20261027-r2/checks/input-boundaries70/receipt.json)完整39/39、0F/E/skip，外233.143秒、原pytest及wrapper均exit0；[72独审](../../artifacts/trusted-answer-recovery-20261027-r2/replay70-verification72.json)核原生每节点/阶段/JUnit、2533封存成员及源/索引/环境完全同69。新9真实边界全部首次到达：三种输入成功/真实解析或SQL失败、外部改变后拒绝、原CSV200解析中真正独立host300载入后提交前拒写并保100/300、真正200/新trust写盘后一次OSError回滚原文件/状态/native分析plan及独立taskcursor/scope。完整25对象族含正常三次换源/旧uid恢复/cold300和四独立fault全部通过，原数字/真实卡/原件/预算不减。
+
+[author70](../../artifacts/trusted-answer-recovery-20261027-r2/checks/author-boundaries70/receipt.json)完整448项349P/99F、0E/skip，外270.436秒，子pytest1/父wrapper0均已闭合；72核5469封存成员及全部三阶段/原生/JUnit同终局。stream14实际全过，后续99失败逐项与唯一真实canonical dispatch_task_binding、同session且实际root requirement相交的task1…99对应：全部任务落在首streamcase/tasks，各当前case/workspace/tasks任务文件为0，同失败调用没有成功回执。原数据/方法尚未执行，不能当作算法错或成功拒绝的业务边界。
+
+根在live失败时核到两个串目录实例，再由72完整核99；定位时原批已自然结束，保完整448分母。原stream_loop把module.task_manager换为短命新对象，AgentLoop首次导入TaskTools捕获它；后续shared engine隔离原canonical实例的路径，analysis_flow运行时用canonical而TaskTools仍向旧对象写任务，故原dispatch保护正确拒绝。没有Windows路径错误的实证，不将其归为旧WinError根因；也未重排回去或放松生产守卫。
+
+73限定修正经[74独审](../../artifacts/trusted-answer-recovery-20261027-r2/stream-task-owner-independent74.json)核，仅正向stream_loop沿已有engine方式修改canonical对象的_dir/_next_id_val，并只读核TaskTools引用同对象；pytest正常撤销同两属性。67确认所有者绑定、两测试函数、14参数及诊断字节保持。[75应用](../../artifacts/trusted-answer-recovery-20261027-r2/stream-task-owner-application75.completed.json)仅改一测试fixture，所有生产/其他工作区及原索引/.env/HEAD/暂存保留。测试指南补此夹具隔离规则以防重现。下一批保持stream→storage→tabular原完整448同序新进程复测；input39源/输入/oracle/方法/实现均未改且不使用stream fixture，限定保留其独立证据，不重跑或拼旧全批。448合格后才执行新完整full-offline；浏览器与自然阶段仍未通过。
+
+## 10-28 同序448通过与完整回归准备
+
+[author-order75](../../artifacts/trusted-answer-recovery-20261027-r2/checks/author-order75/receipt.json)按原stream→storage→tabular全部448原生ID/参数/顺序回放，448P/0F/E/skip，外374.007875秒，子pytest/父wrapper均实际exit0。原expected-collection逐字等70真实collection，未裁范围或换顺序。[76独审](../../artifacts/trusted-answer-recovery-20261027-r2/author-order75-verification76.json)核6145封存成员、完整节点/三阶段/JUnit/result/receipt、869源和索引/环境守卫前后完全一致。
+
+原99用例的新节点各P，116真实任务均在本case/workspace/tasks，与其session/新真实requirement/source一致；108成功回执按task cursor/nativeplanSHA/step完整绑定，首stream目录taskfile为0。四个预期导出失败的原零产品/零成功回执断言保留，未伪造算法完成。相关已知问题现在有执行证据；不以这些局部族或固定作者证明全局/自然语义，也不将旧48/70失败覆盖或拼绿。
+
+下一步有限出口为新全候选原生完整收集（保原8798/历史8813）、完整full-offline及当前候选六条正常本地链。六本地30在生产47前，不作本次六链当前通过；重用其冻结原13CSV/20提示/3真实选项、同一独立数学oracle及原run_p7入口。控制路线固定HTTP＋官方IAB同会话验核，视觉能力故障保具名unassessed；先健康检查，使用purpose-built官方浏览器打开当前本地页后，仅作一次有实际初始化状态变化的官方控制预检。没有新浏览器框架/原生Codex窗口绕验收，也没有新增性能硬门或真实Provider调用授权。自然开发反馈仍依唯一计划§8，正式S5仍需新精确批授权。
+
+## 10-28 用户暂停全量与功能，测试系统整改前置
+
+用户C25明确先修测试系统的覆盖、有效性与反馈效率，再按唯一计划继续；专门会话只读系统审计并讨论方案后实施。本会话停止新增功能补丁、测试批及未实施提案，不并行改测试实现。当前仅更新暂停状态与保全记录，产品/测试/脚本代码未改。
+
+[停止现场](../../artifacts/trusted-answer-recovery-20261027-r2/testing-reset-stop-20261028/stop-authority.json)保存用户依据、原生收集/事件、候选及索引原字节。核PID25796/父23000及完整full78命令后停止实际pytest；保父封存wrapper至正常退出，原pytest子退出4294967295（Windows终止值），外层wrapper退出0只代表封存完成。最终原生片段8873收集、7025完成=6913P/110F/2skip，另1节点在途、1847未开始；无最终result/JUnit，绝不签全量。全run原件[wrapper收据](../../artifacts/trusted-answer-recovery-20261027-r2/checks/full78/receipt.json)核71748成员，ZIP SHA f828911d715d5cceaad3b0071d577d3c8b3b1d5fa45df1ff570b77f86c4ddcf7；源869、HEAD/分支/原索引/.env摘要与stage77核同。此后文档暂停状态更新另记，不将其当运行时源码变更。
+
+已完成phase累计7294.869秒，15个超过30秒的节点合计3075.934秒（约42.2%）；三项约594/592/586秒。即使仅移走这些长例，其余已记录执行仍约70分钟，不能只靠slow标记或删少数长例恢复效率。六项最初F2及后续15成本例的独审证明确有正常Loop初态缺字段；原必要范围卡choose_buyers则是full88已存在的另一失败，尚未证明唯一拒绝谓词。最终110失败中仅24份原栈直接含同一frame属性异常，其余不能未经审计泛归一因；也不能把110失败当110独立生产缺陷。原报告93/95和历史失败保留，构造器修复、范围诊断observer均未实施/执行。
+
+HTTP92原47场景/90动作账本已闭，17场景检查失败、10动作blocked、Provider initiated/forbidden均0；预算压力例68曾真实执行后由root调用现有中断API协同取消，原SSE唯一cancelled与durable同sid/turn、1647块/344107原实体bytes完整保留，原200预算边界仍unassessed，不以取消替预算通过。新六链/生命周期后续未启动。核47个实际run-state均为终态后，只停止listener30748/父22376对应自建服务；controller实际exit0、服务受控停止exit-1，所有本批测试/服务PID及8939端口均已闭。固定模型仅机制证据，浏览器重置88仍初始化os error3、无实际UI步骤，G3/G4/H/S5均未通过。输入、所有失败与停止原件保留，不续旧运行身份。
+
+测试系统审计继续沿现有180/PRD及唯一计划，不从测试数量倒推覆盖率。保留、下沉、合并、删除与纯压力拆分须先证明原独有断言的承接；任何数值预算、权限、方法或语义验收变更仍须具名确认。预算优化97等只是未采纳提案，不因已有草案或当前时间成本自动应用。下一步是汇总专项审计及统一整改方案，确认后先修测试系统，再恢复原唯一计划。
+
+
+## 10-28 C26限定测试整改及相关验证完成
+
+用户本会话明确批准先做有效性修正、明确去重和低风险生产优化；合流/减少读取/有条件删除先设计讨论，原文与边界见artifacts/test-quality-implementation-20261028-r1/user-authorization.json。C25全量及功能暂停不恢复。批前869工作文件、原索引102098字节/d207aca4、HEAD/全部dirty及无关草稿已保全；现场无Python测试进程，空asyncio在正常通道0.001019秒正常退出，未启动或干预旧full78。
+
+两条独立所有权流已整合13个代码/测试文件：8测试仅D01/M01/02/03/04/06精确14节点清理、R01两个真实详情原写入/返回引用/内容/SHA有效性、R02原30秒参考改观察及H01重复初始化；生产P05原路径成员判断前移、P04单次validator实例构造共享但全部遍历保留、P08仅纯strict整数validator类复用。另两个既有测试文件各新增一个动态工具合同/第二delivery路径与ID稳定反例。独立静态复核确认其余AST、M05/M07/D02及全部原数值/源/权限/方法不变；没有减读、证明缓存、签名读合流或功能修复。14原node到实际通过见证逐项记录于implemented-node-map.json；D01仅固定历史文本，封存原文，不冒充原产品需求见证。
+
+同一candidate-approved01冻结候选已完成：tq-collect01完整收集8861项、执行0，旧节点除14具名项外及顺序保留；tq-tests02为410通过，外层178.085秒；tq-contracts02为247通过/1跳过，外层214.963秒。唯一跳过为test_artifact_resolver_checks_exact_owned_file_before_publication[symlink]，原因OS不允许符号链接。两组无失败，原生start/finish/三phase报告、JUnit、实际进程退出0一致，62证据路径互不重用；两原件ZIP共5029成员逐SHA核验，869候选文件/原索引/.env在运行及核验期间未变。首次tq-tests01/tq-contracts01因本会话先生成expected清单的命令失败后误启动依赖命令而在argparse前检退出，pytest收集/执行0、run_dir未建；错误与输出完整保留于startup-failures01.json，不拼成测试通过或产品失败。
+
+用户历史/镜像重写建议经三个实际Git锚点比较后部分采用：以当前完整候选镜像为执行基线，历史算法oracle和组织仅作参考；四份既有JSON oracle值已经相同，旧正常链机制已退役部分不能恢复来换速度。结论及原件见historical-baseline-decision.txt及historical-baseline-evidence.json。未整套重写、未建立第二执行测试集。
+
+本包验证结果与闭合见verification.json及completion-receipt.json。最终回写仅本审计文和唯一计划的状态说明，代码/测试/配置/oracle仍为冻结验证字节。没有重启完整全量、功能或Provider；收集、静态和局部绿不签180/77/阶段通过，C25暂停继续。待讨论的具体设计、失效条件及E01—E10有限等价方案放同批deferred-design.txt；未证明原时点间换件/权限/ABA可见性等价的fresh读继续保留，不预报端到端提速。该设计材料不另开执行计划。
+
+## 10-28 C26续办：覆盖承接、故障敏感性及局部成本
+
+用户本会话最新要求仅继续C26并完成相关隔离验证；全量、功能及Provider暂停。恢复时另会话P01试验尚在回滚收尾，核其rollback-receipt01后确认原生产/tests均为C26字节，仅文档变化；没有恢复其试验。完整870文件候选、前像ZIP及原索引在artifacts/test-quality-continuation-20261028-r1保存。本次只新增tests/test_artifact_prefilter_equivalence.py四个节点与文档，没有新增生产变更。180/77保护、14删除的原件/AST/实际保留见证及R01/R02有效范围均独立复核；静态历史线索不作为当前180项语义通过。
+
+四个新增P05节点用真实工具/回执/图表和清单核完整五元产品。main01的4F来自helper额外零gap假设，原chart确有native_unsupported诊断；一次限定修正后严格核唯一诊断绑定该真实chart回执，仍不吞其他gap、不改生产。main02的75节点均P，但成本插件执行历史schema的相对导入缺package身份，在sessionfinish抛ImportError，实际runner3且原生session_finish未完成，不签正常通过。原控制字节、失败栈、两批ZIP及修正说明全部保留。成本观察拆开后一批main03的75P/0F/0skip及runner0/外层0正常闭合，22.3546秒；cost01两原节点重复复测P及runner0，8.55395秒，不增加独有覆盖计数。
+
+三组故障各沿原runner新进程/31目录，在原R01两个节点的真实load及真实persist观察完成后分别缺件、截断为可解析非空JSON、只改错返回引用。六项均精确在原is_file/SHA/refs断言失败，原生FAIL及runner1保留；setup/teardown全P、fired/restored均真，不用xfail或任意早异常代签。三组外层6.4488/6.5805/6.8170秒。七批217证据分区无复用，483个ZIP成员逐原字节/SHA核验，五final具名预期及源/环境/真实OS闭合独审见independent-verification.json。main批expected列表次序与实际不同但精确集合相同；实际finish顺序同实际collection，不伪称expected列表同序。
+
+同输入五轮交替中位数：P04每50次合同校验265.19→221.71ms约16.4%；P08每500次参数校验169.31→11.37ms约93.3%，20次纯类型构造20→1；P05每3次真实collect100.39→93.20ms约7.2%，resolver6→1，观测Path.read_bytes 15→13。完整输出等价，相关原件/权限与fresh核验不减。这些仅局部样本，不证明小时级全量已解决；原重复清理自身耗时收益很小，不编造全局提速比例。
+
+收尾独审发现raw index从d207…变e824…后立即停签证保全，逐条二进制与实际暂存输出核得仅3条mtime秒/纳秒变化；868条路径/顺序/mode/OID/flags及扩展相同，暂存区空，870冻结文件SHA同。各已封存批before/after均原d207，漂移在这些观察之后、来源未知；旧freeze/launcher未改，未回写索引。原件及独审见index-drift-audit.json。最终仅回写状态文档，执行文件不变。详细结果与仍待讨论P01/02/03/06/07、D02/M05/M07等设计见同包report.md和上一包deferred-design.txt；C26限定补强闭合，测试系统全局仍未签合格，不恢复全量/功能/Provider。
+
+
+## 2026-10-28 首包限定复测实际收尾
+
+唯一计划§5已纠正180/77重复盘点表述：保留固定覆盖基线和仍适用的合格证据，只增量核真实受影响责任链及具体缺口，不用整行未签收抹去旧证据。
+
+用户具名批准三项修正后，candidate03同冻结源原54项51P/3F，原4正常链3P/1F；原31文件及两个C14/F2函数2047项完整执行2038P/8F/1 OS symlink skip，1832.405秒。保全31隔离、原生分母/失败、源/索引/环境及原件，三正常链cold/export已独审，完整批独审沿具名收据，不由本日志代签。首包未通过，窗口30/完整分组/重采样等边界具名保留；已确认来源reader、原问全文及错误归类问题，未继续修补。依“再失败只诊断”，没有重开批次、全量或Provider。当前状态与唯一剩余工作见唯一计划，具体原件/归因/耗时见artifacts/shared-contract-implementation-20261028-r1/report.md；不将30分32秒外推为全量效率合格。

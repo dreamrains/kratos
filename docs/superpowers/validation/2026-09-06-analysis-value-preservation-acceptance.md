@@ -2,7 +2,7 @@
 
 整理：2026-10-10。保留原84个编号的首次定义、输入、预期及附加条件。旧阶段状态/命令/实施记录已[原字节归档](../../audit/archive/2026-10-10-plan-reset/docs/superpowers/validation/2026-09-06-analysis-value-preservation-acceptance.md)。原测试落点仅作追溯，不要求恢复已退役模块。
 
-当前机制、证据等级、硬门与评分以[统一验收](2026-09-30-trusted-answer-pipeline-acceptance.md)为准；阶段状态仅见[唯一总计划](../plans/2026-09-22-analysis-agent-trust-reset-plan.md)。下表的“原预期”是原行为出处；有明确替代时以该行“当前适用”裁决旧机制，不同时维护两种实现。
+当前机制、证据等级、硬门与评分以[统一验收](2026-09-30-trusted-answer-pipeline-acceptance.md)为准；阶段状态仅见[唯一总计划](../plans/2026-11-04-requirements-convergence-plan.md)。下表的“原预期”是原行为出处；有明确替代时以该行“当前适用”裁决旧机制，不同时维护两种实现。
 
 ## 1. 原编号与当前适用
 
