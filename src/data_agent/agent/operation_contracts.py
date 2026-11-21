@@ -210,6 +210,16 @@ def single_task_update_fields(data):
             if data.get(key)}
 
 
+def task_update_fields(data, *, batch=False):
+    """The existing single defaults and batch explicit null/empty distinction."""
+    changes=task_workflow_fields(data) if batch else single_task_update_fields(data)
+    changes={key:value for key,value in changes.items() if value is not None}
+    for key in ('status','owner'):
+        if key in data and (data[key] is not None if batch else bool(data[key])):
+            changes[key]=data[key]
+    return changes
+
+
 def ordinary_task_creation_fields(data, project_name, item=None):
     """One interpretation of the existing ordinary metadata defaults and batch overrides."""
     fields = {key: data.get(key, '') for key in
@@ -283,7 +293,7 @@ def resolve_task_result_bindings(record, frozen, originals):
                     'authorization_digest': record['input_digest'], 'slot': slot,
                     'approved_call_id': producer['call_id'], 'actual_call_id': receipt.get('tool_call_id')}
         if (receipt.get('task_action_binding') != expected or receipt['tool_name'] != 'task_create'
-                or receipt['arguments'] != producer['action']['arguments']):
+                or operation_spec(receipt['tool_name'],receipt['arguments']) != producer['action']):
             raise ContractError('task_result_reference', '前序原件不属于准确已批创建动作。')
         task_id, instance = task_result_identity(result)
         path = binding['argument_path']

@@ -115,6 +115,7 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(engine,tm
  with monkeypatch.context() as m:
   fired=_planning_fault(m,action,mode)
   with app.test_client() as http:
+   reviewer.review_originals.add(prompt)
    ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket};response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None);answer=read_answer(sid,message['answer_ref']) if message else None;loop=manager.get(sid);state=loop.context.analysis_state;rows=state.data_requirements if action=='record_data_requirement' else [state.analysis_spec or {}];ghost=any(r.get('id')=='new_'+action for r in rows);files=list((cfg.sessions_resolved/sid/'analysis_flow').glob('*.json'));planning_files=[{'path':str(p),'hex':p.read_bytes().hex()} for p in files if json.loads(p.read_text(encoding='utf-8')).get('id')=='new_'+action]
  folder=_planning_capture(cfg,'normal_'+action+'_'+mode,{'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'model_calls':model.calls,'action':action,'mode':mode,'state':state.to_dict(),'ghost':ghost,'planning_files':planning_files,'fired':fired,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex(),'provider_calls':0})
@@ -171,6 +172,7 @@ def test_saved_planning_record_has_original_effect_without_business_or_data_fact
         [(action, arguments)], lambda row: row['kind'] == 'effect', available=review_kind == 'operation')
     sid='sv_'+str(_planning_actions.index(action))+'_'+review_kind[0]
     with app.test_client() as http:
+        reviewer.review_originals.add(content)
         response=http.post('/api/chat',json=dict(session_id=sid,message=content))
         events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
         refreshed=http.get('/api/sessions/'+sid).get_json()

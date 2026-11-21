@@ -1167,6 +1167,7 @@ def test_task_result_reference_refuses_unbound_producers_and_changed_actions(eng
     original=task_manager._path(foreign['id']).read_bytes()
     class RefFault(_TaskScopeModel):
         def review_live(self,view):
+            self.validate_review_input(view)
             from data_agent.llm.client import Response
             self.audit_requests.append(deepcopy(view))
             assert all(p['kind']=='request' for p in view['parts'].values())

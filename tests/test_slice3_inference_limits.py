@@ -44,7 +44,7 @@ def test_original_n_retention_observation_action_and_no_inference_cross_interfac
         assert all(c['dataset']=='ret_a' for c in q['claims'])
         assert not any('预测' in c['label'] for c in q['claims'])
         if case=='unavailable':raise OSError('frozen unavailable audit')
-        return _n_audit_response(q,{text:expected},coverage_outcome='satisfied' if expected=='accept' else 'missing')
+        return _n_audit_response(q,{text:expected},coverage_outcome='satisfied' if expected=='accept' else 'missing',originals=['F-RET7：留存为小数比例；交付全部D1至D7实际观察、D30未知边界及明确条件的补数/试点建议。'])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0]
     point=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['points',6,'y'])
@@ -129,7 +129,7 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
         q=json.loads(messages[0]['content']);audits.append(q)
         assert {c['dataset'] for c in q['claims']}=={'experiment','orders'}
         assert any(c['dataset']=='experiment' and c['value']==raw['p_value'] for c in q['claims'])
-        return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied')
+        return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied',originals=['分别给出experiment实际DID检验与orders记录数；experiment的检验不能证明orders差异不显著。'])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess);snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0]
     test=next(c for c in host['claims'] if c['scope']['dataset']=='experiment' and c['basis_refs'][0]['result_path']==['p_value'])
     count=next(c for c in host['claims'] if c['scope']['dataset']=='orders' and c['label']=='记录数')
@@ -230,8 +230,9 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
                 traceback.print_exc()
                 raise
         def review_live(self,view):
+            self.validate_review_input(view)
             self.audits.append(deepcopy(view))
-            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied')
+            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[self.original_request])
     quote=('交付experiment的实际DID p值和orders记录数' if case=='method_mixed' else '交付各表全部实际观测')
     prep=[('start_analysis',{'datasets':names,'obligations':[
         {'dataset':name,'source_text':quote} for name in names]}),*prep]
@@ -566,7 +567,7 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate);record=service.checkpoint(loop.session_id);service.respond(loop.session_id,candidate.confirmation_id,response,record.version,'real_business_choice')
     rid,result,_=_p1_original_call(loop,route,tool,args);audits=[]
     def assess(messages,**kw):
-        q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied')
+        q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='satisfied',originals=[span+'：保留当前真实描述结果和方法限制，不把业务确认当成因果或外推验证。'])
     from data_agent.agent.publication.snapshots import current_confirmation_refs
     from data_agent.agent.publication.contracts import HostSnapshot
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)

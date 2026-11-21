@@ -313,7 +313,8 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
                     {'text':'项目统计约定的显著性水平为'},{'ref':ref},{'text':'。'}]})
             return response
     main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True)
-    reviewer=_NativeProductModel('',None,None,{},[],expected_root_kind='explanation',expected_result_available=True,authorization_permissions='none')
+    reviewer=_NativeProductModel('',None,None,{},[],expected_root_kind='explanation',expected_result_available=True,authorization_permissions='none',review_original='什么是p值，如何正确解释？')
+    reviewer.review_texts.update({text,'项目统计约定的显著性水平为0.01。'})
     app,_=_app(main,reviewer)
     with app.test_client() as http:
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':'什么是p值，如何正确解释？'}))

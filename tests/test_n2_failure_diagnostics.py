@@ -248,12 +248,14 @@ def test_formal_cards_consume_actual_selection_and_do_not_promote_unselected_rec
         def chat(self,messages,system='',**kwargs):
             if system!=INSTRUCTIONS:return super().chat(messages,system=system,**kwargs)
             q=json.loads(messages[-1]['content']);self.wire.append(q)
+            self.validate_review_input(q)
             assert bool(q['products']) is selected
             return Response(text=encode({'command':'submit_review','decisions':{
                 slot:{'disposition':'accept' if selected else 'gap','reason':'Actual selected original count present.' if selected else 'Requested count is not in retained composition.'}
                 for slot in q['parts']}}))
     main=SelectingMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     reviewer=Review();loop.client,loop.auxiliary_llm_client=main,reviewer
+    reviewer.review_originals.add('只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')
     assert len(reviewer.wire)==1
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])

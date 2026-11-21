@@ -130,6 +130,8 @@ def test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_control
 
     main, reviewer = Main(), Review()
     loop.client, loop.auxiliary_llm_client = main, reviewer
+    reviewer.review_originals.add(original)
+    reviewer.review_texts.update([good])
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
     assert answer and good in answer['body'] and '非法缺part_id' not in answer['body']

@@ -80,6 +80,7 @@ def _run(engine,monkeypatch,form,wire,*,prohibited):
         author.actions=[('ask_user_question',{'question':'请确认当前业务口径'})]
         original='请将本附件加载为 m06_promo。销售额对应amount，请先确认映射再分析。'
         if prohibited:original+='不要分析本附件。'
+        review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[ticket],'message':original}))
     loop=manager.get(sid);state=loop.context.analysis_state
     loads=[r for r in state.tool_receipts if r['tool_name']=='load_data']

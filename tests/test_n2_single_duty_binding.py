@@ -75,7 +75,7 @@ def curve_review(engine, monkeypatch):
                                'scenario_points': [30], 'value_scale': 'unknown'})],
             lambda row: row.get('target', {}).get('business_product', {}).get('kind') == 'series',
             [{'purpose': 'limitation', 'text': content}])
-        reviewer = RemainingReview()
+        reviewer = RemainingReview(originals=[scenario['prompts'][0] + '\n' + original],texts=[content])
         reviewer.authorization_permissions = ('tool_search', 'load_data', 'start_analysis', 'curve_fitting')
         app, manager = _app(fixed_client(author, sent), fixed_client(reviewer, sent))
         sid = 'curve_duty_review'

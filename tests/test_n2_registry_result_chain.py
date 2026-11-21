@@ -88,6 +88,8 @@ def test_sealed_search_and_named_near_misses_do_not_hide_identity_detail(engine,
         ('tool_search',{'keyword':'compare_periods'})],lambda row:False,
         [{'purpose':'interpretation','text':'目录详情只用于导航，不构成业务计算结果。'}])
     loop.client,loop.auxiliary_llm_client=main,MetadataReview()
+    loop.auxiliary_llm_client.review_originals.add(prompt)
+    loop.auxiliary_llm_client.review_texts.update(['目录详情只用于导航，不构成业务计算结果。'])
     loop.run_turn_structured(prompt)
     assert not main.errors,main.errors
     returned=[json.loads(m['content']) for m in loop.messages if m.get('name')=='tool_search' and m['role']=='tool']
@@ -166,6 +168,8 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'M01-action.csv')},content_type='multipart/form-data').get_json()
         main.tickets={'M01-action':ticket}
+        reviewer.review_originals.add(prompt)
+        reviewer.review_texts.update(['净贡献随金额增加，但窗口成本每单也上升。所示为当前文件的描述性比较，不证明活动效果。',ACTION])
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]}))
         assert not main.errors,main.errors
         assert main.permitted_catalogue_seen

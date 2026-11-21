@@ -117,6 +117,8 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
             assert upload.status_code == 200
             tickets.append(upload.get_json())
         author.tickets = {name: ticket for name, ticket in zip(SOURCES, tickets)}
+        reviewer.review_originals.add(request or prompt(wording))
+        reviewer.review_texts.update(['两日样本仅作描述性比较；单位未声明。'])
         events = _events(http.post('/api/chat', json={
             'session_id': sid, 'message': request or prompt(wording), 'uploads': tickets}))
         loop = manager.get(sid)

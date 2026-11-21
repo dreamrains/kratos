@@ -84,6 +84,8 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
                 return Response(text=json.dumps(raw,ensure_ascii=False))
             return response
     review=Review();loop.client,loop.auxiliary_llm_client=main,review
+    review.review_originals.add('分别比较两日原金额并展示正式图，写明边界。')
+    review.review_texts.update(['仅比较当前两个单日观测，单位未知；不作因果或预测验证。'])
     events=list(loop.stream_turn('分别比较两日原金额并展示正式图，写明边界。'))
     assert not main.errors
     assert not [e for e in events if e['type']=='error'], {'events':events,'calls':main.calls}
@@ -140,6 +142,8 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
                 if p['kind']=='text':raw['decisions'][slot]={'disposition':'fix','fixed_text':good,'reason':'一种推断前提不能扩成所有描述方法禁用。'}
             return Response(text=json.dumps(raw,ensure_ascii=False))
     review=Review();loop.client,loop.auxiliary_llm_client=main,review
+    review.review_originals.add('报告记录数与金额合计，说明可做分析的条件和边界。')
+    review.review_texts.update(['当前常数序列不适用任何趋势方法。'])
     loop.run_turn_structured('报告记录数与金额合计，说明可做分析的条件和边界。')
     assert not main.errors and len(review.wire)==1
     assert all(METHOD_SCOPE_GUIDANCE in v['model_view_instruction'] for v in main.views)
@@ -165,6 +169,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
                 metadata.write_text(json.dumps(p,ensure_ascii=False),encoding='utf8')
             return response
     review=Change();loop.client,loop.auxiliary_llm_client=main,review
+    review.review_originals.add('比较两日原金额并展示正式图。')
     events=list(loop.stream_turn('比较两日原金额并展示正式图。'))
     assert len(review.wire)==1 and review.original
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -216,6 +221,8 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
             assert read_answer(sid,ref)['answer_id']==ref['answer_id']
         before=deepcopy(loop.context.analysis_state.tool_receipts)
         prior_roots={r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('request_root')}
+        reviewer.review_originals.add('好的，继续。')
+        reviewer.review_texts.update(['保留原六源事实，尚缺少可核的正式图表，不能宣称原问完整完成。'])
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':'好的，继续。'}))
         assert not main.errors,main.errors
         _,_,answer=_answer(http,manager,sid,events)

@@ -224,8 +224,9 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
         # Fixed transport accepts wiring; each test retains its own original
         # numerical, scope, permission and missing-delivery oracle.
         loop.client = _NativeProductModel('', None, None, None, [])
-    if isinstance(loop.client,_NativeProductModel):
-        loop.client.review_originals.add(content)
+    for author in (loop.client,loop.auxiliary_llm_client):
+        if isinstance(author,_NativeProductModel):
+            author.review_originals.add(content)
 
 
 def rejected_untyped_terminal(loop, raw):
@@ -357,9 +358,12 @@ class _NativeProductModel:
         self.reload_targets=frozenset(reload_targets)
         self.authorization_requests=[]
         self.preparatory_calls=list(preparatory_calls)
-        self.review_hypotheses={candidate['statement'] for name, values in
-            [*self.preparatory_calls, *(([(tool,args)]) if tool else [])]
-            if name=='propose_hypotheses' for candidate in values.get('candidates',())}
+        self.review_hypotheses=set()
+        for name,values in [*self.preparatory_calls,*([(tool,args)] if tool else [])]:
+            candidates=values.get('candidates') if name=='propose_hypotheses' and isinstance(values,dict) else None
+            for candidate in candidates if isinstance(candidates,list) else ():
+                if isinstance(candidate,dict) and isinstance(candidate.get('statement'),str):
+                    self.review_hypotheses.add(candidate['statement'])
         # Explicit fixture declarations now travel through the producer's
         # public arguments, rather than the retired public plan tool.
         from data_agent.tools.registry import registry
@@ -423,12 +427,9 @@ class _NativeProductModel:
         # Host provenance assertions are separate from the lean model view.
         if not hasattr(self,'host_review_requests'):self.host_review_requests=[]
         self.host_review_requests.append(deepcopy(request))
-    def review_live(self, view):
-        """Fixed transport verdicts. Test-specific semantics stay in the test."""
-        from data_agent.llm.client import Response
-        self.audit_requests.append(deepcopy(view))
-        decisions = {}
-        for slot, part in view['parts'].items():
+    def validate_review_input(self, view):
+        """Only explicit fixture originals, prose and candidates may receive votes."""
+        for part in view['parts'].values():
             if part['kind']=='request':
                 originals={value.partition('\n分析文件: ')[0] for value in self.review_originals}
                 if hasattr(self,'original_request'):originals.add(self.original_request.partition('\n分析文件: ')[0])
@@ -443,10 +444,18 @@ class _NativeProductModel:
                 assert part['text'] in authored, 'Unknown open text cannot be accepted by a fixed author'
             elif part['kind']=='hypothesis':
                 assert part['text'] in self.review_hypotheses or part['text'] in getattr(self,'hypothesis_relations',{}), 'Unknown hypothesis cannot be accepted by a fixed author'
-            elif part['kind']=='style':
+            elif part['kind'] in {'style','constraint'}:
                 assert part['text'].partition('\n分析文件: ')[0] in {value.partition('\n分析文件: ')[0] for value in self.review_originals} | {getattr(self,'original_request','').partition('\n分析文件: ')[0]}
             else:
                 raise AssertionError('No fixed verdict author for this part kind')
+
+    def review_live(self, view):
+        """Fixed transport verdicts. Test-specific semantics stay in the test."""
+        from data_agent.llm.client import Response
+        self.validate_review_input(view)
+        self.audit_requests.append(deepcopy(view))
+        decisions = {}
+        for slot, part in view['parts'].items():
             row = {'disposition': 'gap' if part['kind']=='request' and self.expected_result_available is False else 'accept',
                    'reason': '固定作者验证开放段传输'}
             if part['kind'] == 'hypothesis':

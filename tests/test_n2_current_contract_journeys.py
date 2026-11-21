@@ -32,6 +32,7 @@ class CurrentWindowAuthor(DirectMain):
         return response
 
     def review_live(self,view):
+        self.validate_review_input(view)
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(view))
         roots=[slot for slot,p in view['parts'].items() if p['kind']=='request']
@@ -125,6 +126,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             assert system == INSTRUCTIONS and not tools
             q = json.loads(messages[-1]['content'])
             assert q['protocol'] == PROTOCOL and 'requests' not in q
+            self.validate_review_input(q)
             self.audit_requests.append(q)
             # A reviews the whole original, including available context; a
             # preview must never become a presented result or completion proof.
@@ -155,7 +157,10 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
 
     # A: one review sees the full original and retained composition.
     # The host independently proves each actual product and render span.
-    reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True)
+    reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True,review_original=original)
+    reviewer.review_texts.update({
+        '当前文件为描述统计范围，单位未声明，不证明活动因果效果或未来趋势。',
+        '建议先确认amount单位及订单标识，再按相同口径收集后续数据；若口径改变或结果无法复核，停止比较并先排查来源。'})
     main = Main('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [], expected_result_available=True,
         batch_actions=True)
@@ -170,6 +175,12 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
     def observe(loop, *args, **kwargs):
         try:
             for event in stream(loop, *args, **kwargs):
+                identities=loop.context.workspace._publication_source_identities()
+                if main.dataset in identities:
+                    identity=identities[main.dataset]
+                    assert {origin['file_sha256'] for origin in identity['source_origins']}=={main.ticket['sha256']}
+                    version=identity['version_id']
+                    reviewer.review_texts.add(f'当前上传销售订单共有12条记录，amount合计120。来源为M01-sales.csv，来源版本 {version}，起于 2026-09-01；amount单位未声明。这里只是当前文件的描述统计，不证明活动因果效果或未来趋势。')
                 if event['type'] == 'error':
                     observed_errors.append(event)
                 yield event

@@ -100,7 +100,7 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
                 from data_agent.llm.client import Response
                 return Response(text=json.dumps(body,ensure_ascii=False))
             return response
-    app,manager=_app(first,Gap())
+    app,manager=_app(first,Gap(originals=[matrix['prompts'][0]],texts=[note]))
     sid='partial_composition_six'
     with app.test_client() as http:
         tickets={n:http.post('/api/upload',data={'file':(io.BytesIO(sealed_file(n+'.csv')),n+'.csv')},content_type='multipart/form-data').get_json() for n in names}
@@ -114,7 +114,7 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
         follow=ReceiptAuthor([('continue_analysis',{})],missing,
             [{'purpose':'interpretation','text':'补齐缺失原值后保留所有来源的既有比较与正式图，不作跨源合计。'}])
         follow.authorization_permissions=('continue_analysis',)
-        review=RemainingReview()
+        review=RemainingReview(originals=matrix['prompts'],texts=['补齐缺失原值后保留所有来源的既有比较与正式图，不作跨源合计。'])
         loop.client,loop.auxiliary_llm_client=follow,review
         ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][1]}))
         _,current_saved,answer=_answer(http,manager,sid,ev)
@@ -180,6 +180,8 @@ def test_original_illegal_replacements_first_feedback_then_one_legal_submission(
         [{'purpose':'interpretation','text':'记录数是当前同来源范围的描述性结果。'}])
     review=RemainingReview()
     loop.client,loop.auxiliary_llm_client=main,review
+    review.review_originals.add('报告orders记录数并解释口径。')
+    review.review_texts.update(['记录数是当前同来源范围的描述性结果。'])
     loop.run_turn_structured('报告orders记录数并解释口径。')
     assert main.checked and not main.errors,main.errors
     answer=loop._accepted_answer

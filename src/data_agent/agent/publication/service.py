@@ -422,8 +422,8 @@ class PublicationService:
                 proposal_parts.append({'part_id':pid,'kind':'request','purpose':'business_obligation',
                     'text':original['text'][duty['source']['start']:duty['source']['end']],
                     'requirement_ids':list(original['requirement_ids']),
-                    'claim_refs':[ref for ref in duty['products'] if ref in claims],
-                    'support_refs':list(duty['products']),
+                    'claim_refs':[ref for ref in duty.get('products',()) if ref in claims],
+                    'support_refs':list(duty.get('products',())),
                     'business_obligation':{'kind':delivery['kind'],'scope':scope}})
         audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts
         if not audit_parts:

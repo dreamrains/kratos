@@ -140,6 +140,7 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
                             ('preview_data', {'name': 'orders', 'n': 2})],
                            lambda row: row.get('target', {}).get('tool') == 'preview_data')
     loop.client, loop.auxiliary_llm_client = author, RemainingReview()
+    loop.auxiliary_llm_client.review_originals.add('预览 orders 的前两行。')
     loop.run_turn_structured('预览 orders 的前两行。')
     state = loop.context.analysis_state
     receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'preview_data']
@@ -619,6 +620,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
             return response
 
         def review_live(self, view):
+            self.validate_review_input(view)
             self.audit_requests.append(deepcopy(view))
             decisions = {slot:({'disposition':'accept','relation':'unresolved','limitations':[],
                 'reason':'独立作者核候选边界保留。'} if part['kind']=='hypothesis' else
@@ -626,6 +628,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
                 for slot,part in view['parts'].items()}
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions}))
     model = Rewrite()
+    model.review_texts.add('以下保留原始数值、来源、单位及描述性证据边界。')
     loop.client = loop.auxiliary_llm_client = model
     snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn
     in_commit, commit_projections, selected_baselines = [], [], []
@@ -727,6 +730,8 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                         {'text':'，来自原数据全表的描述性求和，不表示因果。'}]}]}
             return response
     model=ReadMain()
+    model.review_texts.update({'原合计为180，来自原数据全表的描述性求和，不表示因果。',
+        '原证据未完整读取，本轮不发布原合计的数值说明。'})
     model.expected_result_available=complete
     loop.client=loop.auxiliary_llm_client=model
     loop.run_turn_structured('请解释原amount合计的来源，不重新计算。')

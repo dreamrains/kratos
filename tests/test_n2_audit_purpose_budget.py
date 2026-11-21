@@ -119,6 +119,8 @@ def test_host_numeric_issue_uses_original_B_before_narrow_actual_audit(engine,tm
     loop.client=main
     loop.auxiliary_llm_client=LLMClient(model_id='openai/glm-5.3',max_tokens=65536,timeout=900,
         transport=raw,request_policy=ONE_SHOT)
+    review.review_originals.add('报告orders记录数，并说明解释和边界。')
+    review.review_texts.update([GOOD,FIXED])
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     answer=loop._accepted_answer
     assert answer and GOOD in answer['body'] and FIXED in answer['body'] and '9999' not in answer['body']

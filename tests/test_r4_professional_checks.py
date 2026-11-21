@@ -166,6 +166,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
     judgments = {}
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
+            self.validate_review_input(view)
             from data_agent.agent.publication.contracts import encode
             from data_agent.llm.client import Response
             self.audit_requests.append(deepcopy(view))
@@ -175,7 +176,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
                 if part['kind'] != 'text':
                     continue
                 prose = part['text']
-                duties = [view['duties'][key] for key in part.get('duties', [])]
+                duties = [original]
                 if prose in {BAD_MATH, GOOD_MATH}:
                     source, = [facts[ref] for ref in part['sources'] if
                                isinstance(facts[ref]['value'],dict) and 'amount' in facts[ref]['value']]
@@ -202,15 +203,22 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
                 judgments[prose] = verdict
                 decisions[slot] = verdict
             assert set(judgments) == set(part['text'] for part in content)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request':
+                    assert part['text']==original and part['segments']
+                    decisions[slot]={'disposition':'gap' if required_missing else 'accept',
+                        'reason':'保留独立10/40合计、不同窗口日均与原条件；原问必需门槛无依据时不能签完成。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
 
     reviewer=Reviewer('', 'basis_sales','compare_periods',args,[])
+    reviewer.review_texts.update({BAD_GATE,BAD_MATH,GOOD_MATH,GOOD_GATE,GOOD})
     app,manager=_app(main,reviewer);sid='professional_'+str(required_missing)
     with app.test_client() as http:
         main.ticket=_upload(http,'basis_sales.csv',b'date,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,20\n')
         original='报告本附件9月1日与2至3日amount合计及日均，保留描述性边界。'
         if required_missing:original+='给出有依据的行动门槛。'
         else:original+='我的规则：未来同口径合计达到第一期合计时再继续核对，否则停止。'
+        reviewer.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[main.ticket],'message':original}))
         assert [v['status'] for k,v in events if k=='turn_end']==['completed']
         assert not [v for k,v in events if k=='error']

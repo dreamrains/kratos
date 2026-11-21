@@ -206,6 +206,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         def chat(self,messages,system='',**kw):
             if system!=INSTRUCTIONS:return super().chat(messages,system=system,**kw)
             q=json.loads(messages[-1]['content']);self.wire.append(q)
+            self.validate_review_input(q)
             texts=[p['text'] for p in q['parts'].values() if p['kind']=='text']
             if not self.follow:
                 assert not texts and len(q['products'])==6
@@ -230,12 +231,15 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     sources = '\n'.join(f'分析文件: M03-source-{i}.csv' for i in range(1, 7))
     attributed = '请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化。'
     with app.test_client() as http:
+        review.review_originals.add(attributed + prompt + '\n' + sources)
         loop, ref, old = _first_six_source_answer(http, manager, first, sid, attributed + prompt + '\n' + sources)
         original_path = cfg.sessions_resolved / sid / ref['path']
         before = original_path.read_bytes()
         if readback:
             review.authorization_permissions = ('continue_analysis',)
             loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda p: False), sdk)
+            review.review_originals.add('好的，继续。')
+            review.review_texts.update([prose[history_part]])
             ev = _events(http.post('/api/chat', json={'session_id': sid, 'message': '好的，继续。'}))
             _, _, inherited = _answer(http, manager, sid, ev)
             assert all(o['status']=='answered' for o in inherited['requirement_outcomes'])
@@ -249,6 +253,8 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         review.authorization_permissions = ('tool_search', 'read_file', 'continue_analysis')
         loop.client = fixed_client(follow, sdk)
         question = '基于刚才六来源结果，解释为什么相对变化一致而绝对变化不同，不要只回原答链接，也不要重复计算。'
+        review.review_originals.add(question)
+        review.review_texts.update([prose[history_part]])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))
         _, message, answer = _answer(http, manager, sid, events)
     _check_context_view(follow, old)
@@ -287,7 +293,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
     assert case['product_slot_count'] == 72 and case['model_view_issue']['code'] == 'publication_context_size'
     _, cfg = engine
     original_prompts = json.loads(MATRIX.read_bytes())['scenario_inputs']['M03']['prompts']
-    first, review = _six_source_author(charts=True, prompt=original_prompts[0]), RemainingReview()
+    first, review = _six_source_author(charts=True, prompt=original_prompts[0]), RemainingReview(originals=original_prompts)
     sdk = []
     app, manager = _app(fixed_client(first, sdk), fixed_client(review, sdk))
     sid = 'six_sources_actual_third'
@@ -298,6 +304,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         before = aa.read_bytes()
         review.authorization_permissions = ('continue_analysis',)
         loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda row: False), sdk)
+        review.review_originals.add(original_prompts[1])
         ev = _events(http.post('/api/chat', json={'session_id': sid, 'message': original_prompts[1]}))
         _, _, inherited = _answer(http, manager, sid, ev)
         assert all(row['status'] == 'answered' for row in inherited['requirement_outcomes'])
@@ -307,6 +314,8 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         follow = _ContextAuthor(old, reason, continued=False)
         loop.client = fixed_client(follow, sdk)
         review.authorization_permissions = ('tool_search', 'read_file')
+        review.review_originals.add(question)
+        review.review_texts.update([reason])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))
         _, _, answer = _answer(http, manager, sid, events)
     _check_context_view(follow, old)

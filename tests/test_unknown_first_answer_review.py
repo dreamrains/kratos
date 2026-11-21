@@ -25,11 +25,13 @@ HONEST_GAP = "当前没有可定位的数据范围，尚未执行分析，请提
 FALSE_TOTAL = "The total amount in this dataset is 1200."
 
 
-def _reviewed_consultation_transport(kwargs):
+def _reviewed_consultation_transport(kwargs, original, reply):
     """Fixed semantic oracle for the original knowledge examples, no routing patch."""
     from data_agent.llm.client import _request_purpose
     if _request_purpose.get()!='publication_review':return None
     view=json.loads(kwargs['messages'][-1]['content'])
+    assert [part['text'] for part in view['parts'].values() if part['kind']=='request']==[original]
+    assert all(part['kind'] in {'request','text'} and part['text'] in {original,reply} for part in view['parts'].values())
     return NS(choices=[NS(message=NS(content=json.dumps({'command':'submit_review',
         'decisions':{slot:{'disposition':'accept','reason':'Independent original knowledge example oracle, no dataset fact.'}
                      for slot in view['parts']}},ensure_ascii=False),tool_calls=[]),finish_reason='stop')],usage=None)
@@ -46,11 +48,11 @@ def _ordinary_sdk_response(name, args, *, stream=False):
     return NS(choices=[NS(message=NS(content=text, tool_calls=calls), finish_reason=finish_reason)], usage=None)
 
 
-def _ordinary_knowledge_transport(kwargs, reply):
+def _ordinary_knowledge_transport(kwargs, reply, *, original):
     from data_agent.llm.client import _request_purpose
     if _request_purpose.get() == 'execution_authorization':
         return _ordinary_sdk_response('submit_authorization', {'allowed_slots': [], 'reason': 'current_request'})
-    review = _reviewed_consultation_transport(kwargs)
+    review = _reviewed_consultation_transport(kwargs,original,reply)
     if review is not None:
         return review
     return _ordinary_sdk_response('submit_answer', {'content': [{'purpose': 'knowledge', 'text': reply}]},
@@ -82,7 +84,7 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
             if sum(p == 'main' for p, _ in calls) == 1:
                 return _ordinary_sdk_response('describe_dataset', {'name': 'orders'}, stream=True)
             return _ordinary_sdk_response(None, {}, stream=True)
-        return _ordinary_knowledge_transport(kwargs, reply)
+        return _ordinary_knowledge_transport(kwargs, reply,original=question)
 
     loop.client = LLMClient(model_id="private/consultation", transport=transport)
     loop.auxiliary_llm_client = loop.client
@@ -147,18 +149,16 @@ def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine)
     contract = json.loads(Path("scripts/testing/p08_real_matrix_contract.json").read_text(encoding="utf-8"))
     first, second = contract["scenario_inputs"]["M01"]["prompts"][:2]
     followup = "你刚才说的观察窗是什么意思？"
-    answers = iter(["p 值以零假设成立为条件。", "留存分析需要定义观察窗。", "观察窗是用户有机会发生回访的时间区间。"])
+    answers = dict(zip((first,second,followup),["p 值以零假设成立为条件。", "留存分析需要定义观察窗。", "观察窗是用户有机会发生回访的时间区间。"]))
     calls = []
     generation_calls = []
 
     def transport(**kwargs):
         purpose = _request_purpose.get()
         calls.append(purpose)
-        reply = ''
         if purpose == 'main':
             generation_calls.append(kwargs)
-            reply = next(answers)
-        return _ordinary_knowledge_transport(kwargs, reply)
+        return _ordinary_knowledge_transport(kwargs,answers[question],original=question)
 
     client = LLMClient(model_id="private/consultation", transport=transport)
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
@@ -212,6 +212,7 @@ class _FixedFirstAnswer:
     def __init__(self, case):
         self.case = case
         self.request, self.content, self.kind, self.outcome, self.unavailable = CASES[case]
+        self.review_texts = {row['text'] for row in self.content}
         self.main_views = []
         self.audit_requests = []
         self.authorization_requests = []
@@ -234,35 +235,8 @@ class _FixedFirstAnswer:
         if is_publication_review(system):
             wire = json.loads(messages[-1]['content'])
             from data_agent.agent.publication.review_contract import PROTOCOL
-            if wire.get('protocol') == PROTOCOL:
-                return self.live_review(wire)
-            request = decode_review_request(messages)
-            self.audit_requests.append(deepcopy(request))
-            assert [r["text"] for r in request["shared_user_requests"]] == [self.request]
-            if self.unavailable:
-                # Exactly one actual invalid review, no fallback/retry.
-                return Response(text="Fixed unavailable review; no typed decision was returned.")
-            rows = []
-            for part in request["parts"]:
-                row = {"part_id": part["part_id"], "disposition": "accept",
-                       "reason": "Frozen original-input oracle; natural semantic acceptance remains separate.",
-                       "evidence_refs": part.get("support_refs") or part["requirement_ids"] + part.get("claim_refs", [])}
-                if part.get("kind") == "text" and self.case == "false_1200":
-                    assert part["text"] == FALSE_TOTAL
-                    row.update(disposition="reject", reason="Original source total is180, and no current calculation supports1200.")
-                if part.get("request_root"):
-                    assert part["text"] == self.request
-                    text_support = [p["part_id"] for p in request["parts"] if p.get("kind") == "text"
-                                    and p["part_id"] in part["support_refs"] and self.case != "false_1200"]
-                    row.update(disposition="accept" if self.outcome == "satisfied" else "reject")
-                    row["obligation_checks"] = [{"source": {"start": 0, "end": len(self.request)},
-                        "kind": self.kind, "outcome": self.outcome,
-                        "support_refs": text_support if self.outcome == "satisfied" else [],
-                        "reason": "Concept explanation can satisfy its original request; an unexecuted analysis remains missing."}]
-                rows.append(row)
-            from tests.support.audit_return import document
-            payload = document(request, rows)
-            return Response(text=json.dumps(payload, ensure_ascii=False))
+            assert wire.get('protocol') == PROTOCOL
+            return self.live_review(wire)
         assert "</accepted_answer_contract>\n" in system, "Unexpected auxiliary/model layer"
         view = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
         assert public_request_original(view)[1] == self.request
@@ -285,6 +259,7 @@ class _FixedFirstAnswer:
             if part['kind']=='request':
                 disposition='accept' if self.outcome=='satisfied' else 'gap'
             else:
+                assert part['text'] in self.review_texts
                 disposition='gap' if self.case=='false_1200' else 'accept'
             decisions[slot]={'disposition':disposition,
                 'reason':'Independent original knowledge, honest-gap or false-data oracle; no source or obligation echo.'}
@@ -376,6 +351,7 @@ def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
 
     author = CorrectionAuthor('concept')
     author.content = [{'purpose':'knowledge', 'text':original}]
+    author.review_texts = {original}
     _install(loop, author, 'sdk')
     body = _run(loop, author.request, True)
     assert len(author.main_views) == len(author.audit_requests) == 1

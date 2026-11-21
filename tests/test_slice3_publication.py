@@ -673,7 +673,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
                 q=json.loads(messages[-1]['content'])
                 decisions={t:'accept' for t in script_text.values()}
                 decisions.update({text:'accept' for text in self.style_sources})
-                return _n_audit_response(q,decisions,coverage_outcome='satisfied')
+                return _n_audit_response(q,decisions,coverage_outcome='satisfied',originals=[content,*self.style_sources])
             if self.current is None:return super().chat(messages,system,tools,**kw)
             text,style,scope,expected=self.current
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -841,7 +841,7 @@ def test_original_ac33_real_chart_legacy_references_preserve_neighbors_and_rejec
     audits = []
     def assess(messages, **kw):
         q=json.loads(messages[0]["content"]);audits.append(q)
-        return _n_audit_response(q,{before.strip():"accept",after.strip():"accept"},coverage_outcome='satisfied')
+        return _n_audit_response(q,{before.strip():"accept",after.strip():"accept"},coverage_outcome='satisfied',originals=["展示当前orders金额图，保留图前与图后说明","展示异会话原图"])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     raw = encode(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req["id"]], parts=[dict(kind="text",purpose="interpretation",text=before.strip()),dict(kind="artifact",ref=unknown),dict(kind="text",purpose="interpretation",text=after.strip())])]))
     body, error = component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(raw).get('sections', []))
@@ -926,7 +926,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
                 return _n_audit_response(q,{before:'accept',after:'accept'},
-                    coverage_outcome='satisfied' if case=='references' else 'missing')
+                    coverage_outcome='satisfied' if case=='references' else 'missing',originals=[self.original_request])
             response=super().chat(messages,system=system,**kw)
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 self.drafts.append(response.tool_calls[0].arguments)

@@ -194,11 +194,12 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             resolved = [p for p in explicit if not p['gap'] and not p['has_alternatives']]
             declared=[]
             for origin in req.get('request_obligations',()):
-                product=projection[origin['delivery']['id']]
-                refs=([ref for key in ('claim_ids','artifact_ids','effect_ids') for ref in product[key]]
-                      if not product['gap'] and not product['has_alternatives'] else [])
                 item={key:deepcopy(origin[key]) for key in ('source','kind')}
-                item['products']=list(dict.fromkeys(refs))
+                if origin['delivery']['kind'] not in OPEN_KINDS:
+                    product=projection[origin['delivery']['id']]
+                    refs=([ref for key in ('claim_ids','artifact_ids','effect_ids') for ref in product[key]]
+                          if not product['gap'] and not product['has_alternatives'] else [])
+                    item['products']=list(dict.fromkeys(refs))
                 item['proposed_delivery']=deepcopy(origin['delivery'])
                 if item not in declared:declared.append(item)
             if declared:binding['obligation_origins']=declared+_owned_request_requirements.business_obligation_origins(req)
@@ -248,7 +249,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
                 [*direct, *(ref for p in resolved
                              for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in p[key]),
-                 *(ref for origin in declared for ref in origin['products']),
+                  *(ref for origin in declared for ref in origin.get('products',())),
                  *(original_duties['claim_ids'] if original_duties else ()),
                  *((comparison_refs + chart_refs) if req['source_message_ref'] == request_id else ())]
                 if ref in visible))

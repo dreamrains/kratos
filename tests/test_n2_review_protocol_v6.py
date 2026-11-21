@@ -31,6 +31,8 @@ def test_review_has_only_assigned_duties_and_no_coverage_slots(engine):
     app, manager = _app(fixed_client(author, requests), fixed_client(reviewer, requests))
     sid = 'review_duty_only'
     with app.test_client() as http:
+        reviewer.review_originals.add(prompt)
+        reviewer.review_texts.update([content])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt}))
         _, _, answer = _answer(http, manager, sid, events)
     sent, = [row for row in requests if row.get('response_format') == {'type': 'json_object'}

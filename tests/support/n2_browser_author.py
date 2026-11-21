@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import time
 
-from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION, comparison_registration
+from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION, comparison_registration, curve_registration
 
 
 def missing_orders_action():
@@ -58,7 +58,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.actions=[('start_analysis',{'datasets':['M01-action']}),('compare_periods',{'name':'M01-action','date_col':'date','metrics':metrics,'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})]
             self.terminal_content=[{'purpose':'interpretation','text':'净贡献随销售增加，但成本每单也上升；销售增长不能单独证明投放有效。'}, {'purpose':'conditional_action','text':ACTION}]
         elif q==m['M02']['prompts'][0]:
-            self.actions=[('start_analysis',{'datasets':['M02-retention']}),('curve_fitting',{'name':'M02-retention','x_col':'day','y_col':'retention','scenario_points':[30],'value_scale':'unknown'})]
+            self.actions=[curve_registration(['M02-retention'],q),('curve_fitting',{'name':'M02-retention','x_col':'day','y_col':'retention','scenario_points':[30],'value_scale':'unknown'})]
             self.terminal_content=[{'purpose':'interpretation','text':'观测留存持续下降，后段绝对降幅收窄。各拟合族在观测区间外的情景分歧明显；样本内拟合优度不能证明外推可靠。'}, {'purpose':'limitation','text':'未来真实留存未知；各族仅为拟合情景，未做留出验证、回测或外部验证，不能当作已验证预测。原始尺度与单位未知。'}]
         elif q==m['M03']['prompts'][0]:
             names=['M03-source-'+str(i) for i in range(1,7)]
@@ -80,6 +80,8 @@ class N2BrowserAuthor(ReceiptAuthor):
                 'timeout':30,'purpose':'Provider-disabled original-Q4 terminal lifecycle probe'})]
             self.choose=lambda row:False
             self.terminal_content=[]
+        self.review_originals.update({q.partition('\n分析文件: ')[0],answer_request_text(view).partition('\n分析文件: ')[0]})
+        self.review_texts.update(row['text'] for row in self.terminal_content)
         self.trace.append('n2_author_configured',request_id=rid,original=q,actions=deepcopy(self.actions))
 
     def review_live(self, view):
@@ -87,9 +89,29 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.audit_requests.append(deepcopy(view))
         selected={p['source'] for p in view['products'].values() if p['kind']=='claim'}
         delivered=[c for c in view['claims'] if c['id'] in selected]
+        m02=any(part['kind']=='request' and part['text'].partition('\n分析文件: ')[0]==
+            self.matrix['M02']['prompts'][0].partition('\n分析文件: ')[0] for part in view['parts'].values())
+        if m02:
+            points,=[c for c in delivered if c['dataset']=='M02-retention' and c['label']=='curve_fitting：points']
+            assert points['unit'] is None
+            assert [(row['x'],row['y'],row['n_observed']) for row in points['value']]==[
+                (day,value,1) for day,value in zip(range(1,8),[.55,.42,.31,.24,.18,.13,.1])]
+            fits,=[c for c in delivered if c['dataset']=='M02-retention' and c['label']=='curve_fitting：fits']
+            assert {fit['family'] for fit in fits['value']}=={'exponential','power','logarithmic'}
+            assert all(fit['parameters'] and type(fit['r_squared']) is float for fit in fits['value'])
+            scenarios,=[c for c in delivered if c['dataset']=='M02-retention' and c['label']=='curve_fitting：scenarios']
+            assert scenarios['value']['x']==30 and scenarios['value']['status']=='unvalidated'
+            assert scenarios['value']['validation']=='none' and scenarios['value']['observed_x_range']==[1.,7.]
+            assert {row['family'] for row in scenarios['value']['families']}=={'exponential','power','logarithmic'}
         reason=('本次原问与实际产品、来源和边界均已核对。'*100 if any(c.get('dataset')=='M02-retention' for c in delivered) else '固定本地作者核对保留组成；不签自然语义。')
         decisions={}
         for slot, part in view['parts'].items():
+            if part['kind']=='request':
+                assert part['text'].partition('\n分析文件: ')[0] in self.review_originals,'Unknown original or proposal in fixed N2 browser review'
+            elif part['kind']=='text':
+                assert part['text'] in self.review_texts,'Unknown open segment in fixed N2 browser review'
+            else:
+                raise AssertionError('No fixed N2 browser verdict for this part kind')
             disposition = 'accept'
             if part['kind']=='request' and part['text']==self.matrix['M03']['prompts'][0]:
                 part_sources = {view['products'][ref]['source'] for ref in part['products']

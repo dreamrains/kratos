@@ -83,7 +83,7 @@ def test_completed_response_with_unselected_result_closes_progress_without_answe
     author=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),
         ('run_python',{'code':"df=get_dataset('orders'); result={'value':len(df)}",
         'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'}],'purpose':'original count with unselected output'})],lambda row:False)
-    app,manager=_app(author,UnresolvedReview());sid='unselected_execution'
+    app,manager=_app(author,UnresolvedReview(originals=['请计算当前订单记录数。']));sid='unselected_execution'
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),'orders.csv')},content_type='multipart/form-data').get_json()
         author.tickets={'orders':ticket}

@@ -106,22 +106,23 @@ _N_PARTS={
 }
 
 
-def _n_audit_response(q,dispositions,*,coverage_outcome,coverage_kind='result'):
+def _n_audit_response(q,dispositions,*,originals,coverage_outcome,coverage_kind='result'):
     from data_agent.agent.publication.review_contract import PROTOCOL
     from data_agent.llm.client import Response
     assert q.get('protocol')==PROTOCOL, 'Historical review documents are read-only.'
+    originals={text.partition('\n分析文件: ')[0] for text in originals}
+    assert originals and all(originals)
     decisions={}
     for slot,part in q['parts'].items():
         if part['kind'] in {'request','style','constraint'}:
+            text=part['text'].partition('\n分析文件: ')[0]
+            assert text and (text in originals or part.get('purpose')=='business_obligation' and any(text in original for original in originals))
             disposition='gap' if coverage_outcome=='missing' else 'accept'
         else:
             assert part['kind']=='text' and part['text'] in dispositions
             disposition=dispositions[part['text']]
         row={'disposition':'gap' if disposition=='reject' else disposition,
              'reason':'Original independent clause verdict; host owns scope, values and duty settlement.'}
-        if part['kind']=='text' and disposition=='accept' and coverage_outcome=='missing' and part.get('duties'):
-            row.update(disposition='gap',fixed_text=part['text'],
-                reason='原问必要结果或专业方法仍未核定；独立算术与真实限制保留，不签所缺义务完成。')
         # Explicit malformed-response authors retain their unassessed fault;
         # they do not silently become a successful semantic gap or accept.
         decisions[slot]=row

@@ -224,7 +224,7 @@ def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine
         request(loop,'报告orders真实amount_total及未计算missing_total，并说明当前边界。',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['missing_total'],'quantity':'value'}}],purposes=['interpretation'])
         loop.context.workspace.add('other',pd.DataFrame({'amount':[77.,88.]}));_p1_original_call(loop,route,'describe_dataset',{'name':'other','record_count':False,'sum_columns':['amount']});rid,result,_=_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']});good='当前amount_total为180，仅描述当前原文件；missing_total尚未计算。';bad='当前amount_total为99999，全部问题已完成。'
     def assess(messages,**kw):
-        q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'unassessed' if case=='unassessed' else 'accept',bad:'reject'},coverage_outcome='satisfied' if case in {'zero_pair','bad_d30'} else 'missing')
+        q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'unassessed' if case=='unassessed' else 'accept',bad:'reject'},coverage_outcome='satisfied' if case in {'zero_pair','bad_d30'} else 'missing',originals=['交付D1至D7当前真实留存；零值语义未知，不据同意或零值外推D30。','报告orders真实amount_total及未计算missing_total，并说明当前边界。'])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     if case=='three_faults_exhausted':
         with pytest.raises(ContractError) as refused:_publication_owner.publish(loop,'broken publication candidate')
@@ -299,7 +299,7 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
                 return super().chat(messages,system=system,**kw)
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
-                return _n_audit_response(q,{good:'unassessed' if case=='twelve_groups_protocol' else 'accept',bad:'reject'},coverage_outcome='missing')
+                return _n_audit_response(q,{good:'unassessed' if case=='twelve_groups_protocol' else 'accept',bad:'reject'},coverage_outcome='missing',originals=[self.original_request])
             if self.actions or self.ticket and not self.loaded:return super().chat(messages,system=system,**kw)
             if not self.drafts:
                 raw='{"schema":"answer_bindings.v2","schema":"forged"}'
@@ -394,7 +394,7 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
         q=json.loads(messages[0]['content']);audits.append(q)
         assert any(c['value']==data and c['dataset']=='numeric_source' for c in q['claims'])
         if audit_state=='unavailable':raise OSError('fixed unavailable audit;not a Provider request')
-        return _n_audit_response(q,{rendered:'accept',bad:'reject'},coverage_outcome='missing')
+        return _n_audit_response(q,{rendered:'accept',bad:'reject'},coverage_outcome='missing',originals=['按当前原表计算两组人数乘积/整数显示、比例差/百分点/相对变化，并保留日期/版本及用户引文原文；未知不冒充正确。'])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
     runs=_cp_primary_runs(build_reference_catalog(host['claims'],requirements=host['requirements']),cid,case)
@@ -436,7 +436,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
             if is_publication_review(system):
                 q=json.loads(messages[0]['content']);self.audits.append(q)
                 if mode=='unavailable':raise OSError('fixed unavailable audit')
-                return _n_audit_response(q,dict([(t,'accept') for t in reviewed_goods]+[(t,'reject') for t in bads]),coverage_outcome='missing')
+                return _n_audit_response(q,dict([(t,'accept') for t in reviewed_goods]+[(t,'reject') for t in bads]),coverage_outcome='missing',originals=[self.original_request])
             if self.corrected_terminal is not None:
                 # One authored correction of the malformed terminal JSON,
                 # using the new request frame and no second semantic review.

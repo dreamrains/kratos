@@ -68,6 +68,7 @@ def test_normal_upload_reject_correct_calculate_save_export_s3_python_timeout(en
  sid='sandbox_timeout_'+case;raw=b'amount\n10\n20\n30\n'
  with app.test_client() as http:
   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket}
+  reviewer.review_originals.add(prompt)
   response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);loop=manager.get(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']);ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed'
  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')

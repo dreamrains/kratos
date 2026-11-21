@@ -1,4 +1,7 @@
 """Inventory is host-owned; the public terminal cannot replace it."""
+import json
+from pathlib import Path
+
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
@@ -18,7 +21,8 @@ def test_missing_dataset_claim_rejects_existing_target_and_tampered_inventory(en
     with pytest.raises(ContractError):
         prepare_terminal_draft(loop,_submission(frame,attack))
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[])
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],
+        review_original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0])
     candidate=prepare_terminal_draft(loop,_submission(frame,{'content':[]}))
     body,error=runtime.publish(loop,candidate)
     assert error is None and '12' in body

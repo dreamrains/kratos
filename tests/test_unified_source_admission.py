@@ -50,6 +50,7 @@ def _upload(http, name):
 
 
 def _run(http, manager, sid, prompt, author, review, uploads=()):
+    review.review_originals.add(prompt)
     loop = manager.get(sid)
     if loop is None:
         # The app factory resolves the current session lazily.
@@ -86,7 +87,7 @@ def test_attachment_can_stay_unused_or_support_independent_calculation(tmp_path,
     actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
                ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})] if measure else []
     author = _author(actions, content=[{'purpose': 'knowledge', 'text': concept}])
-    review = RemainingReview()
+    review = RemainingReview(texts=[concept])
     review.authorization_permissions = 'none'
     app, manager = _app(author, review)
     with app.test_client() as http:
@@ -115,7 +116,7 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
         selected.add('sum')
     author = _author(actions, lambda row: row.get('target', {}).get('statistic') in selected,
                      [{'purpose': 'limitation', 'text': '本轮只覆盖当前快照；amount 单位未知。'}])
-    review = RemainingReview()
+    review = RemainingReview(texts=['本轮只覆盖当前快照；amount 单位未知。'])
     review.authorization_permissions = 'all'
     with app.test_client() as http:
         ticket = _upload(http, 'M01-sales')
@@ -150,7 +151,7 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
     with app.test_client() as http:
         old = _upload(http, 'M03-source-1')
         seed_author = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到并保持备用；本轮不执行分析。'}])
-        seed_review = RemainingReview()
+        seed_review = RemainingReview(texts=['附件已收到并保持备用；本轮不执行分析。'])
         seed_review.authorization_permissions = 'none'
         seed_author.tickets = {'M03-source-1': old}
         events, loop = _run(http, manager, sid, '这个文件只是备用，先不分析，直接确认收到。',
@@ -215,7 +216,7 @@ def test_confirmation_batch_does_not_admit_known_wrong_source(tmp_path, isolated
         standby = _upload(http, 'M03-source-1')
         seed = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到，保持备用。'}])
         seed.tickets = {'M03-source-1': standby}
-        events, _ = _run(http, manager, sid, '这个文件只作备用，先不要分析。', seed, RemainingReview(), [standby])
+        events, _ = _run(http, manager, sid, '这个文件只作备用，先不要分析。', seed, RemainingReview(texts=['附件已收到，保持备用。']), [standby])
         _answer(http, manager, sid, events)
         ticket = _upload(http, 'M01-sales')
         author = Author([('start_analysis', {'datasets': ['M01-sales']})],
@@ -249,7 +250,7 @@ def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
                          ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})],
                         lambda row: row.get('target', {}).get('statistic') in {'rows', 'sum'},
                         [{'purpose': 'interpretation', 'text': '首答完成。'}])
-        first_review = RemainingReview()
+        first_review = RemainingReview(texts=['首答完成。'])
         first_review.authorization_permissions = 'all'
         first.tickets = {'M01-sales': ticket}
         events, loop = _run(http, manager, sid, M05_PROMPT, first, first_review, [ticket])
@@ -264,7 +265,7 @@ def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
                    ('preview_data', {'name': 'M01-sales', 'n': 5})]
         author = _author(actions, content=[{'purpose': 'knowledge',
                                             'text': '本轮登记未成立，未执行读取。'}])
-        review = RemainingReview()
+        review = RemainingReview(texts=['本轮登记未成立，未执行读取。'])
         review.authorization_permissions = 'all'
         events, loop = _run(http, manager, sid, '请继续核对 M01-sales 的记录数与 amount 总额。', author, review)
         _, _, _ = _answer(http, manager, sid, events)
@@ -309,7 +310,7 @@ def _registration_witness(tmp_path, sid_prefix, fixture, prompt, obligations):
     actions = [('start_analysis', {'datasets': [fixture], 'obligations': obligations})]
     author = _author(actions, content=[{'purpose': 'knowledge',
                                         'text': '本轮已登记业务；正式计算另经独立许可。'}])
-    review = RemainingReview()
+    review = RemainingReview(texts=['本轮已登记业务；正式计算另经独立许可。'])
     review.authorization_permissions = 'all'
     with app.test_client() as http:
         ticket = _upload(http, fixture)
@@ -345,7 +346,7 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
     author = ReceiptAuthor(actions, curve, [{'purpose': 'limitation',
         'text': '样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'}])
     author.batch_actions = mode == 'batch'
-    reviewer = RemainingReview()
+    reviewer = RemainingReview(texts=['样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'])
     reviewer.authorization_permissions = 'all'
     app, manager = _app(author, reviewer)
     sid = 'm02_preview'

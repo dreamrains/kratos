@@ -64,6 +64,7 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         tickets=[http.post('/api/upload',data={'file':(io.BytesIO(raw),filename)},content_type='multipart/form-data').get_json()
                  for raw,filename in [(b'amount\n10\n20\n','amount.csv')]+([(b'amount\n999\n','backup.csv')] if fault=='multiple' else [])]
         main.actions=[('load_data',{'source':'upload:'+tickets[0]['upload_id'],'name':target})]
+        review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':original}))
     loop=manager.get(sid)
     loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
@@ -101,6 +102,7 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
             content_type='multipart/form-data').get_json() for n in names]
         main.actions=([('load_data',{'source':'upload:'+ticket['upload_id'],'name':name})
             for name,ticket in zip(names,tickets)] if restriction else [('start_analysis',{'datasets':names})])
+        review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':original,'uploads':tickets}))
     loop=manager.get(sid)
     loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
@@ -136,6 +138,7 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
         ]
         main.batch_actions = True
         main.coalesce_tools = {name for name, _ in main.actions}
+        reviewer.review_originals.add('请将prior.csv加载为local_source。另将local_source的amount乘2派生成doubled，报告派生合计。')
         events = _events(http.post('/api/chat', json={'session_id': sid, 'uploads': [uploaded],
             'message': '请将prior.csv加载为local_source。另将local_source的amount乘2派生成doubled，报告派生合计。'}))
     end, = [row for name, row in events if name == 'turn_end']
@@ -234,6 +237,7 @@ def test_this_attachment_prohibitions_follow_actual_load_alias_before_computatio
         assert not registry.get(consumer).argument_errors(argument)
         main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}),
             ('start_analysis',{'datasets':['m06_promo']}),(consumer,argument)]
+        review.review_originals.add('请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。'+restriction)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[ticket],
             'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。'+restriction}))
     state=manager.get(sid).context.analysis_state
@@ -268,6 +272,7 @@ def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_
         main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}),
             ('start_analysis',{'datasets':['m06_promo']}),
             ('describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})]
+        review.review_originals.add('请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。')
         events=_events(http.post('/api/chat',json={'session_id':'exact_attachment_filename','uploads':[ticket],
             'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。'}))
     state=manager.get('exact_attachment_filename').context.analysis_state
@@ -315,6 +320,7 @@ def test_late_c14_after_actual_input_still_refuses_an_external_source_write(engi
         main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}),
             ('start_analysis',{'datasets':['m06_promo']}),
             ('describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})]
+        review.review_originals.add('请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。')
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[ticket],
             'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。'}))
     state=manager.get(sid).context.analysis_state
@@ -340,6 +346,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
         original=http.post('/api/upload',data={'file':(io.BytesIO(_raw('orders-v1.csv')),'orders-v1.csv')},
             content_type='multipart/form-data').get_json()
         first.tickets={'orders':original}
+        review.review_originals.add('加载附件将其命名为orders；报告orders的记录数。')
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[original],
             'message':'加载附件将其命名为orders；报告orders的记录数。'}))
         loop,old_message,old=_answer(http,manager,sid,events)
@@ -354,9 +361,10 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
                 {'kind':'effect','action':'load_data'},{'kind':'effect','action':'replace_current_analysis_source'}])
         main.batch_actions=True
         main.coalesce_tools={'replace_current_analysis_source','describe_dataset'}
-        next_review=RemainingReview()
+        next_review=RemainingReview(originals=['加载附件将其命名为orders；报告orders的记录数。'])
         next_review.authorization_permissions=('load_data','replace_current_analysis_source','describe_dataset','tool_search')
         loop.client,loop.auxiliary_llm_client=main,next_review
+        next_review.review_originals.add('把本轮附件加载为main，将orders业务改用main；仍报告记录数，保留原答。')
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[uploaded],
             'message':'把本轮附件加载为main，将orders业务改用main；仍报告记录数，保留原答。'}))
         loop,message,answer=_answer(http,manager,sid,events)
@@ -398,6 +406,7 @@ def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_writ
         if fault=='read_forbidden':message=declaration+'；报告两份已加载对象各自记录数；不要读取或加载任何附件。'
         if fault=='cardinal_read_forbidden':message='加载first、second两份附件。不要读取任何附件。'
         if fault=='conflicting_load_list':message=declaration+'；加载second、first两份附件。'
+        review.review_originals.add(message)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':message}))
     loop=manager.get(sid);state=loop.context.analysis_state
     loads=[r for r in state.tool_receipts if r['tool_name']=='load_data']
@@ -569,12 +578,14 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
                 'file':(io.BytesIO(f'amount\n{value}\n{2 * value}\n'.encode()), filename)},
                 content_type='multipart/form-data').get_json()
             main.tickets = {name:ticket}
+            review.review_originals.add(f'加载{filename}为{name}。')
             loaded = _events(http.post('/api/chat', json={'session_id':sid,
                 'message':f'加载{filename}为{name}。', 'uploads':[ticket]}))
             assert [v['status'] for k, v in loaded if k == 'turn_end'] == ['completed'], loaded
             uploads.append(ticket)
         main.tickets = {}
         main.actions = [('ask_user_question', card)]
+        review.review_originals.add(message)
         first = _events(http.post('/api/chat', json={'session_id':sid, 'message':message}))
         assert [v['status'] for k, v in first if k == 'turn_end'] == ['suspended'], first
         active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']

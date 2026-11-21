@@ -196,7 +196,7 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
     assert next((r['value'] for r in result['scenarios'] if r['family'] == 'logarithmic')) < 0
     host = component_snapshot(loop)
     from tests.support.publication_runtime import _NativeProductModel
-    reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=True)
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=True,review_original='展示三个曲线族的未验证 D30 参数情景')
     loop.auxiliary_llm_client = reviewer
     body, error = component_candidate(loop,snapshot=host,sections=_component_json.loads(draft(host)).get('sections', []))
     assert error is None

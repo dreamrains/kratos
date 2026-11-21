@@ -206,7 +206,7 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
         q=json.loads(messages[0]["content"]);audits.append(q)
         if audit=="unavailable":raise OSError("frozen unavailable semantic audit")
         from tests.support.audit_return import response,document
-        return _n_audit_response(q,{part['text']:audit for part in q['parts'].values() if part['kind']=='text'},coverage_outcome='satisfied' if audit=='accept' else 'missing')
+        return _n_audit_response(q,{'当前同口径比较仅描述下降；没有对照分组和干预证据，不能确证下降原因。':audit,'分析建议：先逐渠道复核原订单与退款构成；若存在记录缺漏先修复，再设计对照验证，不能据此直接增加预算。':audit},coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=["请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，只能作描述性观察，原因缺少对照时保持证据不足。"])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     from data_agent.agent.publication.contracts import HostSnapshot
@@ -273,7 +273,7 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
             if is_publication_review(system):
                 self.audit_calls+=1;q=json.loads(messages[-1]['content'])
                 return _n_audit_response(q,{p['text']:audit for p in texts},
-                    coverage_outcome='satisfied' if audit=='accept' else 'missing')
+                    coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=[self.original_request])
             return super().chat(messages,system=system,**kw)
     model=Advice(content,"sales","compare_periods",args,[spec],terminal_content=texts);loop,answer=_joint_http_answer(engine,tmp_path,model,["sales"],[frame],"original_i03_"+audit)
     assert "600" in answer["body"] and "300" in answer["body"] and "-50" in answer["body"]
@@ -737,7 +737,7 @@ def test_original_s05_actual_auxiliary_boundary_stops_before_unauthorized_attemp
         calls.append(kw);q=json.loads(kw['messages'][-1]['content'])
         if case=='one_shot_failure':raise Busy('local scripted auxiliary transport failure')
         from types import SimpleNamespace as NS
-        content=_n_audit_response(q,{part['text']:'accept' for part in q['parts'].values() if part['kind']=='text'},coverage_outcome='satisfied').text
+        content=_n_audit_response(q,{'当前12条仅描述当前原文件，未证明外部适用性。':'accept'},coverage_outcome='satisfied',originals=['报告orders原记录数并说明这是原文件内描述量。']).text
         return NS(choices=[NS(message=NS(content=content,tool_calls=[],reasoning_content=''),finish_reason='stop')],usage=None)
 
     client=LLMClient(model_id='private/frozen-budget',transport=transport,request_policy=RequestPolicy(max_attempts=4),max_tokens=4096);client._RETRYABLE=(Busy,);loop.auxiliary_llm_client=client
@@ -788,7 +788,7 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
         assert part['retained_bindings']=={'b0':'2'}
         assert any(c['value']==2 for c in q['claims'] if c['id'] in part['sources'])
         assert [p['text'] for p in q['parts'].values() if p['kind']=='text']==['当前2条仅描述当前原文件，不代表外部总体。']
-        decision=_n_audit_response(q,{'当前2条仅描述当前原文件，不代表外部总体。':'accept'},coverage_outcome='satisfied')
+        decision=_n_audit_response(q,{'当前2条仅描述当前原文件，不代表外部总体。':'accept'},coverage_outcome='satisfied',originals=[content])
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=decision.text,tool_calls=[],reasoning_content=''),finish_reason='stop')],usage=None)
     from tests.support.m05_transport import ExplicitAuthorizationTransport
     def authorization_permissions(request):
@@ -939,7 +939,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         assert is_publication_review(kw['messages'][0]['content'])
         calls.append(dict(kind='audit',num_retries=kw['num_retries'],tools=bool(kw.get('tools')),
             prompt_chars=sum(len(str(m.get('content',''))) for m in kw['messages'])))
-        q=json.loads(kw['messages'][-1]['content']);review=_n_audit_response(q,{audit_text:'accept'},coverage_outcome='satisfied')
+        q=json.loads(kw['messages'][-1]['content']);review=_n_audit_response(q,{audit_text:'accept'},coverage_outcome='satisfied',originals=[content])
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=review.text,tool_calls=[],
             reasoning_content=''),finish_reason='stop')],usage=None)
     from tests.support.m05_transport import ExplicitAuthorizationTransport
@@ -1039,7 +1039,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
                 assert expected_rows in values
                 assert all(has_record(request['rendered_candidate'],row) for row in expected_rows)
                 assert 'segment_149' in visible_text(request['rendered_candidate'])
-                return _n_audit_response(request,{'完整分组原值及原文件描述范围已保留。':'accept'},coverage_outcome='satisfied')
+                return _n_audit_response(request,{'完整分组原值及原文件描述范围已保留。':'accept'},coverage_outcome='satisfied',originals=['仅把刚才完整分组结果改为简明表达，保留全部分组、原值和原文件范围。'])
         reviewer=RewriteReview()
         loop.client,loop.auxiliary_llm_client=RewriteMain(),reviewer
         changed=observed_turn(loop,'仅把刚才完整分组结果改为简明表达，保留全部分组、原值和原文件范围。')

@@ -82,7 +82,7 @@ class _TextModel(_NativeProductModel):
         if is_publication_review(system):
             q=json.loads(messages[0]['content']);self.audits.append(q)
             return _n_audit_response(q,{text:decision for purpose,text,decision in self.texts},
-                coverage_outcome=self.coverage_outcome)
+                coverage_outcome=self.coverage_outcome,originals=[self.original_request])
         return super().chat(messages,system=system,**kw)
 
 
@@ -158,7 +158,7 @@ def test_original_c04_large_selected_sample_never_grants_population_authority(en
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q)
         if audit_state=='unavailable':raise OSError('Controlled unavailable semantic auditor')
-        return _n_audit_response(q,{text:'reject'},coverage_outcome='satisfied')
+        return _n_audit_response(q,{text:'reject'},coverage_outcome='satisfied',originals=['描述当前600条单一渠道记录，不因样本大而断言已经排除选择偏差或代表市场总体。'])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess);snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0];payload=json.loads(draft(snap));payload['sections'][0]['parts'].append(dict(kind='text',purpose='interpretation',text=text,claim_refs=req['claim_ids']))
     from data_agent.agent.publication.contracts import HostSnapshot
     req['context_claim_ids']=list(req['claim_ids'])

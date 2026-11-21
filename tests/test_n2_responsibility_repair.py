@@ -30,12 +30,10 @@ class RepairMain(DirectMain):
         if repair is None:
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             for call in response.tool_calls:
-                if call.name == 'start_analysis':
+                if call.name == 'submit_answer':
                     view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            if call.name == 'submit_answer':
-                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                call.arguments['products']=[slot for slot,row in view['product_slots'].items()
-                    if row.get('target',{}).get('statistic')=='rows']
+                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                        if row.get('target',{}).get('statistic')=='rows']
             return response
         self.repairs.append({'tools': deepcopy(definitions), 'feedback': json.loads(messages[-1]['content'])})
         assert [tool['name'] for tool in definitions] == ['submit_answer']
@@ -56,7 +54,7 @@ def test_local_parts_share_one_feedback_and_preserve_good_content(engine, outcom
     loop, _ = engine
     seed(loop)
     main, review = RepairMain(outcome), ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
-        decision='accept' if outcome=='fixed' else 'gap')
+        decision='accept' if outcome=='fixed' else 'gap', texts=[GOOD,FIXED])
     loop.client, loop.auxiliary_llm_client = main, review
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     answer = loop._accepted_answer
@@ -118,8 +116,8 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
 
 
 class ExplicitUnitReview(RemainingReview):
-    def __init__(self, original, decision='accept', paragraph_action=None):
-        super().__init__()
+    def __init__(self, original, decision='accept', paragraph_action=None, *, texts=()):
+        super().__init__(originals=[original], texts=texts)
         self.original, self.decision, self.paragraph_action = original, decision, paragraph_action
 
     def chat(self, messages, system='', **kwargs):
@@ -129,6 +127,7 @@ class ExplicitUnitReview(RemainingReview):
             return super().chat(messages, system=system, **kwargs)
         q = json.loads(messages[-1]['content'])
         self.wire.append(q)
+        self.validate_review_input(q)
         roots = [slot for slot, part in q['parts'].items() if part['kind'] == 'request']
         assert len(roots) == 1 and q['parts'][roots[0]]['text'] == self.original
         root = q['parts'][roots[0]]
@@ -158,7 +157,7 @@ def test_original_request_unit_does_not_reclassify_synonyms_or_day_labels(engine
     seed(loop)
     original = '说明D30的证据边界，保留未知。'
     author = DirectMain('describe_dataset', {'name': 'orders'}, content=[{'purpose': 'interpretation', 'text': wording}])
-    review = ExplicitUnitReview(original)
+    review = ExplicitUnitReview(original,texts=[wording])
     loop.client, loop.auxiliary_llm_client = author, review
     loop.run_turn_structured(original)
     assert loop._accepted_answer is not None
@@ -175,7 +174,7 @@ def test_request_vote_uses_actual_retained_composition_and_cannot_be_inferred(en
     author = DirectMain('describe_dataset', {'name': 'orders'}, content=[
         {'purpose': 'interpretation', 'text': GOOD}, {'purpose': 'knowledge', 'text': '独立可选补充。'}])
     review = ExplicitUnitReview(original, decision='missing' if action == 'missing_vote' else 'accept',
-                                paragraph_action=None if action == 'missing_vote' else action)
+                                paragraph_action=None if action == 'missing_vote' else action,texts=[GOOD,'独立可选补充。'])
     loop.client, loop.auxiliary_llm_client = author, review
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
@@ -258,6 +257,8 @@ def test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance(en
     loop, _ = engine
     seed(loop)
     loop.client, loop.auxiliary_llm_client = RepairMain('fixed'), RemainingReview()
+    loop.auxiliary_llm_client.review_originals.add('报告orders记录数，并说明解释和边界。')
+    loop.auxiliary_llm_client.review_texts.update([GOOD,FIXED])
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert _read_meta_file(_session_dir(loop.session_id))['terminal_recovery']['used'] is True
     loop._turn_finalization_recovery_used = False
@@ -427,6 +428,8 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
             raise RequestCapacityError('request_context_capacity', 'Explicit local refusal before any repair SDK dispatch')
         return original()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
+    reviewer.review_originals.add('报告orders记录数，并说明解释和边界。')
+    reviewer.review_texts.update([GOOD,FIXED])
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert next(r for r in loop.context.analysis_state.answer_requirements if r['id'] == old_id) == old
     assert refusals == [fault] and not author.repairs and not reviewer.wire
@@ -514,7 +517,7 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
         {'purpose':'interpretation','text':GOOD},
         {'purpose':'limitation','runs':{}}, {'purpose':'limitation','unknown_shape':'bad'}])
     reviewer = ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
-        decision='gap' if fault=='shell_then_parts' else 'accept')
+        decision='gap' if fault=='shell_then_parts' else 'accept',texts=[GOOD,FIXED])
     loop.client, loop.auxiliary_llm_client = author, reviewer
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert loop._turn_finalization_recovery_used

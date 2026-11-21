@@ -89,7 +89,7 @@ def test_inline_ratio_normal_http_producer_publication_cold_refresh_export(engin
     main = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',
                           'parameters':{'comparison_output':'comparison'}}])
-    reviewer = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [])
+    reviewer = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],review_original='报告本附件9月7至13日与14至20日四项合计，另以campaign_cost合计除以orders合计报告cost_per_order；仅描述，不推断因果。')
     app, manager = _app(main,reviewer)
     sid = 'r4_inline_ratio'
     with app.test_client() as http:

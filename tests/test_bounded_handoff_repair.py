@@ -126,6 +126,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
     sid = 'bounded_native_continuation'
     with app.test_client() as http:
         main.ticket = _upload(http)
+        reviewer.review_originals.add('加载附件为orders；给出记录数和amount合计，保留未知单位与限制。')
         first = _events(http.post('/api/chat', json={'session_id': sid,
             'message': '加载附件为orders；给出记录数和amount合计，保留未知单位与限制。', 'uploads': [main.ticket]}))
         assert [v['status'] for k, v in first if k == 'turn_end'] == ['completed']
@@ -179,6 +180,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         active.client = follow
         review_count = len(reviewer.audit_requests)
         host_review_count = len(host_reviews)
+        reviewer.review_originals.add('好的，继续。')
         second = _events(http.post('/api/chat', json={'session_id': sid, 'message': '好的，继续。'}))
         assert [v['status'] for k, v in second if k == 'turn_end'] == ['completed']
         saved, answer = _saved(cfg, sid)
@@ -289,6 +291,7 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
     sid = 'bounded_refusal_finalization'
     with app.test_client() as http:
         main.ticket = _upload(http)
+        reviewer.review_originals.add('加载附件为orders，计算记录数和amount合计；不补算已拒绝的工具提议。')
         response = http.post('/api/chat', json={'session_id': sid,
             'message': '加载附件为orders，计算记录数和amount合计；不补算已拒绝的工具提议。', 'uploads': [main.ticket]})
         (tmp_path / 'refusal-sse.original.txt').write_bytes(response.get_data())

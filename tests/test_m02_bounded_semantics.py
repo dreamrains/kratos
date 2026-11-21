@@ -192,6 +192,7 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
                                                 for k in ('series','fit','scenario')])
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
+            self.validate_review_input(view)
             from data_agent.llm.client import Response
             from data_agent.agent.publication.contracts import encode
             self.audit_requests.append(deepcopy(view))
@@ -219,12 +220,14 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
                     'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
     reviewer=Reviewer('',name,'curve_fitting',args,[])
+    reviewer.review_texts.update({GOOD_RATIO,BAD_PP,BAD_GATE,BAD_SCALE,ADVICE})
     app,manager=_app(main,reviewer);sid='m02_bounded_'+str(confirmed)
     fixture=json.loads(FIXTURE.read_text('utf-8'))
     with app.test_client() as http:
         main.ticket=_upload(http,name+'.csv',fixture['CSV_text'].encode())
         original='报告留存序列D1至D7原值、全部三个模型族参数/R²和未验证D30情景敏感性，保留合法比率和有条件验证建议。'
         if confirmed:original+='请先让我确认尺度。'
+        reviewer.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[main.ticket],'message':original}))
         if confirmed:
             view=http.get('/api/sessions/'+sid).get_json();active=view['active_confirmation']

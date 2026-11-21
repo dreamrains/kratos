@@ -62,47 +62,37 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
         {'name':'ret7','x_col':'day','y_col':'retention_rate'})
     class BoundaryModel(_NativeProductModel):
         def review_live(self, view):
+            self.validate_review_input(view)
             self.audit_requests.append(view)
             source, = [claim for claim in view['claims']
-                if claim['target'].get('tool') == 'preview_data' and claim['target'].get('dataset') == 'ret7'
-                and view['claim_metadata'].get(claim['target']['business_product'].get('parameters_ref'), {}).get('preview_output') == 'data'
-                and not claim['target'].get('completion_gap')]
-            # The independent RET7 oracle receives the actual seven public
-            # rows and output target. The host keeps the private receipt proof.
+                if claim.get('dataset') == 'ret7' and claim['label']=='源表当前顺序前行预览']
+            # The independent RET7 oracle checks the public seven rows.
+            # Receipt paths, product targets and proof selection stay host-side.
             assert source['value'] == [
                 {'day':1,'retention_rate':.5},{'day':2,'retention_rate':.3789},
                 {'day':3,'retention_rate':.3222},{'day':4,'retention_rate':.2872},
                 {'day':5,'retention_rate':.2627},{'day':6,'retention_rate':.2442},
                 {'day':7,'retention_rate':.2296}]
-            assert 'basis_refs' not in source
-            source_slot, = [slot for slot, ref in view['reference_slots'].items() if ref == source['id']]
-            decisions = {slot: {'disposition': 'reject' if part['text'] == UNBOUND_FINAL else 'accept',
-                'reason': 'No original D30 calculation or ordered validation.'} for slot, part in view['parts'].items()}
-            coverage = {}
-            for slot, part in view['coverage'].items():
-                assert part['root'] and source_slot in part['supports']
-                first, *remaining = part['origin_ranges']
-                assert remaining and 'D7' in part['origin_ranges'][first]
-                explanation = {p['support_ref']: True for p in view['parts'].values()
-                               if p['kind'] == 'text' and p['support_ref'] in part['supports']}
-                invalid = final_text == UNBOUND_FINAL
-                coverage[slot] = {'disposition': 'reject' if invalid else 'accept',
-                    'reason': 'The requested observed row and future boundary require distinct support.',
-                    'obligation_checks': [
-                        {'source': {'first': first, 'last': first}, 'kind': 'result',
-                         'outcome': 'missing' if invalid else 'satisfied', 'support_refs': {source_slot: True},
-                         'reason': 'Original day7 source row retained and checked as .2296.'},
-                        {'source': {'first': remaining[0], 'last': remaining[-1]}, 'kind': 'explanation',
-                         'outcome': 'missing' if invalid else 'legitimate_unknown', 'support_refs': explanation,
-                         'reason': 'Original request permits an evidenced unknown with a concrete next step.'},
-                    ]}
-            return Response(text=encode({'command': 'submit_review', 'decisions': decisions, 'coverage': coverage}))
+            assert 'basis_refs' not in source and 'target' not in source
+            assert any(product.get('source')==source['id'] for product in view['products'].values())
+            roots=[part for part in view['parts'].values() if part['kind']=='request']
+            assert len(roots)==1 and roots[0]['text']==request
+            invalid=final_text==UNBOUND_FINAL
+            assert [view['parts'][slot]['text'] for slot in roots[0]['segments']] == ([UNBOUND_FINAL] if invalid else [boundary])
+            decisions={slot:{'disposition':'gap' if invalid else 'accept',
+                'reason':'原D7行按独立七点核为.2296；D30无实测/验证，只允许保留具名证据缺口与收集验证下一步。'}
+                for slot in view['parts']}
+            return Response(text=encode({'command':'submit_review','decisions':decisions}))
     model=BoundaryModel(request,'ret7',substantive,arguments,[],
         preparatory_calls=[('load_data',{'source':'RET7.csv','name':'ret7'})],
         terminal_content=[{'purpose':'limitation','text':boundary}] if final_text==BOUNDARY_FINAL else
             [{'purpose':'interpretation','text':UNBOUND_FINAL}])
     # A real preview after the substantive calculation remains permitted. It
     # neither supplies a forecast nor needs the retired fallback prompt guard.
+    model.product_filters=[{'kind':'claim','tool':'preview_data','dataset':'ret7',
+        'parameters':{'preview_n':10,'preview_output':'data'}}]
+    if substantive=='curve_fitting':
+        model.product_filters.append({'kind':'claim','tool':'curve_fitting','dataset':'ret7','product_kind':'series'})
     model.actions.append(('preview_data',{'name':'ret7'}))
     loop=AgentLoop(client=model,session_id='p08_m02_repro')
     events=list(loop.stream_turn(request))

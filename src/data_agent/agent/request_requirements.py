@@ -790,8 +790,8 @@ def qualify_continued_measurements(loop, root, owner, proposals, *, proposed_cal
         'obligations':proposals},proposed_calls)['obligations']
     declared=_declared_business_obligations(loop,root,{'datasets':list(owner.get('source_data_identities',{})),
         'obligations':[p for p in proposals if 'kind' in p]},proposed_calls)
-    bindings = {}
     declared_sources={name for origin in declared for name in origin['delivery']['scope'].get('datasets',())}
+    bindings = {name:{'filename':name,'measurements':[]} for name in declared_sources}
     identities = {name:loop.context.workspace._publication_data_identity(name) for name in declared_sources}
     if any(identity!=owner.get('source_data_identities',{}).get(name) for name,identity in identities.items()):
         raise ContractError('business_obligation_origin','续用义务必须属于准确原业务的当前来源。',fault_scope='call',recoverability='correct_proposal')

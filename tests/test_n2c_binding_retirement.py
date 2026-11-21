@@ -34,7 +34,7 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     _, cfg = engine
     first = _NativeProductModel(QUESTION, 'orders', 'ask_user_question', CARD, [],
                                [('start_analysis', {'datasets': ['orders']})])
-    reviewer = _NativeProductModel('', None, None, None, [], expected_result_available=False)
+    reviewer = _NativeProductModel('', None, None, None, [], expected_result_available=False,review_original=QUESTION)
     app, manager = _app(first, reviewer)
     sid = 'binding_retirement_' + proposal
     with app.test_client() as http:

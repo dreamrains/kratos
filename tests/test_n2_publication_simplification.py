@@ -44,6 +44,17 @@ def comparison_registration(sources, original):
     }})
 
 
+def curve_registration(sources, original):
+    """Current typed metadata for the unchanged M02 question and chosen method."""
+    quote=original.partition('\n分析文件: ')[0]
+    scope={'datasets':list(sources),'metrics':['retention'],'quantity':'value',
+           'parameters':{'zero_values':'exclude','scenario_points':[30]}}
+    return ('start_analysis',{'datasets':list(sources),'obligations':[
+        {'kind':kind,'source_text':quote,'scope':deepcopy(scope)} for kind in ('series','fit','scenario')]+[
+        {'kind':kind,'source_text':quote,'scope':{'datasets':list(sources),'metrics':['retention']}}
+        for kind in ('interpretation','limitation')]})
+
+
 class ReceiptAuthor(_NativeProductModel):
     """Select only identities in the actual public request, without state access."""
     def __init__(self, actions, choose, content=()):
@@ -136,11 +147,13 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
         main.tickets = {'orders': ticket}
         setup = ('加载附件，将其命名为orders。分析orders.csv。统计orders.csv的记录数。\n'
                  '加载上传文件，将其命名为orders；按指定来源绘制day与amount折线图。\n分析文件: orders.csv')
+        reviewer.review_originals.add(setup)
         produced = _events(http.post('/api/chat', json={'session_id': sid, 'message': setup, 'uploads': [ticket]}))
         (tmp_path / 'chart-producer-http.json').write_text(json.dumps({'events': produced, 'views': main.views,
             'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
         loop, _, first = _answer(http, manager, sid, produced)
         loop.client, loop.auxiliary_llm_client = NativeRewriteModel(), NativeRewriteModel()
+        reviewer.review_originals.add(prompt)
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt}))
         (tmp_path / 'original-chart-http.json').write_text(json.dumps({'prompt': prompt, 'events': events,
             'views': main.views, 'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
@@ -192,7 +205,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         choose, content = comparison, [{'purpose': 'conditional_action', 'text': ACTION}]
         prompt = matrix['prompts'][3]
     elif scenario == 'M02':
-        actions = [('start_analysis', {'datasets': names}), ('curve_fitting', {
+        actions = [curve_registration(names,matrix['prompts'][0]), ('curve_fitting', {
             'name': names[0], 'x_col': 'day', 'y_col': 'retention',
             'scenario_points': [30], 'value_scale': 'unknown'})]
         choose = lambda row: curve(row) and (not omit_points or row['target']['business_product']['kind'] != 'series')
@@ -236,6 +249,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             if (partial_m03 or chart_purpose == 'exploratory') and system == INSTRUCTIONS:
                 view = json.loads(messages[-1]['content'])
                 self.wire.append(view)
+                self.validate_review_input(view)
                 chart_count = sum(p['kind'] == 'artifact' for p in view['products'].values())
                 if partial_m03:
                     claims = {row['id']:row for row in view['claims']}
@@ -251,23 +265,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                     'reason':reason}
                     for slot,part in view['parts'].items()}
                 return Response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
-            if not omit_points or system != INSTRUCTIONS:
-                return super().chat(messages, system=system, **kwargs)
-            view = json.loads(messages[-1]['content'])
-            self.wire.append(view)
-            # Independent oracle: real points may remain available as context,
-            # but the actually selected products must contain the seven rows.
-            by_id = {row['id']: row for row in view['claims']}
-            delivered = [by_id[p['source']]['value'] for p in view['products'].values()
-                         if p['kind'] == 'claim']
-            points = [{'x': x, 'y': y} for x, y in zip(range(1,8), [.55,.42,.31,.24,.18,.13,.1])]
-            assert not any(isinstance(value,list) and len(value)==7
-                           and all(all(row.get(k)==v for k,v in p.items()) for row,p in zip(value,points))
-                           for value in delivered)
-            decisions = {slot:{'disposition':'gap' if part['kind']=='request' else 'accept',
-                'reason':'原七点没有进入拟发布产品；背景目录不能代替交付。' if part['kind']=='request' else '边界说明保留。'}
-                for slot,part in view['parts'].items()}
-            return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+            return super().chat(messages, system=system, **kwargs)
     main, reviewer = ReceiptAuthor(actions, choose, content), Review()
     if scenario == 'M03':
         main.coalesce_tools = {'compare_periods', 'create_chart'}
@@ -333,6 +331,8 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                                      content_type='multipart/form-data')
                     assert upload.status_code==200
                     early.tickets={'M01-sales':upload.get_json()};uploads=list(early.tickets.values())
+                early_review.review_originals.add(matrix['prompts'][number])
+                early_review.review_texts.update([answers[number]])
                 ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][number], 'uploads':uploads}))
                 (tmp_path/('early-'+str(number)+'.json')).write_text(json.dumps({'events':ev,'author_errors':early.errors,
                     'main_views':early.views,'calls':early.calls,'review':early_review.wire},ensure_ascii=False),encoding='utf-8')
@@ -359,6 +359,8 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             tickets[name] = upload.get_json()
         main.tickets = tickets
         dispatched = time.monotonic()
+        reviewer.review_originals.add(prompt)
+        reviewer.review_texts.update([item['text'] for item in content])
         response = http.post('/api/chat', json={'session_id': sid, 'message': prompt,
                                                 'uploads': list(tickets.values())})
         stream = response.response
@@ -569,7 +571,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         sid = loop.session_id
         interlude = ReceiptAuthor([], lambda _: False, [{'purpose':'knowledge',
             'text':'右偏分布的尾部朝向较大的取值。'}])
-        app, warm = _app(interlude, RemainingReview())
+        app, warm = _app(interlude, RemainingReview(originals=['什么是右偏分布？'],texts=['右偏分布的尾部朝向较大的取值。']))
         # A single complete turn cannot be archived before a newer user turn.
         with app.test_client() as http:
             warm_loop = warm.get_or_create(session_id=sid)
@@ -684,13 +686,13 @@ def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path,
     assert '本轮发布前语义审核不可用' in answer['body']
 
 
-def test_unselected_seven_points_remain_a_named_gap_despite_available_receipts(engine, tmp_path):
+def test_unselected_seven_points_are_host_included_from_the_original_duty(engine, tmp_path):
     _, _, answer, _, _ = run_original(engine,tmp_path,'M02',omit_points=True)
     selected = set(published_refs(answer,'claim'))
     points, = [c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['points']]
-    assert points['id'] not in selected
+    assert points['id'] in selected
     assert [(p['x'],p['y']) for p in points['value']] == list(zip(range(1,8),[.55,.42,.31,.24,.18,.13,.1]))
-    assert all('原七点没有进入拟发布产品' in r['reason'] for r in answer['requirement_outcomes'])
+    assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
 
 
 @pytest.mark.parametrize('scenario', ['M01','M02','M03'])
@@ -750,6 +752,8 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
          {'product':'product_9999999'}])
     reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
+    reviewer.review_originals.add('报告orders记录数并说明解释和限制。')
+    reviewer.review_texts.update([good,repaired])
     result = loop.run_turn_structured('报告orders记录数并说明解释和限制。')
     answer = loop._accepted_answer
     assert answer and len(main.repairs) == len(reviewer.wire) == 1, (result, main.errors)
@@ -902,6 +906,7 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
         'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})],
         lambda row: row.get('target',{}).get('business_product',{}).get('quantity')=='difference')
     loop.client,loop.auxiliary_llm_client = main,RemainingReview()
+    loop.auxiliary_llm_client.review_originals.add('比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
     loop.run_turn_structured('比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
     answer = loop._accepted_answer
     selected = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')]
@@ -954,6 +959,7 @@ def test_unavailable_review_preserves_explicit_inline_product_without_open_text(
     main=Main([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],lambda p:False)
     review=Review()
     loop.client,loop.auxiliary_llm_client=main,review
+    review.review_originals.add('报告orders记录数并解释当前范围。')
     loop.run_turn_structured('报告orders记录数并解释当前范围。')
     answer=loop._accepted_answer
     assert answer and answer['audit_status']=='unavailable' and len(review.wire)==1

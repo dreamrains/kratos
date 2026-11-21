@@ -88,6 +88,7 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         upload = http.post('/api/upload', data={'file': (io.BytesIO(source), 'orders.csv')})
         assert upload.status_code == 200
         model.tickets = {'orders': upload.get_json()}
+        reviewer.review_originals.add(prompt)
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
                                                       'uploads': list(model.tickets.values())}))
         if mode == 'ok':

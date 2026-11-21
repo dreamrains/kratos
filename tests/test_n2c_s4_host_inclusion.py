@@ -52,6 +52,8 @@ def run_difference(loop):
     reviewer = RemainingReview()
     reviewer.authorization_permissions = 'all'
     loop.client, loop.auxiliary_llm_client = main, reviewer
+    reviewer.review_originals.add(PROMPT)
+    reviewer.review_texts.update(['两窗口比较为描述性观察，不证明因果。'])
     loop.run_turn_structured(PROMPT)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     return main, reviewer, answer
@@ -104,6 +106,7 @@ def test_sole_difference_defaults_follow_the_effective_affirmative_directive(eng
         'obligations':[{'dataset':'M01-action','source_text':quote}]}))
     main.bind_new_business=False
     loop.client,loop.auxiliary_llm_client=main,RemainingReview()
+    loop.auxiliary_llm_client.review_originals.add(quote+'，'+directive)
     loop.run_turn_structured(quote+'，'+directive)
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     defaults=[p for p in main.offered.values() if p['included_by_default']]

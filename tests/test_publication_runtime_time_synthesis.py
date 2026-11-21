@@ -95,6 +95,7 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  with app.test_client() as http:
   for name,frame in [('experiment',left),('second',right)]:
    raw=frame.to_csv(index=False).encode();ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.tickets[name]=ticket;uploads[name]={'raw_hex':raw.hex(),'ticket':ticket}
+  auxiliary.review_originals.add(prompt)
   response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);loop=manager.get(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,message['answer_ref']);md=None
  with use_agent_context(loop.context):child=loop.context.workspace.get('aligned');child_identity=loop.context.workspace._publication_data_identity('aligned')

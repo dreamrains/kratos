@@ -151,12 +151,13 @@ class _Reviewer:
     model_id = "private/shared-contract-independent-review"
     max_tokens = 65536
 
-    def __init__(self, original, checks, permitted, *, prior_texts=(), baseline=None):
+    def __init__(self, original, checks, permitted, *, prior_texts=(), baseline=None, texts=()):
         self.original = original
         self.checks = deepcopy(checks)
         self.permitted = tuple(permitted)
         self.prior_texts = tuple(prior_texts)
         self.baseline = baseline
+        self.texts = tuple(texts)
         self.authorization_requests = []
         self.audit_requests = []
 
@@ -176,76 +177,39 @@ class _Reviewer:
                     "metric": metric, "statistic": statistic}
         return {"dataset": claim.get("dataset")}
 
-    def _decisions(self, request):
-        # Neither raw receipts/hidden basis fields nor a reference to _Main is
-        # available here. The observer checks those separate contracts below.
-        if not request.get("claims"):
-            # A later replacement review may offer no new product; the exact
-            # original answer remains authoritative without new numbers.
-            parts = request.get("parts") or {}
-            return [{"part_id": slot, "disposition": "accept",
-                     "reason": "No new product is offered; the exact original answer remains authoritative."}
-                    for slot in (parts if isinstance(parts, dict) else [p.get("part_id") for p in parts])]
-        matched = []
-        for expected in self.checks:
-            values = [c for c in request["claims"]
-                      if all(self._claim_target(c).get(k) == v for k, v in expected["target"].items())
-                      and (expected["label"] is None or c["label"] == expected["label"])
-                      and ("parameters" not in expected or self._claim_target(c).get("business_product", {}).get("parameters") == expected["parameters"])]
-            assert len(values) == 1, ("Frozen expected claim unavailable", expected, values)
-            actual = values[0]
-            assert actual["value"] == expected["value"], ("Frozen value mismatch", expected, actual)
-            if expected["value"] is not None and expected["outcome"] == "satisfied":
-                assert not self._claim_target(actual).get("completion_gap"), ("Known result has a gap", actual)
-            matched.append(actual)
-        decisions = []
-        known = {self.original, *self.prior_texts}
-        parts = (list(request["parts"].items()) if isinstance(request["parts"], dict)
-                 else [(part.get("part_id"), part) for part in request["parts"]])
-        for part_id, part in parts:
-            refs = [c["id"] for c in matched]
-            offered_refs = part.get("support_refs", part.get("sources", []))
-            assert set(refs) <= set(offered_refs), ("Actual offered support missing", part, refs)
-            if part["kind"] == "style" and self.baseline is not None:
-                assert part["text"] and part["text"] in self.original
-                assert part["style"]["style"] == "plain" and part["style"]["scope"] == "turn"
-                baselines = request["answer_context"]["answer_baselines"]
-                assert len(baselines) == 1 and baselines[0]["body"] == self.baseline
-                decisions.append({"part_id": part_id, "disposition": "accept",
-                                  "reason": "Only the frozen turn style changes; exact public baseline and original numbers remain.",
-                                  "evidence_refs": refs})
-                continue
-            assert (part.get("request_root") or part.get("kind") == "request") and part["text"] in known, (
-                "Unexpected public review part", part)
-            if self.baseline is not None and part["text"] == self.original:
-                baselines = request["answer_context"]["answer_baselines"]
-                assert len(baselines) == 1 and baselines[0]["body"] == self.baseline
-                checks = [{"source": {"start": 0, "end": len(part["text"])},
-                           "kind": "presentation", "outcome": "satisfied", "support_refs": refs,
-                           "reason": "Exact public baseline retains the independently checked original values."}]
+    def _validate_parts(self, request):
+        assert isinstance(request['parts'],dict)
+        for part in request['parts'].values():
+            if part['kind']=='request':
+                assert part['text'] in {self.original,*self.prior_texts}
+            elif part['kind']=='text':
+                assert part['text'] in self.texts
+            elif part['kind']=='style':
+                assert part['text'] == self.original and self.baseline is not None
+                assert part['style']['style']=='plain' and part['style']['scope']=='turn'
             else:
-                checks = self._request_checks(request, part, matched)
-                if self.baseline is not None:
-                    refs = list(dict.fromkeys(ref for check in checks for ref in check["support_refs"]))
-            missing = any(c["outcome"] == "missing" for c in checks)
-            decisions.append({"part_id": part_id,
-                              "disposition": "reject" if missing else "accept",
-                              "reason": "All frozen obligations checked; incomplete results remain incomplete.",
-                              "evidence_refs": refs, "obligation_checks": checks})
-        assert decisions, "No actual original request was reviewed."
-        return decisions
+                raise AssertionError('No declared fixed author for this part')
 
-    def _request_checks(self, request, part, matched):
-        checks = []
-        for expected, actual in zip(self.checks, matched):
-            # Each business obligation is independently authored from
-            # the frozen original input, never inferred from products.
-            start = part["text"].index(expected["span"])
-            checks.append({"source": {"start": start, "end": start + len(expected["span"])},
-                           "kind": "result", "outcome": expected["outcome"],
-                           "support_refs": [actual["id"]],
-                           "reason": "Frozen original input/value oracle; unknown is not zero."})
-        return checks
+    def _decisions(self, request):
+        self._validate_parts(request)
+        matched=[]
+        for expected in self.checks:
+            values=[claim for claim in request['claims']
+                if all(self._claim_target(claim).get(key)==value for key,value in expected['target'].items())
+                and (expected['label'] is None or claim['label']==expected['label'])]
+            assert len(values)==1, ('Frozen expected claim unavailable',expected,values)
+            actual,=values
+            assert actual['value']==expected['value'], ('Frozen value mismatch',expected,actual)
+            matched.append(actual)
+        assert matched and request['parts']
+        rows=[]
+        for slot,part in request['parts'].items():
+            assert {claim['id'] for claim in matched} <= set(part['sources'])
+            rows.append({'part_id':slot,
+                'disposition':'gap' if any(check['outcome']=='missing' for check in self.checks) else 'accept',
+                'reason':'Frozen original-input values and actual retained membership checked; unknown is not zero.'})
+        return rows
+
 
     def chat_once(self, messages, system='', response_format=None, **kwargs):
         assert response_format == {'type': 'json_object'}
@@ -263,40 +227,10 @@ class _Reviewer:
         assert is_publication_review(system), "Auxiliary author received an unexpected purpose."
         self.audit_requests.append(deepcopy(request))
         decisions = self._decisions(request)
-        if any("parameters" in check for check in self.checks) and not isinstance(request.get("parts"), dict):
-            _qualify_scope_author(self, request, decisions)
         return response(document(request, decisions))
 
 
 
-def _qualify_scope_author(reviewer, request, decisions):
-    """Counterexamples to this public-only oracle; no extra production review."""
-    reversed_input = deepcopy(request)
-    reversed_input['claims'].reverse()
-    assert reviewer._decisions(reversed_input) == decisions
-    qualified = ['claim_order']
-    expected, = [c for c in reviewer.checks if 'parameters' in c]
-    actual, = [c for c in request['claims'] if
-        all(c['target'].get(k) == v for k, v in expected['target'].items())
-        and c['target'].get('business_product', {}).get('parameters') == expected['parameters']]
-    for fault in ('wrong_value', 'wrong_window', 'missing_support', 'duplicate_scope'):
-        altered = deepcopy(request)
-        selected = next(c for c in altered['claims'] if c['id'] == actual['id'])
-        if fault == 'wrong_value': selected['value'] = 999
-        elif fault == 'wrong_window': selected['target']['business_product']['parameters']['start_date'] = '2026-09-08'
-        elif fault == 'missing_support':
-            _parts = altered['parts'].values() if isinstance(altered['parts'], dict) else altered['parts']
-            for part in _parts:
-                key = 'support_refs' if 'support_refs' in part else 'sources'
-                part[key] = [ref for ref in part.get(key, []) if ref != selected['id']]
-        else:
-            duplicate = deepcopy(selected)
-            duplicate['id'] += '_duplicate_oracle_input'
-            altered['claims'].append(duplicate)
-        with pytest.raises((AssertionError, KeyError)):
-            reviewer._decisions(altered)
-        qualified.append(fault)
-    reviewer.scope_sensitivity = qualified
 
 
 _AFTER_WINDOW={'datasets':['orders'],'metrics':['amount'],'quantity':'mean',
@@ -340,39 +274,8 @@ class _AmendMain(_Main):
         return super().chat(messages,system,tools,**kwargs)
 
 
-def _check_window_mean(request):
-    # Choose by the frozen method and scope before checking the result value.
-    coarse = [c for c in request['claims'] if c['target'].get('statistic') == 'mean'
-              and c['target'].get('metric') == 'amount' and c['target'].get('dataset') == 'orders']
-    means = [c for c in coarse if c['target'].get('business_product', {}).get('parameters') == _AFTER_WINDOW['parameters']]
-    assert len(means) == 1, 'The exact requested public window product is unavailable'
-    mean = means[0]
-    previous = {c['id'] for c in coarse if c['id'] != mean['id']}
-    assert all(not previous.intersection(part['support_refs']) for part in request['parts']), (
-        'Old full-table products cannot support this new window')
-    assert mean['value'] == 30
-    public_scope = mean['target']['source_scope']
-    assert set(public_scope) == {'schema', 'source_dataset', 'child_dataset', 'parameters', 'subject_view',
-                                 'date_column', 'lower', 'upper', 'inclusive_lower', 'inclusive_upper'}
-    assert public_scope['source_dataset'] == 'orders' and public_scope['child_dataset'] == 'orders_last6'
-    assert public_scope['subject_view'] == 'parent_window' and public_scope['parameters'] == _AFTER_WINDOW['parameters']
-    assert public_scope['inclusive_lower'] is True and public_scope['inclusive_upper'] is True
-    assert (public_scope['date_column'], public_scope['lower'], public_scope['upper']) == ('day', '2026-09-07', '2026-09-12')
 
 
-def _rows_withdrawal_effect(request, window_prompt):
-    owner, = [r for r in request['requirements'] if r.get('request_root') and r['source_request'] == _COUNT_PROMPT]
-    window, = [r for r in request['requirements'] if r.get('request_root') and r['source_request'] == window_prompt]
-    effects = [e for e in request['answer_context']['effects'] if e['action'] == 'withdraw_current_analysis'
-               and e['arguments'] == {'scope': {'datasets': ['orders'], 'quantity': 'rows'}}]
-    assert len(effects) == 1, 'Actual row withdrawal must be publicly reviewed as its own effect'
-    effect = effects[0]
-    assert effect['object']['kind'] == 'business_task'
-    assert effect['object']['identity']['business_requirement_id'] == owner['id']
-    assert effect['permission_scope'] == 'current_session_business'
-    assert effect['details']['status'] == 'withdrawn' and not effect.get('completion_gap')
-    assert effect['details']['source_message_ref'] == window['source_turn']
-    return effect
 
 
 class _WindowReviewer(_Reviewer):
@@ -382,45 +285,17 @@ class _WindowReviewer(_Reviewer):
             if check["target"].get("statistic") == "mean":
                 check["parameters"] = deepcopy(_AFTER_WINDOW["parameters"])
 
-    def _decisions(self,request):
-        from data_agent.agent.publication.review_contract import PROTOCOL
-        if request.get('protocol')==PROTOCOL:
-            # Scoped verdict.v2 exposes the product values and effect, not the
-            # internal window parameters; the answer's source_scope remains
-            # the exact window witness in the assertions below.
-            means=[c for c in request['claims'] if c.get('label')=='amount：mean' and c.get('dataset')=='orders']
-            assert any(c.get('value')==30.0 for c in means), means
-            assert any(c.get('label')=='记录数' and c.get('dataset')=='orders_last6' and c.get('value')==6
-                       for c in request['claims']), request['claims']
-            effect,=[p for p in request['products'].values() if p.get('kind')=='effect'
-                     and p.get('action')=='withdraw_current_analysis']
-            assert effect['arguments']=={'scope':{'datasets':['orders'],'quantity':'rows'}}
-            saved=self.checks
-            self.checks=[{k:v for k,v in check.items() if k!='parameters'} for check in saved]
-            # The previous full-table mean (20) and the current window mean
-            # (30) share the same public label; the frozen window check is 30.
-            filtered={**request,'claims':[c for c in request['claims']
-                      if not (c.get('label')=='amount：mean' and c.get('value')==20.0)]}
-            try:return super()._decisions(filtered)
-            finally:self.checks=saved
-        _check_window_mean(request)
-        effect = _rows_withdrawal_effect(request, self.original)
-        decisions=super()._decisions(request)
-        for part,decision in zip(request['parts'],decisions):
-            if part['kind']!='request':continue
-            amendments=part['business_task']['scope_amendments']
-            assert len(amendments)==1 and amendments[0]['full_scope_confirmed'] is False
-            assert amendments[0]['original']['original_text']==_COUNT_PROMPT
-            assert amendments[0]['before']=={'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}
-            assert amendments[0]['after']==[{'meaning':'当前orders最后6天amount均值','scope':_AFTER_WINDOW}]
-            if '记录数' in part['text']:
-                assert effect['id'] in part['support_refs']
-                start=part['text'].index('记录数')
-                decision['obligation_checks'].append({'source':{'start':start,'end':start+3},
-                    'kind':'operation','outcome':'satisfied','support_refs':[effect['id']],
-                    'reason':'The original typed business transaction withdrew rows; no record-count result is invented.'})
-                decision['evidence_refs'].append(effect['id'])
-        return decisions
+    def _decisions(self, request):
+        self._validate_parts(request)
+        means=[claim for claim in request['claims'] if claim.get('label')=='amount：mean' and claim.get('dataset')=='orders']
+        assert any(claim['value']==30 for claim in means), means
+        assert any(claim.get('label')=='记录数' and claim.get('dataset')=='orders_last6' and claim['value']==6 for claim in request['claims'])
+        effect,=[product for product in request['products'].values() if product['kind']=='effect' and product.get('action')=='withdraw_current_analysis']
+        assert effect['arguments']=={'scope':{'datasets':['orders'],'quantity':'rows'}}
+        # Prior full-table mean20 is context; the explicit window oracle is30.
+        filtered={**request,'claims':[claim for claim in request['claims']
+            if not (claim.get('label')=='amount：mean' and claim['value']==20)]}
+        return super()._decisions(filtered)
 
 
 class _WindowRewriteReviewer(_Reviewer):
@@ -439,51 +314,17 @@ class _WindowRewriteReviewer(_Reviewer):
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
     def _decisions(self, request):
-        from data_agent.agent.publication.review_contract import PROTOCOL
-        if request.get('protocol') == PROTOCOL:
-            mean, = [c for c in request['claims'] if c['label'] == 'amount：mean' and c['dataset'] == 'orders']
-            assert mean['value'] == 30
-            assert all(c['label'] != '记录数' for c in request['claims'])
-            parts = request['parts']
-            style, = [p['style'] for p in parts.values() if p['kind'] == 'style']
-            assert style['source_answer_id'] == self.baseline_id
-            assert [p['text'] for p in parts.values() if p['kind'] == 'request'] == [self.original]
-            return [{'part_id': slot, 'disposition': 'accept',
-                     'reason': 'The exact original window and the revised wording are preserved.'}
-                    for slot in parts]
-        _check_window_mean(request)
-        originals = [p['text'] for p in request['parts'] if p.get('request_root') and p['text'] != self.original]
-        assert sorted(originals) == sorted(self.prior_texts)
-        return super()._decisions(request)
+        self._validate_parts(request)
+        mean,=[claim for claim in request['claims'] if claim['label']=='amount：mean' and claim.get('dataset')=='orders']
+        assert mean['value']==30
+        assert all(claim['label']!='记录数' for claim in request['claims'])
+        style,=[part['style'] for part in request['parts'].values() if part['kind']=='style']
+        assert style['source_answer_id']==self.baseline_id
+        assert [part['text'] for part in request['parts'].values() if part['kind']=='request']==[self.original]
+        return [{'part_id':slot,'disposition':'accept',
+            'reason':'The exact original window, independently checked mean30 and declared wording are preserved.'}
+            for slot in request['parts']]
 
-    def _request_checks(self, request, part, matched):
-        mean, = matched
-        effect = _rows_withdrawal_effect(request, self.window_prompt)
-        baseline, = request['answer_context']['answer_baselines']
-        assert baseline['answer_id'] == self.baseline_id and baseline['body'] == self.baseline
-        assert {(p['kind'], p['ref']) for p in baseline['published_products']} == {
-            ('claim', mean['id']), ('effect', effect['id'])}
-        assert {mean['id'], effect['id']} <= set(part['support_refs'])
-
-        # These are the two duties of the frozen original fixture. Locate their
-        # original spans, then select the actual retained IDs offered for them.
-        expected = {}
-        for kind, quote in [('result', self.checks[0]['span']), ('operation', '记录数')]:
-            start = part['text'].index(quote)
-            expected[kind] = {'kind': kind, 'source': {'start': start, 'end': start + len(quote)}}
-        origins = [{'kind': o['kind'], 'source': o['source']} for o in baseline['obligation_origins']
-                   if o['requirement_id'] in part['requirement_ids'] and o['source_turn'] == part['source_turn']]
-        catalog = part['obligation_catalog']
-        for offered in (origins, part['retained_obligations'], list(catalog.values())):
-            assert len(offered) == len(expected) and {o['kind']: o for o in offered} == expected
-
-        support = {
-            'result': (mean['id'], 'The selected original mean still has its checked current window and limits.'),
-            'operation': (effect['id'], 'The same original row withdrawal still holds for its bound business and request.'),
-        }
-        return [{'obligation_id': identity, 'outcome': 'satisfied',
-                 'support_refs': [support[anchor['kind']][0]], 'reason': support[anchor['kind']][1]}
-                for identity, anchor in catalog.items()]
 
 
 def _qualify_retained_rewrite_author(reviewer):
@@ -836,7 +677,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
                 check_public_inputs(json.loads(messages[-1]["content"]))
             return super().chat(messages, system=system, **kwargs)
 
-    reviewer = Review()
+    reviewer = Review(originals=[prompt],texts=[note])
     app, manager = _app(main, reviewer)
     sid = "shared_normal_count"
     with app.test_client() as http:
@@ -963,6 +804,7 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
     main = CostMain(actions, filters, proposal=proposal)
     class CostReviewer(_Reviewer):
         def _decisions(self, request):
+            self._validate_parts(request)
             if not omit_net:
                 return super()._decisions(request)
             selected = {row['source'] for row in request['products'].values() if row['kind'] == 'claim'}
@@ -1141,7 +983,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     rewrite_review=_WindowRewriteReviewer(rewrite_prompt,
         [_claim('amount均值','orders','mean',30,metric='amount', parameters=_AFTER_WINDOW['parameters'])],('rewrite_answer',),
         prior_texts=(_COUNT_PROMPT,current,window_prompt),baseline=answer['body'],
-        baseline_id=answer['answer_id'],window_prompt=window_prompt)
+        baseline_id=answer['answer_id'],window_prompt=window_prompt,texts=[_ExactRewriteMain.rewrite_text])
     loop.client,loop.auxiliary_llm_client=rewrite,rewrite_review
     with app.test_client() as http:
         rewritten_events=_events(http.post('/api/chat',json={'session_id':sid,'message':rewrite_prompt}))
@@ -1203,7 +1045,7 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
         owner_id = state.active_business_requirement_id
         before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
         denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False)
-        reviewer = RemainingReview()
+        reviewer = RemainingReview(originals=[_COUNT_PROMPT,prompt])
         reviewer.authorization_permissions = 'all'
         loop.client, loop.auxiliary_llm_client = denied, reviewer
         _events(http.post('/api/chat', json={'session_id':session_id, 'message':prompt}))

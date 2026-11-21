@@ -95,6 +95,7 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
  attribution='' if case=='missing' else (
   ''.join('分析'+name+'.csv。统计'+name+'.csv的记录数。' for name in inputs))
  prompt=aliases+attribution+'\n'+content+sources
+ reviewer.review_originals.add(prompt)
  with app.test_client() as http:
   for name,raw in inputs.items():
    t=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.tickets[name]=t;uploads[name]={'raw_hex':raw.hex(),'ticket':t}

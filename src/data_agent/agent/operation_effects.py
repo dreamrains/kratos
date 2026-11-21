@@ -263,7 +263,11 @@ def task_approved_operation(context, receipt):
     if frozen.get('call_id') != proof.get('approved_call_id') or frozen['name'] != receipt['tool_name']:
         reject()
     originals = {}
+    read_receipts = set()
     for source in receipt.get('task_result_bindings', []):
+        if source['producer_receipt_id'] in read_receipts:
+            continue  # Several argument paths may reference the one original.
+        read_receipts.add(source['producer_receipt_id'])
         original = load_receipt_result(session_id=context.session_id, receipt_id=source['producer_receipt_id'], operation=True)
         producer = original[1]
         if producer.get('request_requirement_id') != root['id']:
@@ -288,19 +292,29 @@ def _task_effect(context,receipt,result,binding,before,args):
     if (before.get('permission_scope')!='current_session_tasks' or before.get('project_name')!=project
             or not isinstance(after,dict) or after.get('session_id')!=session or after.get('project_name')!=project):reject()
     rows=result.get('tasks',[result]);old=before.get('tasks_before',[])
-    if not isinstance(rows,list) or not rows or len(rows)!=len(after.get('tasks',[])):reject()
+    if (not isinstance(rows,list) or not rows or any(not isinstance(row,dict) for row in rows)
+            or len(rows)!=len(after.get('tasks',[]))):reject()
     if action=='task_create':
         expected=json.loads(args['tasks']) if args.get('tasks') else [args]
-        if not isinstance(expected,list) or len(expected)!=len(rows):reject()
+        if not isinstance(expected,list) or len(expected)!=len(rows) or len({row.get('id') for row in rows})!=len(rows):reject()
         if set(after['visible_ids'])-set(before['existing_task_ids'])!={row.get('id') for row in rows}:reject()
     else:
         expected=(json.loads(args['updates']) if action=='task_update' and args.get('updates') else [args])
         if len(expected)!=len(rows) or len(old)!=len(rows):reject()
-    summaries=[];gaps=[]
+    summaries={};gaps=[];observed={};initial={};final={}
+    last={row.get('id'):index for index,row in enumerate(rows)}
+    for row,state in zip(rows,after['tasks']):
+        tid=row.get('id')
+        if tid in final and final[tid]!=state:reject()
+        final[tid]=state
     for index,(row,state,proposal) in enumerate(zip(rows,after['tasks'],expected)):
         tid=row.get('id')
         if type(tid) is not int or tid<=0:reject()
-        previous=old[index] if action!='task_create' else None
+        previous=None
+        if action!='task_create':
+            if tid in initial and initial[tid]!=old[index]:reject()
+            initial[tid]=old[index]
+            previous=observed.get(tid,old[index])
         if action=='task_create':
             if tid in before['existing_task_ids'] or row.get('subject')!=proposal.get('subject','') or row.get('status')!='pending':reject()
             fields = _owner_data_agent_agent_operation_contracts.ordinary_task_creation_fields(
@@ -317,13 +331,12 @@ def _task_effect(context,receipt,result,binding,before,args):
             if row!={'id':tid,'status':'deleted'} or state is not None:reject()
         else:
             physical={k:v for k,v in row.items() if k!='task'}
-            if physical!=state:reject()
+            if last[tid]==index and physical!=state:reject()
             if action!='task_create' and previous.get('instance_id')!=row['instance_id']:reject()
         if action=='task_get' and row!=previous:reject()
         if action=='task_update' and not deleted:
-            from data_agent.agent.operation_contracts import task_workflow_fields, single_task_update_fields, task_json_value
-            changes=task_workflow_fields(proposal) if args.get('updates') else single_task_update_fields(proposal)
-            changes.update({key:proposal[key] for key in ('status','owner') if proposal.get(key)})
+            from data_agent.agent.operation_contracts import task_update_fields, task_json_value
+            changes=task_update_fields(proposal,batch=bool(args.get('updates')))
             for argument,field in [('addBlocks','blocks'),('addBlockedBy','blockedBy')]:
                 requested=task_json_value(proposal.get(argument))
                 if requested is not None:
@@ -332,9 +345,10 @@ def _task_effect(context,receipt,result,binding,before,args):
             if 'blockedBy' in changes:changes['blockedBy']=sorted(changes['blockedBy'])
             if any((sorted(row.get(key,[])) if key in {'blocks','blockedBy'} else row.get(key))!=value for key,value in changes.items()):
                 gaps.append('实际任务状态或字段未完整实现请求更新。')
-        summaries.append({'id':tid,'instance_id':actual['instance_id'],'subject':actual.get('subject',''),
-            'status':row['status'],'result_summary':row.get('result_summary','')})
-    identity={'ids':[row['id'] for row in summaries],'tasks':summaries,'sha256':digest(encode(rows))}
+        observed[tid]=None if deleted else physical
+        summaries[tid]={'id':tid,'instance_id':actual['instance_id'],'subject':actual.get('subject',''),
+            'status':row['status'],'result_summary':row.get('result_summary','')}
+    identity={'ids':list(summaries),'tasks':list(summaries.values()),'sha256':digest(encode(rows))}
     extra={'details':{'tasks':deepcopy(rows),'boundary':'仅证明本次任务操作及当时状态；后续当前状态须重新读取。'}}
     if gaps:extra['completion_gap']={'status':'evidence_insufficient','reason':' '.join(dict.fromkeys(gaps))}
     return {'kind':'task','name':'本会话任务','identity':identity},extra

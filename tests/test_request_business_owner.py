@@ -274,6 +274,8 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
                                 [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。'}])
     review = RemainingReview()
     loop.auxiliary_llm_client = review
+    review.review_originals.add(text)
+    review.review_texts.update(['尚未取得数据，原分析未完成。'])
     loop.run_turn_structured(text)
     state = loop.context.analysis_state
     assert not state.active_business_requirement_id and not state.tool_receipts

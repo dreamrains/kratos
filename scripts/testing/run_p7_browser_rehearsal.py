@@ -609,7 +609,41 @@ class ScriptedClient:
         """Current M04 public verdict; no retired coverage/evidence author."""
         v1, v2 = self._s2_inputs()['M04']['prompts']
         self.trace.append('scripted_review_input',request=request)
-        originals = {part['text'] for part in request['parts'].values() if part['kind'] == 'request'}
+        originals = {part['text'] for part in request['parts'].values()
+                     if part['kind']=='request' and part.get('purpose')!='business_obligation'}
+        m02=self._s2_inputs()['M02']['prompts'][0]
+        proposals=[part for part in request['parts'].values() if part.get('purpose')=='business_obligation']
+        for part in proposals:
+            if originals!={m02} or part['text']!=m02.partition('\n分析文件: ')[0]:
+                raise RuntimeError('No fixed verdict author for this exact business proposal.')
+            duty=part['scope']['business_obligation'];scope=duty['scope']
+            assert duty['kind'] in {'series','fit','scenario','interpretation','limitation'}
+            expected={'datasets':['M02-retention'],'metrics':['retention']}
+            if duty['kind'] in {'series','fit','scenario'}:
+                expected.update(quantity='value',parameters={'zero_values':'exclude','scenario_points':[30]})
+            assert scope==expected
+        if originals=={m02}:
+            authored='留存是当前聚合观测原值，单位未知，零值语义未知。D30真实值未知；各模型族只给拟合情景，参数、公式、R²与观测范围以原测量为准。不同族的情景差异反映敏感性；未做留出验证、回测或外部验证，不能作为已验证预测，也无需用户级字段才能描述这组聚合观测。'
+            assert all(p['kind']=='request' or p['kind']=='text' and p['text']==authored for p in request['parts'].values())
+            def one(label):
+                rows=[c for c in request['claims'] if c.get('dataset')=='M02-retention' and c['label']==label]
+                assert len(rows)==1 and rows[0]['unit'] is None
+                return rows[0]['value']
+            assert [(p['x'],p['y'],p['n_observed']) for p in one('curve_fitting：points')]==[
+                (x,y,1) for x,y in zip(range(1,8),[.55,.42,.31,.24,.18,.13,.1])]
+            fits=one('curve_fitting：fits')
+            assert {f['family'] for f in fits}=={'power','exponential','logarithmic'}
+            assert all(f['parameters'] and type(f['r_squared']) is float for f in fits)
+            scenarios=one('curve_fitting：scenarios')
+            assert scenarios['x']==30 and scenarios['status']=='unvalidated' and scenarios['validation']=='none'
+            assert scenarios['observed_x_range']==[1.,7.]
+            assert {f['family'] for f in scenarios['families']}=={'power','exponential','logarithmic'}
+            present=any(p['kind']=='text' and p['text']==authored for p in request['parts'].values())
+            decisions={slot:{'disposition':'accept' if present or p.get('purpose')=='business_obligation' else 'gap',
+                'reason':'核原七点、三模型族及未验证D30情景；开放边界必须实际保留，不升级为预测。'}
+                for slot,p in request['parts'].items()}
+            self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)
+            return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
         if originals=={'计算当前记录数'}:
             assert all(p['kind']=='request' for p in request['parts'].values())
             rows=[c for c in request['claims'] if c.get('dataset')=='orders' and c['label']=='记录数']
@@ -929,7 +963,7 @@ class ScriptedClient:
             elif scenario=='M03' and number==1:
                 for i in range(1,7):
                     name=f'M03-source-{i}'
-                    actions.extend([('compare_periods',{'name':name,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}),('create_chart',{'data':name,'chart_type':'line','x_col':'date','y_col':'amount'})])
+                    actions.extend([('compare_periods',{'name':name,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}),('create_chart',{'data':name,'chart_type':'line','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw'})])
             elif scenario=='M04':
                 data='M04-hyp-v1' if number==1 else 'M04-hyp-v2'
                 if number==1:
@@ -971,6 +1005,9 @@ class ScriptedClient:
                 if scenario == 'M03' and number == 1:
                     from tests.test_n2_publication_simplification import comparison_registration
                     _, arguments = comparison_registration(new_sources, self._s2_inputs()['M03']['prompts'][0])
+                if scenario == 'M02':
+                    from tests.test_n2_publication_simplification import curve_registration
+                    _,arguments=curve_registration(new_sources,self._s2_inputs()['M02']['prompts'][0])
                 actions.insert(index,('start_analysis',arguments))
             queues[key]=actions
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1

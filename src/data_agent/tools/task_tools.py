@@ -11,7 +11,7 @@ from typing import Optional
 from data_agent.session.task_manager import task_manager
 from data_agent.tools.registry import registry
 from data_agent.agent.operation_contracts import (
-    TASK_HOST_FIELDS, task_json_value, task_workflow_fields, single_task_update_fields,
+    TASK_HOST_FIELDS, task_json_value, task_workflow_fields, task_update_fields,
     ordinary_task_creation_fields,
 )
 from data_agent.agent.authorization_contracts import task_id_argument_schema
@@ -230,11 +230,9 @@ def task_update(
                     continue
                 task = task_manager.update(
                     tid,
-                    status=u.get("status"),
-                    owner=u.get("owner"),
                     addBlocks=task_json_value(u.get("addBlocks")),
                     addBlockedBy=task_json_value(u.get("addBlockedBy")),
-                    **task_workflow_fields(u),
+                    **task_update_fields(u, batch=True),
                 )
                 if task:
                     results.append(task)
@@ -249,11 +247,9 @@ def task_update(
         current = _scoped_task(task_id)
         if current and task_manager._is_stage3c0b_scoped_task(current) and (addBlocks or addBlockedBy):
             return json.dumps({"error":"Scoped dependencies are owned by the validated analysis plan"})
-        fields = single_task_update_fields(locals())
+        fields = task_update_fields(locals())
         task = task_manager.update(
             task_id,
-            status=status or None,
-            owner=owner or None,
             addBlocks=task_json_value(addBlocks),
             addBlockedBy=task_json_value(addBlockedBy),
             **fields,

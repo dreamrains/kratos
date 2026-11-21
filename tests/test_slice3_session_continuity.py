@@ -186,6 +186,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 return Response(text='describe_dataset 已执行；原文件12条记录，原需求及确认仍以原记录为准。')
             if is_publication_review(system):
                 request=json.loads(messages[-1]['content'])
+                self.validate_review_input(request)
                 decisions={}
                 for slot,item in request['parts'].items():
                     missing=self.phase=='pending'
@@ -210,6 +211,8 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 assert len(result.tool_calls[0].arguments['products'])==1
             return result
     model=Model(initial,dataset,'describe_dataset',dict(name=dataset,record_count=True,sum_columns=[]),[])
+    model.review_originals.update({initial,pending,changed,*['解释最早那次全表行数，第'+str(index+1)+'轮。' for index in range(21)]})
+    model.review_texts.add('原文件共12条记录，仅表示该文件的行数。')
     frame=pd.DataFrame(dict(date=pd.date_range("2026-09-01",periods=12),amount=[10.]*12))
     loop,first=_joint_http_answer(engine,tmp_path,model,[dataset],[frame],"original_p6_joint")
     sid=loop.session_id;root=cfg.sessions_resolved/sid

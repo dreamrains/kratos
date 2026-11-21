@@ -784,6 +784,7 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
     reviewer = _NativeProductModel('', None, None, None, [],
         expected_result_available=False,
         authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'))
+    reviewer.review_texts.add(limit)
     return author, reviewer
 
 
@@ -807,6 +808,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
     _write_fixtures(inputs)
     author, reviewer = _promotion_cost_author(frozen, wrong_metric=wrong_metric,
                                              sealed_registration=not wrong_metric and not exact_discovery)
+    reviewer.review_originals.add(original)
     expanded_contracts = []
     if exact_discovery:
         from types import SimpleNamespace as NS
@@ -1496,6 +1498,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
         ('run_python',{'code':code,'inputs':['presentation_sales'],'outputs':[{'key':key,'kind':'measurement'} for key in ['amount_sum','records','average_amount']]}),
         ('describe_dataset',{'name':'presentation_sales','record_count':True,'sum_columns':['amount']})],expected_root_kind='result',
         authorization_permissions=('tool_search','start_analysis','create_chart','run_python','describe_dataset'))
+    client.review_texts.add('## 当前数据概览\n\n| 指标 | 数值 | 口径 |\n|---|---:|---|\n| 订单金额 | 120 | 当前导入的 12 条订单 |\n| 订单数 | 12 | 当前导入记录数 |\n\n计算关系为：$$\\text{平均订单金额}=\\frac{120}{12}=10$$\n\n该结果只描述当前导入的 12 条记录，不能外推总体。')
     _,loaded=execute(loop,'load_data',{'source':'F-SALES.csv','name':'presentation_sales'})
     assert not loaded.get('error')
     _,preview=execute(loop,'preview_data',{'name':'presentation_sales','n':12})

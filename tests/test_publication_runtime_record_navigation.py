@@ -110,6 +110,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
  sid='summary_'+case;raw=b'amount\n10\n20\n30\n';ticket=None
  with app.test_client() as http:
   if not is_sql:ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket}
+  reviewer.review_originals.add(prompt)
   response=http.post('/api/chat',json={'session_id':sid,'message':prompt,**({'uploads':[ticket]} if ticket else {})});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);loop=manager.get(sid);state=loop.context.analysis_state;results=[e[1]['web'].get('data') or json.loads(e[1]['web']['summary']) for e in events if e[0]=='tool_result' and e[1]['name']=='get_analysis_summary'];folder=_analysis_summary_capture(cfg,'normal_'+case,{'case':case,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'state':state.to_dict(),'summary_results':results,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex() if ticket else None,'connection':connection if is_sql else None,'query':query if is_sql else None,'database':str(database) if is_sql else None,'provider_calls':0})
  assert answer['requirement_outcomes'][0]['status']=='answered'

@@ -71,3 +71,46 @@ def test_empty_sources_never_admit_missing_meaning_or_data_operations(engine, na
         bind_proposed_analysis_obligations(loop,root,{'datasets':[], 'obligations':obligations},
             proposed_calls=[{'id':'actual_proposed','name':name,'arguments':arguments}])
     assert loop.context.analysis_state.__dict__==before
+
+
+def test_same_c14_batch_can_reference_one_actual_instance_twice_with_original_defaults(engine):
+    import json
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.session.task_manager import task_manager
+    loop,_=engine
+    original='创建待办检查材料，先设置负责人和零值摘要，再清空负责人并标为完成；保留已有摘要，不读取数据。'
+    ref={'producer_index':1,'result_path':['task','id']}
+    changes=[{'task_id':ref,'owner':'worker','result_summary':0},
+             {'task_id':ref,'owner':'','result_summary':None,'status':'completed'}]
+    raw_updates=json.dumps(changes)
+    start={'datasets':[],'obligations':[{'kind':'operation','action_index':index} for index in (1,2)]}
+    author=_NativeProductModel(original,'','task_update',{'updates':raw_updates},[],
+        [('start_analysis',start),('task_create',{'subject':'检查材料'})],
+        product_filters=[],expected_root_kind='operation')
+    loop.client=loop.auxiliary_llm_client=author
+    events=list(loop.stream_turn(original))
+    state=loop.context.analysis_state
+    created,=[r for r in state.tool_receipts if r['tool_name']=='task_create']
+    updated,=[r for r in state.tool_receipts if r['tool_name']=='task_update']
+    assert created['arguments']=={'subject':'检查材料'}
+    assert len(author.authorization_requests)==1
+    bindings=updated['task_result_bindings']
+    assert len(bindings)==2 and len({b['producer_receipt_id'] for b in bindings})==1
+    assert {tuple(b['argument_path']) for b in bindings}=={('updates',0,'task_id'),('updates',1,'task_id')}
+    result=load_receipt_result(session_id=loop.session_id,receipt_id=updated['id'],operation=True)[2]
+    assert [row['owner'] for row in result['tasks']]==['worker','']
+    assert [row['result_summary'] for row in result['tasks']]==[0,0]
+    first,last=result['tasks']
+    assert first['instance_id']==last['instance_id']==task_manager.get(last['id'])['instance_id']
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=updated['id'])
+    assert not effect.get('completion_gap')
+    assert effect['object']['identity']['ids']==[last['id']]
+    assert effect['object']['identity']['tasks'][0]['status']=='completed'
+    assert effect['details']['tasks']==result['tasks']
+    assert state.accepted_answers,events
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+    # The authored JSON text itself is untouched by host argument restoration.
+    assert raw_updates==json.dumps(changes) and changes[0]['task_id']==ref

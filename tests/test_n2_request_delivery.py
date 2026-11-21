@@ -35,8 +35,11 @@ class DirectMain(_NativeProductModel):
 
 
 class RemainingReview(_NativeProductModel):
-    def __init__(self):
+    def __init__(self, originals=(), texts=(), hypotheses=()):
         super().__init__('', None, None, {}, [])
+        self.review_originals.update(originals)
+        self.review_texts.update(texts)
+        self.review_hypotheses.update(hypotheses)
         self.wire = []
 
     def chat(self, messages, system='', **kwargs):
@@ -46,11 +49,8 @@ class RemainingReview(_NativeProductModel):
             return super().chat(messages, system=system, **kwargs)
         q = json.loads(messages[-1]['content'])
         self.wire.append(q)
-        decisions = {slot: ({'disposition': 'accept', 'relation': 'unresolved', 'limitations': [],
-                             'reason': 'Independent fixed prose witness.'} if part['kind'] == 'hypothesis' else
-                            {'disposition': 'accept', 'reason': 'Independent fixed prose witness.'})
-                     for slot, part in q['parts'].items()}
-        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
+        return self.review_live(q)
+
 
 
 @pytest.mark.parametrize('position', ['before_products','after_products'])
@@ -63,6 +63,8 @@ def test_default_host_products_honor_the_authored_position(engine, position):
                     content=[{'position':position,'purpose':'interpretation','text':note}])
     reviewer=RemainingReview()
     loop.client,loop.auxiliary_llm_client=main,reviewer
+    reviewer.review_originals.add('报告orders记录数和amount合计，解释口径。')
+    reviewer.review_texts.update([note])
     loop.run_turn_structured('报告orders记录数和amount合计，解释口径。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
@@ -199,6 +201,7 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
                 return super().chat(messages, system=system, **kwargs)
             q = json.loads(messages[-1]['content'])
             self.wire.append(q)
+            self.validate_review_input(q)
             std, = [c['value'] for c in q['claims'] if c['label']=='amount：std']
             assert (std == 0) is constant
             choices = {slot:{'disposition':'accept','reason':'Source spread checked.'}
@@ -212,6 +215,8 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
         {'purpose':'interpretation','text':'amount列所有取值相同、无变异。'}])
     reviewer = SpreadReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
+    reviewer.review_originals.add('描述orders的amount分布并解释当前数据变异。')
+    reviewer.review_texts.update(['amount列所有取值相同、无变异。'])
     loop.run_turn_structured('描述orders的amount分布并解释当前数据变异。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire)==1 and answer['audit_status']=='reviewed', answer['issues']
@@ -337,6 +342,8 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
+    expected_version = loop.context.workspace.get_data_identity('orders')['version_id']
+    expected_prose = f'当前来源版本 {expected_version}；观测日期标签 2026-09-01；所引用原值 10。这些只描述当前范围，不表示因果。'
     class LabelMain(DirectMain):
         def chat(self, messages, system='', **kwargs):
             response = super().chat(messages, system=system, **kwargs)
@@ -344,17 +351,19 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
                 if call.name != 'submit_answer': continue
                 view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 refs = _current_answer_references(view)
-                version = next(k for k,r in refs.items() if r['kind']=='identifier' and r.get('text','').startswith('dv_'))
-                date = next(k for k,r in refs.items() if r['kind']=='date')
-                value = next(k for k,r in refs.items() if r['kind']=='quantity' and r.get('path')==[])
+                version = next(k for k,r in refs.items() if r['kind']=='identifier' and r.get('text')==expected_version)
+                date = next(k for k,r in refs.items() if r['kind']=='date' and r.get('text')=='2026-09-01')
+                value = next(k for k,r in refs.items() if r['kind']=='quantity' and r.get('path')==[] and r.get('value')==10)
                 call.arguments = {'content':[{'purpose':'interpretation','runs':[
                     {'text':'当前来源版本 '},{'ref':version},{'text':'；观测日期标签 '},{'ref':date},
-                    {'text':'；所引用原值 '},{'ref':value},{'text':'。这些只描述当前范围，不表示因果。'}]}]}
+                    {'text':'；所引用原值 '},{'ref':value,'decimals':0},{'text':'。这些只描述当前范围，不表示因果。'}]}]}
             return response
     main = LabelMain('compare_periods', {'name':'orders','date_col':'day','metrics':'amount',
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'})
     reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
+    reviewer.review_originals.add('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
+    reviewer.review_texts.update([expected_prose])
     result = loop.run_turn_structured('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
@@ -381,6 +390,8 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
         'sum_columns':['amount'] if kind=='sum' else []}, content=content)
     reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
+    reviewer.review_originals.add(text)
+    reviewer.review_texts.update(['比较前应固定来源、字段与统计口径。'])
     result = loop.run_turn_structured(text)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']), (result, answer['issues'])
@@ -424,7 +435,7 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
     # Existing independent author reports the missing original result.
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
-                                  expected_root_outcome='missing', expected_result_available=False)
+                                  expected_root_outcome='missing', expected_result_available=False,review_original='报告orders记录数和amount合计。')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     original = '报告orders记录数和amount合计。'
     loop.run_turn_structured(original)

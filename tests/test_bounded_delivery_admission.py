@@ -137,6 +137,8 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
             manager._auxiliary_client_factory = lambda: review
         else:
             loop.client, loop.auxiliary_llm_client = author, review
+        review.review_originals.add(M03_PROMPT)
+        review.review_texts.update(['各来源单位未声明；相邻两日比较不证明因果。'])
         events = _events(http.post('/api/chat', json={
             'session_id': sid, 'message': M03_PROMPT, 'uploads': list(tickets.values())}))
         assert not author.errors, author.errors
@@ -329,6 +331,8 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
         author.tickets = dict(tickets)
         manager._client_factory = lambda **_: author
         manager._auxiliary_client_factory = lambda: review
+        review.review_originals.add(M03_PROMPT)
+        review.review_texts.update(['各来源单位未声明；相邻两日比较不证明因果。'])
         events = _events(http.post('/api/chat', json={
             'session_id': sid, 'message': M03_PROMPT, 'uploads': list(tickets.values())}))
         (tmp_path / 'm03-rejected-chart-wire.json').write_text(json.dumps({
@@ -366,6 +370,8 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
     with app.test_client() as http:
         manager._client_factory = lambda **_: author
         manager._auxiliary_client_factory = lambda: review
+        review.review_originals.add(request)
+        review.review_texts.update(['尚未取得该数据集；原分析未完成。','会前发一份议程，请每位参与者带来一条观察。'])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': request}))
         assert not author.errors, author.errors
         _, _, answer = _answer(http, manager, sid, events)
@@ -390,6 +396,8 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
     else:
         loop.client = consultation
     with app.test_client() as http:
+        review.review_originals.add(question)
+        review.review_texts.update(['尚未取得该数据集；原分析未完成。','会前发一份议程，请每位参与者带来一条观察。'])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))
         fresh, _, reply = _answer(http, manager, sid, events)
         current = _current_root(fresh.context.analysis_state, _last_request_id(fresh))
@@ -416,6 +424,7 @@ def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_pa
     review = RemainingReview()
     app, manager = _app(model, review)
     with app.test_client() as http:
+        review.review_originals.add(request)
         events = _events(http.post('/api/chat', json={'session_id': 'missing_scope', 'message': request}))
         _, _, answer = _answer(http, manager, 'missing_scope', events, audit_status='incomplete')
     assert not review.authorization_requests
