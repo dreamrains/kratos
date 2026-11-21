@@ -1,4 +1,5 @@
 """Original file and SQL sources, bound delivery, replacement, and restart."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent import operation_effects
 
 import hashlib
@@ -198,6 +199,7 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
         product_filters=[{"kind": "claim", "tool": "describe_dataset", "quantity": "rows"}],
         authorization_permissions=("tool_search", "start_analysis", "describe_dataset"))
     loop.client = loop.auxiliary_llm_client = initial
+    declare_review_original(loop,original="统计两表记录数")
     first = loop.run_turn_structured("统计两表记录数")
     assert first.content and len(state.accepted_answers) == 1
     prior_ref = deepcopy(state.accepted_answers[0]); prior_answer = read_answer(loop.session_id, prior_ref)
@@ -222,6 +224,7 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
         authorization_permissions=("tool_search", "reload_data", "replace_current_analysis_source", "describe_dataset"))
     assert replacement.bind_new_business is False
     loop.client = loop.auxiliary_llm_client = replacement
+    declare_review_original(loop,original=content)
     final = loop.run_turn_structured(content)
     assert final.content and len(state.accepted_answers) == 2
     answer = read_answer(loop.session_id, state.accepted_answers[-1])

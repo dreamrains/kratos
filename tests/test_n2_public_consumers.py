@@ -1,4 +1,5 @@
 """Scoped disclosures, truthful progress and historical receipt reconstruction."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 from tests.test_trusted_publication_semantics import engine
 from tests.test_n2_publication_simplification import ReceiptAuthor
@@ -37,6 +38,7 @@ def test_tool_progress_precedes_real_dispatch_and_each_pair_remains_unique(engin
     monkeypatch.setattr(loop,'_invoke_tool',invoke)
     events=[]
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数。')
+    declare_review_original(loop,original='报告orders记录数。')
     for event in loop.stream_turn('报告orders记录数。'):
         events.append(event)
         if event['type']=='tool_call':
@@ -55,6 +57,7 @@ def test_old_seal_rebuilds_original_proof_without_reexecuting_tool(engine,monkey
         lambda row:row.get('target',{}).get('statistic')=='rows')
     loop.client,loop.auxiliary_llm_client=main,RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数。')
+    declare_review_original(loop,original='报告orders记录数。')
     loop.run_turn_structured('报告orders记录数。')
     state=loop.context.analysis_state
     receipt,=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
@@ -95,6 +98,7 @@ def test_long_reason_is_preserved_in_actual_saved_answer(engine):
         lambda row:row.get('target',{}).get('statistic')=='rows')
     loop.auxiliary_llm_client=LongReview()
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数。')
+    declare_review_original(loop,original='报告orders记录数。')
     loop.run_turn_structured('报告orders记录数。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])

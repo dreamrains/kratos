@@ -1,4 +1,5 @@
 """Existing C14 chooses original host budgets; no extra model or authority."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -230,6 +231,7 @@ def test_actual_confirmation_checkpoint_keeps_selected_profile_counts_elapsed_an
     author = BudgetAuthor(loop, profile='deep', request=CHOICE_REQUEST,
                           permitted=original_author.permitted, main=original_author.main)
     install(loop, author, 'direct')
+    declare_review_original(loop,original=CHOICE_REQUEST)
     first = loop.run_turn_structured(CHOICE_REQUEST)
     assert isinstance(first, SuspendedForConfirmation)
     record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)
@@ -271,6 +273,7 @@ def test_cold_checkpoint_budget_drift_reaches_budget_guard_before_restoring_or_a
     base.main.native.bind_new_business=False
     author = BudgetAuthor(loop, profile='deep', request=CHOICE_REQUEST, permitted=base.permitted, main=base.main)
     install(loop, author, 'direct')
+    declare_review_original(loop,original=CHOICE_REQUEST)
     first = loop.run_turn_structured(CHOICE_REQUEST)
     record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)
     raw_checkpoint = deepcopy(record.continuation_context['execution'])

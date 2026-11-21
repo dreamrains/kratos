@@ -165,6 +165,7 @@ class M06MatrixAuthor:
             additions = [line for line in footer if line not in prompt.splitlines()]
             self.prompt_indices['\n'.join([prompt, *additions])] = index
         self.cost_author, self.cost_reviewer = _promotion_cost_author(self.spec['confirmations']['2'])
+        self.cost_reviewer.review_originals.add(self.spec['prompts'][1])
         self.turns = {}
         self.trace = trace
 

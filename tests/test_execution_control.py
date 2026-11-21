@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
@@ -243,6 +244,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_sync(engine):
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
     model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}])
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='please analyze this dataset')
     result=loop.run_turn_structured('please analyze this dataset')
     assert not isinstance(result,SuspendedForConfirmation),result
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -265,6 +267,7 @@ def _request_window_question(loop):
                                  authorization_permissions=('ask_user_question',))
     author.bind_new_business = False
     loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop,original='先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
     result = loop.run_turn_structured('先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
     return question, result
 
@@ -309,6 +312,7 @@ def test_structured_loop_relationship_diagnostic_does_not_suspend(monkeypatch):
     loop.context = ctx
 
     with use_agent_context(ctx):
+        declare_review_original(loop,original="analyze revenue trend")
         result = loop.run_turn_structured("analyze revenue trend")
 
     from data_agent.agent.loop import FinalResponse
@@ -389,6 +393,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
     model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}])
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='please analyze this dataset')
     result=list(loop.stream_turn('please analyze this dataset'))
     assert not [e for e in result if e['type'] in {'suspended','error'}],result
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -406,10 +411,13 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
     from tests.support.publication_runtime import _NativeProductModel
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if False:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"]
         body="".join(e["text"] for e in events if e["type"]=="text_delta")
-    else: body=loop.run_turn_structured(content).content
+    else:
+        declare_review_original(loop,original=content)
+        body=loop.run_turn_structured(content).content
     saved=load_session(loop.session_id)
     answer=read_answer(loop.session_id,saved["messages"][-1]["answer_ref"])
     assert body==answer["body"] and not answer["source_snapshot"]["claims"]
@@ -428,10 +436,13 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
     from tests.support.publication_runtime import _NativeProductModel
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if True:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"]
         body="".join(e["text"] for e in events if e["type"]=="text_delta")
-    else: body=loop.run_turn_structured(content).content
+    else:
+        declare_review_original(loop,original=content)
+        body=loop.run_turn_structured(content).content
     saved=load_session(loop.session_id)
     answer=read_answer(loop.session_id,saved["messages"][-1]["answer_ref"])
     assert body==answer["body"] and not answer["source_snapshot"]["claims"]
@@ -609,6 +620,7 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     def budget(**kwargs):
         return ToolExecutionBudget(**dict(kwargs,max_tool_calls=6))
     monkeypatch.setattr(loop_module,'ToolExecutionBudget',budget)
+    declare_review_original(loop,original='【B06-BUDGET】请执行大量分析以触发预算边界')
     events=list(loop.stream_turn('【B06-BUDGET】请执行大量分析以触发预算边界'))
     (tmp_path/'budget-events.json').write_text(json.dumps({'events':events,'messages':loop.messages,
         'budget':vars(loop.context.turn_state.budget),'calls':loop.context.turn_state.tool_calls},

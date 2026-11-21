@@ -1,4 +1,5 @@
 """Real S5 feedback: request cost and transport configuration contracts."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
 
@@ -89,6 +90,7 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
     model=_NativeProductModel('先定义有效记录和度量列；均值是有效观测值之和除以有效数量。',None,None,None,[],
         authorization_permissions='none')
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='Explain the method and required columns')
     first=loop.run_turn_structured('Explain the method and required columns')
     original=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert '有效观测值之和' in first.content
@@ -98,6 +100,7 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
         terminal_content=[{'purpose':'interpretation','text':'当前amount均值保留其有效观测数与方法限制。'}],
         authorization_permissions=('start_analysis','tool_search','distribution_analysis'))
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='Explain and calculate the original amount mean')
     second=loop.run_turn_structured('Explain and calculate the original amount mean')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert any(c['value']==15 and c.get('target',{}).get('statistic')=='mean' for c in answer['source_snapshot']['claims'])

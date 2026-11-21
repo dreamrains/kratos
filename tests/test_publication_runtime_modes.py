@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent import operation_effects
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, confirmed_component_snapshot, persist_component_answer
@@ -675,6 +676,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
         authorization_permissions=('tool_search','load_data','start_analysis','compare_periods')+ (('create_chart',) if charts else ()))
     loop.client=loop.auxiliary_llm_client=client
     with observe_review(client):
+        declare_review_original(loop,original=original)
         events = list(loop.stream_turn(original))
     assert not [e for e in events if e["type"] in {"error", "suspended"}]
     host = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop); state = loop.context.analysis_state
@@ -780,6 +782,7 @@ def test_original_alignment_and_separate_day_request_run_declared_plan(engine, m
         client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={original:[
             'tool_search','load_data','start_analysis','run_python','describe_dataset']})
     loop.client=loop.auxiliary_llm_client=client
+    declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     answer=loop._accepted_answer

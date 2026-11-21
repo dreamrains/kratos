@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, confirmed_component_snapshot, persist_component_answer
@@ -89,10 +90,13 @@ def test_mixed_consultation_keeps_explicit_result_obligation(engine,monkeypatch,
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'mean','metric':'amount'}])
     loop.client=client;loop.auxiliary_llm_client=client
     if streaming:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"],events
         body="".join(e["text"] for e in events if e["type"]=="text_delta")
-    else: body=loop.run_turn_structured(content).content
+    else:
+        declare_review_original(loop,original=content)
+        body=loop.run_turn_structured(content).content
     ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     accepted=read_answer(loop.session_id,ref)
     assert [o['status'] for o in accepted['requirement_outcomes']]==['answered']
@@ -123,6 +127,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monke
         ('start_analysis',{'datasets':['orders']}),
         ('ask_user_question',{"question":"确认账面计算公式","options":[],"measurement_mapping":encode(mapping)})])
     loop.client=loop.auxiliary_llm_client=question_author
+    declare_review_original(loop,original=content)
     suspended=loop.run_turn_structured(content)
     assert isinstance(suspended,SuspendedForConfirmation)
     service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspended.confirmation_id)
@@ -210,6 +215,7 @@ def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,route,ki
                    'Regression describes a conditional relationship; association alone does not prove causation.'}])
     loop=AgentLoop(client=author,session_id='no-data-consultation')
     loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
@@ -279,11 +285,13 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
         ('ask_user_question',{"question":"确认账面计算公式","options":[],"measurement_mapping":encode(mapping)})])
     loop.client=loop.auxiliary_llm_client=question_author
     if streaming:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         assert len([e for e in events if e["type"]=="suspended"])==1, [m.get("content") for m in loop.messages if m.get("role")=="tool"]
         assert not [e for e in events if e["type"]=="text_delta"]
         record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     else:
+        declare_review_original(loop,original=content)
         suspended=loop.run_turn_structured(content)
         assert isinstance(suspended,SuspendedForConfirmation), [m.get("content") for m in loop.messages if m.get("role")=="tool"]
         record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,suspended.confirmation_id)
@@ -325,6 +333,7 @@ def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,ma
     client=ScriptedClient(trace); loop.client=client;loop.auxiliary_llm_client=client
     dataset="action_sales" if kind=="conditional_action" else "f_sales"
     content='【'+marker+'】'+('有条件行动建议' if kind=='conditional_action' else '当前原始金额和记录数')
+    declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content))
     stored=load_session(loop.session_id)
     messages=[m for m in stored['messages'] if m.get('answer_ref')]
@@ -458,10 +467,12 @@ def test_pure_consultation_blocks_unrequested_execution_before_registry(engine,m
     monkeypatch.setattr(registry,"execute",spy)
     loop.client=loop.auxiliary_llm_client=AppClient(loop,tool,args,authorization_permissions='none')
     if streaming:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"] in {"error","suspended"}],events
         assert len([e for e in events if e["type"]=="text_delta"])==1
     else:
+        declare_review_original(loop,original=content)
         assert loop.run_turn_structured(content).content
     assert executed==[], "model suggested an execution, but pure consultation did not authorize it"
     assert len(loop.client.native.authorization_requests)==(0 if tool=='run_python' else 1)
@@ -503,6 +514,7 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     receipts_before=len(loop.context.analysis_state.tool_receipts)
     audit_before=sum(json.loads(line)['event']=='scripted_semantic_audit' for line in trace.path.read_text('utf-8').splitlines()) if trace.path.exists() else 0
     text,route,_=P4_REQUESTS[case]
+    declare_review_original(loop,original=f"【{case}】{text}")
     events=list(loop.stream_turn(f"【{case}】{text}"))
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     stored=load_session(loop.session_id);ref=stored["messages"][-1]["answer_ref"]
@@ -562,6 +574,7 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
     _write_fixtures(cfg.workspace_resolved.parent)
     trace=RunTrace(cfg.workspace_resolved.parent);client=ScriptedClient(trace)
     loop.client=client;loop.auxiliary_llm_client=client
+    declare_review_original(loop,original=f"【{marker}】{content}")
     events=list(loop.stream_turn(f"【{marker}】{content}"))
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
@@ -689,6 +702,7 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
     prompts=["分析 hyp 当前 amount 竞争假设和描述性趋势，保留原测量和错误目标拒绝边界。","更新版本后保留旧关系的失效边界。","重新分析当前版本的 amount 竞争假设和描述性趋势。"]
     identities=[];owners=[];originals=[]
     for index,content in enumerate(prompts):
+        declare_review_original(loop,original='【B04-INFER】'+content)
         events=list(loop.stream_turn('【B04-INFER】'+content))
         assert not [e for e in events if e['type'] in {'error','suspended'}],events
         state=loop.context.analysis_state;identity=loop.context.workspace.get_data_identity('hyp');identities.append(identity)
@@ -847,6 +861,7 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
             'arguments':json.loads(json.dumps(c.arguments))} for c in response.tool_calls]})
         return response
     client._next=observed_next
+    declare_review_original(loop,original="【INTENT-02】"+P4_REQUESTS["INTENT-02"][0])
     events=list(loop.stream_turn("【INTENT-02】"+P4_REQUESTS["INTENT-02"][0]))
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r.get('original_text')=='【INTENT-02】'+P4_REQUESTS['INTENT-02'][0]]

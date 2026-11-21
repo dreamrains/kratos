@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -88,6 +89,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
             df=df, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=M05Transport(original_calculation='计算当前记录数和amount总额'), request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
+    declare_review_original(loop,original='计算当前记录数和amount总额')
     loop.run_turn_structured('计算当前记录数和amount总额')
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','content':'按原答案给业务负责人改写','request_id':'rewrite'})
@@ -254,8 +256,10 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     transport.original_calculation='计算当前记录数和amount总额'
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
+    declare_review_original(loop,original='计算当前记录数和amount总额')
     loop.run_turn_structured('计算当前记录数和amount总额')
     first=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    declare_review_original(loop,original='给业务负责人改写，保留数字与限制')
     loop.run_turn_structured('给业务负责人改写，保留数字与限制')
     second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     offers = [row for view in transport.main_views for row in view.get('reusable_answers', [])]

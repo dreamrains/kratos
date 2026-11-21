@@ -1,4 +1,5 @@
 """Pure component witnesses for effective revisions; no receipt or permission is forged."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 
 import pytest
@@ -78,6 +79,7 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
         [('start_analysis',start)],product_filters=[],
         terminal_content=[{'purpose':'interpretation','text':explanation}] if with_explanation else [])
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     state=loop.context.analysis_state
     assert state.accepted_answers,events

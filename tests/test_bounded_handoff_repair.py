@@ -7,6 +7,7 @@ continuation-coverage reader retired with the old wire (continuation
 identity is owned by the requirements/turns business suites). The two
 normal-HTTP witnesses stay unchanged.
 """
+from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
@@ -238,6 +239,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
         expected_result_available=True)
     loop.client = first
     loop.auxiliary_llm_client = first
+    declare_review_original(loop,original='报告orders记录数与amount合计，保留单位未知与观察限制。')
     loop.run_turn_structured('报告orders记录数与amount合计，保留单位未知与观察限制。')
     owner = loop.context.analysis_state.active_business_requirement_id
     old_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
@@ -247,6 +249,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
         preparatory_calls=[('continue_analysis', {'task_id':owner})])
     loop.client = follow
     loop.auxiliary_llm_client = follow
+    declare_review_original(loop,original='好的，继续；还要交付尚未观察的未来月份结果。')
     loop.run_turn_structured('好的，继续；还要交付尚未观察的未来月份结果。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     current = next(r for r in answer['source_snapshot']['requirements'] if r['id']!=owner and r.get('request_root'))

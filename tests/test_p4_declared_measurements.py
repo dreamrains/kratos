@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
@@ -199,6 +200,7 @@ def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine)
                          for name in ['orders', 'other_orders']])
     model.business_datasets = ['orders', 'other_orders']
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
     loop.run_turn_structured('请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
     assert len(receipts) == 2
@@ -226,6 +228,7 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
         ('curve_fitting', {'name': 'orders', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})])
     model.coalesce_tools={'start_analysis','ask_user_question','curve_fitting'}
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
     loop.run_turn_structured('请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
     active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert active is not None and active.status.value == 'suspended'

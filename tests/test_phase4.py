@@ -1,4 +1,5 @@
 """Tests for Phase 4 improvements: session restore, multi-dataset, proficiency, parallel execution."""
+from tests.support.publication_runtime import declare_review_original
 
 import json
 import os
@@ -232,6 +233,7 @@ class TestParallelToolExecution:
             expected_result_available=False, expected_root_kind="result",
             terminal_content=[{"purpose":"limitation", "text":"当前只读取目录，未执行统计计算，不提供分析结论。"}])
         loop.client = loop.auxiliary_llm_client = model
+        declare_review_original(loop,original=content)
         events = list(loop.stream_turn(content))
         assert not [e for e in events if e["type"] in {"error", "suspended"}], events
         results = [e for e in events if e["type"] == "tool_result" and e["name"] == "list_data"]

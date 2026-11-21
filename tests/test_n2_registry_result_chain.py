@@ -3,6 +3,7 @@
 Fixed authors test the offered contracts and actual execution/consumers. They
 do not establish natural discovery or independent semantic-review quality.
 """
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
 import io
@@ -90,6 +91,7 @@ def test_sealed_search_and_named_near_misses_do_not_hide_identity_detail(engine,
     loop.client,loop.auxiliary_llm_client=main,MetadataReview()
     loop.auxiliary_llm_client.review_originals.add(prompt)
     loop.auxiliary_llm_client.review_texts.update(['目录详情只用于导航，不构成业务计算结果。'])
+    declare_review_original(loop,original=prompt)
     loop.run_turn_structured(prompt)
     assert not main.errors,main.errors
     returned=[json.loads(m['content']) for m in loop.messages if m.get('name')=='tool_search' and m['role']=='tool']

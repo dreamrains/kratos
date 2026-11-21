@@ -1,4 +1,5 @@
 """Approved business contracts through the same actual native call kernel."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
@@ -103,9 +104,11 @@ def run(loop, text, actions, *, partial=False, relations=None, bind_business=Tru
     model = PublicModel(actions, partial=partial, root_kind=root_kind, batch_actions=batch_actions)
     # Author the actual original message; scope references never come from a tool result.
     model.content = text
+    model.review_originals.add(text)
     if not bind_business: model.bind_new_business = False
     model.hypothesis_relations = relations or {}
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original=text)
     result = loop.run_turn_structured(text)
     return model, result
 
@@ -204,6 +207,7 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
     author.coalesce_tools = {name for name, _ in actions}
     author.authorization_permissions = ('export_conversation',)
     loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop,original=question)
     loop.run_turn_structured(question)
     assert len(author.authorization_requests) == 1
     state=loop.context.analysis_state
@@ -231,6 +235,7 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
     assert [r['id'] for r in state.tool_receipts]==receipt_ids and path.read_bytes()==raw
     from tests.support.publication_runtime import NativeRewriteModel
     model=NativeRewriteModel('plain');loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='仅重述刚才保存的原答案；本次不再导出，不重新计算。')
     loop.run_turn_structured('仅重述刚才保存的原答案；本次不再导出，不重新计算。')
     assert len(state.accepted_answers)==2 and len(observed)==1 and path.read_bytes()==raw
     assert len([r for r in state.tool_receipts if r['tool_name']=='export_conversation'])==len(receipts)
@@ -601,6 +606,7 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     def recover():
         try:
             restored=manager.get_or_create(session_id=loop.session_id)
+            declare_review_original(restored,original='继续原业务任务。')
             recovered.append((restored,restored.run_turn_structured('继续原业务任务。')))
         except BaseException as exc:errors.append(exc)
     worker=Thread(target=recover,context=Context());worker.start();worker.join(45)
@@ -950,6 +956,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         from data_agent.tools.registry import registry
         for name,arguments in model.actions:assert not registry.get(name).argument_errors(arguments)
         loop.client=loop.auxiliary_llm_client=model
+        declare_review_original(loop,original=text)
         result=loop.run_turn_structured(text) if route=='sync' else list(loop.stream_turn(text))
         return model,result
     def is_suspended(result):
@@ -1143,6 +1150,7 @@ def test_optional_unverifiable_products_do_not_expand_or_misattribute_original_o
     if goal=='save_report':model.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=model
     text=('只交付orders全表记录数；附带比较不能扩大原必要结果。' if goal=='rows' else '当前orders业务只要求保存已有报告；附带比较的来源问题不能代替尚未执行保存操作的原因。')
+    declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text) if route=='sync' else list(loop.stream_turn(text))
     assert state.accepted_answers,(result,loop.messages[-4:])
     answer=read_answer(loop.session_id,state.accepted_answers[-1])

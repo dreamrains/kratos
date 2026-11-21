@@ -890,52 +890,72 @@ class TaskManager:
         from data_agent.agent.operation_contracts import operation_requested
         from data_agent.agent.publication.contracts import encode
         inputs = set(step.get('dataset_inputs', []))
+        hypothesis_delivery = any(d['kind']=='hypothesis' for d in step['required_deliveries'])
+        only_hypothesis = bool(step['required_deliveries']) and all(d['kind']=='hypothesis' for d in step['required_deliveries'])
+        steps = {item['step_id']: item for item in plan['method_plan']}
+        allowed = {step['step_id']}
+        pending = list(step.get('required_evidence_step_ids', ())) if hypothesis_delivery else []
+        while pending:
+            dependency = pending.pop()
+            if dependency not in steps: return None
+            if dependency in allowed: continue
+            allowed.add(dependency)
+            pending.extend(steps[dependency].get('required_evidence_step_ids', ()))
         step_identities = {}
         originals = {}
+        own_receipts = []
         for receipt in state.tool_receipts:
+            producer = steps.get(receipt.get('step_id'))
+            if producer is None or producer['step_id'] not in allowed: continue
+            own = producer['step_id'] == step['step_id']
+            try:
+                owner_task = task if own else self._load(receipt.get('task_id'))
+            except (ValueError, OSError, TypeError):
+                continue
+            if not isinstance(owner_task, dict): continue
             if (receipt.get('plan_id') != task.get('analysis_plan_id')
-                    or receipt.get('step_id') != task.get('step_id')
-                    or receipt.get('task_id') != task.get('id')
-                    or ('method' in step and receipt.get('tool_name') != step['method'])
+                    or owner_task.get('analysis_plan_id') != task.get('analysis_plan_id')
+                    or owner_task.get('step_id') != producer['step_id']
+                    or owner_task.get('session_id') != ctx.session_id
+                    or receipt.get('task_id') != owner_task.get('id')
+                    or ('method' in producer and receipt.get('tool_name') != producer['method'])
                     or receipt.get('exploration_only')
-                    or not set(task.get('requirement_ids', [])).issubset(receipt.get('requirement_ids', []))
+                    or not set(producer['requirement_ids']).issubset(receipt.get('requirement_ids', []))
                     or any(encode(receipt.get('arguments', {}).get(k)) != encode(v)
-                           for k, v in step.get('method_parameters', {}).items())
+                           for k, v in producer.get('method_parameters', {}).items())
                     or not business_receipt_current(state, receipt)):
                 continue
             try:
                 if receipt.get('plan_sha256') != task.get('plan_sha256'):
-                    # Reprojection still binds this task to the exact current
-                    # plan above. An already completed producer can retain its
-                    # original immutable receipt only when the whole execution
-                    # step is identical in that registered original plan.
-                    # Pending/new or changed steps cannot borrow completion.
-                    if task.get('status') != 'completed':
-                        continue
+                    if owner_task.get('status') != 'completed': continue
                     original_plan = load_execution_plan(ctx, receipt)
-                    original_steps = [s for s in original_plan.get('method_plan', [])
-                                      if s.get('step_id') == task.get('step_id')]
+                    original_steps = [item for item in original_plan.get('method_plan', [])
+                                      if item.get('step_id') == producer['step_id']]
                     if (original_plan.get('id') != plan.get('id') or len(original_steps) != 1
-                            or encode(original_steps[0]) != encode(step)):
+                            or encode(original_steps[0]) != encode(producer)):
                         continue
                 original = load_receipt_result(session_id=ctx.session_id,
                     receipt_id=receipt['id'], operation=operation_requested(receipt['tool_name'], receipt.get('arguments', {})))
                 original_inputs = receipt_input_identities(original[1])
-                if not inputs.issubset(original_inputs):
-                    continue
-                identities = {n: deepcopy(original_inputs[n]) for n in inputs}
-                if any(original[3]['data_identities'].get(n) != identity
-                       or not ctx.workspace._receipt_identity_matches(n, identity)
-                       or not ctx.workspace._publication_persisted_identity_matches(n, identity)
-                       for n, identity in identities.items()):
+                required_inputs = set(producer.get('dataset_inputs', ()))
+                if not required_inputs.issubset(original_inputs): continue
+                identities = {name: deepcopy(original_inputs[name]) for name in required_inputs}
+                if any(original[3]['data_identities'].get(name) != identity
+                       or not ctx.workspace._receipt_identity_matches(name, identity)
+                       or not ctx.workspace._publication_persisted_identity_matches(name, identity)
+                       for name, identity in identities.items()):
                     continue
             except (ValueError, OSError, KeyError, TypeError, PermissionError):
                 continue
-            if any(n in step_identities and step_identities[n] != i for n, i in identities.items()):
+            if any(name in step_identities and step_identities[name] != identity for name, identity in identities.items()):
                 return None
             step_identities.update(identities)
             originals[receipt['id']] = original
-        if not originals:
+            if own: own_receipts.append(receipt['id'])
+        # Only a pure hypothesis synthesis consumes prior actual evidence
+        # without its own measurement. Other modes retain their original
+        # physical execution proof. Dependency receipts are never relabeled.
+        if not originals or not own_receipts and not (only_hypothesis and step.get('combination_mode')=='synthesis'):
             return None
         requirements = [dict(req, necessary_deliveries=[
                 d for d in step['required_deliveries'] if d['requirement_id'] == req['id']],

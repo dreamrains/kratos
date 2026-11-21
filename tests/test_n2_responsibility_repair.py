@@ -1,4 +1,5 @@
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
+from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.request_context as _owner_data_agent_agent_request_context
 from copy import deepcopy
@@ -56,6 +57,7 @@ def test_local_parts_share_one_feedback_and_preserve_good_content(engine, outcom
     main, review = RepairMain(outcome), ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
         decision='accept' if outcome=='fixed' else 'gap', texts=[GOOD,FIXED])
     loop.client, loop.auxiliary_llm_client = main, review
+    declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     answer = loop._accepted_answer
     assert answer is not None
@@ -100,6 +102,7 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
     model.bind_new_business = False
     model.coalesce_tools = {'start_analysis', 'create_chart'}
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='为orders交付两个独立图表。')
     loop.run_turn_structured('为orders交付两个独立图表。')
     messages = [m for m in loop.messages if m.get('name') == 'create_chart' and m.get('role') == 'tool']
     assert len(messages) == 2
@@ -159,6 +162,7 @@ def test_original_request_unit_does_not_reclassify_synonyms_or_day_labels(engine
     author = DirectMain('describe_dataset', {'name': 'orders'}, content=[{'purpose': 'interpretation', 'text': wording}])
     review = ExplicitUnitReview(original,texts=[wording])
     loop.client, loop.auxiliary_llm_client = author, review
+    declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     assert loop._accepted_answer is not None
     assert wording in loop._accepted_answer['body']
@@ -176,6 +180,7 @@ def test_request_vote_uses_actual_retained_composition_and_cannot_be_inferred(en
     review = ExplicitUnitReview(original, decision='missing' if action == 'missing_vote' else 'accept',
                                 paragraph_action=None if action == 'missing_vote' else action,texts=[GOOD,'独立可选补充。'])
     loop.client, loop.auxiliary_llm_client = author, review
+    declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
     assert answer and GOOD in answer['body'] and '999' not in answer['body']
@@ -259,6 +264,7 @@ def test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance(en
     loop.client, loop.auxiliary_llm_client = RepairMain('fixed'), RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数，并说明解释和边界。')
     loop.auxiliary_llm_client.review_texts.update([GOOD,FIXED])
+    declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert _read_meta_file(_session_dir(loop.session_id))['terminal_recovery']['used'] is True
     loop._turn_finalization_recovery_used = False
@@ -338,6 +344,7 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True}, only_count=True)
     review = ProjectionReview(original)
     loop.client, loop.auxiliary_llm_client = author, review
+    declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
     (tmp_path/'projection-current.json').write_text(json.dumps({'messages':loop.messages,'wire':review.wire},ensure_ascii=False),'utf-8')
@@ -373,6 +380,7 @@ def test_unavailable_review_keeps_verified_facts_but_never_completes_natural_ori
             return FixedAuthorizationClient(permitted='all').chat(*args, **kwargs)
     reviewer = Unavailable()
     loop.client, loop.auxiliary_llm_client = author, reviewer
+    declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     answer = loop._accepted_answer
     assert answer and answer['audit_status'] == 'unavailable' and reviewer.calls == 1
@@ -430,6 +438,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
     reviewer.review_originals.add('报告orders记录数，并说明解释和边界。')
     reviewer.review_texts.update([GOOD,FIXED])
+    declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert next(r for r in loop.context.analysis_state.answer_requirements if r['id'] == old_id) == old
     assert refusals == [fault] and not author.repairs and not reviewer.wire
@@ -466,6 +475,7 @@ def test_root_vote_covers_products_without_optional_positive_scope_rows(engine):
     original = '报告orders记录数和amount合计。'
     loop.client = ProjectionMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':['amount']})
     loop.auxiliary_llm_client = RootOnly(original)
+    declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
     assert answer and answer['audit_status'] == 'reviewed'
@@ -519,6 +529,7 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
     reviewer = ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
         decision='gap' if fault=='shell_then_parts' else 'accept',texts=[GOOD,FIXED])
     loop.client, loop.auxiliary_llm_client = author, reviewer
+    declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert loop._turn_finalization_recovery_used
     answer = loop._accepted_answer

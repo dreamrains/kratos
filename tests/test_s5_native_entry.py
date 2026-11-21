@@ -1,4 +1,5 @@
 """Native business admission across the actual model, domain and receipt boundary."""
+from tests.support.publication_runtime import declare_review_original
 import json
 
 import pytest
@@ -52,7 +53,9 @@ def test_wrong_m05_original_cannot_authorize_a_second_answer(engine,streaming):
     replay=M05Transport(original_calculation=_original_prompts()[0])
     loop.client=LLMClient(model_id='private/wrong-original-negative',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
-    def run(text):return list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
+    def run(text):
+        declare_review_original(loop,original=text)
+        return list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
     run('请先计算当前记录数和amount总额，说明证据限制。')
     state=loop.context.analysis_state
     assert len(state.accepted_answers)==1
@@ -135,8 +138,12 @@ def test_synthetic_retired_registration_crosses_current_sdk_without_regaining_au
         return _ordinary_sdk_response('submit_answer',{'content':[{'purpose':'limitation','text':'旧登记工具不可用，尚未执行当前统计。'}]},stream=kwargs.get('stream',False))
     loop.client=LLMClient(model_id='private/retired-registration-negative',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
-    if streaming:list(loop.stream_turn(original))
-    else:loop.run_turn_structured(original)
+    if streaming:
+        declare_review_original(loop,original=original)
+        list(loop.stream_turn(original))
+    else:
+        declare_review_original(loop,original=original)
+        loop.run_turn_structured(original)
     state=loop.context.analysis_state
     assert submitted==untouched and 'record_analysis_plan' not in registry.tool_names
     assert not state.analysis_plan and not state.tool_receipts
@@ -213,7 +220,10 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     loop.client = LLMClient(model_id='private/native-offline', max_tokens=65536, transport=transport, request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     def run(text):
-        if streaming: return list(loop.stream_turn(text))
+        if streaming:
+            declare_review_original(loop,original=text)
+            return list(loop.stream_turn(text))
+        declare_review_original(loop,original=text)
         return loop.run_turn_structured(text)
     run(original)
     state = loop.context.analysis_state
@@ -353,6 +363,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[])
     loop.client=model;loop.auxiliary_llm_client=model
     text='请列出当前会话可见数据；找不到 missing_orders 时只说明缺口。' if tool=='list_data' else '请实际计算当前orders的'+tool+'完整结果，保留方法边界。'
+    declare_review_original(loop,original=text)
     result=list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
     state=loop.context.analysis_state
     assert state.accepted_answers, result
@@ -388,6 +399,7 @@ def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engi
     for i in range(count):loop.context.workspace.add('visible_'+str(i),pd.DataFrame({'amount':[i]}))
     model=_NativeProductModel('核当前可见目录',None,'list_data',{},[])
     loop.client=model;loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='核当前可见数据目录；没有文件时说明缺口。')
     result=list(loop.stream_turn('核当前可见数据目录；没有文件时说明缺口。')) if streaming else loop.run_turn_structured('核当前可见数据目录；没有文件时说明缺口。')
     assert loop.context.analysis_state.accepted_answers,result
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
@@ -409,6 +421,7 @@ def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='计算orders中amount的原分布。')
     loop.run_turn_structured('计算orders中amount的原分布。')
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='distribution_analysis')
     if later_plan:
@@ -431,6 +444,7 @@ def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine
     for turn in range(13):
         model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
         loop.client=model;loop.auxiliary_llm_client=model
+        declare_review_original(loop,original=f'第{turn+1}个独立请求，请核orders当前记录数。')
         result=loop.run_turn_structured(f'第{turn+1}个独立请求，请核orders当前记录数。')
         state=loop.context.analysis_state
         assert len(state.accepted_answers)==turn+1,result
@@ -455,12 +469,14 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     loop.client=model;loop.auxiliary_llm_client=model
     with monkeypatch.context() as fault:
         fault.setattr(eda,'_distribution_columns',lambda *a,**kw:(_ for _ in ()).throw(ValueError('frozen original execution failure')))
+        declare_review_original(loop,original='请计算orders的amount分布。')
         loop.run_turn_structured('请计算orders的amount分布。')
     first=state.analysis_plan['method_plan'][0]
     original=next(r for r in state.answer_requirements if r['id'] in first['requirement_ids'])
     deliveries=deepcopy(first['required_deliveries'])
     model=_NativeProductModel('独立核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
     loop.client=model;loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='另一个独立请求：只核orders记录数。')
     result=loop.run_turn_structured('另一个独立请求：只核orders记录数。')
     receipt=next(r for r in state.tool_receipts if r['tool_name']=='describe_dataset')
     assert receipt['step_id']!=first['step_id'],(result,receipt,state.analysis_plan)

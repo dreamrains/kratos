@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import declare_review_original
 
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -259,13 +260,33 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
 
 
 @pytest.mark.parametrize("audit",["accept","reject"])
-def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,audit):
+@pytest.mark.parametrize("wording",["zh","en","terse","detailed"])
+def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,audit,wording):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     frame,args,spec=_p1_comparison();content="加载附件将其命名为sales；请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，仅作描述观察，缺少对照不确证原因。"
     texts=[{'purpose':'interpretation','text':'当前下降是同口径描述观察；缺少对照不能确证下降原因。'},
            {'purpose':'conditional_action','text':'分析建议：先逐渠道复核订单和退款构成；若记录缺漏先修复，再做对照验证，不能直接增加预算。'}]
+    if wording == 'en':
+        content = ('加载附件将其命名为sales；Analyze the revenue decline and provide conditional analysis advice. '
+                   'Compare amount in 2026-09-01 through 2026-09-06 and 2026-09-07 through 2026-09-12. '
+                   'These are descriptive observations; without a control do not establish causes.')
+    elif wording == 'terse':
+        content += '请简短回答，但必须保留分析建议与建议的必要条件。'
+    elif wording == 'detailed':
+        content += '请详细诊断并逐项说明口径、完整性、窗口、渠道、退款、混杂、对照、成本和停止条件，不要用固定少数章节限制覆盖。'
+        texts = [dict(purpose='interpretation', text=text) for text in [
+            '口径：收入仅按本次原amount列及原窗口描述。',
+            '完整性：须复核原记录是否齐全，未补造缺失记录。',
+            '窗口：两个原窗口采用相同统计口径。',
+            '渠道：未执行渠道分解，不能宣称某渠道导致下降。',
+            '退款：未获得退款明细，不能将其当成已证原因。',
+            '混杂：缺少控制变量，当前比较不能排除混杂。',
+            '对照：缺少对照时仅保留描述观察。',
+            '成本：当前未计算成本，不把收入下降等同于利润下降。',
+            '停止条件：若原始记录缺漏则先暂停归因并修复记录。',
+        ]] + [texts[-1]]
     args=dict(args,metrics=[args['metrics']])  # Actual bounded upload SDK uses an array of the same original metric.
     class Advice(_NativeProductModel):
         audit_calls=0
@@ -273,13 +294,18 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
             if is_publication_review(system):
                 self.audit_calls+=1;q=json.loads(messages[-1]['content'])
                 return _n_audit_response(q,{p['text']:audit for p in texts},
-                    coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=[self.original_request])
+                    coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=[content])
             return super().chat(messages,system=system,**kw)
-    model=Advice(content,"sales","compare_periods",args,[spec],terminal_content=texts);loop,answer=_joint_http_answer(engine,tmp_path,model,["sales"],[frame],"original_i03_"+audit)
+    model=Advice(content,"sales","compare_periods",args,[spec],terminal_content=texts);loop,answer=_joint_http_answer(engine,tmp_path,model,["sales"],[frame],"original_i03_"+audit+"_"+wording)
     assert "600" in answer["body"] and "300" in answer["body"] and "-50" in answer["body"]
     assert ("先逐渠道复核" in answer["body"])==(audit=="accept") and model.audit_calls==1
     assert answer["requirement_outcomes"][0]["status"]==("answered" if audit=="accept" else "partial")
     assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','compare_periods']
+    if wording == 'detailed':
+        retained = [part for part in answer['render_trace'] if part['kind']=='text'
+                    and part['disposition']=='accepted' and part.get('semantic_reviewed') is True]
+        assert len(retained) == (10 if audit=='accept' else 0)
+        for part in texts: assert (part['text'] in answer['body']) == (audit=='accept')
 
 
 @pytest.mark.parametrize("language",["zh","en"])
@@ -412,15 +438,19 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
     assert answer["body"]==owner["content"] and answer["source_snapshot"]["confirmation_refs"]
 
 
-def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path):
+@pytest.mark.parametrize('kind',['method','formula_only'])
+def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path,kind):
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    content="应该如何分析收入下降原因？目前没有数据，只讨论分析方法。"
+    content=("应该如何分析收入下降原因？目前没有数据，只讨论分析方法。" if kind=='method'
+             else "只解释毛利率的计算公式，不分析数据，不给行动建议。")
+    explanation=('先明确收入定义、观察窗口及数据完整性，再逐渠道核订单与退款构成；控制混杂并设计对照，描述性下降不证明原因。'
+                 if kind=='method' else '毛利率＝（收入－成本）÷收入。收入为零时该比率未定义；公式本身不是数据结论。')
     class Consultation(_NativeOriginalModel):
         def __init__(self):
-            super().__init__('先明确收入定义、观察窗口及数据完整性，再逐渠道核订单与退款构成；控制混杂并设计对照，描述性下降不证明原因。',None,None,None,[])
+            super().__init__(explanation,None,None,None,[],review_original=content)
         def chat_once(self,messages,system='',response_format=None,**kwargs):
             if is_publication_review(system):
                 return self.chat(messages,system=system,**kwargs)
@@ -430,8 +460,11 @@ def test_original_i03_normal_pure_method_consultation_requests_no_data_execution
             assert response_format=={'type':'json_object'}
             self.calls.append('isolated_consultation')
             return Response(text=encode({'answer':self.content,'needs_analysis':False}))
-    model=Consultation();loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id="original_i03_consultation");result=loop.run_turn_structured(content)
-    assert "逐渠道" in result.content and loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
+    model=Consultation();loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id="original_i03_consultation");
+    declare_review_original(loop,original=content)
+    result=loop.run_turn_structured(content)
+    assert explanation in result.content and loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
+    assert not any(part.get('purpose')=='conditional_action' for part in loop._accepted_answer['render_trace'])
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.pending_confirmations
     assert not loop._accepted_answer["source_snapshot"]["claims"] and not loop._accepted_answer["source_snapshot"]["data_identities"]
     assert model.calls==[] and len(model.terminal_requests)==1
@@ -662,8 +695,12 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
             return Response(tool_calls=[ToolCall('repeat_permission_'+str(self.permissions),'ask_user_question',{'question':'是否使用这个方法继续？','confirmation_type':'scope_confirmation','blocking_reason':'通用方法许可没有待确认业务值。','options':[{'label':'同意','value':'yes'}]})])
     model=Repeating(content,'orders','describe_dataset',{'name':'orders'},specs,expected_result_available=False);loop.client=model;loop.auxiliary_llm_client=model;failure=None;events=[]
     try:
-        if streaming:events=list(loop.stream_turn(content))
-        else:result=loop.run_turn_structured(content)
+        if streaming:
+            declare_review_original(loop,original=content)
+            events=list(loop.stream_turn(content))
+        else:
+            declare_review_original(loop,original=content)
+            result=loop.run_turn_structured(content)
     except Exception as exc:failure=dict(type=type(exc).__name__,reason=str(exc))
     saved=load_session(loop.session_id);capture=dict(streaming=streaming,permissions=model.permissions,safety_cap=model.safety_cap,failure=failure,events=events,saved=saved,calls=model.calls,tool_calls=loop.context.turn_state.tool_calls,budget_max=loop.context.turn_state.budget.max_tool_calls,Provider=0);(tmp_path/'s06-repeat-counterexample.json').write_text(json.dumps(capture,ensure_ascii=False,indent=2),encoding='utf-8')
     assert len(budget_origin)==1 and loop.context.turn_state is budget_origin[0][0]

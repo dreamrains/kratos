@@ -1,4 +1,5 @@
 """Original diag04 failures and the same host-owned proposal at both interfaces."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -78,6 +79,7 @@ def test_reuse_and_typed_presentation_share_current_request_owner(engine, stream
     receipts=deepcopy(state.tool_receipts)
     command='请改成业务负责人表达，数字和范围保持。'
     model=NativeRewriteModel('business');loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original=command)
     result=list(loop.stream_turn(command)) if streaming else loop.run_turn_structured(command)
     assert len(state.accepted_answers)==2,result
     current=read_answer(loop.session_id,state.accepted_answers[-1])

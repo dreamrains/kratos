@@ -2,6 +2,7 @@
 
 Fixed semantic decisions verify dispatch/ownership and raw SDK paths only.
 """
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -111,6 +112,7 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
         batch_actions=True, authorization_permissions=tuple(name for name, _ in actions))
     author.coalesce_tools = set(author.authorization_permissions)
     loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop,original=content)
     events = list(loop.stream_turn(content))
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     state = loop.context.analysis_state
@@ -149,6 +151,7 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
     before = deepcopy(state.tool_receipts)
     requests = []
     loop.client = loop.auxiliary_llm_client = fixed_client(NativeRewriteModel('analyst'), requests)
+    declare_review_original(loop,original='只调整刚才答案的表达，不重新计算。')
     events = list(loop.stream_turn('只调整刚才答案的表达，不重新计算。'))
     assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '') for e in events), events
     assert not requests
@@ -245,9 +248,11 @@ def install(loop,author,route):
 
 def run(loop,content,streaming):
     if streaming:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         return ''.join(e['text'] for e in events if e['type']=='text_delta'),events
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
+    declare_review_original(loop,original=content)
     response=loop.run_turn_structured(content)
     assert not isinstance(response,SuspendedForConfirmation)
     return response.content,[]
@@ -642,6 +647,7 @@ def test_actual_question_resume_uses_same_original_authorization_without_second_
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     monkeypatch.setattr(loop_module,'_interaction_mode','web')
     loop,_=engine;author=_confirmation_author(loop);install(loop,author,'direct')
+    declare_review_original(loop,original=CHOICE_REQUEST)
     first=loop.run_turn_structured(CHOICE_REQUEST)
     assert isinstance(first,SuspendedForConfirmation)
     record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,first.confirmation_id)

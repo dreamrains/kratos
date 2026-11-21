@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import is_publication_review
 
 from data_agent.agent.loop import AgentLoop
@@ -152,6 +153,7 @@ def test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_ans
             return super().chat(*args,**kwargs)
     model=Recovering('先明确分析目标和可观察变量。',None,None,None,[],authorization_permissions='none')
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='说明分析方法')
     events=list(loop.stream_turn('说明分析方法'))
     body=''.join(e['text'] for e in events if e['type']=='text_delta')
     assert model.attempts==2 and '分析目标' in body and 'DSML' not in body
@@ -178,6 +180,7 @@ def test_finalization_tool_markup_recovery_is_bounded(engine):
     from tests.support.execution_authorization import FixedAuthorizationClient
     client=Invalid();loop.client=client
     loop.auxiliary_llm_client=FixedAuthorizationClient(permitted='none')
+    declare_review_original(loop,original='解释分析方法，不执行新计算。')
     result=loop.run_turn_structured('解释分析方法，不执行新计算。')
     assert client.attempts==2 and loop._turn_finalization_recovery_used
     assert not loop.context.analysis_state.accepted_answers
@@ -232,6 +235,7 @@ def test_streaming_turn_wraps_up_long_tool_loops(engine,monkeypatch):
                 self.content='wrap-up visible before round 3: '+str(any('<analysis_wrap_up_guard>' in str(m.get('content','')) for m in messages))
             return super().chat(messages,system=system,**kwargs)
     model=Model('',None,None,None,[],authorization_permissions='none');loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='说明分析步骤')
     events=list(loop.stream_turn('说明分析步骤'))
     body=''.join(e['text'] for e in events if e['type']=='text_delta')
     assert 'wrap-up visible before round 3: True' in body

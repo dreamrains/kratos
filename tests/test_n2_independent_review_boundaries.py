@@ -1,4 +1,5 @@
 """Independent legal near-misses for the sealed 38dd6ed readiness claims."""
+from tests.support.publication_runtime import declare_review_original
 from types import SimpleNamespace as NS
 from pathlib import Path
 import json
@@ -96,10 +97,13 @@ def test_ordinary_consultation_preserves_general_numeric_knowledge(engine,stream
     author.native.content='p值取值范围为0到1；它不能直接解释为假设为真的概率。'
     loop.client=loop.auxiliary_llm_client=author
     if streaming:
+        declare_review_original(loop,original='p值的取值范围是什么？')
         events=list(loop.stream_turn('p值的取值范围是什么？'))
         assert not [e for e in events if e['type'] in {'error','suspended'}],events
         body=''.join(e['text'] for e in events if e['type']=='text_delta')
-    else:body=loop.run_turn_structured('p值的取值范围是什么？').content
+    else:
+        declare_review_original(loop,original='p值的取值范围是什么？')
+        body=loop.run_turn_structured('p值的取值范围是什么？').content
     assert body==author.native.content
     stored=load_session(loop.session_id)
     answer=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])

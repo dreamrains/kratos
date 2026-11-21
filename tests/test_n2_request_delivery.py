@@ -2,6 +2,7 @@
 
 Fixed authors establish host boundaries; natural semantic acceptance is separate.
 """
+from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 import json
@@ -65,6 +66,7 @@ def test_default_host_products_honor_the_authored_position(engine, position):
     loop.client,loop.auxiliary_llm_client=main,reviewer
     reviewer.review_originals.add('报告orders记录数和amount合计，解释口径。')
     reviewer.review_texts.update([note])
+    declare_review_original(loop,original='报告orders记录数和amount合计，解释口径。')
     loop.run_turn_structured('报告orders记录数和amount合计，解释口径。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
@@ -84,6 +86,7 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     main.bind_new_business=False
     loop.client=loop.auxiliary_llm_client=main
+    declare_review_original(loop,original='报告orders记录数和amount合计。')
     result=loop.run_turn_structured('报告orders记录数和amount合计。')
     state=loop.context.analysis_state
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -164,6 +167,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
         monkeypatch.setattr(go.Figure,'to_image',no_png)
     main.actions.append(('create_chart',chart))
     loop.client=loop.auxiliary_llm_client=main
+    declare_review_original(loop,original='比较orders两个原日窗口的amount，展示原值证据图。')
     events=list(loop.stream_turn('比较orders两个原日窗口的amount，展示原值证据图。'))
     (tmp_path/'chart-guard-events.json').write_text(json.dumps(events,ensure_ascii=False,default=str),encoding='utf-8')
     (tmp_path/'chart-guard-observed.json').write_text(json.dumps(observed,ensure_ascii=False),encoding='utf-8')
@@ -217,6 +221,7 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add('描述orders的amount分布并解释当前数据变异。')
     reviewer.review_texts.update(['amount列所有取值相同、无变异。'])
+    declare_review_original(loop,original='描述orders的amount分布并解释当前数据变异。')
     loop.run_turn_structured('描述orders的amount分布并解释当前数据变异。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire)==1 and answer['audit_status']=='reviewed', answer['issues']
@@ -250,6 +255,7 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
         {'dataset':'orders','source_text':'报告记录数和amount合计'}]}))
     main.bind_new_business=False
     loop.client = loop.auxiliary_llm_client = main
+    declare_review_original(loop,original='分析orders并报告记录数和amount合计，保留来源。')
     loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -364,6 +370,7 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     reviewer.review_texts.update([expected_prose])
+    declare_review_original(loop,original='请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     result = loop.run_turn_structured('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
@@ -392,6 +399,7 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add(text)
     reviewer.review_texts.update(['比较前应固定来源、字段与统计口径。'])
+    declare_review_original(loop,original=text)
     result = loop.run_turn_structured(text)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']), (result, answer['issues'])
@@ -438,6 +446,7 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
                                   expected_root_outcome='missing', expected_result_available=False,review_original='报告orders记录数和amount合计。')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     original = '报告orders记录数和amount合计。'
+    declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     review, = reviewer.audit_requests
@@ -520,6 +529,7 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
             return response
     main=SelectedResults('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client=loop.auxiliary_llm_client=main
+    declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text)
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     refs=set(published_refs(answer,'claim'))

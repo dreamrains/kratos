@@ -632,7 +632,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                         if row not in origins and trace['disposition'] == 'accepted':
                             origins.append(row)
             published_text = [deepcopy(t) for t in accepted
-                              if t['kind'] == 'text' and t.get('rendered_text') and t.get('semantic_reviewed') is True]
+                              if t['kind'] in {'text','hypothesis'} and t.get('rendered_text') and t.get('semantic_reviewed') is True]
             published_checks = {
                 rid: _published_obligation_checks(answer, source_requirements[rid], refs | {
                     part['part_id'] for part in published_text if rid in part['requirement_ids']},

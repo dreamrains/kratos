@@ -9,6 +9,8 @@
 
 77入口/62能力元数据/22族；28个顶层枚举字段/106个值。当前有限合同逐行核原断言和共享owner，并与一次同源完整JUnit对应；静态if/名称关联不算执行证明，不声称任意输入全组合、自然语义、最终视觉或远端服务执行。
 
+2026-11-22 S2静态复核：77原能力条目保留；28枚举字段／106值在现schema仍有声明，含add_mcp_server与transform_data的parameters声明。两个退休名字已注明现职责。kind=hypothesis按用户批准的同次审核正式片段＋当前测量迁移；实际行为、全部模式运行和持久消费者仍待同候选S4／S5，不将静态集合核对称通过。
+
 | 入口 | 当前owner | 公开模式 | 有限原合同 | 当前执行证据 |
 | --- | --- | --- | --- | --- |
 | ab_test | [statistics.py](../../src/data_agent/tools/statistics.py) | method=auto/ttest/mannwhitneyu/chi2；unit_aggregation=sum/mean | A/B四方法及分析单位sum/mean/配对；DID四格原估计和独立方差；SHAP模型前提及版本/完整类别；随机分配/因果假设未验证仍保持。 | 5函数/18实例通过 |
@@ -62,9 +64,9 @@
 | preview_data | [data_understand.py](../../src/data_agent/tools/data_understand.py) | 按当前公开参数及具名条件 | 描述/预览/类型建议/质量/就绪/解释/派生原列与实际记录；诊断未知不授方法就绪，真实读表权限和版本不变。 | 3函数/13实例通过 |
 | quick_profile | [data_understand.py](../../src/data_agent/tools/data_understand.py) | 按当前公开参数及具名条件 | 描述/预览/类型建议/质量/就绪/解释/派生原列与实际记录；诊断未知不授方法就绪，真实读表权限和版本不变。 | 2函数/20实例通过 |
 | read_file | [file_ops.py](../../src/data_agent/tools/file_ops.py) | 按当前公开参数及具名条件 | read/list真实分页及可见文件、write/edit原效果；路径隔离/失败保旧/元数据原件和完整输出；不能冒充上传源或事实。 | 3函数/19实例通过 |
-| record_analysis_plan | [analysis_flow.py](../../src/data_agent/tools/analysis_flow.py) | 按当前公开参数及具名条件 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 21函数/107实例通过 |
+| record_analysis_plan（公开名字已退休） | [analysis_flow.commit_analysis_plan](../../src/data_agent/tools/analysis_flow.py)＋[workflow_projection](../../src/data_agent/agent/workflow_projection.py) | 当前正式计划事务直接承接，不恢复旧工具 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 21函数/107实例通过 |
 | record_analysis_spec | [analysis_flow.py](../../src/data_agent/tools/analysis_flow.py) | 按当前公开参数及具名条件 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 7函数/30实例通过 |
-| record_answer_targets | [analysis_flow.py](../../src/data_agent/tools/analysis_flow.py) | 按当前公开参数及具名条件 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 9函数/32实例通过 |
+| record_answer_targets（公开名字已退休） | [request_requirements](../../src/data_agent/agent/request_requirements.py)＋start／continue＋真实确认＋[publication](../../src/data_agent/agent/publication/service.py) | 当前原义务与正式交付直接承接，不恢复旧工具 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 9函数/32实例通过 |
 | record_data_requirement | [analysis_flow.py](../../src/data_agent/tools/analysis_flow.py) | 按当前公开参数及具名条件 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 7函数/30实例通过 |
 | record_evidence_record | [analysis_flow.py](../../src/data_agent/tools/analysis_flow.py) | 按当前公开参数及具名条件 | 六入口原文/公开字段/原呈现、canonical原算式、精确目录和正式DAG；同一原件事务及旧协议只读；新事实仅原生回执授权。 | 16函数/72实例通过 |
 | regression_analysis | [ml.py](../../src/data_agent/tools/ml.py) | method=auto/linear/rf/gbrt | 分类三方法/回归四方法及实际holdout/CV独立oracle、原标签/混淆矩阵；forecast auto/backtest原候选及有序留出；SHAP逐类别与当前精确模型/目标/版本。 | 4函数/41实例通过 |

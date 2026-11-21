@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
@@ -164,6 +165,7 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     assert not model.bind_new_business
     loop.client = model; loop.auxiliary_llm_client = model
     if streaming:
+        declare_review_original(loop,original=content)
         first = list(loop.stream_turn(content))
         assert len([e for e in first if e["type"] == "suspended"]) == 1 and not [e for e in first if e["type"] == "error"]
         active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
@@ -171,6 +173,7 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
         assert not [e for e in final if e["type"] in {"error", "suspended"}]
         body = "".join(e["text"] for e in final if e["type"] == "text_delta")
     else:
+        declare_review_original(loop,original=content)
         first = loop.run_turn_structured(content)
         assert isinstance(first, SuspendedForConfirmation)
         active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)

@@ -6,6 +6,7 @@ RED 素材为 r2 批次 M02 真实轨迹（08c2ac223941）：
 - 被拒候选全文却作为 evidence 记录泄漏进 knowledge.sqlite3（且因散文
   含"不是"被误分类为 user_correction），可被检索注入未来上下文。
 """
+from tests.support.publication_runtime import declare_review_original
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -63,6 +64,7 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
     second="第二稿候选：D30 外推 5%。"
     author=_normal_terminal_author([first,second])
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original='计算当前记录数')
     events=list(loop.stream_turn('计算当前记录数'))
     assert author.invalid==[first,second] and any(e.get('code')=='typed_terminal_required' for e in events)
     assert not loop.context.analysis_state.accepted_answers
@@ -84,6 +86,7 @@ def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
     candidate="第一稿候选全文。"
     author=_normal_terminal_author([candidate])
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original='计算当前记录数')
     events=list(loop.stream_turn('计算当前记录数'))
     assert not [e for e in events if e['type']=='error'],events
     files=list((cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json"))
@@ -115,6 +118,7 @@ def test_normal_terminal_first_and_last_shell_failures_keep_exact_originals(engi
         def chat(self,*args,**kwargs):raise AssertionError('Invalid shells cannot enter semantic review')
         def chat_once(self,*args,**kwargs):return self.chat(*args,**kwargs)
     author=InvalidMain();loop.client=author;loop.auxiliary_llm_client=NoReview()
+    declare_review_original(loop,original='解释留存的观察与外推边界。')
     events=list(loop.stream_turn('解释留存的观察与外推边界。'))
     assert author.count==2 and any(e.get('code')=='typed_terminal_required' for e in events)
     assert not loop.context.analysis_state.accepted_answers and not loop.context.analysis_state.tool_receipts

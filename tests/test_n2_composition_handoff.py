@@ -1,4 +1,5 @@
 """Local contracts of the approved composition replacement; no natural sign-off."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
 import io
@@ -67,79 +68,90 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
             assert [c['value']['amount'][k] for k in ('period_a','period_b','diff','change_pct')] == [10*i,11*i,i,10]
 
 
-def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(engine, tmp_path, monkeypatch):
+def test_partial_six_source_explanation_is_completed_without_recomputing_facts_or_charts(engine, tmp_path, monkeypatch):
+    """Named current neighbor; the sealed M03 matrix wording is unchanged."""
     from plotly.graph_objects import Figure
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     from data_agent.agent.publication.accepted_answers import read_answer
-    monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('HTML required')))
-    names = ['M03-source-'+str(i) for i in range(1,7)]
-    matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']
-    actions = [comparison_registration(names, matrix['prompts'][0])]
-    actions += [('compare_periods', {'name':n,'date_col':'date','metrics':['amount'],
-        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
-    actions += [('create_chart', {'data':n,'chart_type':'line','x_col':'date','y_col':'amount',
-        'purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
-    def missing(row):
-        return (row.get('target',{}).get('dataset'),row.get('label')) in {
-            ('M03-source-2','amount：前期'), ('M03-source-4','amount：相对变化')}
-    def leaf(row):
-        return row['kind']=='claim' and row.get('target',{}).get('tool')=='compare_periods' and row['target']['business_product']['kind']=='measurement'
-    note = '各源独立比较，短期观测不证明因果，未声明的单位保持未知。'
-    first = ReceiptAuthor(actions,lambda row:row['kind']=='artifact' or leaf(row) and not missing(row),
-        [{'purpose':'interpretation','text':note}])
-    first.coalesce_tools = {'compare_periods', 'create_chart'}
-    class Gap(RemainingReview):
-        def chat(self, messages, system='', **kw):
-            response = super().chat(messages, system=system, **kw)
+    from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
+    monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('HTML required')))
+    names=['M03-source-'+str(i) for i in range(1,7)]
+    matrix=json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']
+    why='另解释为什么相对变化一致而绝对变化不同。'
+    stem,footer,annotations=matrix['prompts'][0].partition('\n分析文件: ')
+    original=stem+'\n'+why+footer+annotations
+    note='各源独立比较，短期观测不证明因果，未声明的单位保持未知。'
+    explanation='相对增幅相同，绝对增量等于各自基数乘以该增幅，因此基数越高绝对增量越大。'
+    start=comparison_registration(names,matrix['prompts'][0])
+    start[1]['obligations']=[{'kind':'interpretation','source_text':why,'scope':{'datasets':names}}]
+    actions=[start]+[('compare_periods',{'name':name,'date_col':'date','metrics':['amount'],
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for name in names]
+    actions += [('create_chart',{'data':name,'chart_type':'line','x_col':'date','y_col':'amount',
+        'purpose':'evidence','scale_mode':'raw','title':name}) for name in names]
+    first=ReceiptAuthor(actions,lambda row:row['kind']=='artifact',[{'purpose':'interpretation','text':note}])
+    first.coalesce_tools={'compare_periods','create_chart'}
+    class MissingExplanation(RemainingReview):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
             from data_agent.agent.publication.live_review import INSTRUCTIONS
-            if system==INSTRUCTIONS:
-                body=json.loads(response.text)
-                view=self.wire[-1]
-                for slot,p in view['parts'].items():
-                    if p['kind']=='request':body['decisions'][slot]={'disposition':'gap','reason':'来源二前期金额及来源四变化率未交付。'}
-                from data_agent.llm.client import Response
-                return Response(text=json.dumps(body,ensure_ascii=False))
-            return response
-    app,manager=_app(first,Gap(originals=[matrix['prompts'][0]],texts=[note]))
-    sid='partial_composition_six'
+            if system!=INSTRUCTIONS:return response
+            view=self.wire[-1]
+            assert explanation not in [part['text'] for part in view['parts'].values() if part['kind']=='text']
+            assert sum(product['kind']=='artifact' for product in view['products'].values())==6
+            value=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request' and part.get('purpose')!='business_obligation':
+                    value['decisions'][slot]={'disposition':'gap','reason':'事实与图均已交付，尚缺原问要求的基数解释。'}
+            from data_agent.llm.client import Response
+            return Response(text=json.dumps(value,ensure_ascii=False))
+    reviewer=MissingExplanation(originals=[original],texts=[note])
+    app,manager=_app(first,reviewer);sid='partial_composition_six'
     with app.test_client() as http:
-        tickets={n:http.post('/api/upload',data={'file':(io.BytesIO(sealed_file(n+'.csv')),n+'.csv')},content_type='multipart/form-data').get_json() for n in names}
+        tickets={name:http.post('/api/upload',data={'file':(io.BytesIO(sealed_file(name+'.csv')),name+'.csv')},
+            content_type='multipart/form-data').get_json() for name in names}
         first.tickets=tickets
-        events=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][0],'uploads':list(tickets.values())}))
+        events=_events(http.post('/api/chat',json={'session_id':sid,'message':original,'uploads':list(tickets.values())}))
         loop,saved,old=_answer(http,manager,sid,events)
         assert old['requirement_outcomes'][0]['status']=='partial' and len(old['artifact_refs'])==6
+        old_claims=set(published_refs(old,'claim'))
+        assert len(old_claims)==6
+        for number in range(1,7):
+            claim,=[claim for claim in old['source_snapshot']['claims'] if claim['id'] in old_claims
+                and claim['scope']['dataset']=='M03-source-'+str(number)]
+            metric=complete_comparison_metrics(claim,old['source_snapshot']['claims'])['amount']
+            assert [metric[key] for key in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
+            assert [metric['observation'][key]['source_rows'] for key in ('period_a','period_b')]==[1,1]
         ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
-        old_bytes=(engine[1].sessions_resolved/sid/ref['path']).read_bytes()
+        old_path=engine[1].sessions_resolved/sid/ref['path'];old_bytes=old_path.read_bytes()
+        chart_bytes={row['id']:(engine[1].sessions_resolved/sid/row['path']).read_bytes() for row in old['artifact_refs']}
+        assert all(row['sha256']=='sha256:'+hashlib.sha256(chart_bytes[row['id']]).hexdigest() for row in old['artifact_refs'])
         before=deepcopy(loop.context.analysis_state.tool_receipts)
-        follow=ReceiptAuthor([('continue_analysis',{})],missing,
-            [{'purpose':'interpretation','text':'补齐缺失原值后保留所有来源的既有比较与正式图，不作跨源合计。'}])
-        follow.authorization_permissions=('continue_analysis',)
-        review=RemainingReview(originals=matrix['prompts'],texts=['补齐缺失原值后保留所有来源的既有比较与正式图，不作跨源合计。'])
+        follow=ReceiptAuthor([('continue_analysis',{})],lambda row:False,[{'purpose':'interpretation','text':explanation}])
+        review=RemainingReview(originals=[original,matrix['prompts'][1]],texts=[explanation])
+        review.authorization_permissions=('continue_analysis',)
         loop.client,loop.auxiliary_llm_client=follow,review
         ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][1]}))
         _,current_saved,answer=_answer(http,manager,sid,ev)
-        assert len(review.wire)==1 and len(follow.submissions[-1]['products'])==2
-        assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
-        old_claims = set(published_refs(old, 'claim'))
-        new_claims = set(published_refs(answer, 'claim'))
-        assert len(new_claims) == 2 and old_claims.isdisjoint(new_claims)
-        prior, = [p for r in answer['source_snapshot']['requirements'] for p in r.get('prior_deliveries', ())]
-        assert prior['answer_id'] == old['answer_id']
-        assert set(prior['products']['claim']) == old_claims
-        assert set(prior['products']['artifact']) == set(published_refs(old, 'artifact'))
-        assert not answer['artifact_refs'] and 'reply_id=' + saved['reply_id'] in answer['body']
+        assert len(review.wire)==1 and follow.submissions[-1]['products']==[]
+        assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes']),answer['issues']
+        assert explanation in answer['body']
+        assert not set(published_refs(answer,'claim'))-old_claims
+        prior,=[row for requirement in answer['source_snapshot']['requirements'] for row in requirement.get('prior_deliveries',())]
+        assert prior['answer_id']==old['answer_id'] and set(prior['products']['claim'])==old_claims
+        assert set(prior['products']['artifact'])==set(chart_bytes)
+        assert not answer['artifact_refs'] and 'reply_id='+saved['reply_id'] in answer['body']
         assert loop.context.analysis_state.tool_receipts[:len(before)]==before
-        assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts[len(before):]]==['continue_analysis']
-        wire=review.wire[0]
-        history, = wire['historical_delivery']
+        assert [row['tool_name'] for row in loop.context.analysis_state.tool_receipts[len(before):]]==['continue_analysis']
+        wire,=review.wire;history,=wire['historical_delivery']
         assert history['answer_id']==old['answer_id'] and history['text']==[note]
-        assert len(history['products']) == len(old_claims) + 6
-        assert len(wire['current_candidate']['products'])==2
+        assert len(history['products'])==12 and wire['current_candidate']['products']==[]
         assert wire['rendered_candidate']==answer['body']
-        assert set(wire['unselected_evidence']).isdisjoint(p['source'] for p in wire['products'].values() if p['kind']=='claim')
-        assert read_answer(sid,ref)==old and (engine[1].sessions_resolved/sid/ref['path']).read_bytes()==old_bytes
+        assert set(wire['unselected_evidence']).isdisjoint(product['source'] for product in wire['products'].values() if product['kind']=='claim')
+        assert read_answer(sid,ref)==old and old_path.read_bytes()==old_bytes
+        assert all((engine[1].sessions_resolved/sid/row['path']).read_bytes()==chart_bytes[row['id']] for row in old['artifact_refs'])
         _cold_refresh_export(engine[1],sid,current_saved,answer)
-        (tmp_path/'partial-continuation.json').write_text(json.dumps({'old':old,'new':answer,'wire':wire,'old_bytes_sha256':hashlib.sha256(old_bytes).hexdigest()},ensure_ascii=False),encoding='utf-8')
+        (tmp_path/'partial-continuation.json').write_text(json.dumps({'original_neighbor':original,
+            'old':old,'new':answer,'wire':wire,'old_bytes_sha256':hashlib.sha256(old_bytes).hexdigest()},ensure_ascii=False),encoding='utf-8')
 
 
 def test_original_illegal_replacements_first_feedback_then_one_legal_submission(engine, tmp_path):
@@ -182,6 +194,7 @@ def test_original_illegal_replacements_first_feedback_then_one_legal_submission(
     loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('报告orders记录数并解释口径。')
     review.review_texts.update(['记录数是当前同来源范围的描述性结果。'])
+    declare_review_original(loop,original='报告orders记录数并解释口径。')
     loop.run_turn_structured('报告orders记录数并解释口径。')
     assert main.checked and not main.errors,main.errors
     answer=loop._accepted_answer

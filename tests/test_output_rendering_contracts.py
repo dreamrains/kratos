@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -338,6 +339,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
         authorization_permissions=('tool_search','start_analysis','compare_periods'))
     loop.client = loop.auxiliary_llm_client = client
     with observe_review(client):
+        declare_review_original(loop,original=original_request)
         events = list(loop.stream_turn(original_request))
     assert not [e for e in events if e['type'] in {'error','suspended'}]
     snapshot = loop._publication_service.snapshot
@@ -500,6 +502,7 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
         authorization_permissions=('tool_search','start_analysis','curve_fitting'))
     loop.client=client;loop.auxiliary_llm_client=auxiliary
     with observe_review(auxiliary):
+        declare_review_original(loop,original=original_request)
         events=list(loop.stream_turn(original_request))
     assert not [e for e in events if e['type'] in {'error','suspended'}]
     snapshot=loop._publication_service.snapshot; original=snapshot.as_dict()

@@ -1,4 +1,5 @@
 """Publication packet facts, omissions, original receipts, and rendered receipt summaries."""
+from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -99,6 +100,7 @@ def test_loop_persists_packet_without_exposing_receipts_after_finalization(engin
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;content="计算当前记录数"
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
+    declare_review_original(loop,original=content)
     body=loop.run_turn_structured(content).content
     message=load_session(loop.session_id)["messages"][-1]
     answer=read_answer(loop.session_id,message["answer_ref"])

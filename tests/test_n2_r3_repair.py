@@ -2,6 +2,7 @@
 
 Fixed semantic decisions prove dispatch/consumption, never natural detection.
 """
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
 import json
@@ -86,6 +87,7 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
     review=Review();loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('分别比较两日原金额并展示正式图，写明边界。')
     review.review_texts.update(['仅比较当前两个单日观测，单位未知；不作因果或预测验证。'])
+    declare_review_original(loop,original='分别比较两日原金额并展示正式图，写明边界。')
     events=list(loop.stream_turn('分别比较两日原金额并展示正式图，写明边界。'))
     assert not main.errors
     assert not [e for e in events if e['type']=='error'], {'events':events,'calls':main.calls}
@@ -144,6 +146,7 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
     review=Review();loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('报告记录数与金额合计，说明可做分析的条件和边界。')
     review.review_texts.update(['当前常数序列不适用任何趋势方法。'])
+    declare_review_original(loop,original='报告记录数与金额合计，说明可做分析的条件和边界。')
     loop.run_turn_structured('报告记录数与金额合计，说明可做分析的条件和边界。')
     assert not main.errors and len(review.wire)==1
     assert all(METHOD_SCOPE_GUIDANCE in v['model_view_instruction'] for v in main.views)
@@ -170,6 +173,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
             return response
     review=Change();loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('比较两日原金额并展示正式图。')
+    declare_review_original(loop,original='比较两日原金额并展示正式图。')
     events=list(loop.stream_turn('比较两日原金额并展示正式图。'))
     assert len(review.wire)==1 and review.original
     from data_agent.agent.publication.accepted_answers import read_answer

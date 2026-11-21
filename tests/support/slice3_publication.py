@@ -35,6 +35,11 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine
     main, auxiliary = model, auxiliary_client or model
+    from tests.support.publication_runtime import declare_review_original
+    input_author=model.delegate if hasattr(model,'delegate') else model
+    content=input_author.content
+    declare_review_original(input_author,original=content)
+    declare_review_original(auxiliary,original=content)
     if sdk_requests is not None:
         from tests.test_n2_multiturn_context import fixed_client
         main, auxiliary = fixed_client(main, sdk_requests), fixed_client(auxiliary, sdk_requests)

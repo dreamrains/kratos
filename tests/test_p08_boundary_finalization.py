@@ -4,6 +4,7 @@ M02 through the real streaming loop: explicit Python inputs/outputs or an
 original curve, D30 beyond observation, and one review of the retained boundary.
 Retired fallback prompts and fabricated claim selectors are not current owners.
 """
+from tests.support.publication_runtime import declare_review_original
 import csv
 import json
 import os
@@ -95,6 +96,7 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
         model.product_filters.append({'kind':'claim','tool':'curve_fitting','dataset':'ret7','product_kind':'series'})
     model.actions.append(('preview_data',{'name':'ret7'}))
     loop=AgentLoop(client=model,session_id='p08_m02_repro')
+    declare_review_original(loop,original=request)
     events=list(loop.stream_turn(request))
     return loop,events
 

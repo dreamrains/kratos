@@ -206,6 +206,8 @@ CanonicalAnswerOrigins、answer_source 与 continuation_view 按本轮所选业�
 
 C06同规则：quantity及sum/mean的真实metric由模型提出，当前准确AA／业务／来源／原问唯一时宿主绑定；rows无须metric:null。多答、多源或同统计多解不猜，显式ID／SHA／版本／引文及披露范围保持严格。普通改写零重算并保旧缺口；新独立题不自动带旧未完义务。
 
+2026-11-22 实施中用户明确批准 `kind=hypothesis` 的交付结算合同：以同一次既有审核后形成的正式假设片段及当前真实测量结算，不等待已无生产者的 `hypothesis_relation` 封闭事实。原问要求证明时，只有有据的 supported／refuted 可完成；原问允许未决／争议时，可交付 unresolved／contested 的准确状态与证据，不宣称命题成立。开放候选不是事实，审核失败／缺失不产生正式关系；旧已保存事实和 AA 仅按原字节及原证明读取，不恢复旧生产协议。生产、提议／必要交付、正常及失败发布、分析任务结算、续问和持久／冷读／导出消费者同包迁移，复用现有片段、一次审核、真实回执与 AcceptedAnswer，不新增审核、模型调用、账本或独立意图分类。证明强度与原问允许状态仍由原一次审核裁定，宿主核当前证据、正式片段及实际保留组成。
+
 ### 6.9 同 C14 动态任务引用和任务身份
 
 保整数task_id；新动态形状严格为 {"producer_index":0,"result_path":["task","id"]}，其中producer_index为0—199内的整数，只用于task_create→task_get／task_update（包括原updates中的task_id）。索引指本次完整SDK响应零起始前序动作，模型不猜Provider随机call.id；固定唯一结果路径不泛化任意工具或JSONPath。

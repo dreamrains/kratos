@@ -1,4 +1,5 @@
 """Source-free duties use the current request and actual effects, without a data plan."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 
 import pytest
@@ -24,6 +25,7 @@ def test_source_free_task_effect_is_required_without_terminal_selection(engine, 
     author=_NativeProductModel(original, '', 'task_create', args, [], [('start_analysis',start)],
         product_filters=[], expected_root_kind='operation')
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     state=loop.context.analysis_state
     roots=[r for r in state.answer_requirements if r.get('request_root')]
@@ -90,6 +92,7 @@ def test_same_c14_batch_can_reference_one_actual_instance_twice_with_original_de
         [('start_analysis',start),('task_create',{'subject':'检查材料'})],
         product_filters=[],expected_root_kind='operation')
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     state=loop.context.analysis_state
     created,=[r for r in state.tool_receipts if r['tool_name']=='task_create']

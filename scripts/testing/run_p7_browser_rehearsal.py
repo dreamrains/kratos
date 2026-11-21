@@ -614,13 +614,19 @@ class ScriptedClient:
         m02=self._s2_inputs()['M02']['prompts'][0]
         proposals=[part for part in request['parts'].values() if part.get('purpose')=='business_obligation']
         for part in proposals:
-            if originals!={m02} or part['text']!=m02.partition('\n分析文件: ')[0]:
-                raise RuntimeError('No fixed verdict author for this exact business proposal.')
             duty=part['scope']['business_obligation'];scope=duty['scope']
-            assert duty['kind'] in {'series','fit','scenario','interpretation','limitation'}
-            expected={'datasets':['M02-retention'],'metrics':['retention']}
-            if duty['kind'] in {'series','fit','scenario'}:
-                expected.update(quantity='value',parameters={'zero_values':'exclude','scenario_points':[30]})
+            if originals=={m02}:
+                assert part['text']==m02.partition('\n分析文件: ')[0]
+                assert duty['kind'] in {'series','fit','scenario','interpretation','limitation'}
+                expected={'datasets':['M02-retention'],'metrics':['retention']}
+                if duty['kind'] in {'series','fit','scenario'}:
+                    expected.update(quantity='value',parameters={'zero_values':'exclude','scenario_points':[30]})
+            elif originals and originals<={v1,v2}:
+                assert part['text'] in {original.partition('\n分析文件: ')[0] for original in (v1,v2)}
+                assert duty['kind'] in {'interpretation','limitation'}
+                expected={'datasets':['M04-hyp-v2' if v2 in originals else 'M04-hyp-v1'],'metrics':['amount']}
+            else:
+                raise RuntimeError('No fixed verdict author for this exact business proposal.')
             assert scope==expected
         if originals=={m02}:
             authored='留存是当前聚合观测原值，单位未知，零值语义未知。D30真实值未知；各模型族只给拟合情景，参数、公式、R²与观测范围以原测量为准。不同族的情景差异反映敏感性；未做留出验证、回测或外部验证，不能作为已验证预测，也无需用户级字段才能描述这组聚合观测。'
@@ -1008,6 +1014,9 @@ class ScriptedClient:
                 if scenario == 'M02':
                     from tests.test_n2_publication_simplification import curve_registration
                     _,arguments=curve_registration(new_sources,self._s2_inputs()['M02']['prompts'][0])
+                if scenario=='M04' and number==1:
+                    from tests.test_n2_publication_simplification import hypothesis_registration
+                    _,arguments=hypothesis_registration(new_sources,self._s2_inputs()['M04']['prompts'][0])
                 actions.insert(index,('start_analysis',arguments))
             queues[key]=actions
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1

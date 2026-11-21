@@ -368,7 +368,10 @@ class PublicationService:
                     for rid in part['requirement_ids']
                     for product in source_gap_products(active[rid])))
         hypothesis_parts = []
+        retained_hypotheses = {p['part_id'] for p in self.retained_text if p['kind']=='hypothesis'}
         for candidate in host.get('hypotheses', []):
+            if candidate['part_id'] in retained_hypotheses:
+                continue
             owners = [rid for rid, r in active.items() if r.get('business_context', {}).get('owner_id') == candidate['business_requirement_id']]
             if owners:
                 hypothesis_parts.append(dict(deepcopy(candidate), requirement_ids=owners))
@@ -462,7 +465,9 @@ class PublicationService:
                         candidate_products[kind].add(node['ref'])
                 add_remaining(candidate, candidate_products, {})
                 add_prior_links(candidate)
+                from .deliveries import catalogue
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
+                           "_hypothesis_catalogue":catalogue(list(claims.values())) if hypothesis_parts else [],
                            "draft_digest":raw_digest,"requirements":list(active.values()),
                            "hypothesis_execution_contexts":{reference: deepcopy(host['hypothesis_execution_contexts'][reference])
                                for reference in {p['execution_context_ref'] for p in hypothesis_parts
@@ -645,6 +650,22 @@ class PublicationService:
                 if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
                     parent_trace['segment_sources_only'] = True
         from .renderer import hypothesis_text
+        from .deliveries import catalogue, hypothesis_delivery_members
+        formal_parts = [part for part in hypothesis_parts
+                        if decisions[part['part_id']]['disposition']=='accept']
+        formal_rows = catalogue(list(claims.values())) if formal_parts else []
+        formal_deliveries = {}
+        for rid, requirement in active.items():
+            contracts = list(requirement.get('required_delivery_contracts', ()))
+            contracts.extend(origin['proposed_delivery'] for origin in requirement.get('obligation_origins', ())
+                if origin.get('proposed_delivery') and decisions.get('business_obligation:'+origin['proposed_delivery']['id'], {}).get('disposition')=='accept')
+            expected = requirement.get('business_context', {}).get('source_data_identities', {})
+            for delivery in contracts:
+                if delivery['kind']!='hypothesis': continue
+                members = hypothesis_delivery_members(delivery, formal_parts, list(claims.values()), expected, rows=formal_rows)
+                if members and all(set(refs) <= published['claim'] | {ref for kind, ref in product_owners if kind=='claim'} for _, refs in members):
+                    for member, _ in members:
+                        formal_deliveries.setdefault(member['part_id'], []).append(delivery['id'])
         for part in hypothesis_parts:
             decision = decisions[part['part_id']]
             accepted = decision['disposition'] == 'accept'
@@ -654,16 +675,18 @@ class PublicationService:
             renderer.trace[-1].update(semantic_reviewed=accepted,
                 relation=decision.get('relation') if accepted else 'unassessed',
                 evidence_refs=list(decision.get('evidence_refs', [])),
-                limitations=list(decision.get('limitations', [])))
+                limitations=list(decision.get('limitations', [])),
+                claim_refs=list(part['claim_refs']), purpose='interpretation',
+                delivery_ids=list(dict.fromkeys(formal_deliveries.get(part['part_id'], ()))))
         for part in self.retained_text:
             owners = part['requirement_ids']
-            renderer.add(part['rendered_text'], part_id='retained:' + part['part_id'], kind='text',
+            renderer.add(part['rendered_text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
                          requirement_ids=owners, purpose=part['purpose'], claim_refs=part.get('claim_refs', ()),
                          semantic_reviewed=True, reason=part['reason'],
                          source_turns=[active[rid]['source_turn'] for rid in owners])
             renderer.trace[-1].update({key: deepcopy(part[key]) for key in
                 ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
-                 'segment_sources_only')
+                 'segment_sources_only','relation','evidence_refs','limitations','delivery_ids')
                 if key in part})
             for rid in owners:
                 delivered_purposes[rid].add(part['purpose'])

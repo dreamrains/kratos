@@ -1,4 +1,5 @@
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
@@ -71,6 +72,7 @@ def test_streaming_finalization_persists_without_exposing_the_verified_appendix(
     from data_agent.session.history import load_session
     loop,_=engine;content="计算当前记录数"
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
+    declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
     assert not [e for e in events if e["type"]=="error"]
     assert body==load_session(loop.session_id)["messages"][-1]["content"] and "12" in body
@@ -97,6 +99,7 @@ def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_nar
                 return Response(text="这6个零值均为未观测值而非真实零，可用于LTV预测。")
             return super().chat(*a,**k)
     loop.client=RepairClient(loop,"describe_dataset",{"name":"orders"})
+    declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
     assert loop.client.invalid_proposals==1 and "12" in body and "这6个零值" not in body
     assert "这6个零值" not in "\n".join(r["content"] for r in assistant_replies(loop.messages,loop.session_id))
@@ -195,6 +198,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
     import pandas as pd
     loop,_=engine
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
+    declare_review_original(loop,original="计算当前金额")
     original_body=loop.run_turn_structured("计算当前金额").content
     original=loop.context.analysis_state.accepted_answers[-1]
     from data_agent.llm.client import ToolCall
@@ -237,12 +241,14 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
                 return Response(tool_calls=[ToolCall('stale_unit_baseline','submit_answer',{'content':[{'purpose':'limitation','text':'原接受答案来源版本已变化，不能复用原事实。'}]})])
             return rewrite_response(view, source_answer=next((k for k, v in slots.items() if v == original['answer_id'])), audience='plain', scope='turn', content=[{'purpose': 'interpretation', 'text': '订单合计180块钱。'}], call_id='exact_unit_rewrite')
     loop.client=FollowClient();loop.auxiliary_llm_client=loop.client
+    declare_review_original(loop,original=text)
     body=loop.run_turn_structured(text).content
     assert "180块钱" not in body and has_number(body, 'amount：sum', 180)
     assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
     if check_stale:
         loop.prepare_for_bound_upload()
         loop.context.workspace.add("orders",pd.DataFrame({"amount":[20,20]}))
+        declare_review_original(loop,original=text)
         second=loop.run_turn_structured(text).content
         assert "180块钱" not in second and not _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()["claims"]
 

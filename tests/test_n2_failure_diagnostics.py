@@ -3,6 +3,7 @@
 Original pre-adaptation sources and failures remain sealed. Adapted authors
 and these local counterexamples establish evidence boundaries, not semantics.
 """
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
 import json
@@ -256,6 +257,7 @@ def test_formal_cards_consume_actual_selection_and_do_not_promote_unselected_rec
     main=SelectingMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     reviewer=Review();loop.client,loop.auxiliary_llm_client=main,reviewer
     reviewer.review_originals.add('只报告当前orders记录数。')
+    declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')
     assert len(reviewer.wire)==1
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])

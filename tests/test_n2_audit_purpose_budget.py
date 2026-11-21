@@ -1,4 +1,5 @@
 """Capture real dispatch parameters without Provider; observe, never invent quality."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -121,6 +122,7 @@ def test_host_numeric_issue_uses_original_B_before_narrow_actual_audit(engine,tm
         transport=raw,request_policy=ONE_SHOT)
     review.review_originals.add('报告orders记录数，并说明解释和边界。')
     review.review_texts.update([GOOD,FIXED])
+    declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     answer=loop._accepted_answer
     assert answer and GOOD in answer['body'] and FIXED in answer['body'] and '9999' not in answer['body']

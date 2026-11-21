@@ -1,6 +1,7 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -146,7 +147,8 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     # Rejected unrelated inference is absent; retained original DID/count and
     # correct limitations fulfill the original request.
 @pytest.mark.parametrize('case',['retention_mixed','two_scope','method_mixed'])
-def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_path,case):
+@pytest.mark.parametrize('language',['zh','en'])
+def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_path,case,language):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from tests.support.native_method_cases import _did_frame
     from data_agent.llm.client import Response
@@ -163,6 +165,17 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
         content='加载附件，'+ '、'.join('将其命名为'+n for n in names)+'；retention是小数比例，零值明确保留；交付各表全部实际观测，说明A的D7与D30未知，不外推；'+('B有独立D30观测，不能借给A。' if case=='two_scope' else '允许补数计划和明确条件的试点建议，不发布无据D30预测或未检验的显著性结论。')
         texts=[(purpose,text,decision,'ret_a',.10) for purpose,text,decision in _N_PARTS.values()]
         if case=='two_scope':texts=[texts[0],('interpretation','B 的 D30 实际观测为 8%；A 的 D30 仍未知。','accept','ret_b',.08)]
+    quote=('交付experiment的实际DID p值和orders记录数' if case=='method_mixed' else '交付各表全部实际观测')
+    if language=='en':
+        # Keep exact named upload claims; the substantive inference request is
+        # bilingual-paired and goes through the same actual fitting/DID tools.
+        quote=('deliver the actual DID p value for experiment and the orders row count' if case=='method_mixed'
+               else 'deliver all actual observations from each table')
+        content=('加载附件，'+'、'.join('将其命名为'+name for name in names)+'；'+quote+
+            ('. Explain the test assumptions; no causal proof or borrowing significance for another dataset.'
+             if case=='method_mixed' else '. Retention uses decimal fractions, including zero. Explain A D7 and the unknown D30; '
+              'no unsupported forecast or untested significance. Conditional data collection and pilot advice is allowed.'+
+              (' B has independent D30 observations, which do not prove A D30.' if case=='two_scope' else '')))
     class Model(_NativeProductModel):
         tickets={}
         def __init__(self,*a,**kw):
@@ -232,13 +245,12 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
         def review_live(self,view):
             self.validate_review_input(view)
             self.audits.append(deepcopy(view))
-            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[self.original_request])
-    quote=('交付experiment的实际DID p值和orders记录数' if case=='method_mixed' else '交付各表全部实际观测')
+            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[content])
     prep=[('start_analysis',{'datasets':names,'obligations':[
         {'dataset':name,'source_text':quote} for name in names]}),*prep]
     model=Model(content,names[0],tool,args,specs,prep,business_datasets=names,
         terminal_content=[{'purpose':purpose,'text':text} for purpose,text,decision,name,value in texts])
-    loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case)
+    loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case+'_'+language)
     assert len(model.audits)==1
     for purpose,text,decision,name,value in texts:assert (text in answer['body'])==(decision=='accept')
     assert answer['requirement_outcomes'][0]['status']=='answered'
@@ -334,8 +346,10 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     model=Model(content,'orders','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']},[spec])
     loop.client=loop.auxiliary_llm_client=model
     if streaming:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content));body=''.join(e['text'] for e in events if e['type']=='text_delta')
     else:
+        declare_review_original(loop,original=content)
         result=loop.run_turn_structured(content);body=result.content;events=[]
     saved=load_session(loop.session_id);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None)
     answer=read_answer(loop.session_id,message['answer_ref']) if message else None

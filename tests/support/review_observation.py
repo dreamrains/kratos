@@ -1,6 +1,5 @@
 """Observe host proof assertions separately from the actual SDK review view."""
 import data_agent.agent.publication.review_contract as _owner_data_agent_agent_publication_review_contract
-import data_agent.agent.publication.review_contract as _owner_data_agent_agent_publication_review_contract
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -39,6 +38,8 @@ def observe_review(client):
 
 def observed_turn(loop, *args, **kwargs):
     """Run the normal entry while observing its explicitly selected reviewer."""
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original=args[0] if args else kwargs['user_input'])
     run=loop._run_sync_turn
     def traced(*items,**options):
         try:return run(*items,**options)
@@ -129,5 +130,8 @@ def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2, s
 def observed_events(loop,method,*args,**kwargs):
     """Observe the selected reviewer through the normal public stream entry."""
     assert method in {'stream_turn','resume_turn_streaming'}
+    if method=='stream_turn':
+        from tests.support.publication_runtime import declare_review_original
+        declare_review_original(loop,original=args[0] if args else kwargs['user_input'])
     with observe_review(loop.auxiliary_llm_client or loop.client):
         return list(getattr(loop,method)(*args,**kwargs))

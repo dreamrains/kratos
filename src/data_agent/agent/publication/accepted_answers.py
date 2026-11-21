@@ -182,3 +182,60 @@ def _snapshot_current_identities(snapshot, *, claims=None):
     # Unknown and all old non-filter identities retain their original guard.
     return {name:identity for name,identity in snapshot['data_identities'].items()
             if name not in historical or name in current}
+
+
+def reviewed_hypothesis_deliveries(state, session_id, requirements, claims, gaps, *, rows):
+    """Read actual formal relation fragments for an analysis task.
+
+    No candidates or task annotations supply a vote. Reuse requires the exact
+    registered AA, identical current candidate and original measurement proofs,
+    a reviewed root outcome and the same required delivery. This runs inside
+    collect_products' current source fence and never writes history.
+    """
+    from .deliveries import hypothesis_delivery_members
+    current = {claim['id']: claim for claim in claims}
+    candidates = {gap['semantic_part']['part_id']: gap['semantic_part'] for gap in gaps
+                  if gap.get('semantic_part') and gap.get('public_context', {}).get('source_current') is True}
+    result = {}
+    for requirement in requirements:
+        for delivery in requirement.get('necessary_deliveries', ()):
+            if delivery['kind'] != 'hypothesis':
+                continue
+            proof = {'requirement_id': requirement['id'], 'kind': 'hypothesis', 'label': delivery['label'],
+                'catalogue_ids': [], 'claim_ids': [], 'artifact_ids': [], 'effect_ids': [],
+                'has_alternatives': False, 'gap': {'status': 'not_computed',
+                    'reason': '必要假设尚无同范围、同当前测量及原一次审核后的正式交付。'}}
+            result[delivery['id']] = proof
+            for reference in reversed(state.accepted_answers):
+                try:
+                    answer = read_answer(session_id, reference)
+                    source = answer['source_snapshot']
+                    owners = [owner for owner in source['requirements']
+                        if owner['id'] == requirement['id'] and delivery in owner.get('required_delivery_contracts', ())]
+                    if not owners:
+                        continue
+                    previous = {claim['id']: claim for claim in source['claims']}
+                    parts = []
+                    for trace in answer['render_trace']:
+                        part = next((row for row in source.get('hypotheses', ()) if row['part_id'] == trace['part_id']), None)
+                        now = candidates.get(trace['part_id'])
+                        if (trace['kind'] != 'hypothesis' or trace['disposition'] != 'accepted'
+                                or trace.get('semantic_reviewed') is not True or not trace.get('rendered_text')
+                                or trace.get('relation') not in {'supported', 'refuted', 'contested', 'unresolved'}
+                                or delivery['id'] not in trace.get('delivery_ids', ())
+                                or requirement['id'] not in trace['requirement_ids'] or part is None or now is None
+                                or part.get('candidate_plan_id') != (state.analysis_plan or {}).get('id')
+                                or any(part.get(key) != now.get(key) for key in (
+                                    'text', 'hypothesis_id', 'hypothesis_set_id', 'business_requirement_id',
+                                    'dataset', 'source_data_identity', 'source_artifact', 'candidate_plan_id'))
+                                or not part['claim_refs'] or any(current.get(ref) != previous.get(ref) or ref not in current
+                                    for ref in part['claim_refs'])):
+                            continue
+                        parts.append(part)
+                    members = hypothesis_delivery_members(delivery, parts, claims, requirement.get('source_data_identities', {}), rows=rows)
+                    if members:
+                        proof.update(gap=None, claim_ids=list(dict.fromkeys(ref for _, refs in members for ref in refs)))
+                        break
+                except (ValueError, OSError, KeyError, TypeError):
+                    continue
+    return result

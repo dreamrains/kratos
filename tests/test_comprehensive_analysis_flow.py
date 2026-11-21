@@ -16,6 +16,7 @@
 """
 
 from __future__ import annotations
+from tests.support.publication_runtime import declare_review_original
 
 import json
 import os
@@ -411,6 +412,7 @@ class TestConversationFlow:
         loop=AgentLoop(client=Streaming(),auxiliary_llm_client=model,session_id='same_turn_stream_load_analyze')
         loop.context.user_quality_requirements='already extracted'
         original=f'Analyze revenue decline by channel using {csv_path}. Include limitations.'
+        declare_review_original(loop,original=original)
         events=list(loop.stream_turn(original));streamed_text=''.join(e['text'] for e in events if e.get('type')=='text_delta')
         assert 'Suggested next analyses' not in streamed_text
         terminal=load_session(loop.session_id)['messages'][-1];accepted=read_answer(loop.session_id,terminal['answer_ref'])
@@ -446,6 +448,7 @@ class TestConversationFlow:
         auxiliary = _NativeProductModel("Hello, world",None,None,None,[],authorization_permissions="none")
         loop = AgentLoop(client=fake, auxiliary_llm_client=auxiliary, session_id="normal_streaming")
 
+        declare_review_original(loop,original="hello")
         events = loop.stream_turn("hello")
 
         try:
@@ -548,6 +551,7 @@ class TestSuspensionFlow:
         loop = AgentLoop(client=fake, auxiliary_llm_client=FixedAuthorizationClient(permitted="all"), session_id="web_susp_test")
         loop._get_system_prompt = lambda: ""
 
+        declare_review_original(loop,original="帮我分析数据")
         result = loop.run_turn_structured("帮我分析数据")
         # 结果可能是 FinalResponse（LLM 直接回答）或 SuspendedForConfirmation
         # 取决于 LLM 是否调用了 ask_user_question

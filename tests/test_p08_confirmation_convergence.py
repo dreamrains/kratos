@@ -1,4 +1,5 @@
 """Current no-data recovery and durable confirmation resume hints."""
+from tests.support.publication_runtime import declare_review_original
 
 from copy import deepcopy
 import json
@@ -29,6 +30,7 @@ class TestP08NoDataRecovery:
             terminal_content=[{'purpose':'limitation','text':'当前没有可分析的数据，缺少 missing_orders 原始文件。'},
                               {'purpose':'conditional_action','text':'下一步：请上传 missing_orders 对应原始文件。'}])
         loop.client=loop.auxiliary_llm_client=model
+        declare_review_original(loop,original=original)
         events=list(loop.stream_turn(original))
         assert not [e for e in events if e['type'] in {'error','suspended'}],events
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])

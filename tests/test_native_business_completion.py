@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -144,6 +145,7 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='当前业务A查看orders前三行并计算总额。')
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
     changed=next(r for r in state.answer_requirements if r['id']==owner)
     assert changed.get('business_changes'),result

@@ -1,4 +1,5 @@
 """Original requests own completion; selected methods own their real products."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 
 import pytest
@@ -76,6 +77,7 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
     loop,_=engine;seed(loop)
     loop.client=loop.auxiliary_llm_client=SelectedCount('', 'orders','describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':[]},[])
+    declare_review_original(loop,original='只报告当前orders记录数。')
     result=loop.run_turn_structured('只报告当前orders记录数。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
@@ -116,6 +118,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
     model=CountOnly('', 'orders',tool,args,[])
     loop.client=loop.auxiliary_llm_client=model
     content='只报告amount前后两期差值，不展示其他统计。' if parameter=='difference' else '只报告返回的记录数，不展示明细或合计。'
+    declare_review_original(loop,original=content)
     result=list(loop.stream_turn(content)) if streaming else loop.run_turn_structured(content)
     state=loop.context.analysis_state
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -146,6 +149,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
                for part in request['parts'].values())
     receipts=deepcopy(state.tool_receipts)
     loop.client=loop.auxiliary_llm_client=NativeRewriteModel()
+    declare_review_original(loop,original='以大白话保持原答案。')
     result=loop.run_turn_structured('以大白话保持原答案。')
     rewritten=read_answer(loop.session_id,state.accepted_answers[-1])
     assert set(published_refs(rewritten,'claim'))==retained,result
@@ -191,6 +195,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     receipts = deepcopy(state.tool_receipts)
     model = NativeRewriteModel()
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='以简明方式保留原结果。')
     result = list(loop.stream_turn('以简明方式保留原结果。')) if streaming else loop.run_turn_structured('以简明方式保留原结果。')
     assert len(state.accepted_answers) == 2, result
     current = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -309,6 +314,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
         ('replace_current_analysis_source',{'data':'book','replacement':'book'}),
         ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='同一账本业务改用新文件，保留原接受答案。')
     result=list(loop.stream_turn('同一账本业务改用新文件，保留原接受答案。')) if streaming else loop.run_turn_structured('同一账本业务改用新文件，保留原接受答案。')
     owner=next(r for r in state.answer_requirements if r['id']==business)
     assert state.active_business_requirement_id==business, result
@@ -371,6 +377,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
                     assert view['rewrite_material']['answer_id']==latest_ref['answer_id']
                 return super().chat(messages,system=system,tools=tools,**kwargs)
         loop.client=loop.auxiliary_llm_client=LatestBookRewrite()
+        declare_review_original(loop,original='保留原口径与结果，将最新账本答复改写为简述，不新增计算。')
         rewritten=loop.run_turn_structured('保留原口径与结果，将最新账本答复改写为简述，不新增计算。')
         latest=read_answer(loop.session_id,state.accepted_answers[-1])
         assert state.accepted_answers[-1]!=latest_ref, rewritten

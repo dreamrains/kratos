@@ -1,4 +1,5 @@
 """Context cleanup and durable delivery through the single publication path."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import pytest
 from data_agent.agent.context import AgentContext,get_current_context,use_agent_context
@@ -46,6 +47,7 @@ def test_streaming_context_is_bound_only_while_generator_runs(stream_loop,monkey
     outer=AgentContext(session_id="outer",workspace=Workspace()) if outer_context else None
     def exercise():
         assert get_current_context() is outer
+        declare_review_original(loop,original="什么是回归分析？")
         events=loop.stream_turn("什么是回归分析？") if method=="stream_turn" else loop.resume_turn_streaming(suspension.confirmation_id,"什么是回归分析？",expected_version=suspension.version,idempotency_key="lifecycle_answer_once")
         assert get_current_context() is outer
         try:
@@ -107,6 +109,7 @@ def test_final_stream_delta_is_persisted_before_it_is_yielded(stream_loop,monkey
     from data_agent.agent.publication.accepted_answers import read_answer
     loop=stream_loop
     if method=="resume_turn_streaming": suspension=configure_resume(monkeypatch,loop)
+    declare_review_original(loop,original="什么是回归分析？")
     events=loop.stream_turn("什么是回归分析？") if method=="stream_turn" else loop.resume_turn_streaming(suspension.confirmation_id,"什么是回归分析？",expected_version=suspension.version,idempotency_key="lifecycle_answer_once")
     observed=[]
     seen=[]

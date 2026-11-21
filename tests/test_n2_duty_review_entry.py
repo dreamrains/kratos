@@ -5,6 +5,7 @@ settled and has no corresponding open segment must reach the single semantic
 review when actual products support it, and must stay a named gap (no review
 call) when nothing supports it.
 """
+from tests.support.publication_runtime import declare_review_original
 import json
 import pytest
 
@@ -56,6 +57,7 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
     loop.client = _products_only_main()
     reviewer = DutyReview(outcome)
     loop.auxiliary_llm_client = reviewer
+    declare_review_original(loop,original=original)
     result = loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire) == 1, result
@@ -79,6 +81,7 @@ def test_unsupported_original_is_reviewed_once_and_cannot_claim_a_result(engine)
     loop.client = _NativeProductModel('', None, None, {}, [], terminal_content=[])
     reviewer = DutyReview('satisfied')
     loop.auxiliary_llm_client = reviewer
+    declare_review_original(loop,original='评估当前订单规模。')
     loop.run_turn_structured('评估当前订单规模。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     request, = reviewer.wire

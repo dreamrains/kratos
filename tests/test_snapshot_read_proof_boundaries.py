@@ -4,6 +4,7 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
@@ -611,6 +612,7 @@ def _locator_native_result(engine, tmp_path, monkeypatch, *, metadata_available=
         if observe_first_seal:
             hook.setattr(products, 'seal_products', first_seal)
             hook.setattr(turns, 'admit_native_call', observed_admission)
+        declare_review_original(loop,original=content)
         answer_result = loop.run_turn_structured(content)
     if observe_first_seal:
         assert admissions == [True]

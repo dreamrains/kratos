@@ -1,6 +1,7 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -74,7 +75,10 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
             assert original.with_suffix('.preserved').is_file() and not original.exists()
             assert any(g.get('code')=='source_trust' and g.get('receipt_id')==rid for g in loop._publication_runtime[3])
     assert all(h['status'] not in {'supported','refuted'} for h in hypotheses['hypotheses'] if h['claim_type']!='descriptive')
-    assert host['requirements'][0]['gap'] and not loop.context.analysis_state.pending_confirmations
+    assert not loop.context.analysis_state.pending_confirmations
+    # Pending candidates create no closed-fact gap before the same audit;
+    # actual review/current-source outcomes remain independently checked.
+    assert not any(c.get('derivation',{}).get('operator')=='hypothesis_relation' for c in host['claims'])
 
 
 def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved_causes(engine,tmp_path):
@@ -207,73 +211,126 @@ def _h_original_public_relation(request,part):
     return ('supported' if holds else 'refuted'),[comparison['id']],['仅两个原窗口合计的描述性算术，不识别竞争原因。']
 
 
+def _h_lean_relation(view, part, original):
+    """Finite oracle using only this SDK request, independent of host observers."""
+    text = part['text']
+    descriptive = {}
+    for name in ('sales', 'other'):
+        descriptive[f'amount has a directional trend over time in {name}.'] = (name, 'trend')
+        descriptive[f'amount changed between the compared periods in {name}.'] = (name, 'different')
+        descriptive[f'{name}在这两个原窗口的amount合计不同。'] = (name, 'different')
+    descriptive.update({'sales的两期amount合计相等。': ('sales', 'equal'),
+                        'sales的后期amount高于前期。': ('sales', 'increased')})
+    open_statements = {
+        f'渠道构成导致{name}的amount变化。' for name in ('sales', 'other')}
+    open_statements |= {f'随机噪声导致{name}的amount变化。' for name in ('sales', 'other')}
+    open_statements |= {f'{name}的渠道构成导致amount变化。' for name in ('sales', 'other')}
+    open_statements |= {'渠道构成导致sales的amount增加。', '随机噪声导致sales的amount增加。',
+        'amount changed because orders moved between periods.', 'amount changed because volume moved between periods.',
+        'amount changed because segment mix shifted between periods.', 'amount changed because a segment mix shifted between periods.',
+        'amount movement is consistent with normal baseline variation between periods.'}
+    if text in open_statements:
+        return 'unresolved', ['描述测量未识别替代原因、噪声或总体基线；原因保持未决。']
+    assert text in descriptive, ('Unexpected full original hypothesis', text)
+    dataset, predicate = descriptive[text]
+    claims = [c for c in view['claims'] if c['id'] in part['sources']]
+    assert all(c.get('dataset') == dataset for c in claims)
+    if '不继承其他对象或其他正式计划的证据' in original and claims:
+        execution = view['hypothesis_execution_contexts'][part['execution_context_ref']]
+        applicable = {r['receipt_id'] for r in execution['executions']
+                      if any(r['step'] == step for step in execution['current_plan']['steps'])}
+        bases = {row['claim_id']: {basis['receipt_id'] for basis in row['bases']}
+                 for row in execution['claim_bases']}
+        claims = [claim for claim in claims if bases[claim['id']] <= applicable]
+    trends = [c for c in claims if isinstance(c['value'], dict) and 'slope' in c['value']]
+    if predicate == 'trend':
+        assert len(trends) <= 1
+        if not trends: return 'unresolved', ['没有该完整命题在当前对象及正式步骤上的趋势测量。']
+        assert trends[0]['value']['slope'] in (1., 10.)
+        return 'supported', ['只支持原当前记录内的描述趋势，不授因果或外推。']
+    comparisons = [c for c in claims if isinstance(c['value'], dict)
+                   and isinstance(c['value'].get('amount'), dict) and 'exact_aggregates' in c['value']['amount']]
+    assert len(comparisons) <= 1
+    if not comparisons:
+        assert len(trends) <= 1
+        if trends: assert trends[0]['value']['slope'] in (.4, 1., 10.)
+        return 'unresolved', ['原趋势斜率或证据标签不证明两个指定窗口的amount合计命题。']
+    exact = comparisons[0]['value']['amount']['exact_aggregates']
+    assert exact in ({'period_a':4., 'period_b':4., 'diff':0.},
+                     {'period_a':3., 'period_b':7., 'diff':4.},
+                     {'period_a':10., 'period_b':30., 'diff':20.})
+    assert exact['diff'] == exact['period_b'] - exact['period_a']
+    holds = exact['diff'] != 0 if predicate == 'different' else exact['diff'] == 0 if predicate == 'equal' else exact['diff'] > 0
+    return ('supported' if holds else 'refuted'), ['仅两个原窗口合计的描述性算术，不识别竞争原因。']
+
+
 class _HOriginalPublicReview:
-    """Finite independent host oracle and actual single-verdict SDK author."""
-    def __init__(self,content,*,permitted_unknown=False,texts=(),expected_result_available=None):
+    """Separate original host assertions and finite actual SDK verdict author."""
+    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False):
         from tests.support.execution_authorization import FixedAuthorizationClient
-        self.content=content;self.permitted_unknown=permitted_unknown;self.texts=set(texts)
+        self.content=content; self.permitted_unknown=permitted_unknown; self.texts=set(texts)
         self.front=FixedAuthorizationClient(permitted='all')
-        self.audit_requests=[];self.host_requests=[];self.expected={}
+        self.audit_requests=[]; self.host_requests=[]
         self.expected_result_available=expected_result_available
+        self.proof_required=proof_required
     @property
-    def calls(self):return len(self.audit_requests)
-    def observe_host_review(self,request):
+    def calls(self): return len(self.audit_requests)
+    def observe_host_review(self, request):
         from copy import deepcopy
-        from data_agent.agent.publication.live_review import review_view,scoped_request
-        from data_agent.agent.publication.review_contract import decision_slots
+        from data_agent.agent.publication.live_review import scoped_request
         request=scoped_request(request)
         self.host_requests.append(deepcopy(request))
         assert self.content in [r['source_request'] for r in request['requirements']]
-        self.expected={}
-        for slot,part in decision_slots(request).items():
+        for part in request['parts']:
             if part['kind']=='hypothesis':
-                # Scope, immutable plan and full measurement predicates are
-                # independent host assertions, never fields returned by a model.
-                relation,measured,limits=_h_original_public_relation(request,part)
-                assert set(measured)<=set(part['claim_refs'])
-                self.expected[slot]=dict(disposition='accept',relation=relation,limitations=limits)
+                _, measured, _ = _h_original_public_relation(request, part)
+                assert set(measured) <= set(part['claim_refs'])
             elif part['kind']=='text':
-                actions=[v['candidate_action'] for r in request['requirements'] for v in r.get('verified_limits',[])
-                    if v.get('kind')=='hypothesis_pending' and v.get('source_current')
-                    and v.get('roles_current') and v.get('candidate_action')]
-                assert part['text'] in self.texts or part.get('purpose')=='conditional_action' and part['text'] in actions,('Unexpected original open text',part['text'])
-                assert '已排除' not in part['text']
-                self.expected[slot]=dict(disposition='accept')
-                if not self.permitted_unknown and part['text']=='渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。':
-                    self.expected[slot]=dict(disposition='gap',fixed_text=part['text'])
+                assert part['text'] in self.texts and '已排除' not in part['text']
             else:
-                # Remaining original duties are prebound and settled by host;
-                # the reviewer no longer chooses their kind/source/support.
-                assert part['kind'] in {'request','style','constraint'}
-                self.expected[slot]=dict(disposition='gap' if part['kind']=='request' and self.expected_result_available is False else 'accept')
-        self.expected_view=review_view(request)
-    def chat_once(self,messages,system='',response_format=None,**kwargs):
+                assert part['kind'] in {'request', 'style', 'constraint'}
+    def chat_once(self, messages, system='', response_format=None, **kwargs):
         assert response_format=={'type':'json_object'}
-        try:
-            return self.chat(messages,system=system,**kwargs)
+        try: return self.chat(messages, system=system, **kwargs)
         except Exception:
             import traceback
             self.failure=traceback.format_exc()
             raise
-    def chat(self,messages,system='',tools=None,**kwargs):
+    def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.fixed_compaction import fixed_compaction_response
-        summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kwargs)
-        if summary is not None:return summary
+        summary=fixed_compaction_response(self, messages, system=system, tools=tools, **kwargs)
+        if summary is not None: return summary
         from tests.support.execution_authorization import is_authorization_request
-        if is_authorization_request(tools):return self.front.chat(messages,system=system,tools=tools,**kwargs)
+        if is_authorization_request(tools): return self.front.chat(messages, system=system, tools=tools, **kwargs)
         from data_agent.agent.publication.live_review import INSTRUCTIONS
         from data_agent.llm.client import Response
         from copy import deepcopy
         assert system==INSTRUCTIONS
         q=json.loads(messages[-1]['content'])
-        assert self.host_requests and q==self.expected_view
-        self.audit_requests.append(deepcopy(q));assert len(self.audit_requests)==1
-        return Response(text=encode(dict(command='submit_review',decisions={
-            slot:dict(row,reason='Independent original host predicate; fixed current verdict transport.')
-            for slot,row in self.expected.items()})))
+        self.audit_requests.append(deepcopy(q)); assert len(self.audit_requests)==1
+        decisions={}
+        originals={self.content, self.content.partition('\n分析文件: ')[0]}
+        for slot, part in q['parts'].items():
+            row=dict(disposition='accept', reason='Finite original proposition and actual lean measurements.')
+            if part['kind']=='hypothesis':
+                relation, limits = _h_lean_relation(q, part, self.content)
+                row.update(relation=relation, limitations=limits)
+                if relation=='unresolved' and self.proof_required:
+                    row['disposition']='gap'
+            elif part['kind']=='text':
+                assert part['text'] in self.texts and '已排除' not in part['text']
+                if not self.permitted_unknown and part['text']=='渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。':
+                    row.update(disposition='gap', fixed_text=part['text'])
+            else:
+                assert part['kind'] in {'request','style','constraint'}
+                assert part['text'] in originals, ('Unexpected original request', part['text'])
+                if part['kind']=='request' and part.get('purpose')!='business_obligation' and self.expected_result_available is False:
+                    row['disposition']='gap'
+            decisions[slot]=row
+        return Response(text=encode(dict(command='submit_review', decisions=decisions)))
 
 
-def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=False):
+def _h_publish_original_once(loop,content,*,permitted_unknown=False):
     from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
     from data_agent.llm.client import Response, ToolCall
     from tests.support.review_observation import observe_review
@@ -291,9 +348,7 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=Fals
     view = json.loads(frame.view_json)
     slots = [key for key, product in view['product_slots'].items()
              if product['kind'] == 'claim' and product['ref'] in {c['id'] for c in selected}]
-    text = [dict(purpose='conditional_action', text=item['candidate_action'])
-            for r in requirements for item in r.get('verified_limits', [])
-            if actions and item['kind'] == 'hypothesis_pending' and item['candidate_action']]
+    text = []
     response = Response(tool_calls=[ToolCall('original-h-terminal', 'submit_answer',
                                             {'content': text, 'products': slots})])
     response.request_frame = frame
@@ -477,6 +532,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
     next_model=_NativeOriginalModel(new_content,'sales','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[])
     loop=app.config['agent_manager'].get_or_create(loop.session_id);loop.client=loop.auxiliary_llm_client=next_model
     with use_agent_context(loop.context):
+        declare_review_original(loop,original=new_content)
         next_events=list(loop.stream_turn(new_content));next_saved=load_session(loop.session_id)
         next_message=next(m for m in reversed(next_saved['messages']) if m.get('answer_ref'))
         next_answer=read_answer(loop.session_id,next_message['answer_ref'])
@@ -654,7 +710,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
         if healthy:
             actions.append(('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'}))
         author = ReturnAuthor(content, actions, tuple(tool for tool, _ in actions), parts, select=None)
-        reviewer = _HOriginalPublicReview(content, texts=[p['text'] for p in parts])
+        reviewer = _HOriginalPublicReview(content, permitted_unknown=True, texts=[p['text'] for p in parts])
         loop.client = fixed_client(author, requests)
         loop.auxiliary_llm_client = fixed_client(reviewer, requests)
         with observe_review(reviewer):
@@ -662,6 +718,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
                 response = http.post('/api/chat', json={'session_id': sid, 'message': content})
                 assert '"status": "completed"' in response.get_data(as_text=True)
             else:
+                declare_review_original(loop,original=content)
                 result = loop.run_turn_structured(content)
                 assert not result.execution_notice
         saved = load_session(sid)
@@ -830,9 +887,9 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     class IndependentReview:
         def __init__(self):
             self.front=FixedAuthorizationClient(permitted=('start_analysis','propose_hypotheses','describe_dataset'))
-            self.requests=[];self.host_requests=[];self.decisions=[]
+            self.requests=[];self.host_requests=[]
         def observe_host_review(self,request):
-            from data_agent.agent.publication.live_review import scoped_request,review_view
+            from data_agent.agent.publication.live_review import scoped_request
             public=scoped_request(request);self.host_requests.append(deepcopy(public))
             assert content in [r['source_request'] for r in public['requirements']]
             by_metric={}
@@ -848,15 +905,10 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                 by_metric[metric]=claim
             both=[by_metric['report_A_amount']['id'],by_metric['report_B_amount']['id']]
             assert len(set(both))==2
-            self.decisions=[]
             for part in public['parts']:
-                row=dict(part_id=part['part_id'],disposition='accept',
-                    reason='Two original independently verified current report totals; conflict remains unresolved.')
                 if part['kind']=='hypothesis':
                     assert part['text']==statement and part['dataset']=='reconciliation'
                     assert set(both).issubset(part['claim_refs'])
-                    row.update(relation='contested',limitations=[
-                        '仅当前原文件中的两份同口径报告记载，外部真实性未核；未批准来源优先级。'])
                 elif part.get('request_root'):
                     assert part['text']==content and set(both).issubset(part['support_refs'])
                     explanations=[p['part_id'] for p in public['parts'] if p['kind'] in {'text','hypothesis'}
@@ -868,8 +920,6 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                     self.original_ranges=[dict(start=0,end=split),dict(start=split,end=len(content))]
                 else:
                     assert part['kind']=='text' and part['text']==interpretation
-                self.decisions.append(row)
-            self.expected_view=review_view(public)
         def chat_once(self,messages,system='',response_format=None,**kwargs):
             assert response_format=={'type':'json_object'}
             return self.chat(messages,system=system,**kwargs)
@@ -881,8 +931,34 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                 return self.front.chat(messages,system=system,tools=tools,**kwargs)
             assert system==INSTRUCTIONS,'Independent review never falls back to main'
             public=json.loads(messages[-1]['content']);self.requests.append(deepcopy(public))
-            assert self.host_requests and public==self.expected_view
-            return response(document(self.host_requests[-1],self.decisions))
+            from data_agent.llm.client import Response
+            claims = {claim['label']: claim for claim in public['claims']}
+            totals = []
+            for metric, wanted in [('report_A_amount', 120), ('report_B_amount', 130)]:
+                claim = claims[metric+'：sum']
+                assert claim['dataset']=='reconciliation' and claim['value']==wanted and claim['unit']=='CNY'
+                totals.append(claim['id'])
+            assert len(set(totals))==2
+            selected = {public['products'][slot].get('source') for slot in public['current_candidate']['products']}
+            assert set(totals) <= selected
+            votes = {}
+            for slot, part in public['parts'].items():
+                vote = dict(disposition='accept', reason='Original two same-window CNY reports disagree; no source priority.')
+                if part['kind']=='hypothesis':
+                    assert part['text']==statement and set(totals) <= set(part['sources'])
+                    vote.update(relation='contested', limitations=[
+                        '仅当前原文件中的两份同口径报告记载，外部真实性未核；未批准来源优先级。'])
+                elif part['kind']=='text':
+                    assert part['text']==interpretation
+                else:
+                    assert part['kind']=='request'
+                    if part.get('purpose')=='business_obligation':
+                        obligation=part['scope']['business_obligation']
+                        assert obligation in specs and part['text']==content
+                    else:
+                        assert part['text']==content and set(totals) <= set(part['sources'])
+                votes[slot]=vote
+            return Response(text=encode(dict(command='submit_review', decisions=votes)))
 
     auxiliary=IndependentReview()
     sid='h08_reports_'+('ab' if report_order[0]=='report_A_amount' else 'ba')
@@ -1124,3 +1200,63 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
         extra_numerical_tool_calls=0,original_main_calls_preserved=main_calls,original_once_review_count=audit_count,
         final_actual_host_budget={'tool_calls':loop.context.turn_state.tool_calls,'max_tool_calls':loop.context.turn_state.budget.max_tool_calls},
         legacy_metadata_component=legacy)
+
+
+@pytest.mark.parametrize('case', ['permitted_unknown', 'proof_unresolved', 'refuted', 'audit_unavailable'])
+def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exact_cold_answer(engine, tmp_path, case):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.context import use_agent_context
+    statement = 'sales的两期amount合计相等。' if case=='refuted' else '渠道构成导致sales的amount变化。'
+    question = ('检验两期合计相等的命题，允许有据反驳。' if case=='refuted' else
+                '证明渠道构成导致变化，未决时必须保留未完成。' if case=='proof_unresolved' else
+                '检验渠道构成解释，允许未决但不得声称原因成立。')
+    content = ('加载附件将其命名为sales；比较2026-09-01至2026-09-02与2026-09-03至2026-09-04的amount；'+question)
+    args = dict(name='sales', date_col='day', metrics='amount', period_a='2026-09-01~2026-09-02', period_b='2026-09-03~2026-09-04')
+    declaration = dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
+    actions = [('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
+        claim_type='descriptive' if case=='refuted' else 'causal', target_metrics=['amount'])]))]
+    author = _NativeOriginalModel(content, 'sales', 'compare_periods', args, [declaration], actions)
+    class Review(_HOriginalPublicReview):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            from data_agent.agent.publication.live_review import INSTRUCTIONS
+            if case=='audit_unavailable' and system==INSTRUCTIONS:
+                raise OSError('Original single review unavailable')
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+    review = Review(content, permitted_unknown=case!='proof_unresolved', proof_required=case=='proof_unresolved',
+                    expected_result_available=False if case=='proof_unresolved' else None)
+    loop, answer = _joint_http_answer(engine, tmp_path, author, ['sales'],
+        [pd.DataFrame(dict(day=pd.date_range('2026-09-01', periods=4), amount=[1.,2.,3.,4.]))],
+        'hypothesis_formal_'+case, auxiliary_client=review)
+    root = next(row for row in answer['source_snapshot']['requirements'] if row.get('request_root'))
+    outcome = next(row for row in answer['requirement_outcomes'] if row['requirement_id']==root['id'])
+    relation = next(row for row in answer['render_trace'] if row['kind']=='hypothesis')
+    if case in {'permitted_unknown','refuted'}:
+        assert outcome['status']=='answered'
+        assert relation['disposition']=='accepted' and relation['semantic_reviewed'] is True
+        assert relation['relation']==('refuted' if case=='refuted' else 'unresolved')
+        assert relation['delivery_ids']
+    else:
+        assert outcome['status']!='answered' and relation['disposition']!='accepted'
+        assert not relation.get('delivery_ids')
+    assert len(author.authorization_requests)==0 and len(review.front.requests)==1
+    assert [name for name in author.calls if name not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods']
+    assert not any(claim.get('derivation',{}).get('operator')=='hypothesis_relation' for claim in answer['source_snapshot']['claims'])
+    _, cfg = engine
+    saved = next(message for message in reversed(load_session(loop.session_id)['messages']) if message.get('answer_ref'))
+    raw = (cfg.sessions_resolved/loop.session_id/saved['answer_ref']['path']).read_bytes()
+    assert read_answer(loop.session_id, saved['answer_ref'])==answer
+    app = create_app(); app.config['agent_manager']=AgentManager(client_factory=lambda **_:object(), auxiliary_client_factory=lambda:object())
+    with app.test_client() as http:
+        cold = http.get('/api/sessions/'+loop.session_id).get_json()
+    assert any(message.get('answer_ref')==saved['answer_ref'] and message['content']==answer['body'] for message in cold['messages'])
+    with use_agent_context(loop.context):
+        for fmt in ('md','html'):
+            result = export_assistant_reply(loop.session_id, answer['body'], fmt, reply_id=saved['reply_id'])
+            assert result['status']=='exported'
+            exported = (cfg.sessions_resolved/loop.session_id/'reports'/result['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+            assert statement in exported
+    assert (cfg.sessions_resolved/loop.session_id/saved['answer_ref']['path']).read_bytes()==raw

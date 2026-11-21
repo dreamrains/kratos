@@ -1,4 +1,5 @@
 """Reuse verified arithmetic while re-opening current proof on each read."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import pytest
 
@@ -21,6 +22,7 @@ def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fa
     model = DirectMain('compare_periods', {'name':'orders','date_col':'day','metrics':['amount'],
         'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='比较orders两个六日窗口的amount。')
     loop.run_turn_structured('比较orders两个六日窗口的amount。')
     state = loop.context.analysis_state
     receipt, = [r for r in state.tool_receipts if r['tool_name']=='compare_periods']

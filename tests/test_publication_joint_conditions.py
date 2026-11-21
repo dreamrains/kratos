@@ -77,12 +77,14 @@ class _TextModel(_NativeProductModel):
         # The test author supplies both the original sentences and the request
         # coverage oracle; selected products do not manufacture either one.
         super().__init__(*a,terminal_content=[dict(purpose=p,text=t) for p,t,d in texts],**kw)
+        self.expected_original=a[0]
+        self.review_originals.add(self.expected_original)
         self.texts=texts;self.coverage_outcome=coverage_outcome;self.audits=[]
     def chat(self,messages,system='',**kw):
         if is_publication_review(system):
             q=json.loads(messages[0]['content']);self.audits.append(q)
             return _n_audit_response(q,{text:decision for purpose,text,decision in self.texts},
-                coverage_outcome=self.coverage_outcome,originals=[self.original_request])
+                coverage_outcome=self.coverage_outcome,originals=[self.expected_original])
         return super().chat(messages,system=system,**kw)
 
 

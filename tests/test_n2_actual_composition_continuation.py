@@ -1,4 +1,5 @@
 """Counterexamples from the sealed N2 batch; fixed authors are local witnesses."""
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
 import json
@@ -132,6 +133,7 @@ def test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_control
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add(original)
     reviewer.review_texts.update([good])
+    declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
     assert answer and good in answer['body'] and '非法缺part_id' not in answer['body']

@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, persist_component_answer
@@ -124,10 +125,12 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,mo
     scope=None if kind=="knowledge" else {"datasets":["orders"],"quantity":"rows"}
     loop.client=AppClient(loop,None if kind=="knowledge" else "describe_dataset",{"name":"orders"},authorization_permissions="none" if kind=="knowledge" else "all")
     if streaming:
+        declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"] in {"error","suspended"}],events
         body="".join(e["text"] for e in events if e["type"]=="text_delta")
     else:
+        declare_review_original(loop,original=content)
         body=loop.run_turn_structured(content).content
     stored=load_session(loop.session_id)
     terminal=stored["messages"][-1]
@@ -160,7 +163,9 @@ def test_old_session_is_readonly_at_api_manager_and_direct_loop(engine):
     before=load_canonical_history(loop.session_id)
     manager=AgentManager(client_factory=lambda **kw: (_ for _ in ()).throw(AssertionError("No client created for old session")))
     with pytest.raises(ReadOnlySessionError): manager.get_or_create(loop.session_id)
-    with pytest.raises(ReadOnlySessionError): loop.run_turn_structured("继续")
+    with pytest.raises(ReadOnlySessionError):
+        declare_review_original(loop,original="继续")
+        loop.run_turn_structured("继续")
     app=create_app();app.config["agent_manager"]=manager
     with app.test_client() as client:
         response=client.get("/api/sessions/"+loop.session_id)
@@ -350,6 +355,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         ('独立金额清单，报告 orders 的 amount 合计。', {'name':'orders','record_count':False,'sum_columns':['amount']}),
     ):
         loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
+        declare_review_original(loop,original=prompt)
         loop.run_turn_structured(prompt)
     state = loop.context.analysis_state
     selected, other = deepcopy(state.accepted_answers)
@@ -378,6 +384,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
 
     model = Rewrite()
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='请把原记录清单给业务同事简短解释。')
     loop.run_turn_structured('请把原记录清单给业务同事简短解释。')
     rewritten = read_answer(loop.session_id, state.accepted_answers[-1])
     assert published_refs(rewritten, 'claim') == published_refs(original, 'claim')
@@ -395,6 +402,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
                 raise FileNotFoundError(path)
             return read_bytes(path)
         fault.setattr(Path, 'read_bytes', selected_missing)
+        declare_review_original(loop,original='请再次改写刚才所指的原记录清单。')
         loop.run_turn_structured('请再次改写刚才所指的原记录清单。')
         assert state.accepted_answers == before and state.tool_receipts == receipts
         assert model.material == [material]
@@ -526,6 +534,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     loop,_=engine
     first="Compute current row count"
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
+    declare_review_original(loop,original=first)
     original=loop.run_turn_structured(first).content
     first_ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     current="Explain regression as general knowledge"
@@ -540,6 +549,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
             return super().chat(messages, system=system, **kwargs)
 
     loop.client = Capture(loop, authorization_permissions="none")
+    declare_review_original(loop,original=current)
     response=loop.run_turn_structured(current).content
     ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     accepted=read_answer(loop.session_id,ref)
@@ -561,6 +571,7 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     loop,_=engine
     first='Compute current row count'
     loop.client=AppClient(loop,'describe_dataset',{'name':'orders'})
+    declare_review_original(loop,original=first)
     loop.run_turn_structured(first)
     state=loop.context.analysis_state;rid=state.answer_requirements[0]['id']
     previous=read_answer(loop.session_id,state.accepted_answers[0])
@@ -568,6 +579,7 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     model=PublicModel([('withdraw_current_analysis',{})],root_kind='operation')
     model.bind_new_business=False
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original=current)
     events=list(loop.stream_turn(current))
     assert not [e for e in events if e['type']=='error'],events
     terminal=load_session(loop.session_id)['messages'][-1]

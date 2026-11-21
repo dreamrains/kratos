@@ -190,11 +190,17 @@ S0—S5 是本计划的实施步骤，不另建运行状态机、审批服务或
 - 联合出口：原 13 CSV／20 问／3 确认及真实依赖、两邻例、C04–C12、安全与持久、原相关 5794＋新增消费者（收集变更逐项保原独有行为），同候选完整执行；失败／错误及必需未到未闭合不得过。实际浏览器核可见交付、确认、停止、六图、刷新、冷读／压缩及实际打开 MD／HTML 下载；响应覆盖和可计算项各 100%。固定传输不是自然模型签收。
 - N2／N3／N4 保 §4 原出口。完整离线全库与两次自然矩阵及 H 六例属于 N4；本包先验实际受影响相关消费者，不任意扩日常测试范围。当前所有阶段均未签。
 
+2026-11-22 用户裁定：保留公开 `kind=hypothesis`，改由同一次审核后的正式假设片段＋当前真实测量结算。证明请求只可有据 supported／refuted 完成；允许未决／争议的请求可正式交付相应状态与证据，不宣称命题成立。不增加审核、模型调用或账本，不把 pending 候选当事实。按核心设计 §6.8 同包迁生产／正常／失败／任务／续问／持久消费者；该批准不代表实现或静态评审已完成。
+
 ### 7.6 下一动作与交接约束
 
 S0 保护及主现场整合检查点 c9925ffe，S1 清理检查点 544f9525，均未验。S1 已删除 task_tools 三个无消费者辅助及 TaskManager.migrate_legacy_session_active_plan；唯一旧测试迁为冷读保原状态／不造计划；Loop 无效缓冲及恒真输出分支已删，正式输出仍只取已提交 AA。
 
 **S2 首个检查点 933d1db5 的独立静态评审不通过，已回到本包修复并准备再次独立复核；尚未签 S3。** 用户已明确授权一个只读子代理作独立静态评审；不写文件、不运行测试或模型。发现必需缺项仍回到本包实施，不能以语法检查或符号零引用签齐备。首轮发现开放义务 products 投影越界、动态任务原始参数与默认补全合同误比、typed-only continue 丢来源绑定、批量更新默认语义、同一前序多次引用／同一任务多次更新，以及辅助 SDK 作者／消费者未迁齐，均不得留待 S4。前五组已在原属主修复，工具和效果共享 task_update_fields，开放语义不伪造空产品支持，同一真实前序只载入一次；新增原问解释及同 C14 重复更新见证程序，未运行。第六组已逐调用者补明确原问／正文／假设输入，删除旧 coverage／reference_slots／duties 执行作者及无 claims 全接受分支，保具名错误票、数值与历史原件；不从审核包或主作者缓存学习白名单。静态范围及当前落点如下，最终评审结论须补入本节：
+
+2026-11-22 第二检查点 b1b1f8a1 的独立静态复核仍不通过：M03旧缺叶刺激已不能制造真实缺口、M06成本作者缺原问、死审核作者、M04业务提议及固定作者白名单仍缺迁移。现已在原消费者改为六表漏选仍宿主纳入／真实开放解释缺口，M04显式开放含义，M06固定原问，并删除死作者和主模型缓存白名单；SDK作者只由明确传入的测试原问配置。独立复核同时找到 kind=hypothesis 已无封闭事实生产者，用户已批准本节前的合同裁定。实施后针对性静态复核又发现公开筛选证明误重验、多步骤／纯synthesis任务不闭合、整问状态代步骤交付及失败丢正式假设四项；已回原属主修复，尚待新冻结候选重新独立复核。
+
+假设当前交付沿 deliveries 纯范围匹配、requirements 原义务、Service／live_review 原一次审核及正式 trace、AcceptedAnswer 原件和 TaskManager 既有依赖闭合；片段保关系／来源／计划／当前测量，候选不造事实。任务读取精确同计划依赖回执，纯H synthesis可消费真实前序，其他模式仍需本步真实执行；正式片段交付不以整问answered代签。提交前其他独立产品失效时，沿原保留路径保原kind及相同测量／关系。原行为180预期及历史状态列逐字未改，当前导航去重并换到现职责；77条目与28枚举字段／106值保留声明，原八驱动角色分别保留。双语／详细／简短／公式、旧偏好只读／隔离、非法scope及第八动作晚到结果的独有程序已补，均未运行。
 
 | 已写入的职责／原功能 | 当前源码、存储及消费者 | 当前证据限制 |
 | --- | --- | --- |
@@ -203,10 +209,11 @@ S0 保护及主现场整合检查点 c9925ffe，S1 清理检查点 544f9525，�
 | 执行回执／来源 | operation_effects.capture_execution_binding 与 receipt_data_provenance 持真实前后来源；request_requirements.record_input_attempt／record_operation_delivery_failure／bind_successful_input_receipt 持业务更新；Loop 保派发、原件与 add_tool_receipt 编排 | 旧 Loop 逐工具来源推断及捕获方法已删除；真实失败、持久及效果仍须同候选实测 |
 | 原问义务及修订 | request_requirements 一次锚定提议到 request_obligations，start／continue／公式 mapping 同源；load_confirmed_scope_requirements 用原业务变更投影换源／撤回。来源绑定内 declared_obligations 已删。纯操作 datasets=[] 仅接受同完整响应的 source-free operation/action_index，公开 schema 与实际校验均约束 | requirements／deliveries／Service／一次审核／快照消费同一投影；真实卡只闭合所选统计，原问兄弟不默认 explanation；新操作正常／失败／冷读见证未运行 |
 | 动态任务及实例 | RequestFrame.bind_proposed_actions 封完整原序／真实 ID；authorization_contracts 共纯引用 schema／解析，operation_contracts.resolve_task_result_bindings 共原件还原；execution_authorization 独占许可。receipt 持 task_action_binding／task_result_bindings／task_result_state；TaskManager 原子存现存 instance_id、幂等及回滚摘要，拒覆盖身份 | 正式任务效果核实际字段、原实例与原 C14，历史创建不硬比后续当前态；私有 task_result_already_executed 口径已退。前后暂停×冷热、重放、恶参／跨域和删除复用见证程序已迁，未运行 |
+| 正式假设及任务／持久消费者 | 用户批准的kind=hypothesis由同次审核正式片段＋当前真实测量结算；Service保正式片段及delivery_ids原trace，accepted_answers读取准确AA，TaskManager沿原required_evidence_step_ids取真实依赖；原问证明强度仍由该次审核裁定 | 正常／审核失败／冷读／导出程序已迁；筛选来源、部分原问、纯synthesis及独立失效恢复仍待最终独立静态评审和S4实际到达，不签模式行为通过 |
 | 完整 publication 与 SDK | contracts／facts／native／products／deliveries／snapshots／Service／runtime 沿既有单向职责；必需 effect 可由宿主纳入，终稿选择不改分母。共享 hypothesis_execution_contexts、用途帧及精确 AA／readback 承接现实现；普通改写不继承整答 answered 状态代签 | 全目录、失败／容量／提交／历史／导出仍须独立静态复核及后续同候选到达；目前无 SDK 实测减量或自然提速结论 |
 | 测试／程序消费者 | _NativeProductModel 默认不全选；Scripted 精确原答和闭合固定审核，未知输入拒绝；Switch 补实际 chat_once。component 明确当前来源／开放证据，PreparedDraft 保 issues；C06 缺机械字段、任务实际副作用、六比较／正式图、ratio_of_sums 原 2／25/11／3/11 及负控程序均保留 | s12 逐文件／逐函数核用，未整体采用；组件、正常 SDK、HTTP 与实际浏览器仍分别举证。未运行 collection、测试、HTTP、浏览器或 Provider |
 
-本轮静态语法扫描仅用标准库 AST／symtable，不导入产品或执行测试。评审前 598 个 Python 文件无语法解析错误，publication＋请求 34 模块的静态 import 图未发现环，已改生产模块未发现未绑定全局名字；这些都不证明运行正确。体量：当前 Loop 3234 行；publication＋请求 18924 行。全部生产代码相对 S0 起点 5501601a 为 +2208／−1438，净增 770；相对 ca06675 为 +12680／−11173，净增 1507。迁出的确认／回执计入完整职责，不能用 Loop 变小称整包瘦身。净增主要承担原问提议与一次审核、动态任务真实效果／同 C14 证明及存量身份迁移；对应旧来源提议复制、两套引用还原、全局任务计划接线和 rootless 预算恢复已删，仍须独立评审核是否还有无必要重复。首个检查点静态收据为 artifacts/n2c-refactor-20261121-s0/s2-static-before-review.json；首轮修复的源码静态收据为同目录 s2-static-repair-01.json，最终复核须指定新的不可变候选，不能用前一检查点的判断代签。
+本轮静态语法扫描仅用标准库 AST／symtable，不导入产品或执行测试。评审前 598 个 Python 文件无语法解析错误，publication＋请求 34 模块的静态 import 图未发现环，已改生产模块未发现未绑定全局名字；这些都不证明运行正确。体量需以本次新冻结候选的 s2-static-repair-02.json 为准；前一检查点 Loop 3234 行、publication＋请求 18924 行及相对 S0净增770／相对ca06675净增1507仅为 b1b1f8a1 的历史静态数。迁出的确认／回执计入完整职责，不能用 Loop 变小称整包瘦身。净增主要承担原问提议与一次审核、动态任务真实效果／同 C14 证明及存量身份迁移；对应旧来源提议复制、两套引用还原、全局任务计划接线和 rootless 预算恢复已删，仍须独立评审核是否还有无必要重复。首个检查点静态收据为 artifacts/n2c-refactor-20261121-s0/s2-static-before-review.json；首轮修复的源码静态收据为同目录 s2-static-repair-01.json，本轮静态收据为 s2-static-repair-02.json；最终复核须指定新的不可变候选，不能用前一检查点的判断代签。
 
 S3 独立评审及汇报后必须停下，逐项回顾全部预期规划并等待用户明确确认；不能自动进入 S4。
 

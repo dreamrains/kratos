@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -607,6 +608,7 @@ def test_natural_consultation_keeps_history_without_reusing_old_results_as_facts
     loop=engine[0] if loaded else AgentLoop(client=main,session_id="empty_consultation",auxiliary_llm_client=aux)
     loop.client=main;loop.auxiliary_llm_client=main
     loop.messages=[{"role":"assistant","content":"旧数据结果 amount_sum=120，D30=999"}]
+    declare_review_original(loop,original=archived["input"])
     result=loop.run_turn_structured(archived["input"])
     assert hasattr(result,"content") and "用户唯一标识" in result.content
     assert len(main.inputs)==1
@@ -656,6 +658,7 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
         events=observed_events(loop,'stream_turn',content);assert len([e for e in events if e["type"]=="suspended"])==1
         record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     else:
+        declare_review_original(loop,original=content)
         result=loop.run_turn_structured(content);assert isinstance(result,SuspendedForConfirmation)
         record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,result.confirmation_id)
     formulas=[json.loads(o.value) for o in record.options if o.value!="unconfirmed"]
@@ -690,6 +693,7 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     from data_agent.session.history import load_session
     loop,_=engine;first="报告当前订单数"
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"},authorization_permissions=_DESCRIBE_PERMIT);loop.auxiliary_llm_client=loop.client
+    declare_review_original(loop,original=first)
     loop.run_turn_structured(first)
     original=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     business=loop.context.analysis_state.active_business_requirement_id
@@ -714,6 +718,7 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
             return super().chat(messages,system=system,**kw)
     loop.client=Style();loop.auxiliary_llm_client=loop.client
     before=len(loop.context.analysis_state.tool_receipts)
+    declare_review_original(loop,original=current)
     loop.run_turn_structured(current)
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert len(loop.context.analysis_state.tool_receipts)==before
@@ -1233,6 +1238,7 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}],
         authorization_permissions=_DESCRIBE_PERMIT)
     loop.auxiliary_llm_client=loop.client
+    declare_review_original(loop,original=current)
     loop.run_turn_structured(current)
     latest=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     retained=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==old_req['id'])
@@ -1271,6 +1277,7 @@ def test_all_material_mappings_are_confirmed_serially_before_computation(engine,
         authorization_permissions=('tool_search','ask_user_question','start_analysis','describe_dataset'))
     client.native.coalesce_tools={'start_analysis','ask_user_question','describe_dataset'}
     loop.client=client;loop.auxiliary_llm_client=client
+    declare_review_original(loop,original=user)
     first=loop.run_turn_structured(user);assert isinstance(first,SuspendedForConfirmation)
     assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis']
     record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
@@ -1330,7 +1337,9 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
     if streaming:
         events=observed_events(loop,'stream_turn',user);assert not [e for e in events if e["type"]=="error"]
         body="".join(e["text"] for e in events if e["type"]=="text_delta")
-    else:body=loop.run_turn_structured(user).content
+    else:
+        declare_review_original(loop,original=user)
+        body=loop.run_turn_structured(user).content
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert answer['body']==body
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
@@ -1367,6 +1376,7 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine,monk
     client=LoadingClient(user,None,None,None,[],actions,expected_root_kind='result',terminal_content=[],
         authorization_permissions=('tool_search','load_data','start_analysis','describe_dataset'))
     loop.client=client;loop.auxiliary_llm_client=client
+    declare_review_original(loop,original=user)
     result=loop.run_turn_structured(user)
     roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
     assert len(roots)==1 and roots[0]['original_text']==user

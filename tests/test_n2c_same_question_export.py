@@ -4,6 +4,7 @@ The original wording asks for one measurement and one export in the same
 request. The export directive is a separate action, never a range limit on the
 measurement, so the saved report keeps the actual total.
 """
+from tests.support.publication_runtime import declare_review_original
 import pytest
 import re
 
@@ -63,6 +64,7 @@ def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fm
     author.content = question
     author.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop,original=question)
     result = loop.run_turn_structured(question)
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -243,6 +245,7 @@ def test_joint_day_measurements_use_one_real_scope_for_save_and_export(engine, t
     model.content = question
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original=question)
     result = loop.run_turn_structured(question)
     state = loop.context.analysis_state
     answers = [read_answer(loop.session_id, ref) for ref in state.accepted_answers]

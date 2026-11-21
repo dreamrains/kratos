@@ -1,4 +1,5 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import snapshots as snapshot_owner
 import data_agent.agent.request_context as _owner_data_agent_agent_request_context
@@ -29,7 +30,7 @@ SUM = ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount']})
 class ReturnAuthor(_NativeProductModel):
     def __init__(self, original, actions, permitted, content, *, select=A, statistic=None):
         super().__init__('', None, None, None, [], actions,
-                         terminal_content=content, authorization_permissions=permitted)
+                         terminal_content=content, authorization_permissions=permitted,review_original=original)
         self.bind_new_business = False
         self.original = original
         self.select = select
@@ -129,15 +130,22 @@ def fixed_client(author, requests, *, model_id='private/context-test'):
         })})
         return transport(**kwargs)
 
-    return LLMClient(model_id=model_id, max_tokens=65536, transport=capture, request_policy=ONE_SHOT)
+    client = LLMClient(model_id=model_id, max_tokens=65536, transport=capture, request_policy=ONE_SHOT)
+    # Explicit incoming test inputs may configure this fixed author before
+    # dispatch. Share only its declared whitelist, never transport internals,
+    # host observations or a primary model's outbound-request cache.
+    client.fixture_review_originals = getattr(author, 'review_originals', None)
+    return client
 
 
 def run(loop, author, requests, *, streaming):
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     if streaming:
+        declare_review_original(loop,original=author.original)
         events = list(loop.stream_turn(author.original))
         assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     else:
+        declare_review_original(loop,original=author.original)
         loop.run_turn_structured(author.original)
     assert loop._accepted_answer is not None, loop.messages[-3:]
     return deepcopy(loop._accepted_answer)
@@ -370,6 +378,7 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
                           select=None if ambiguous else A)
     offset = len(requests)
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    declare_review_original(loop,original=follow)
     events = list(loop.stream_turn(follow))
     assert not [e for e in events if e['type'] == 'error'], events
     main = next(r for r in requests[offset:] if r['purpose'] == 'main')
@@ -439,6 +448,7 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     author = ReturnAuthor(follow, [readback, SUM],
                           ('tool_search', 'continue_analysis', 'describe_dataset'), [], select=None, statistic='sum')
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    declare_review_original(loop,original=follow)
     card, = [e for e in loop.stream_turn(follow) if e['type'] == 'suspended']
     assert {option['label'] for option in card['options']} == {A, AMOUNT}
     if interlude:
@@ -563,6 +573,7 @@ def test_historical_card_public_projection_checks_original_and_binding(engine, b
     follow = '沿用这个业务已经发布的记录数。'
     author = ReturnAuthor(follow, [('continue_analysis', {})], ('continue_analysis',), [], select=None)
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    declare_review_original(loop,original=follow)
     card, = [e for e in loop.stream_turn(follow) if e['type'] == 'suspended']
     source = next(m['request_id'] for m in load_canonical_history(loop.session_id).messages
                   if m.get('role') == 'user' and m['content'] == follow)
@@ -689,6 +700,7 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
             path.write_bytes(path.read_bytes() + b'\n')
         before = deepcopy(state.tool_receipts)
         loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        declare_review_original(loop,original=C)
         events = list(loop.stream_turn(C))
         assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '')
                    for e in events), events
@@ -699,6 +711,7 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     if archive_fault in {'before-c14', 'in-c14'}:
         before = deepcopy(state.tool_receipts)
         loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        declare_review_original(loop,original=C)
         events = list(loop.stream_turn(C))
         purposes = [r['purpose'] for r in requests[offset:]]
         assert purposes.count('execution_authorization') == (archive_fault == 'in-c14')
@@ -996,6 +1009,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         state = loop.context.analysis_state
         before = len(state.accepted_answers), len(state.tool_receipts)
         loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        declare_review_original(loop,original=question)
         events = list(loop.stream_turn(question))
         (tmp_path/'obligation-binding-sdk.json').write_text(json.dumps(requests,ensure_ascii=False),encoding='utf-8')
         assert not [r for r in requests if r['purpose']=='execution_authorization']
@@ -1051,6 +1065,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         if position == 'mixed-with-reserve':
             author.untrusted_measurements.append(('describe_dataset', {'name':'independent', 'sum_columns':['amount']}))
         loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        declare_review_original(loop,original=question)
         events = list(loop.stream_turn(question))
         (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
         assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
@@ -1201,6 +1216,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             model.bind_new_business = False
             model.actions.insert(0, ('start_analysis', {'datasets':[name]}))
             loop.client = loop.auxiliary_llm_client = model
+            declare_review_original(loop,original=f'{title}，分析 {name}.csv。统计 {name}.csv 的 amount 合计。{extra}')
             loop.run_turn_structured(f'{title}，分析 {name}.csv。统计 {name}.csv 的 amount 合计。{extra}')
             ref = deepcopy(state.accepted_answers[-1])
             answer = read_answer(loop.session_id, ref)
@@ -1220,6 +1236,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             model.actions.insert(0, ('replace_current_analysis_source',
                                      {'data':'m06_promo', 'replacement':'refund_current'}))
             loop.client = loop.auxiliary_llm_client = model
+            declare_review_original(loop,original='请把 m06_promo 改用本轮附件 refund_current.csv。统计 refund_current.csv 的 amount 合计。')
             loop.run_turn_structured('请把 m06_promo 改用本轮附件 refund_current.csv。统计 refund_current.csv 的 amount 合计。')
             refs['current'] = deepcopy(state.accepted_answers[-1])
             changed = read_answer(loop.session_id, refs['current'])
@@ -1335,6 +1352,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
     before = len(state.accepted_answers), len(state.tool_receipts)
     captured = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author,captured)
+    declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     (tmp_path/'obligation-originals.json').write_text(json.dumps(
         {'sdk':captured,'events':events},ensure_ascii=False),encoding='utf-8')
@@ -1459,6 +1477,7 @@ def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
         'explicit_limit_refs':['$original_message']}
     captured = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author,captured)
+    declare_review_original(loop,original=question)
     initial = list(loop.stream_turn(question))
     card, = [event for event in initial if event['type']=='suspended']
     assert not loop.context.analysis_state.accepted_answers
@@ -1615,6 +1634,7 @@ def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_
         manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
         cold = manager.get_or_create(session_id=loop.session_id)
         assert cold.messages[0]['canonical_transcript'] == messages[0]['canonical_transcript']
+        declare_review_original(cold,original=next_input)
         return list(cold.stream_turn(next_input))
 
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -1710,6 +1730,7 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     before = len(loop.context.analysis_state.tool_receipts)
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author,sdk)
+    declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     current = loop._accepted_answer
     receipts = deepcopy(loop.context.analysis_state.tool_receipts[before:])
@@ -1767,6 +1788,7 @@ def test_standby_upload_does_not_authorize_analysis_discovery(engine, tmp_path):
     loop.client = loop.auxiliary_llm_client = fixed_client(author,sdk)
     state = loop.context.analysis_state
     before = len(state.tool_receipts)
+    declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     (tmp_path/'standby-discovery-originals.json').write_text(json.dumps(
         {'sdk':sdk,'events':events},ensure_ascii=False),encoding='utf-8')
@@ -1840,6 +1862,7 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
     before = len(loop.context.analysis_state.tool_receipts)
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     state = loop.context.analysis_state
     root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == question]
@@ -1944,6 +1967,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
         monkeypatch.setattr(loop, '_invoke_tool', replace_source_before_fit)
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
     events = []
+    declare_review_original(loop,original=question)
     for event in loop.stream_turn(question):
         events.append(event)
         if (case == 'changed-before-c14' and event['type'] == 'llm_call_start'
@@ -2041,6 +2065,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
     sdk = []
     author = Author(question, [], ('start_analysis', 'describe_dataset'), [], select=None, statistic='sum')
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     state, answer = loop.context.analysis_state, loop._accepted_answer
     receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']

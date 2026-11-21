@@ -261,7 +261,7 @@ def current_presentation_style(requirements, current_request_id):
     """Project the current registered preference; per-turn style takes priority."""
     styles = [r for r in requirements if r.get('lifecycle_status') == 'active'
               and r.get('presentation_role') == 'style' and r.get('presentation_style')
-              and r.get('presentation_scope') in {'turn', 'session'}
+              and r.get('presentation_scope', 'session') in {'turn', 'session'}
               and presentation_applies(r, current_request_id)]
-    current = [r for r in styles if r['presentation_scope'] == 'turn']
+    current = [r for r in styles if r.get('presentation_scope', 'session') == 'turn']
     return (current or styles)[-1]['presentation_style'] if styles else None

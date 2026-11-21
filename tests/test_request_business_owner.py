@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 from tests.support.component_drafts import component_snapshot
@@ -37,6 +38,7 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
     author=PublicModel([('start_analysis',{'datasets':['orders']}),
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],partial=True)
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
     result=loop.run_turn_structured(original)
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     host=answer['source_snapshot'];assert len(damaged)==1
@@ -276,6 +278,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     loop.auxiliary_llm_client = review
     review.review_originals.add(text)
     review.review_texts.update(['尚未取得数据，原分析未完成。'])
+    declare_review_original(loop,original=text)
     loop.run_turn_structured(text)
     state = loop.context.analysis_state
     assert not state.active_business_requirement_id and not state.tool_receipts
@@ -327,6 +330,7 @@ def test_original_consultation_avoids_data_review_and_invented_data_work(engine)
     text = '没有文件，解释回归分析与因果识别的区别。'
     model = _NativeProductModel('回归描述变量间的条件关系，不能据此证明因果。', None, None, None, [])
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text)
     assert len(model.audit_requests)==1
     assert '回归描述变量间的条件关系' in result.content
@@ -475,6 +479,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],partial=True)
     first.terminal_content=[{'purpose':'limitation','text':'未来窗口未观测，增长验证仍未完成。'}]
     loop.client=loop.auxiliary_llm_client=first
+    declare_review_original(loop,original='报告当前总额并验证未来增长。')
     loop.run_turn_structured('报告当前总额并验证未来增长。')
     state=loop.context.analysis_state;ref=deepcopy(state.accepted_answers[-1])
     original=read_answer(loop.session_id,ref);raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
@@ -485,6 +490,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     rewrite.terminal_content=[{'purpose':'interpretation',
         'text':'负责人可核对当前原总额；未来窗口未观测，增长验证仍未完成。'}]
     loop.client=loop.auxiliary_llm_client=rewrite
+    declare_review_original(loop,original='请向负责人改写原答，保留数值与未完成项。')
     result=loop.run_turn_structured('请向负责人改写原答，保留数值与未完成项。')
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     old=[row for row in answer['requirement_outcomes'] if row['requirement_id'] in prior]
@@ -506,6 +512,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     follow=PublicModel([('continue_analysis',{})],partial=True)
     follow.terminal_content=[{'purpose':'limitation','text':'未来窗口仍未观测；保留原增长验证缺口。'}]
     loop.client=loop.auxiliary_llm_client=follow
+    declare_review_original(loop,original='继续原业务，保留未完成项，不新增计算。')
     loop.run_turn_structured('继续原业务，保留未完成项，不新增计算。')
     continued=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='partial' for o in continued['requirement_outcomes'] if o['requirement_id'] in prior)
@@ -527,6 +534,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
     first.expected_root_outcome='missing';first.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=first
+    declare_review_original(loop,original='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
     loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
     state=loop.context.analysis_state;original_ref=deepcopy(state.accepted_answers[-1])
     original=read_answer(loop.session_id,original_ref)
@@ -539,6 +547,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     second.product_filters=[{'kind':'claim','tool':'describe_dataset','quantity':'sum'}]
     second.terminal_content=[{'purpose':'limitation','text':'金额单位仍未知。'}]
     loop.client=loop.auxiliary_llm_client=second
+    declare_review_original(loop,original='继续原业务，只补算尚缺的 amount 合计，保留前次记录数。')
     loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。')
     selected=read_answer(loop.session_id,state.accepted_answers[-1])
     assert next(o for o in selected['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
@@ -559,6 +568,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
                 'source_answer':slot,'audience':'plain','scope':'turn'})])
     for prompt in ('准确改写刚才补齐的原答。','再次准确改写刚才原答。'):
         author=Exact();loop.client=loop.auxiliary_llm_client=author
+        declare_review_original(loop,original=prompt)
         result=loop.run_turn_structured(prompt)
         current=read_answer(loop.session_id,state.accepted_answers[-1])
         assert all(o['status']=='answered' for o in current['requirement_outcomes']), (result,current['requirement_outcomes'])
@@ -584,7 +594,9 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
     original_text='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。'
     first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
     first.expected_root_outcome='missing';first.expected_result_available=False
-    loop.client=loop.auxiliary_llm_client=first;loop.run_turn_structured(original_text)
+    loop.client=loop.auxiliary_llm_client=first;
+    declare_review_original(loop,original=original_text)
+    loop.run_turn_structured(original_text)
     state=loop.context.analysis_state;reference=deepcopy(state.accepted_answers[-1])
     original=read_answer(loop.session_id,reference)
     owner=state.active_business_requirement_id
@@ -619,6 +631,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
                 'products':public_product_slots(view,filters),
                 'content':[{'purpose':'limitation','text':'合并保留原记录数与本轮保留的结果；金额单位仍未知。'}]})])
     author=Combined();loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original='继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
     result=loop.run_turn_structured('继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
     current=read_answer(loop.session_id,state.accepted_answers[-1])
     status=next(o['status'] for o in current['requirement_outcomes'] if o['requirement_id']==owner)
@@ -804,7 +817,9 @@ def test_one_response_admits_only_its_verified_source_effects(engine,stream,oper
             {'source':str(directory/f'input{n}.csv'),'name':'orders' if operation=='reload' else f'loaded_{n}'}) for n in (1,2)]
     model=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False)
     loop.client=model
-    if stream:list(loop.stream_turn('按原参数执行两个数据操作，保留原来源及历史。'))
+    if stream:
+        declare_review_original(loop,original='按原参数执行两个数据操作，保留原来源及历史。')
+        list(loop.stream_turn('按原参数执行两个数据操作，保留原来源及历史。'))
     else:loop.run_turn('按原参数执行两个数据操作，保留原来源及历史。')
     receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']==actions[0][0]]
     assert len(receipts)==2
@@ -879,7 +894,9 @@ def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monke
                 response.tool_calls.append(ToolCall('unowned_second','transform_data',dict(args,save_as='derived_two')))
             return response
     loop.client=Batch('','orders','transform_data',args,[],expected_result_available=False)
-    if stream:list(loop.stream_turn('计算原orders总额，不能改原输入或额外新增无关对象。'))
+    if stream:
+        declare_review_original(loop,original='计算原orders总额，不能改原输入或额外新增无关对象。')
+        list(loop.stream_turn('计算原orders总额，不能改原输入或额外新增无关对象。'))
     else:loop.run_turn('计算原orders总额，不能改原输入或额外新增无关对象。')
     assert len(executed)==1
     assert not loop._accepted_answer
@@ -1013,8 +1030,12 @@ def test_withdraw_exact_prior_request_keeps_business_and_accepted_originals(engi
             return response
     model=Withdraw();loop.client=loop.auxiliary_llm_client=model
     text='撤回上一条收入和复购率追问，保留原业务、首问及历史结果。'
-    if stream:list(loop.stream_turn(text))
-    else:loop.run_turn_structured(text)
+    if stream:
+        declare_review_original(loop,original=text)
+        list(loop.stream_turn(text))
+    else:
+        declare_review_original(loop,original=text)
+        loop.run_turn_structured(text)
     assert state.active_business_requirement_id==business
     owner=next(r for r in state.answer_requirements if r['id']==business)
     retired=next(r for r in state.answer_requirements if r['id']==target['id'])
@@ -1170,6 +1191,7 @@ def test_failed_confirmation_continuation_cannot_reexecute_or_reset_budget(engin
         model.coalesce_tools={'continue_analysis','ask_user_question','run_python'}
     model.content='继续原业务，先明确日期范围再计算。'
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original=model.content)
     suspension=loop.run_turn_structured(model.content)
     assert not physical
     if failure_kind=='tool':
@@ -1292,6 +1314,7 @@ def test_default_chart_source_keeps_replaced_business_owner_and_other_original(e
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='独立业务甲：载入main并报告原记录数。')
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
     assert state.active_business_requirement_id==business,result
     if other is not None:
@@ -1331,6 +1354,7 @@ def test_pending_replacement_never_normalizes_an_invalid_chart_source_scalar(eng
         ('create_chart',{'data':invalid_data,'chart_type':'bar','y_col':'amount'})]
     author=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],select='分析orders，报告原记录数。')
     loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
     assert not any(r['tool_name']=='create_chart' for r in loop.context.analysis_state.tool_receipts),result
     assert len(author.authorization_requests)==1

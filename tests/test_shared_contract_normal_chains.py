@@ -327,32 +327,6 @@ class _WindowRewriteReviewer(_Reviewer):
 
 
 
-def _qualify_retained_rewrite_author(reviewer):
-    request, = reviewer.audit_requests
-    for fault in ('omitted_anchor', 'duplicate_anchor', 'reclassified_anchor', 'wrong_effect_scope',
-                  'wrong_effect_owner', 'wrong_effect_source', 'foreign_effect_support'):
-        altered = deepcopy(request)
-        part = next(p for p in altered['parts'] if p.get('retained_obligations'))
-        catalog = part['obligation_catalog']
-        key = next(key for key, anchor in catalog.items() if anchor['kind'] == 'operation')
-        effect = next(e for e in altered['answer_context']['effects'] if e['action'] == 'withdraw_current_analysis')
-        if fault == 'omitted_anchor':
-            del catalog[key]
-        elif fault == 'duplicate_anchor':
-            catalog['duplicate_anchor'] = deepcopy(catalog[key])
-        elif fault == 'reclassified_anchor':
-            catalog[key]['kind'] = 'result'
-        elif fault == 'wrong_effect_scope':
-            effect['arguments']['scope']['quantity'] = 'mean'
-        elif fault == 'wrong_effect_owner':
-            effect['object']['identity']['business_requirement_id'] = 'foreign_owner'
-        elif fault == 'wrong_effect_source':
-            effect['details']['source_message_ref'] = 'foreign_message'
-        else:
-            part['support_refs'].remove(effect['id'])
-            part['support_refs'].append('foreign_effect')
-        with pytest.raises(AssertionError):
-            reviewer._decisions(altered)
 
 
 class _ExactRewriteMain(_RewriteMain):

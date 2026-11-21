@@ -1,4 +1,5 @@
 """Current main-client -> original plan/tool/receipt -> public M05 contracts."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import io
 import json
@@ -414,6 +415,7 @@ def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguo
         ('start_analysis', 'describe_dataset'), [], select=None)
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     (tmp_path / 'ambiguous-order-source.json').write_text(json.dumps({'sdk': sdk, 'events': events}, ensure_ascii=False),
                                                         encoding='utf-8')
@@ -442,10 +444,12 @@ def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, st
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=transport, request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     if streaming:
+        declare_review_original(loop,original='明确计算订单记录数与amount总额')
         events = list(loop.stream_turn('明确计算订单记录数与amount总额'))
         assert not any(e['type'] == 'error' for e in events), events
         body = ''.join(e['text'] for e in events if e['type'] == 'text_delta')
     else:
+        declare_review_original(loop,original='明确计算订单记录数与amount总额')
         body = loop.run_turn_structured('明确计算订单记录数与amount总额').content
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['body'] == body

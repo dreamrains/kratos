@@ -363,6 +363,9 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                 product_gaps=gaps, _trust_read_proof=read_proof, rows=rows,
                 metadata_selection=metadata_selection,
             )
+            from .accepted_answers import reviewed_hypothesis_deliveries
+            task_projection.update(reviewed_hypothesis_deliveries(
+                state, session_id, _task_requirements, claims, gaps, rows=rows))
         # The final fence covers all groups used by both read-only stages.
         stable = read_proof.finish()
     finally:

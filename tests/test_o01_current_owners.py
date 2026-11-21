@@ -1,4 +1,5 @@
 """Current entry/host authority; scripted authors do not sign natural semantics."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json
 from copy import deepcopy
@@ -35,6 +36,7 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
 
     author = Greeting('你好。请说明你的分析目标。', None, None, None, [])
     loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop,original='你好')
     result = loop.run_turn_structured('你好')
     assert calls == ['你好'] and result.content == '你好。请说明你的分析目标。'
     assert not author.authorization_requests
@@ -69,6 +71,7 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
     author = PermissionClient(request=question,
                               permitted=('start_analysis', 'describe_dataset'), main=main)
     install(loop, author, 'direct')
+    declare_review_original(loop,original=question)
     result = loop.run_turn_structured(question)
     answer = accepted(loop)
     assert result.content == answer['body'] and '180' in answer['body']
@@ -104,6 +107,7 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     native.coalesce_tools = {'start_analysis', 'describe_dataset'}
     question = CHOICE_REQUEST
     install(loop, author, 'direct')
+    declare_review_original(loop,original=question)
     first = loop.run_turn_structured(question)
     assert isinstance(first, SuspendedForConfirmation)
     record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)

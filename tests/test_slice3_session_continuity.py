@@ -1,6 +1,7 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import declare_review_original
 
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
@@ -469,6 +470,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
         assert [v['status'] for k,v in rows if k=='turn_end']==['failed' if case=='disconnect' else 'completed'],rows
         body=''.join(v['text'] for k,v in rows if k=='text_delta');assert not has_numeric_literal(body, '999') and 'answer_bindings.v2' not in body
     else:
+        declare_review_original(loop,original=content)
         returned=loop.run_turn_structured(content);body=returned.content
         if case!='disconnect':observe(body,'sync_return')
     saved=load_session(sid);owners=[m for m in saved['messages'] if m.get('answer_ref')]

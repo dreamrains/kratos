@@ -543,7 +543,7 @@ def _independent_reviewed_text(answer, current, owners, rule_context):
         lost_owners.setdefault(product['ref'], set()).update(lost)
     evidence = {row['id'] for key in ('claims','artifacts','effects') for row in current.get(key, ())}
     retained = []
-    for part in accepted_render_rows(answer, {'text'}, visible=True):
+    for part in accepted_render_rows(answer, {'text', 'hypothesis'}, visible=True):
         if part.get('semantic_reviewed') is not True or part.get('inline_claim_refs'):
             continue
         requirements = set(part['requirement_ids'])
@@ -551,6 +551,19 @@ def _independent_reviewed_text(answer, current, owners, rule_context):
         refs = (set(part.get('claim_refs', ())) | set(part.get('semantic_sources', ()))
                 | set(mechanical.get('claims', ())) | set(mechanical.get('requirements', ())))
         scope = projected.keys() if part.get('segment_sources_only') is True else unchanged
+        if part['kind']=='hypothesis':
+            old_part = next((row for row in old.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
+            current_part = next((row for row in current.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
+            old_claims = {row['id']: row for row in old['claims']}
+            current_claims = {row['id']: row for row in current['claims']}
+            if (old_part is None or current_part is None or not part.get('claim_refs')
+                    or any(old_part.get(key)!=current_part.get(key) for key in
+                        ('text','candidate_plan_id','source_data_identity','source_artifact','business_requirement_id'))
+                    or any(ref not in current_claims or old_claims.get(ref)!=current_claims[ref]
+                           or not requirements <= set(owners.get(('claim', ref), ())) for ref in part['claim_refs'])):
+                continue
+            scope = projected.keys()
+
         if (not requirements <= scope or not refs <= evidence | scope
                 or any(requirements & lost_owners.get(ref, set()) for ref in refs)):
             continue
@@ -696,6 +709,13 @@ def _commit(loop,assistant_msg,final_text):
         committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata)
         loop.messages[:]=committed
         loop._last_jsonl_idx=len(loop.messages)
+        from data_agent.session.task_manager import task_manager
+        try:
+            from data_agent.agent.context import use_agent_context
+            with use_agent_context(loop.context):
+                task_manager.reconcile_deliveries(loop.session_id)
+        except (ValueError, OSError, KeyError, TypeError):
+            logging.getLogger(__name__).exception('Saved answer retained; analysis task projection remains pending')
         return None
     except Exception as exc:
         if 'read' in locals():

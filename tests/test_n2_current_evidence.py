@@ -1,4 +1,5 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
@@ -141,6 +142,7 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
                            lambda row: row.get('target', {}).get('tool') == 'preview_data')
     loop.client, loop.auxiliary_llm_client = author, RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('预览 orders 的前两行。')
+    declare_review_original(loop,original='预览 orders 的前两行。')
     loop.run_turn_structured('预览 orders 的前两行。')
     state = loop.context.analysis_state
     receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'preview_data']
@@ -197,6 +199,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     seed(loop)
     first = DirectMain('describe_dataset', {'name':'orders', 'record_count':True,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = first
+    declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
@@ -209,6 +212,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     if bind:
         follow.terminal_content = []  # The new request is reviewed against the exact prior answer.
     loop.client = loop.auxiliary_llm_client = follow
+    declare_review_original(loop,original='好的，继续。')
     loop.run_turn_structured('好的，继续。')
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id']
@@ -256,6 +260,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     first.expected_root_outcome = 'missing'
     first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
+    declare_review_original(loop,original='只报告orders记录数。解释比较前应固定什么口径。')
     loop.run_turn_structured('只报告orders记录数。解释比较前应固定什么口径。')
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
@@ -270,6 +275,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     follow.terminal_content = [{'purpose': 'interpretation',
                                 'text': '旧答已有记录数，继续比较时应固定同一数据来源与统计口径。'}]
     loop.client = loop.auxiliary_llm_client = follow
+    declare_review_original(loop,original='好的，继续。')
     result = loop.run_turn_structured('好的，继续。')
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
     assert latest['answer_id'] != original['answer_id'], result
@@ -304,6 +310,8 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
         first.expected_root_outcome = 'missing'
         first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
+    declare_review_original(loop,original='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。' if partial_first
+                            else '请只报告 orders 的记录数。')
     loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。' if partial_first
                             else '请只报告 orders 的记录数。')
     answer_a = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -317,6 +325,8 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     second.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}]
     second.terminal_content = [{'purpose': 'limitation', 'text': '金额单位仍未知。'}]
     loop.client = loop.auxiliary_llm_client = second
+    declare_review_original(loop,original='继续原业务，只补算尚缺的 amount 合计，保留前次记录数。' if partial_first
+                            else '继续原业务，新增 amount 合计，记录数沿用前次结果。')
     loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。' if partial_first
                             else '继续原业务，新增 amount 合计，记录数沿用前次结果。')
     answer_b = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -343,6 +353,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     def cold_continue():
         manager = AgentManager(client_factory=lambda **_: third, auxiliary_client_factory=lambda: third)
         cold = manager.get_or_create(session_id)
+        declare_review_original(cold,original='好的，继续。')
         cold.run_turn_structured('好的，继续。')
         return cold
 
@@ -380,6 +391,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
         ('订单复盘，请报告 orders 的 amount 合计。', {'name':'orders', 'record_count':False, 'sum_columns':['amount']}),
     ):
         loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
+        declare_review_original(loop,original=request)
         loop.run_turn_structured(request)
     refs = deepcopy(state.accepted_answers)
     assert len(refs) == 2
@@ -415,6 +427,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
     model, captured = Rewrite(), []
+    model.review_originals.add(prompt)
     def app_and_manager():
         client = fixed_client(model, captured)
         return _app(client, client.for_purpose())
@@ -505,6 +518,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
     for prompt, model in ((first_prompt, first), (other_prompt, other)):
         loop.client = loop.auxiliary_llm_client = model
         before = len(state.accepted_answers)
+        declare_review_original(loop,original=prompt)
         result = loop.run_turn_structured(prompt)
         assert len(state.accepted_answers) == before + 1 and not result.execution_notice
         original_refs.append(deepcopy(state.accepted_answers[-1]))
@@ -516,6 +530,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
     filler.terminal_content = [{'purpose': 'knowledge', 'text': '宜用清单记录问题和负责人。'}]
     loop.client = loop.auxiliary_llm_client = filler
     for word in '甲乙丙丁戊己庚辛壬':
+        declare_review_original(loop,original=f'假设有团队{word}，如何记录待解决问题？')
         loop.run_turn_structured(f'假设有团队{word}，如何记录待解决问题？')
     history = load_canonical_history(loop.session_id)
     compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
@@ -569,6 +584,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
             manager = AgentManager(client_factory=lambda **_: model, auxiliary_client_factory=lambda: model)
             cold = manager.get_or_create(sid)
             count = len(cold.context.analysis_state.accepted_answers)
+            declare_review_original(cold,original=prompt)
             events = list(cold.stream_turn(prompt))
             return cold.context.analysis_state, count, events
 
@@ -599,6 +615,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     seed(loop)
     first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = first
+    declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
@@ -665,6 +682,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     monkeypatch.setattr(_owner_data_agent_agent_publication_answer_source, 'answer_baselines', observed_baselines)
     monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', observed_snapshot)
     monkeypatch.setattr(deliveries, 'catalogue', observed_catalogue)
+    declare_review_original(loop,original='以简明方式保留原结果、单位和来源。')
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
     assert not commit_projections
     assert selected_baselines[-2:] == ['selection', 'reuse']
@@ -684,6 +702,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     seed(loop)
     first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = first
+    declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
@@ -734,6 +753,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
         '原证据未完整读取，本轮不发布原合计的数值说明。'})
     model.expected_result_available=complete
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='请解释原amount合计的来源，不重新计算。')
     loop.run_turn_structured('请解释原amount合计的来源，不重新计算。')
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id']
@@ -877,6 +897,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             assert len(running_charts)==6 and not state.accepted_answers
         return original_prepare()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
+    declare_review_original(loop,original=matrix['prompts'][0])
     events = list(loop.stream_turn(matrix['prompts'][0], turn_context=turn_context))
     assert not [e for e in events if e['type'] in {'error','suspended'}], events
     state = loop.context.analysis_state
@@ -972,6 +993,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     # one review against the exact selected historical delivery.
     follow.terminal_content = []
     loop.client = loop.auxiliary_llm_client = follow
+    declare_review_original(loop,original=matrix['prompts'][1])
     loop.run_turn_structured(matrix['prompts'][1])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
     assert (all(r['status']=='answered' for r in latest['requirement_outcomes'])

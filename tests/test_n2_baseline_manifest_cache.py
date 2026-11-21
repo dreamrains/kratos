@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from tests.test_trusted_publication_semantics import engine
@@ -15,6 +16,7 @@ def test_expected_views_read_each_sealed_answer_once(engine):
     seed(loop)
     loop.client = loop.auxiliary_llm_client = DirectMain(
         'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+    declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')
     ref = loop.context.analysis_state.accepted_answers[-1]
 

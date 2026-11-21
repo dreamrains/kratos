@@ -224,9 +224,24 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
         # Fixed transport accepts wiring; each test retains its own original
         # numerical, scope, permission and missing-delivery oracle.
         loop.client = _NativeProductModel('', None, None, None, [])
-    for author in (loop.client,loop.auxiliary_llm_client):
-        if isinstance(author,_NativeProductModel):
-            author.review_originals.add(content)
+    declare_review_original(loop,original=content)
+
+
+
+def declare_review_original(owner, *, original):
+    """Register an explicit test input before dispatch; never inspect model frames.
+
+    Fixed SDK authors expose only their explicitly configured input whitelist.
+    This helper reads no transport internals, audit payload, workspace or main
+    request cache; callers supply original test input before normal dispatch.
+    """
+    assert isinstance(original,str) and original
+    authors=(owner.client,owner.auxiliary_llm_client) if isinstance(owner,_NativeScopeLoop) else (owner,)
+    for author in authors:
+        if isinstance(author,AppClient):author=author.native
+        if isinstance(author,_NativeProductModel):author.review_originals.add(original)
+        elif isinstance(getattr(author,'fixture_review_originals',None),set):
+            author.fixture_review_originals.add(original)
 
 
 def rejected_untyped_terminal(loop, raw):
@@ -347,6 +362,10 @@ class _NativeProductModel:
     def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.review_originals={review_original} if review_original is not None else set()
+        # In a data/action fixture, content is the constructor's original
+        # input, supplied by the test before any main or review request.
+        # Isolated knowledge output remains separately guarded as prose.
+        if tool is not None and content: self.review_originals.add(content)
         self.review_texts=set()
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
@@ -432,7 +451,6 @@ class _NativeProductModel:
         for part in view['parts'].values():
             if part['kind']=='request':
                 originals={value.partition('\n分析文件: ')[0] for value in self.review_originals}
-                if hasattr(self,'original_request'):originals.add(self.original_request.partition('\n分析文件: ')[0])
                 supplied=part['text'].partition('\n分析文件: ')[0]
                 if part.get('purpose')=='business_obligation':
                     assert supplied and any(supplied in original for original in originals), 'Unknown business proposal cannot be accepted by a fixed author'
@@ -445,7 +463,7 @@ class _NativeProductModel:
             elif part['kind']=='hypothesis':
                 assert part['text'] in self.review_hypotheses or part['text'] in getattr(self,'hypothesis_relations',{}), 'Unknown hypothesis cannot be accepted by a fixed author'
             elif part['kind'] in {'style','constraint'}:
-                assert part['text'].partition('\n分析文件: ')[0] in {value.partition('\n分析文件: ')[0] for value in self.review_originals} | {getattr(self,'original_request','').partition('\n分析文件: ')[0]}
+                assert part['text'].partition('\n分析文件: ')[0] in {value.partition('\n分析文件: ')[0] for value in self.review_originals}
             else:
                 raise AssertionError('No fixed verdict author for this part kind')
 

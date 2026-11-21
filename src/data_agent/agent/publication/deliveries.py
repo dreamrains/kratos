@@ -342,6 +342,52 @@ def delivery_candidates(rows, receipts):
     return list(distinct.values())
 
 
+def hypothesis_delivery_members(delivery, parts, claims, expected, *, rows):
+    """Match current candidate measurements, without granting a semantic vote.
+
+    The same matcher is used before the one review and for its exact saved
+    fragment. Pending candidates alone never close a delivery.
+    """
+    scope = delivery['scope']
+    inventory = {row['id']: row for row in rows}
+    values = {claim['id']: claim.get('value') for claim in claims}
+    members = []
+    for part in parts:
+        if (part.get('dataset') not in scope['datasets']
+                or expected.get(part['dataset']) != part.get('source_data_identity')
+                or scope.get('hypothesis_ids') and part['hypothesis_id'] not in scope['hypothesis_ids']):
+            continue
+        measured = [inventory[ref] for ref in part.get('claim_refs', ()) if ref in inventory]
+        matched = []
+        for row in measured:
+            metrics = set(scope.get('metrics', ())) & set(row['metrics'])
+            if (row['completion_gap'] or any(values.get(ref) is None for ref in row['claim_ids'])
+                    or scope.get('metrics') and not metrics):
+                continue
+            # Reuse the exact current subject/window/ancestry matcher. A
+            # verified filtered child is not an unrelated named source.
+            member_scope = dict(scope, datasets=[part['dataset']])
+            # The hypothesis is a proposition, not an unbounded measurement.
+            # Its actual windows remain in the same review's execution input;
+            # an explicitly declared window must still match exactly.
+            member_scope['parameters'] = {**{key: value for key, value in row['parameters'].items()
+                if key in {'period_a','period_b','start_date','end_date','filters'}}, **scope.get('parameters', {})}
+            if 'metrics' in scope: member_scope['metrics'] = sorted(metrics)
+            if 'hypothesis_ids' in scope: member_scope['hypothesis_ids'] = [part['hypothesis_id']]
+            member_delivery = dict(delivery, scope=member_scope)
+            member_row = dict(row, kind='hypothesis', hypothesis_ids=[part['hypothesis_id']],
+                              declared_delivery_ids=[delivery['id']])
+            if matches(member_delivery, member_row, expected, explicit=True): matched.append(row)
+        measured = matched
+        if not measured or not set(scope.get('metrics', ())) <= {metric for row in measured for metric in row['metrics']}:
+            continue
+        members.append((part, list(dict.fromkeys(ref for row in measured for ref in row['claim_ids']))))
+    if (not set(scope['datasets']) <= {part['dataset'] for part, _ in members}
+            or not set(scope.get('hypothesis_ids', ())) <= {part['hypothesis_id'] for part, _ in members}):
+        return []
+    return members
+
+
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
                        state=None, _trust_read_proof=None, rows=None, amendment_ownership=None,metadata_selection=None):
     if rows is None:
@@ -372,7 +418,9 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
         from data_agent.agent.request_requirements import business_delivery_proposals
         proposals=business_delivery_proposals(req)
         for delivery in [*req.get("necessary_deliveries",[]),*proposals]:
-            if delivery['kind'] in _owned_analysis_plan_contracts.OPEN_KINDS:
+            if delivery['kind'] in _owned_analysis_plan_contracts.OPEN_KINDS or delivery['kind'] == 'hypothesis':
+                # A new relation is a formal reviewed fragment, not a closed
+                # fact. It is settled by Service or the exact saved-AA reader.
                 continue
             delivery_scope_owned=scope_owned
             need = delivery['id']
@@ -426,10 +474,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             gaps = [] if successful else [row['completion_gap'] for row in candidates if row['completion_gap']]
             if trust_gap:
                 gaps.append(trust_gap)
-            if delivery["kind"]=="hypothesis":
-                scope=delivery["scope"]
-                missing=[g for g in product_gaps if g.get("hypothesis_id") and g.get("dataset") in scope["datasets"] and (not scope.get("hypothesis_ids") or g["hypothesis_id"] in scope["hypothesis_ids"])]
-                gaps.extend({"status":"evidence_insufficient","reason":g["hypothesis_id"]+"："+g["reason"]} for g in missing)
             associated={r["id"] for r in receipts.values() if delivery["id"] in r.get("required_delivery_ids",[])}
             aliases={rid:{d['id'] for d in receipts[rid].get('execution_deliveries',[])
                 if d.get('kind')==delivery['kind'] and d.get('scope')==delivery['scope']}

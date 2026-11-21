@@ -3,6 +3,7 @@
 These are bounded host-contract tests. They do not certify natural model
 semantics or replace the independent HTTP/SDK acceptance chain.
 """
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
@@ -40,6 +41,8 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
         authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'), batch_actions=True)
     model.coalesce_tools = {'start_analysis', 'describe_dataset'}
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original=''.join(
+        f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial))
     original = loop.run_turn_structured(''.join(
         f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial))
     assert original.content and len(loop.context.analysis_state.accepted_answers) == 1
@@ -580,6 +583,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     user = user or ('请将本轮附件加载为 m06_promo，并报告 amount 原合计。' if initial else
                     '本轮附件是同一业务数据的新版，请继续报告原合计。')
     prior_answers = {r['answer_id'] for r in loop.context.analysis_state.accepted_answers}
+    declare_review_original(loop,original=user)
     result = loop.run_turn_structured(user)
     assert result.content and not result.execution_notice
     current_message = next(m for m in reversed(loop.messages) if m.get('role') == 'user' and m.get('request_id'))
@@ -705,6 +709,7 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     requests = []
     model = ReturnAuthor(independent, independent_actions, ('start_analysis', 'describe_dataset'), [], statistic='sum')
     loop.client = loop.auxiliary_llm_client = fixed_client(model, requests)
+    declare_review_original(loop,original=independent)
     loop.run_turn_structured(independent)
     independent_root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == independent]
     assert independent_root['business_requirement_id'] == independent_root['id'] and not independent_root.get('business_changes')
@@ -1125,6 +1130,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
             return Response(tool_calls=[ToolCall('find_historical_reload', 'tool_search', {'keyword': 'reload_data'})])
         return original_chat(messages, system=system, tools=tools, **kwargs)
     author.chat = search_then_propose
+    declare_review_original(loop,original=prompt)
     list(loop.stream_turn(prompt))
     assert author.dispatched
     main = [r for r in requests if r['purpose'] == 'main']
@@ -1170,6 +1176,7 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='新建独立业务，只报告 independent 的 amount 合计。')
     assert not loop.run_turn_structured('新建独立业务，只报告 independent 的 amount 合计。').execution_notice
     state = loop.context.analysis_state
     b = state.active_business_requirement_id
@@ -1241,6 +1248,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='新建一个独立业务，报告 m06_promo 的 amount 原合计。')
     assert loop.run_turn_structured('新建一个独立业务，报告 m06_promo 的 amount 原合计。').content
     assert loop.context.workspace._publication_data_identity('m06_promo') == identity
     owners = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')
@@ -1272,6 +1280,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
                 authorization_permissions=('tool_search', 'continue_analysis', 'transform_data'))
             preparation.wanted_original = '新建一个独立业务，报告 m06_promo 的 amount 原合计。'
             cold.client = cold.auxiliary_llm_client = preparation
+            declare_review_original(cold,original='继续第二个业务，并复制 m06_promo 的 amount 列为 b_view。')
             assert cold.run_turn_structured('继续第二个业务，并复制 m06_promo 的 amount 列为 b_view。').content
             assert preparation.offered_task and cold.context.analysis_state.active_business_requirement_id == preparation.offered_task
             assert cold.context.workspace._publication_data_identity('b_view')
@@ -1287,6 +1296,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
 
             cold.client = cold.auxiliary_llm_client = rename_author()
             prompt = '让本业务将 m06_promo 来源改用已创建的 b_view，并报告其 amount 原合计。'
+            declare_review_original(cold,original=prompt)
             suspended = cold.run_turn_structured(prompt)
             assert isinstance(suspended, SuspendedForConfirmation), suspended
             service = confirmation_runtime.confirmation_service(cold)
@@ -1318,6 +1328,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
                 authorization_permissions=('tool_search', 'continue_analysis', 'describe_dataset'))
             continuation.wanted_original = '请将本轮附件加载为 m06_promo，并报告 amount 原合计。'
             cold.client = cold.auxiliary_llm_client = continuation
+            declare_review_original(cold,original='继续第一个业务，报告 m06_promo 的 amount 原合计。')
             assert cold.run_turn_structured('继续第一个业务，报告 m06_promo 的 amount 原合计。').content
             assert continuation.offered_task and state.active_business_requirement_id == continuation.offered_task
             new = _single_business_upload(cold, 200, 'replacement.csv')

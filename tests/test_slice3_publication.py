@@ -744,6 +744,29 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         evidence.append(dict(input=item, answer=answer, events=events, refresh=refreshed))
     assert model.policies == ["business", "analyst", "manager", "analyst", "technical", "plain", "analyst"]
     assert read_answer(sid, original_ref) == original
+    # Current public rewrite schema rejects illegal preference scopes before
+    # changing obligations, persisted preferences, answer bytes or permission.
+    from data_agent.agent.publication.turns import RequestFrame, terminal_tool_definition, _select_rewrite_source
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.llm.client import ToolCall
+    current_loop = manager.get(sid)
+    with use_agent_context(current_loop.context):
+        _publication_owner.publication_prompt(current_loop)
+        frame = RequestFrame.capture(current_loop, tools=[terminal_tool_definition(current_loop, rewrite=True)])
+        before_state = deepcopy(current_loop.context.analysis_state.__dict__)
+        before_history = load_session(sid)
+        before_requests = len(model.authorization_requests), len(model.audit_requests)
+        for invalid_scope in ('project', 'global', '', None, 7):
+            invalid = Response(tool_calls=[ToolCall('invalid_scope', 'rewrite_answer',
+                dict(source_answer='answer_0', audience='plain', scope=invalid_scope))])
+            invalid.request_frame = frame
+            with pytest.raises(ContractError) as rejected:
+                _select_rewrite_source(current_loop, invalid)
+            assert rejected.value.code == 'typed_terminal_schema'
+            assert current_loop.context.analysis_state.__dict__ == before_state
+            assert load_session(sid) == before_history
+            assert (len(model.authorization_requests), len(model.audit_requests)) == before_requests
+            assert original_path.read_bytes() == original_bytes
     (tmp_path / "a08-normal-evidence.json").write_text(json.dumps(dict(turns=evidence, original=original, calls=model.calls,
         Provider=0, remote_MCP=0, visual="unassessed", natural_semantics="unassessed;fixed public rewrite choice and audit"), ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -926,7 +949,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
                 return _n_audit_response(q,{before:'accept',after:'accept'},
-                    coverage_outcome='satisfied' if case=='references' else 'missing',originals=[self.original_request])
+                    coverage_outcome='satisfied' if case=='references' else 'missing',originals=[content])
             response=super().chat(messages,system=system,**kw)
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 self.drafts.append(response.tool_calls[0].arguments)
@@ -1084,3 +1107,81 @@ def test_original_i02_normal_export_uses_current_display_author_and_preserves_al
     expected=['start_analysis']+(['run_python'] if fault=='python' else [])+['describe_dataset','export_conversation']
     assert [n for n in model.calls if n not in {'tool_search','load_data'}]==expected
     assert len(loop.context.analysis_state.answer_requirements)==1 and not loop.context.analysis_state.answer_requirements[0].get('necessary_deliveries')
+
+
+def test_original_a07_a08_existing_preference_bytes_read_only_and_session_local(tmp_path):
+    """Read existing preference data through the current projection owner."""
+    from copy import deepcopy
+    from data_agent.agent.publication.presentation_scope import current_presentation_style
+    raw = b'{"answer_requirements":[{"id":"old","lifecycle_status":"active","semantic_kind":"presentation","presentation_role":"style","presentation_style":"analyst","source_message_ref":"old_request"}]}\n'
+    original = tmp_path / 'session_a_preference_original.json'
+    original.write_bytes(raw)
+    session_a = json.loads(original.read_bytes())
+    session_b = {'answer_requirements': []}
+    before_a, before_b = deepcopy(session_a), deepcopy(session_b)
+    assert current_presentation_style(session_a['answer_requirements'], 'new_request') == 'analyst'
+    assert current_presentation_style(session_b['answer_requirements'], 'new_request') is None
+    assert current_presentation_style(session_a['answer_requirements'], 'another_request') == 'analyst'
+    assert session_a == before_a and session_b == before_b
+    assert 'presentation_scope' not in session_a['answer_requirements'][0]
+    assert original.read_bytes() == raw
+
+
+def test_original_cp01_normal_eighth_action_late_total_preserves_preview_and_saved_answer(engine, tmp_path, monkeypatch):
+    from tests.support.publication_runtime import _NativeProductModel
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    _, cfg = engine
+    monkeypatch.setattr(cfg, 'wrap_up_round', 20)
+    content = '加载附件将其命名为sales；先预览记录数，再合计amount为late_total，最终交付两项真实结果。'
+    def note(label, tool='preview_data'):
+        return ('record_evidence_record', {'record_json': {'claim': label, 'dataset': 'sales', 'method': tool,
+            'tool_calls': [tool], 'result_summary': 'Original actual receipt; prose grants no verification',
+            'limitations': ['仅原文件内描述量'], 'confidence': 'medium'}})
+    notes = [note(label) for label in ('原记录数','原件身份','原来源范围','原限制','原验证边界')]
+    actions = [('preview_data', dict(name='sales', n=5)), *notes,
+               ('describe_dataset', dict(name='sales', record_count=False, sum_columns=['amount']))]
+    text = 'late_total来自晚到的当前原合计；当前结果仅描述原文件，不推断因果。'
+    specs = [dict(kind='measurement', scope=dict(datasets=['sales'], quantity='rows')),
+             dict(kind='measurement', scope=dict(datasets=['sales'], metrics=['amount'], quantity='sum')),
+             dict(kind='interpretation', scope=dict(datasets=['sales'], metrics=['amount']))]
+    author = _NativeProductModel(content, 'sales', *note('晚到原合计','describe_dataset'), specs,
+        actions, terminal_content=[dict(purpose='interpretation', text=text)])
+    # Observe the original eighth action boundary while the actual complete
+    # SDK batch keeps the one C14. The observer supplies no tool result/vote.
+    original_execute = registry.execute
+    observed = []
+    def execute(name, arguments, *args, **kwargs):
+        if name=='describe_dataset' and arguments.get('sum_columns')==['amount']:
+            from data_agent.agent.context import get_current_context
+            context = get_current_context()
+            loop = current_loop[0] if current_loop else None
+            if loop is None:
+                # The normal manager owns this loop; locate it from the helper
+                # callback below, never from a model or a global last session.
+                loop = manager_holder[0].get(context.session_id)
+            before = snapshot_for_turn(loop, _save=False).as_dict()
+            actions_before = [r['tool_name'] for r in context.analysis_state.tool_receipts
+                              if r['tool_name'] not in {'tool_search','load_data'}]
+            observed.append((before, actions_before))
+        return original_execute(name, arguments, *args, **kwargs)
+    # The application helper returns only after execution. Capture its owning
+    # manager through the existing constructor, without substituting tools.
+    from data_agent.web.agent_manager import AgentManager
+    manager_holder=[]; current_loop=[]
+    original_init=AgentManager.__init__
+    def initialize(manager, *args, **kwargs):
+        original_init(manager, *args, **kwargs); manager_holder.append(manager)
+    monkeypatch.setattr(AgentManager, '__init__', initialize)
+    monkeypatch.setattr(registry, 'execute', execute)
+    loop, answer = _joint_http_answer(engine, tmp_path, author, ['sales'],
+        [pd.DataFrame(dict(day=pd.date_range('2026-09-01', periods=4), amount=[1.,2.,3.,4.]))],
+        'cp01_eighth_actual_action')
+    before, actions_before = observed[0]
+    assert actions_before == ['start_analysis','preview_data']+['record_evidence_record']*5
+    assert any(c['value']==4 and c['target'].get('tool')=='preview_data' for c in before['claims'])
+    assert not any(c['target'].get('statistic')=='sum' for c in before['claims'])
+    total, = [c for c in answer['source_snapshot']['claims']
+              if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount']
+    assert total['value']==10 and 'late_total' in answer['body'] and '10' in answer['body']
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+    assert len(loop.context.analysis_state.evidence_records)==6 and len(author.audit_requests)==1

@@ -1,4 +1,5 @@
 """The runtime projection shows what the formal answer published (P3-3)."""
+from tests.support.publication_runtime import declare_review_original
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -18,6 +19,7 @@ def test_current_results_render_the_published_formal_claims(engine):
         lambda row: row.get('target', {}).get('statistic') == 'rows')
     loop.auxiliary_llm_client = RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('只报告当前orders记录数。')
+    declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     claims = {c['id']: c for c in answer['source_snapshot']['claims']}

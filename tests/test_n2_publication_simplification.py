@@ -3,6 +3,7 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
+from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
@@ -55,6 +56,14 @@ def curve_registration(sources, original):
         for kind in ('interpretation','limitation')]})
 
 
+def hypothesis_registration(sources, original):
+    """Explicit open investigation goals; relations remain in the one review."""
+    quote=original.partition('\n分析文件: ')[0]
+    return ('start_analysis',{'datasets':list(sources),'obligations':[
+        {'kind':kind,'source_text':quote,'scope':{'datasets':list(sources),'metrics':['amount']}}
+        for kind in ('interpretation','limitation')]})
+
+
 class ReceiptAuthor(_NativeProductModel):
     """Select only identities in the actual public request, without state access."""
     def __init__(self, actions, choose, content=()):
@@ -95,10 +104,6 @@ def curve(row):
                  or product.get('parameters', {}).get('curve_output') == 'sensitivity'))
 
 
-def _missing_m03_measurement(row):
-    target = row.get('target', {})
-    return (target.get('dataset'), row.get('label')) in {
-        ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')}
 
 
 def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_path, monkeypatch):
@@ -153,6 +158,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
             'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
         loop, _, first = _answer(http, manager, sid, produced)
         loop.client, loop.auxiliary_llm_client = NativeRewriteModel(), NativeRewriteModel()
+        declare_review_original(loop, original=prompt)
         reviewer.review_originals.add(prompt)
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt}))
         (tmp_path / 'original-chart-http.json').write_text(json.dumps({'prompt': prompt, 'events': events,
@@ -189,7 +195,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
 
 
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
-                 review_budget=None, partial_m03=False, chart_purpose='evidence'):
+                 review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence'):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -219,11 +225,8 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         actions += [('create_chart', {'data': n, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
                      'purpose': chart_purpose, 'scale_mode': 'raw', 'title': n}) for n in names]
         choose = lambda row: comparison(row) or row['kind'] == 'artifact'
-        if partial_m03:
-            choose = lambda row: row['kind'] == 'artifact' or (
-                row.get('target', {}).get('tool') == 'compare_periods'
-                and row['target']['business_product']['kind'] == 'measurement'
-                and not _missing_m03_measurement(row))
+        if omit_m03_comparisons:
+            choose = lambda row: row['kind']=='artifact'  # Omit comparisons; host still includes all required tables.
         content = [{'purpose': 'limitation', 'text': '各来源分别比较原值，单位未声明；'
                     '相邻两日不是同比，不合并为跨来源业务总额，也不能证明因果。'}]
         prompt = matrix['prompts'][0]
@@ -246,21 +249,13 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             if unavailable and system == INSTRUCTIONS:
                 self.wire.append(json.loads(messages[-1]['content']))
                 raise HardRequestTimeout('Controlled original single review unavailable.')
-            if (partial_m03 or chart_purpose == 'exploratory') and system == INSTRUCTIONS:
+            if chart_purpose == 'exploratory' and system == INSTRUCTIONS:
                 view = json.loads(messages[-1]['content'])
                 self.wire.append(view)
                 self.validate_review_input(view)
                 chart_count = sum(p['kind'] == 'artifact' for p in view['products'].values())
-                if partial_m03:
-                    claims = {row['id']:row for row in view['claims']}
-                    selected = [claims[p['source']] for p in view['products'].values() if p['kind'] == 'claim']
-                    assert not any((c.get('dataset'), c['label']) in {
-                        ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')} for c in selected)
-                    assert chart_count == 6
-                    reason = '原第二来源前期值与第四来源相对变化尚未交付。'
-                else:
-                    assert chart_count == 0
-                    reason = '已算六来源的比较。六张探索图不能满足原问的正式图交付。'
+                assert chart_count == 0
+                reason = '已算六来源的比较。六张探索图不能满足原问的正式图交付。'
                 decisions = {slot:{'disposition':'gap' if part['kind']=='request' else 'accept',
                     'reason':reason}
                     for slot,part in view['parts'].items()}
@@ -416,12 +411,14 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         # products by default.
         assert not published_refs(answer, 'artifact')
         assert defaults and all(comparison(row) for row in defaults)
+    elif scenario=='M02':
+        assert {row['target']['business_product']['kind'] for row in defaults}=={'series','fit','scenario'}
     else:
         assert not defaults
     if review_budget is None:
         assert len(reviewer.wire) == 1
         view, = reviewer.wire
-        assert [p['text'] for p in view['parts'].values() if p['kind'] == 'request'] == [prompt]
+        assert [p['text'] for p in view['parts'].values() if p['kind'] == 'request' and p.get('purpose')!='business_obligation'] == [prompt]
         assert not any(p.get('request') for p in view['parts'].values())
         assert all('basis_refs' not in c and 'target' not in c for c in view['claims'])
         assert view['rendered_candidate']
@@ -429,7 +426,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert not reviewer.wire and not any(r['purpose'] == 'publication_review' for r in sdk)
         assert any(i['code'] == 'request_context_capacity' for i in answer['issues']), answer['issues']
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (
-        not omit_points and not partial_m03 and chart_purpose != 'exploratory' and not audit_unavailable)
+        chart_purpose != 'exploratory' and not audit_unavailable)
 
     cold = _cold_refresh_export(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
@@ -456,7 +453,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     return loop, saved, answer, main, reviewer
 
 
-@pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03', 'M03-partial', 'M03-exploratory'])
+@pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03', 'M03-omitted', 'M03-exploratory'])
 def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_path, monkeypatch, scenario):
     from plotly.graph_objects import Figure
     def png_unavailable(*args, **kwargs):
@@ -488,11 +485,11 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         monkeypatch.setattr(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn', watch(_owner_data_agent_agent_publication_snapshots.snapshot_for_turn))
         monkeypatch.setattr(deliveries, 'catalogue', watch(deliveries.catalogue))
         monkeypatch.setattr(native, '_native_products', watch(native._native_products))
-    partial_m03 = scenario == 'M03-partial'
+    omit_m03_comparisons = scenario == 'M03-omitted'
     exploratory_m03 = scenario == 'M03-exploratory'
     loop, saved, answer, main, review = run_original(
-        engine, tmp_path, 'M03' if partial_m03 or exploratory_m03 else scenario,
-        partial_m03=partial_m03, chart_purpose='exploratory' if exploratory_m03 else 'evidence')
+        engine, tmp_path, 'M03' if omit_m03_comparisons or exploratory_m03 else scenario,
+        omit_m03_comparisons=omit_m03_comparisons, chart_purpose='exploratory' if exploratory_m03 else 'evidence')
     selected = set(published_refs(answer, 'claim'))
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
     assert all(answer['body'][t['start']:t['end']] == t['rendered_text'] for t in answer['render_trace']
@@ -537,13 +534,12 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
     else:
         from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
         assert len(answer['artifact_refs']) == (0 if exploratory_m03 else 6)
-        if partial_m03:
-            assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
-            assert {c['target']['dataset'] for c in claims} == {f'M03-source-{i}' for i in range(1, 7)}
-            assert not any(_missing_m03_measurement(c) for c in claims)
-        else:
-            assert len(claims) == 6
-        for number in (() if partial_m03 else range(1, 7)):
+        assert len(claims) == 6
+        if omit_m03_comparisons:
+            authored=[main.views[-1]['product_slots'][slot] for slot in main.submissions[-1]['products']]
+            assert authored and all(row['kind']=='artifact' for row in authored)
+            assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes'])
+        for number in range(1,7):
             claim, = [c for c in claims if c['scope']['dataset'] == 'M03-source-'+str(number)]
             metric = complete_comparison_metrics(claim, answer['source_snapshot']['claims'])['amount']
             assert [metric[k] for k in ('period_a', 'period_b', 'diff', 'change_pct')] == [10*number,11*number,number,10]
@@ -604,16 +600,9 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
                     response.text = json.dumps(doc, ensure_ascii=False)
                 return response
 
-            def chat(self, messages, system='', **kwargs):
-                result = super().chat(messages, system=system, **kwargs)
-                for call in result.tool_calls:
-                    if partial_m03 and call.name == 'submit_answer':
-                        call.arguments['products'] = [slot for slot, row in self.views[-1]['product_slots'].items()
-                                                      if _missing_m03_measurement(row)]
-                return result
-
         follow = ColdFollow()
         follow.terminal_content = []
+        follow.review_originals.update(json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']['prompts'])
         dispatches = []
         app, cold = _app(follow, object())
         client = fixed_client(follow, dispatches)
@@ -647,13 +636,6 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
             assert not latest['artifact_refs']
             assert all(review_call['products'][ref]['kind'] != 'artifact' for ref in history['products'])
             assert {p.name:p.read_bytes() for p in (workspace/'charts').glob('*.html')} == files
-        elif partial_m03:
-            ids = set(published_refs(latest, 'claim'))
-            additions = [c for c in latest['source_snapshot']['claims'] if c['id'] in ids - selected]
-            assert {(c['target']['dataset'], c['label'], c['value']) for c in additions} == {
-                ('M03-source-2', 'amount：前期', 20), ('M03-source-4', 'amount：相对变化', 10)}
-            old_receipts = {r['id'] for r in prior if r['tool_name'] == 'compare_periods'}
-            assert all({b['receipt_id'] for b in c['basis_refs']} <= old_receipts for c in additions)
         else:
             trace, = [r for r in latest['render_trace'] if r['kind'] == 'continuation']
             assert trace['answer_ref'] == reference
@@ -754,6 +736,7 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add('报告orders记录数并说明解释和限制。')
     reviewer.review_texts.update([good,repaired])
+    declare_review_original(loop,original='报告orders记录数并说明解释和限制。')
     result = loop.run_turn_structured('报告orders记录数并说明解释和限制。')
     answer = loop._accepted_answer
     assert answer and len(main.repairs) == len(reviewer.wire) == 1, (result, main.errors)
@@ -907,6 +890,7 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
         lambda row: row.get('target',{}).get('business_product',{}).get('quantity')=='difference')
     loop.client,loop.auxiliary_llm_client = main,RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
+    declare_review_original(loop,original='比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
     loop.run_turn_structured('比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
     answer = loop._accepted_answer
     selected = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')]
@@ -960,6 +944,7 @@ def test_unavailable_review_preserves_explicit_inline_product_without_open_text(
     review=Review()
     loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('报告orders记录数并解释当前范围。')
+    declare_review_original(loop,original='报告orders记录数并解释当前范围。')
     loop.run_turn_structured('报告orders记录数并解释当前范围。')
     answer=loop._accepted_answer
     assert answer and answer['audit_status']=='unavailable' and len(review.wire)==1

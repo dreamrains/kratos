@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -317,6 +318,7 @@ def test_original_domain_records_are_visible_to_main_and_original_once_review(en
     model = PublicModel(actions, batch_actions=True)
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop,original='检验两种竞争假设，保留原版本关系。')
     loop.run_turn_structured('检验两种竞争假设，保留原版本关系。')
     proposal, = model.authorization_requests
     from collections import Counter

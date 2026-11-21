@@ -1,4 +1,5 @@
 """Closed R2 failures at their existing owners; these are not natural acceptance."""
+from tests.support.publication_runtime import declare_review_original
 from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
 import json
@@ -194,6 +195,7 @@ def test_real_empty_workspace_keeps_missing_data_recovery(engine):
     model=_NativeProductModel('当前没有可分析的数据，请上传数据文件。',None,None,None,[],
         expected_result_available=False,authorization_permissions='none')
     loop.client=loop.auxiliary_llm_client=model
+    declare_review_original(loop,original=original)
     response=loop.run_turn_structured(original)
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert not loop.context.workspace.list_datasets()
@@ -270,10 +272,12 @@ def test_r2_q4_original_two_prose_responses_exhaust_existing_correction_without_
     # success is inferred from replaying prose in this isolated request.
     prompt = '解释这些已完成计算的限制，不执行新计算。'
     if streaming:
+        declare_review_original(loop,original=prompt)
         events = list(loop.stream_turn(prompt))
         assert any(e['type'] == 'error' and e.get('code') == 'typed_terminal_required' for e in events)
         assert not any(e['type'] == 'text_delta' for e in events)
     else:
+        declare_review_original(loop,original=prompt)
         result = loop.run_turn_structured(prompt)
         assert originals[-1] not in result.content
     assert len(seen) == 2 and loop._turn_finalization_recovery_used

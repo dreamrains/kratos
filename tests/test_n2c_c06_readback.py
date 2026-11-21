@@ -6,6 +6,7 @@ sum 180) into review.  The structured proposal owns the read set; without it
 the host keeps a named gap and asks for the legal readback shape, and the
 runtime does not fall back to the full prior projection.
 """
+from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
 
@@ -40,6 +41,7 @@ def deliver_count_and_sum(loop):
 def publish_followup(loop, requests, question, actions, statistic='sum'):
     author = ReturnAuthor(question, actions, ('continue_analysis',), [], select=None, statistic=statistic)
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    declare_review_original(loop,original=question)
     result = loop.run_turn_structured(question)
     return author, result
 

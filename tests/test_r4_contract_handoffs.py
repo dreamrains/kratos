@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.snapshots import snapshot_for_turn
 from tests.support.rewrite_author import rewrite_response
@@ -231,6 +232,7 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
 
         author = MappingAuthor('', None, None, None, [], authorization_permissions=('ask_user_question',))
         loop.client = loop.auxiliary_llm_client = author
+        declare_review_original(loop,original='计算orders全表记录数；销售额对应amount，先确认映射。')
         active = loop.run_turn_structured('计算orders全表记录数；销售额对应amount，先确认映射。')
         assert isinstance(active, SuspendedForConfirmation)
         assert len(author.authorization_requests)==1 and not author.audit_requests

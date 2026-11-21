@@ -1,4 +1,5 @@
 """Ordinary model proposals cannot grant review exemption or completion."""
+from tests.support.publication_runtime import declare_review_original
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
 from copy import deepcopy
@@ -49,7 +50,9 @@ class FixedAuthor:
 def turn(loop,question,author,streaming):
     loop.client=loop.auxiliary_llm_client=author
     if streaming:
+        declare_review_original(loop,original=question)
         events=list(loop.stream_turn(question));return ''.join(e['text'] for e in events if e['type']=='text_delta'),events
+    declare_review_original(loop,original=question)
     return loop.run_turn_structured(question).content,[]
 
 @pytest.mark.parametrize('streaming',[False,True])

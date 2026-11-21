@@ -4,6 +4,7 @@ Existing algorithm/source/permission suites remain the numerical oracle. These
 cases expose lost admission across model selection, original transaction and
 accepted delivery, rather than reconstructing a public plan in the fixture.
 """
+from tests.support.publication_runtime import declare_review_original
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
@@ -63,6 +64,7 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
     args=arguments if tool=='create_chart' else dict(name='orders',**arguments)
     model=_NativeProductModel('计算原方法的完整结果','orders',tool,args,[])
     loop.client=model;loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='请实际执行orders的'+tool+'，完整交付结果及限制。')
     result=loop.run_turn_structured('请实际执行orders的'+tool+'，完整交付结果及限制。')
     state=loop.context.analysis_state
     assert state.accepted_answers,result
@@ -101,6 +103,7 @@ def test_original_file_operation_uses_its_real_effect_in_native_entry(engine):
     model=_NativeProductModel('将逐字内容写入当前会话输出文件',None,'write_file',
         {'path':'native-result.txt','content':'原始交付\n第二行'},[],expected_root_kind='operation',product_filters=[])
     loop.client=model;loop.auxiliary_llm_client=model
+    declare_review_original(loop,original='将原始交付和第二行写入native-result.txt。')
     result=loop.run_turn_structured('将原始交付和第二行写入native-result.txt。')
     state=loop.context.analysis_state
     assert state.accepted_answers,result
