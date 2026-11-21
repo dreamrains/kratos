@@ -65,6 +65,12 @@ def _begin_business(loop, route, actions):
         for index, (name, arguments) in enumerate(proposed)])
     receipt, result = native_tool_receipt(loop, route, 'start_analysis', {'datasets': ['field_source']})
     assert receipt and result['status'] == 'started', result
+    # A local start can defer the original proposal set until registration
+    # really commits. Reconsider those same actions after the real receipt,
+    # as normal _process_tool_calls does, before any one method consumes C14.
+    kernel_request_frame(loop,[name for name,_ in proposed],proposed=[
+        ToolCall('field-proposal-'+str(index),name,arguments)
+        for index,(name,arguments) in enumerate(proposed)])
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])

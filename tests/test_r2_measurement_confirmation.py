@@ -50,7 +50,8 @@ def test_real_confirmation_choice_controls_scale(engine,response,unit,expected):
     def review(candidate):reviews.append(candidate);return accept_all(candidate)
     answer=compose_component(PublicationService(snapshot,auditor=review), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     assert len(reviews)==1 and answer["audit_status"]=="reviewed"
-    assert expected in answer["body"] and answer["requirement_outcomes"][0]["status"]=="answered"
+    assert ("未声明的单位保持未知。" if unit is None else expected) in answer["body"]
+    assert answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(c["value"]==VALUES[c["basis_refs"][0]["result_path"][1]] for c in claims if len(c["basis_refs"][0]["result_path"])==3)
 
 
@@ -79,9 +80,19 @@ def test_forged_binding_or_confirmation_context_cannot_gain_coverage(engine):
     loop,cfg,rid,_,candidate=setup_actual(engine)
     snapshot=component_snapshot(loop)
     original=json.loads(draft(snapshot)); forged=deepcopy(original)
-    forged["sections"][0]["parts"][0]["unit"]="proportion"
+    forged["sections"][0]["parts"][0]["unit"]="percent"
+    # Unknown model unit fields are rejected by the actual public schema.
+    # This component draft is host input: its extra field has no authority to
+    # change the confirmed products, body or completion outcome.
+    from jsonschema import Draft7Validator
+    from data_agent.agent.publication.turns import terminal_tool_definition
+    errors=list(Draft7Validator(terminal_tool_definition()['parameters']).iter_errors(
+        {'content':[{'product':'an_actual_slot','unit':'percent'}]}))
+    assert any(e.validator=='additionalProperties' and 'unit' in e.message for e in errors)
+    baseline=compose_component(PublicationService(snapshot),sections=original['sections']).as_dict()
     answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(forged)).get('sections', [])).as_dict()
-    assert any(i["code"]=="invalid_fields" for i in answer["issues"])
+    assert answer['body']==baseline['body'] and answer['requirement_outcomes']==baseline['requirement_outcomes']
+    assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
     from data_agent.agent.confirmation.store import ConfirmationStore
     store=ConfirmationStore(cfg.sessions_resolved,loop.session_id)

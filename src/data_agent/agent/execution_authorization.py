@@ -1523,11 +1523,12 @@ def _create_execution_authorization_owner():
 
     # Proposals without any real effect.  They may be recorded for this
     # request, but never make the permission set ready by themselves.
-    NON_EFFECT_TOOLS = frozenset({'propose_hypotheses', 'preview_data', 'ask_user_question',
-        'tool_search'})
+    NON_EFFECT_TOOLS = frozenset({'propose_hypotheses', 'preview_data', 'tool_search'})
     # Source operations, exports and withdrawals do have real effects, but they
     # are not the study tests an M04-style bounded preview is waiting for.
-    NON_TEST_TOOLS = NON_EFFECT_TOOLS | frozenset({'export_conversation', 'load_data', 'reload_data',
+    # A question can persist/suspend a real confirmation, so it may need the
+    # existing C14 by itself. It is still never an empirical hypothesis test.
+    NON_TEST_TOOLS = NON_EFFECT_TOOLS | frozenset({'ask_user_question','export_conversation', 'load_data', 'reload_data',
         'replace_current_analysis_source', 'withdraw_current_analysis', 'read_file', 'list_files'})
 
     def _pending_store(loop):
@@ -1984,7 +1985,9 @@ def _create_execution_authorization_owner():
         # Advance only this response's admission checkpoint, just as for a
         # committed native action. No new model response or source view exists.
         loop._active_request_frame = frame
-        frame.accept_admission(loop, sources=frame.sources_json)
+        # Keep prior source effects already verified for this same response.
+        # C14 cannot rewind them to the pre-input frame or bind current state.
+        frame.accept_admission(loop)
 
 
     def prompt_hint(loop):

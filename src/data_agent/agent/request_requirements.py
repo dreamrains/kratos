@@ -1316,7 +1316,8 @@ def validate_scope_amendment_view(entries):
                 validate_business_scope(part['scope'],required=True,measurement=True)
         for key in ('confirmation_id','response_id','owner_requirement_id'):text(entry[key],limit=128)
 
-_ATTACHMENT = r'本轮(?:独立)?附件|本次附件|新附件|(?:本轮|新|当前)上传的|this attachment'
+_ATTACHMENT = r'本轮(?:独立)?附件|本次附件|本附件|新附件|(?:本轮|新|当前)上传的|this attachment'
+_UNNAMED_ATTACHMENT_END = r'(?!\s*[`“「"]?[\w.-]*\.[A-Za-z0-9]+)'
 
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 
@@ -1980,7 +1981,7 @@ def _source_operand(name):
 
 def _attachment_operand(subject, *, implicit=False):
     named = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + subject
-    return (r'(?:' + named + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))' if implicit else named)
+    return (r'(?:' + named + r'|(?:' + _ATTACHMENT + r')'+_UNNAMED_ATTACHMENT_END+r')' if implicit else named)
 
 _CN_COUNT = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5,
              '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
@@ -2147,7 +2148,8 @@ def _analysis_source_excluded(original, name, intake, aliases, *, identity=None,
     if len(intake)==1 and sources:
         # A sole actual attachment's generic reference has the same exclusion
         # authority as its exact filename/alias, never a different named file.
-        generic=r'(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件)(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+)'
+        generic=(r'(?:(?:'+_ATTACHMENT+r')|(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件))'
+                 +_UNNAMED_ATTACHMENT_END)
         operand=r'(?:'+operand+'|'+generic+')'
     verbs = r'读取|读|使用|用|加载|载入|导入' if input_only else r'读取|读|使用|用|计算|统计|分析'
     standby=re.compile(operand+r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',re.IGNORECASE)
@@ -2255,7 +2257,7 @@ def upload_input_requested(root, name, action, target=None):
         from data_agent.agent.request_language import affirmative_operation
         input_action = r'(?:读取|加载|载入|导入)'
         input_operand = (r'(?:' + _attachment_operand(_source_operand(filename),implicit=True)
-                         + r'|(?:任何|所有|全部)?\s*(?:附件|文件)(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+)|'
+                         + r'|(?:任何|所有|全部)?\s*(?:附件|文件)'+_UNNAMED_ATTACHMENT_END+r'|'
                          + _source_operand(target or name) + r'|(?:文件|附件)\s*' + _source_operand(filename) + ')')
         denied = re.compile(input_action + r'(?:\s*(?:或|和|及|与)\s*' + input_action + r')*\s*' + input_operand)
         if any(not affirmative_operation(clause[0][:action.start()], action[0])
@@ -2294,8 +2296,8 @@ def upload_input_requested(root, name, action, target=None):
                      + r'|' + change + r'\s*[，,]\s*' + load + _source_operand(target))
     else:
         if len(uploads) == 1:
-            operand = (r'(?:' + operand + r'|(?:本轮|新|当前)上传文件(?!\s*[\w.-]+\.[A-Za-z0-9]+)'
-                       r'|本轮第(?:[1-9]\d*|[一二三四五六七八九十百]+)版附件(?=\s*是同一业务(?:数据)?的新版))')
+            operand = (r'(?:' + operand + r'|(?:本轮|新|当前)上传文件'+_UNNAMED_ATTACHMENT_END
+                       +r'|本轮第(?:[1-9]\d*|[一二三四五六七八九十百]+)版附件(?=\s*是同一业务(?:数据)?的新版))')
         requested = (r'(?:(?:把|将|用)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
                      + operand + r'\s*作为同一业务对象的(?:新数据版本|新版)\s*(?:载入|加载)|'
                      + change + r'|' + operand + r'\s*是[^，,。；;]*新版')
@@ -2327,7 +2329,7 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     name = '(?:' + name + ')'
     source = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + name
     if sole_upload:
-        source = '(?:' + source + '|' + _ATTACHMENT + ')'
+        source = '(?:' + source + '|(?:' + _ATTACHMENT + ')'+_UNNAMED_ATTACHMENT_END+')'
     prefix = re.match(r'\s*' + _REQUEST + rf'(?:计算|统计|{_REPORT}|给出|calculate|compute)\s*(?:(?:现有|当前|已加载的)\s*)?'
                       + source + r'\s*', quote, re.IGNORECASE)
     if not prefix:

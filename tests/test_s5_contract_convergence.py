@@ -1,6 +1,4 @@
-from tests.support.component_drafts import component_snapshot
-import json as _component_json
-from tests.support.component_drafts import compose_component
+from data_agent.agent.publication.snapshots import snapshot_for_turn
 """diag07 unedited arguments and cross-interface responsibility boundaries."""
 from copy import deepcopy
 import json
@@ -36,6 +34,9 @@ def test_diag07_original_terminal_cannot_bind_old_goal_or_claim_ids_to_current_p
     response=_submission(frame,json.loads(raw),text=progress)
     response.tool_calls[0].raw_arguments=raw
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    # This direct contract case checks retention after the existing B allowance;
+    # normal one-shot repair is witnessed separately through AgentLoop.
+    loop._turn_finalization_recovery_used=True
     candidate=prepare_terminal_draft(loop,response).as_dict()
     assert candidate['submission_trace']['raw_arguments']==raw
     assert candidate['issues']
@@ -62,15 +63,16 @@ def test_fresh_products_and_independent_valid_parts_survive_local_errors(engine,
             and product["target"].get("statistic") in {"rows","sum"}]
     assert len(chosen)==2
     response = _submission(frame,{'content':[valid,bad],'products':chosen},text='internal progress only')
+    loop._turn_finalization_recovery_used=True
     draft = prepare_terminal_draft(loop,response)
     calls=[]
     from tests.test_s5_retained_publication import fixed_review
     # Original action/explanation obligations are not completed by retaining
     # only a scope limitation. The valid adjacent part and 12/120 remain.
     auditor=fixed_review(calls,coverage='reject')
-    publisher=PublicationService(component_snapshot(loop),auditor=auditor)
-    answer=compose_component(publisher, sections=_component_json.loads(draft).get('sections', [])).as_dict()
-    assert compose_component(publisher, sections=_component_json.loads(draft).get('sections', [])).as_dict()==answer and len(calls)==1
+    publisher=PublicationService(snapshot_for_turn(loop),auditor=auditor)
+    answer=publisher.publish(draft).as_dict()
+    assert publisher.publish(draft).as_dict()==answer and len(calls)==1
     assert '单位未知' in answer['body'] and '不得发表' not in answer['body']
     assert 'internal progress' not in answer['body']
     assert answer['submission_trace']['execution_progress']=='internal progress only'

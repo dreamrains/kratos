@@ -178,6 +178,62 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
     original = analysis_obligation_sources(root)
     uploads = root.get('request_upload_sources', {})
     identities = loop.context.workspace._publication_source_identities() if uploads else {}
+    from data_agent.agent.execution_scope import dataset_arguments_for_tool
+    from data_agent.agent.operation_effects import INPUT_OPERATIONS, operation_sources
+    from data_agent.agent.request_context import _without_upload_footer
+    from data_agent.agent.request_requirements import _analysis_source_excluded, _named_upload_alias_clauses
+    from data_agent.tools.registry import registry
+    if name not in INPUT_OPERATIONS:
+        tool=registry.get(name)
+        if tool is not None and not tool.argument_errors(arguments):
+            effective=tool.effective_arguments(arguments)
+            try:
+                reads=set(dataset_arguments_for_tool(registry,name,effective))
+                reads.update(operation_sources(name,effective))
+            except (ValueError,KeyError,TypeError) as exc:
+                raise ContractError('invalid_tool_arguments','实际输入来源参数不合法。',
+                    fault_scope='call',recoverability='correct_proposal') from exc
+            if name=='start_analysis':reads.update(effective['datasets'])
+            if name=='ask_user_question':
+                from data_agent.agent.publication.contracts import strict_loads,encode
+                # Decode only the two declared structured inputs, into a local
+                # copy. The actual action and its original wire stay unchanged.
+                structured=dict(arguments)
+                for key in ('measurement_mapping','necessary_scope'):
+                    value=structured.get(key)
+                    if isinstance(value,str) and value:
+                        try:structured[key]=strict_loads(value)
+                        except ContractError as exc:
+                            raise ContractError(exc.code,str(exc),path=[key,*exc.path],
+                                fault_scope='call',recoverability='correct_proposal') from exc
+                        if not isinstance(structured[key],dict):
+                            raise ContractError('invalid_tool_arguments','确认提议必须是JSON对象。',
+                                path=[key],fault_scope='call',recoverability='correct_proposal')
+                errors=tool.argument_errors(structured)
+                if errors:
+                    raise ContractError('invalid_tool_arguments',encode(errors),path=errors[0]['path'],
+                        fault_scope='call',recoverability='correct_proposal')
+                mapping=structured.get('measurement_mapping')
+                if isinstance(mapping,dict):reads.add(mapping['dataset'])
+                necessary=structured.get('necessary_scope')
+                if isinstance(necessary,dict):
+                    scopes=[]
+                    for choice in necessary.get('choices',[necessary]):
+                        for result in choice.get('results',()):
+                            scopes.append(result['scope'])
+                            if 'replaces' in result:scopes.append(result['replaces']['scope'])
+                    for amendment in necessary.get('amendments',()):
+                        scopes.append(amendment['before'])
+                        scopes.extend(result['scope'] for result in amendment['after'])
+                    for scope in scopes:reads.update(scope.get('datasets',()))
+            request_text=_without_upload_footer(root['original_text'],uploads)
+            aliases=_named_upload_alias_clauses(request_text,uploads)
+            # An allowed input operation proves no analysis permission. Keep
+            # the original veto even when registration yielded an open binding
+            # and C14 selected the tool. This precedes declarers and raw reads.
+            if any(_analysis_source_excluded(request_text,dataset,uploads,aliases,
+                    identity=identities.get(dataset)) for dataset in reads):
+                deny_action()
     origins = _upload_origins(uploads)
     input_tickets = {dataset: tickets for dataset, identity in identities.items()
                      if (tickets := _source_tickets(identity, origins))}
@@ -257,8 +313,6 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
     scoped = restricted or any(binding['measurements'] for binding in bindings.values())
     if not scoped and not unauthorized:
         return
-    from data_agent.agent.execution_scope import dataset_arguments_for_tool
-    from data_agent.tools.registry import registry
     tool = registry.get(name)
     if tool is None or tool.argument_errors(arguments):
         return

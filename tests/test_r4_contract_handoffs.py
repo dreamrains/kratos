@@ -1,4 +1,4 @@
-from tests.support.component_drafts import component_snapshot
+from data_agent.agent.publication.snapshots import snapshot_for_turn
 from tests.support.rewrite_author import rewrite_response
 from tests.support.review_observation import observe_review, observed_turn
 """R4 owner handoffs; fixed authors do not qualify natural model semantics."""
@@ -98,16 +98,28 @@ def test_product_node_uses_original_slot_and_fresh_guards_without_prose_fallback
     slot = next(iter(json.loads(frame.view_json)['product_slots']))
     item = {'product':slot}
     if fault=='unoffered': item['product']='product_99999'
-    elif fault=='malformed_node': item['text']='不能从文字补选或制造事实'
+    elif fault=='malformed_node':
+        # Challenge an optional measured product: required 12/120 products are
+        # host-owned and survive even when the model's only node is malformed.
+        slot=next(key for key,row in json.loads(frame.view_json)['product_slots'].items()
+            if row['kind']=='claim' and row['target'].get('statistic')=='mean')
+        item={'product':slot,'text':'不能从文字补选或制造事实'}
     else:
         receipt = next(r for r in loop.context.analysis_state.tool_receipts if r.get('product_ref'))
         path = cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
         path.write_bytes(path.read_bytes()+b' ')
     response = _submission(frame, {'content':[item]})
     if fault=='malformed_node':
+        # Component retention after the existing B allowance. The normal
+        # one-shot repair path has separate actual AgentLoop witnesses.
+        loop._turn_finalization_recovery_used=True
         draft = prepare_terminal_draft(loop, response).as_dict()
-        assert not [p for s in draft['sections'] for p in s['parts'] if p['kind']=='claim']
+        claims=json.loads(frame.products_json)['claim']
+        retained=[claims[p['ref']] for s in draft['sections'] for p in s['parts'] if p['kind']=='claim']
+        assert {c['target']['statistic']:c['value'] for c in retained}=={'rows':12,'sum':120}
+        assert all(p['kind']!='text' for s in draft['sections'] for p in s['parts'])
         assert draft['issues'][0]['code']=='typed_terminal_schema'
+        assert draft['issues'][0]['submitted_part']==item
     else:
         with pytest.raises(ContractError): prepare_terminal_draft(loop, response)
     assert not loop.context.analysis_state.accepted_answers
@@ -246,6 +258,7 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     from tests.support.publication_runtime import prepare_original_request
     from tests.support.execution_authorization import FixedAuthorizationClient
     from data_agent.agent.execution_authorization import authorize_once
+    from data_agent.llm.client import ToolCall
 
     class Author(FixedAuthorizationClient):
         def chat(self, *args, **kwargs):
@@ -260,7 +273,10 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     root = prepare_original_request(loop, '仅解释比较两期均值和合计的差别，无需计算数据。')
     author = Author(permitted='none')
     loop.auxiliary_llm_client = author
-    authorize_once(loop)
+    # A concrete unwanted proposal triggers this kernel authorization probe;
+    # consultation alone no longer requests an empty C14. It must grant none.
+    proposal=ToolCall('source-ref-probe','tool_search',{'keyword':'describe_dataset'})
+    authorize_once(loop,proposed=[proposal])
     record = root['execution_authorization']
     assert len(author.requests)==1
     assert author.requests[0]['reason_sources']=={'current_request':{
@@ -271,7 +287,7 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     assert json.loads(original['tool_calls'][0]['raw_arguments'])==original['tool_calls'][0]['arguments']
     assert record['status']==('decided' if reason=='current_request' else 'rejected')
     assert record['allowed_contracts']=={} and not loop.context.analysis_state.tool_receipts
-    host = component_snapshot(loop).as_dict()
+    host = snapshot_for_turn(loop).as_dict()
     current = next(r for r in host['requirements'] if r['id']==root['id'])
     if reason!='current_request':
         assert current['execution_boundary']=={'source_message_ref':root['source_message_ref'],

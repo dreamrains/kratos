@@ -231,3 +231,35 @@ def test_m04_duplicate_candidate_proposal_grants_no_second_permission_or_receipt
     assert len(receipts) == 1
     assert _issues(events) == {CANDIDATES[0].id: 'study_proposal_pending'}
     assert run['durable']['status'] == 'completed'
+
+
+@pytest.mark.parametrize('question_kind',['advisory','measurement_mapping'])
+def test_m04_candidates_and_a_question_cannot_replace_actual_tests(tmp_path,isolated_storage,monkeypatch,question_kind):
+    original_chat=SplitAuthor.chat
+    def prefix_only(self,*args,**kwargs):
+        response=original_chat(self,*args,**kwargs)
+        if response.tool_calls and response.tool_calls[0].name=='submit_answer':
+            response.tool_calls[0].arguments['content']=[{'purpose':'limitation',
+                'text':'尚未派发实际检验，当前没有已核支持或反证。'}]
+        return response
+    monkeypatch.setattr(SplitAuthor,'chat',prefix_only)
+    question=ToolCall('study-question','ask_user_question',{
+        'question':'请选择说明方式','options':[{'label':'按时间'},{'label':'按方法'}]})
+    if question_kind=='measurement_mapping':
+        # A real original term and current field, submitted as a typed proposal.
+        # It is not an executed card or evidence that the semantic mapping fits.
+        assert M04_PROMPT.count('当前 v1 数据')==1
+        question=ToolCall('study-question','ask_user_question',{'question':'请确认字段含义',
+            'measurement_mapping':{'exact_span':'当前 v1 数据','dataset':'M04-hyp-v1','column':'amount'}})
+    run=run_m04(tmp_path,[FIRST,[*CANDIDATES,question]])
+    assert run['author'].sequence==['main','main','terminal']
+    assert not run['author'].authorizations
+    assert not _receipts(run['loop'],'propose_hypotheses','describe_dataset','compare_periods')
+    assert not run['loop']._confirmation_runtime()._store(run['loop'].session_id).load_records()
+    issues={CANDIDATES[0].id:'study_proposal_pending'}
+    if question_kind=='measurement_mapping':issues[question.id]='study_proposal_pending'
+    else:
+        message=next(m for m in run['loop'].messages if m.get('tool_call_id')==question.id)
+        assert '无需用户确认' in message['content']
+    assert _issues(run['events'])==issues
+    assert run['answer'] and all(o['status']!='answered' for o in run['answer']['requirement_outcomes'])

@@ -1,5 +1,5 @@
 """diag06 unchanged typed proposals against original owned results, no Provider."""
-from tests.support.component_drafts import component_snapshot
+from data_agent.agent.publication.snapshots import snapshot_for_turn
 from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
 import hashlib
@@ -45,15 +45,11 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
+    from jsonschema import Draft7Validator
     _, cfg = engine
     loop = _original_loop(cfg)
-    import data_agent.agent.publication.runtime as runtime
     original_view=json.loads((ORIGINAL/f'original-request-view-{number:02}.json').read_text('utf-8'))
-    # Replay the original provided fact/scope view as well as the unchanged
-    # response. Full original proofs and currentness are still checked by host.
-    monkeypatch.setattr(runtime,'model_publication_context',lambda *a,**k:deepcopy(original_view))
     raw = (ORIGINAL/f'original-terminal-{number:02}.json').read_text('utf-8')
     captured = []
     def transport(**request):
@@ -76,19 +72,21 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
         from data_agent.agent.publication.turns import RequestFrame, terminal_tool_definitions
         from data_agent.agent.request_context import request_source_view
         from data_agent.llm.client import bind_request_frame,StreamComplete
-        # The explicit offered archive view was already supplied above. Bind
-        # actual canonical offsets and current read-only snapshot correlation;
-        # no request root, permission, receipt or successful product is added.
+        from tests.support.component_drafts import component_snapshot
+        # The old component is historical read-only evidence. It cannot supply
+        # a canonical root or sign a current authoring frame.
         actual_snapshot=component_snapshot(loop).as_dict()
-        loop._publication_terminal_requirements=deepcopy(actual_snapshot['requirements'])
-        loop._publication_terminal_products={kind:{item['id']:deepcopy(item) for item in actual_snapshot[key]}
-            for kind,key in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
         loop._publication_request_source=request_source_view(loop)
         loop._publication_request_view=deepcopy(original_view)
         tools=terminal_tool_definitions(loop)
-        frame=RequestFrame.capture(loop,tools=tools)
-        loop._active_request_frame=frame
-        with bind_request_frame(frame):
+        before=deepcopy(loop.context.analysis_state.__dict__)
+        with pytest.raises(ContractError) as error:RequestFrame.capture(loop,tools=tools)
+        assert error.value.code=='request_source_view'
+        with pytest.raises(ContractError) as error:snapshot_for_turn(loop)
+        assert error.value.code=='request_origin'
+        # Decode unchanged raw bytes through the real SDK seam, with no current
+        # request frame. This parser check grants no business/terminal admission.
+        with bind_request_frame(None):
             system='<accepted_answer_contract>Archived original SDK parser/host-owner negative.</accepted_answer_contract>\n'+json.dumps(original_view,ensure_ascii=False)
             if streaming:
                 decoded=list(loop.client.stream_chat_structured(messages=loop._provider_messages(),system=system,tools=tools))
@@ -96,13 +94,12 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
             else:
                 response=loop.client.chat(messages=loop._provider_messages(),system=system,tools=tools)
         assert response.tool_calls[0].raw_arguments==raw
+        assert response.tool_calls[0].arguments==json.loads(raw)
+        assert response.request_frame is None
         assert len(captured)==1
-        # The typed-to-local-publisher contract now also checks offered context
-        # proofs. These copied absolute roots were never fresh permission grants.
-        # Do not resign them. The offered-subset invariant is checked below with
-        # independently produced current proofs and the same actual SDK path.
-        with pytest.raises(ContractError) as error:prepare_terminal_draft(loop,response)
-        assert error.value.code=='answer_owner'
+        current=next(t['parameters'] for t in tools if t['name']=='submit_answer')
+        errors=list(Draft7Validator(current).iter_errors(response.tool_calls[0].arguments))
+        assert errors and any('goal_refs' in e.message or 'claim_refs' in e.message for e in errors)
         view=json.loads(captured[0]['messages'][0]['content'].split('</accepted_answer_contract>\n',1)[1])
         visible={c[0] for c in view['claims']}
         assert len(visible)==2
@@ -111,7 +108,8 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
         # The immutable archive keeps its original absolute permission roots.
         # Moving it cannot regrant those roots or sign a completed old task.
         # Fresh normal-App tests separately require both mandatory deliveries.
-        assert loop._publication_runtime[1].as_dict()['requirements'][0]['gap']['status']=='evidence_insufficient'
+        assert actual_snapshot['requirements'][0]['gap']['status']=='not_computed'
+        assert loop.context.analysis_state.__dict__==before
         assert not loop.context.analysis_state.accepted_answers
 
 
@@ -123,7 +121,7 @@ def test_current_proofs_cannot_authorize_products_omitted_from_actual_offered_co
     import data_agent.agent.publication.runtime as runtime
     loop,_=engine
     _computed(loop)
-    host=component_snapshot(loop).as_dict()
+    host=snapshot_for_turn(loop).as_dict()
     required={c['id'] for c in host['claims'] if c.get('target',{}).get('statistic') in {'rows','sum'}}
     assert len(required)==2
     actual=runtime.model_publication_context
@@ -138,7 +136,7 @@ def test_current_proofs_cannot_authorize_products_omitted_from_actual_offered_co
         for p in ('interpretation','limitation','conditional_action')]})
     with pytest.raises(ContractError) as error:prepare_terminal_draft(loop,response)
     assert error.value.code=='request_context_view'
-    assert component_snapshot(loop).as_dict()==host
+    assert snapshot_for_turn(loop).as_dict()==host
     assert not loop.context.analysis_state.accepted_answers
 
 

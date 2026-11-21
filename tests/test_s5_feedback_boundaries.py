@@ -32,7 +32,15 @@ def test_executable_parameters_use_one_native_contract_before_and_after_registra
     _original_plan(loop)
     current={d['name']:d for d in loop._tools_for_current_round()}
     assert 'record_analysis_plan' not in initial and 'record_analysis_plan' not in current
-    assert initial['describe_dataset']==current['describe_dataset']==registry.get('describe_dataset').to_llm_schema()
+    base=registry.get('describe_dataset').to_llm_schema()
+    assert initial['describe_dataset']==base
+    scoped=deepcopy(current['describe_dataset'])
+    units=scoped['parameters']['properties']['source_unit_columns']
+    assert units['additionalProperties'].pop('enum')==['channel','order_id']
+    assert units['description']==('只有明确知道实际文本列承载所选指标的单位时才填写。'
+        '不能把数值列或普通维度当单位，未声明单位就省略本项。')
+    units['description']=base['parameters']['properties']['source_unit_columns']['description']
+    assert scoped==base
     assert 'turn_proposal' not in current['submit_answer']['parameters']['properties']
 
 
@@ -183,7 +191,7 @@ def test_driver_collects_closed_failure_then_runs_other_scenario(tmp_path, monke
     monkeypatch.setattr(driver, "_snapshot", lambda *a: {})
     monkeypatch.setattr(driver, "_check_turn_publication", lambda *a: None)
     monkeypatch.setattr(driver, "_json", lambda *a: {"messages": [], "run_state": {"status": "completed"}})
-    monkeypatch.setattr(driver, "_ledger_state", lambda *a: {"closed_failure_calls": [1], "failed": 1})
+    monkeypatch.setattr(driver, "_ledger_state", lambda *a, **kw: {"closed_failure_calls": [1], "failed": 1})
     monkeypatch.setattr(sys, "argv", ["driver", "--base-url", "http://offline", "--run-dir", str(tmp_path)])
     driver.main()
     assert sent == ["first", "independent"]
@@ -267,7 +275,7 @@ def test_diagnostic_driver_preserves_original_upload_timing(tmp_path, monkeypatc
     # terminal; it signs neither an actual browser nor Provider acceptance.
     monkeypatch.setattr(driver.sys, 'stdin', type('RetainedTTY',(),{'isatty':lambda self:True})())
     monkeypatch.setattr(driver, "_json", lambda *a: {"messages":[], "run_state":{"status":"completed"}})
-    monkeypatch.setattr(driver, "_ledger_state", lambda *a: {"started":0})
+    monkeypatch.setattr(driver, "_ledger_state", lambda *a, **kw: {"started":0})
     monkeypatch.setattr(sys, "argv", ["driver", "--base-url", "http://offline", "--run-dir", str(tmp_path)])
     driver.main()
     assert uploaded == expected

@@ -161,7 +161,7 @@ def test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_ans
     from data_agent.agent.publication.accepted_answers import read_answer
     accepted=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert accepted['body']==body and accepted['audit_status']=='reviewed'
-    assert [r['text'] for r in model.audit_requests[0]['shared_user_requests']]==['说明分析方法']
+    assert [r['text'] for r in model.audit_requests[0]['parts'].values() if r['kind']=='request']==['说明分析方法']
     assert not accepted['source_snapshot']['claims']
 
 
@@ -239,6 +239,6 @@ def test_streaming_turn_wraps_up_long_tool_loops(engine,monkeypatch):
     from data_agent.agent.publication.accepted_answers import read_answer
     accepted=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert accepted['body']==body and accepted['audit_status']=='reviewed'
-    assert [r['text'] for r in model.audit_requests[0]['shared_user_requests']]==['说明分析步骤']
+    assert [r['text'] for r in model.audit_requests[0]['parts'].values() if r['kind']=='request']==['说明分析步骤']
     assert not accepted['source_snapshot']['claims']
     assert not [e for e in events if e['type']=='error']

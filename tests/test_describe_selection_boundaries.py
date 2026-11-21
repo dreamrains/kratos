@@ -1,8 +1,7 @@
-"""Queued source only: real describe computations and native admission boundaries.
+"""Real describe computations and native admission boundaries.
 
 Authored values below come from the retained field_source fixture. These tests
 never call the proposed selection helper to manufacture an expected result.
-Apply only after root releases candidate freezes and integrates owner fixes.
 """
 import json
 import math
@@ -18,10 +17,10 @@ from tests.support.publication_runtime import kernel_request_frame, native_tool_
 NUMERIC_COLUMNS = {'amount', 'Amount', 'profit', 'user_id'}
 
 
-def _original_source(loop, *, risk=False):
+def _original_source(loop, *, risk=False, request):
     frame = _source(loop)
     kernel_request_frame(loop, ['start_analysis', 'describe_dataset'],
-        '按本次明确选择交付field_source的独立行数、数值或完整概况；日期只代表已观测范围。')
+        request)
     if risk:
         _producer_risk(loop, frame, 'amount')
     else:
@@ -57,39 +56,38 @@ def _observed_date_only(result):
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
-def test_explicit_row_and_one_column_selection_control_real_computation(engine, monkeypatch, route):
+@pytest.mark.parametrize('selection',['rows','Amount'])
+def test_explicit_row_and_one_column_selection_control_real_computation(engine, monkeypatch, route, selection):
     from data_agent.agent.publication.native import resolve_native_products
     loop, _ = engine
-    _original_source(loop, risk=True)
-    _begin_business(loop, route)
-    arguments = {'name': 'field_source', 'record_count': True, 'sum_columns': []}
+    # These are independent kernel method choices, each with its own actual
+    # request and sole authorization. A completed row step grants no later read.
+    _original_source(loop, risk=True, request=(
+        '只交付 field_source 的记录数；不计算字段数值。' if selection=='rows' else
+        '只计算 field_source 原大写 Amount 的合计和完整描述性统计。'))
+    arguments = {'name':'field_source','record_count':selection=='rows',
+        'sum_columns':[] if selection=='rows' else ['Amount']}
+    _begin_business(loop,route,[('describe_dataset',arguments)])
     with monkeypatch.context() as observed:
-        calls = _reject_unselected_numeric_work(observed, NUMERIC_COLUMNS)
-        receipt, rows = native_tool_receipt(loop, route, 'describe_dataset', arguments)
-    assert receipt, rows
-    assert calls == []
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
-    assert rows['shape'] == {'rows': 12, 'columns': 6}
-    assert not any(field.get('stats') for field in rows['field_statistics'])
-    _observed_date_only(rows)
-    claims, _ = resolve_native_products(session_id=loop.session_id, receipt_id=receipt)
-    assert any(c['target'].get('statistic') == 'rows' and c['value'] == 12 for c in claims)
-    assert not any(c['target'].get('metric') in NUMERIC_COLUMNS for c in claims)
-
-    # The original uppercase column is a different selected source field.
-    # Its full statistics remain legal auxiliary products, not mandatory tasks.
-    arguments = {'name': 'field_source', 'record_count': False, 'sum_columns': ['Amount']}
-    with monkeypatch.context() as observed:
-        _reject_unselected_numeric_work(observed, NUMERIC_COLUMNS - {'Amount'})
+        calls=_reject_unselected_numeric_work(observed, NUMERIC_COLUMNS if selection=='rows' else NUMERIC_COLUMNS-{'Amount'})
         receipt, selected = native_tool_receipt(loop, route, 'describe_dataset', arguments)
     assert receipt, selected
+    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert selected['shape']=={'rows':12,'columns':6}
+    _observed_date_only(selected)
+    claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=receipt)
+    if selection=='rows':
+        assert calls==[]
+        assert not any(field.get('stats') for field in selected['field_statistics'])
+        assert any(c['target'].get('statistic')=='rows' and c['value']==12 for c in claims)
+        assert not any(c['target'].get('metric') in NUMERIC_COLUMNS for c in claims)
+        return
+    # The original uppercase field differs from the unresolved lowercase field.
     computed = [field for field in selected['field_statistics'] if field.get('stats')]
     assert [field['name'] for field in computed] == ['Amount']
     assert computed[0]['stats'] == pytest.approx({
         'sum': 1278, 'mean': 106.5, 'std': math.sqrt(13), 'min': 101,
         '25%': 103.75, '50%': 106.5, '75%': 109.25, 'max': 112})
-    _observed_date_only(selected)
-    claims, _ = resolve_native_products(session_id=loop.session_id, receipt_id=receipt)
     assert not any(c['target'].get('statistic') == 'rows' for c in claims)
     assert {c['target']['metric'] for c in claims if c['target'].get('metric')} == {'Amount'}
     assert any(c['target'].get('statistic') == 'mean' and c['value'] == 106.5 for c in claims)
@@ -100,25 +98,20 @@ def test_explicit_row_and_one_column_selection_control_real_computation(engine, 
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
-@pytest.mark.parametrize('count', [True, False], ids=['formal_rows_plus_profile', 'bounded_profile'])
+@pytest.mark.parametrize('count', [True, False, None], ids=['formal_rows_plus_profile', 'bounded_profile','name_only_before_business'])
 def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(engine, monkeypatch, route, count):
     from data_agent.tools.registry import registry
     loop, _ = engine
-    _original_source(loop)
+    _original_source(loop,request='交付 field_source 默认完整概况，保留所有字段及其默认统计；日期只代表已观测范围。')
     assert not registry.get('describe_dataset').argument_errors({'name': 'field_source'})
     assert registry.get('describe_dataset').argument_errors({'name': 'field_source', 'sum_columns': None})
-    # Name-only keeps its bounded-exploration status and original wire args.
-    name_only = {'name': 'field_source'}
-    receipt, first = native_tool_receipt(loop, route, 'describe_dataset', name_only)
-    assert receipt, first
-    original_receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt)
-    assert original_receipt['arguments'] == name_only
-    assert not original_receipt.get('required_delivery_ids') and not original_receipt.get('product_ref')
-    _begin_business(loop, route)
-    # Each legal invocation has a fresh engine/request lifetime. A completed
-    # record_count=True step does not grant a later empty profile raw reads.
-    values = [first]
-    arguments = {'name': 'field_source', 'record_count': count}
+    arguments={'name':'field_source',**({'record_count':count} if count is not None else {})}
+    if count is not None:
+        actions=[('describe_dataset',arguments)]
+        if count:actions.append(('describe_dataset',{'name':'field_source','record_count':False}))
+        _begin_business(loop,route,actions)
+    # The name-only mode really runs before business registration. Other modes
+    # have separate fresh requests, never a second grant from its old receipt.
     receipt, result = native_tool_receipt(loop, route, 'describe_dataset', arguments)
     assert receipt, result
     actual = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt)
@@ -127,8 +120,7 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
         assert actual.get('exploration_only') is True
         assert not actual.get('required_delivery_ids') and not actual.get('product_ref')
         assert not actual.get('plan_id') and not actual.get('step_id')
-    values.append(result)
-    for result in values:
+    for result in [result]:
         assert [field['name'] for field in result['fields']] == [
             'day', 'amount', 'Amount', 'profit', 'group', 'user_id']
         assert [field['name'] for field in result['field_statistics']] == [
@@ -174,8 +166,9 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
 @pytest.mark.parametrize('profile_arguments', [{}, {'record_count': True}], ids=['name_only', 'formal_rows_plus_full_profile'])
 def test_default_profile_risk_precedes_physical_statistics_but_explicit_rows_is_independent(engine, monkeypatch, route, profile_arguments):
     loop, _ = engine
-    _original_source(loop, risk=True)
-    _begin_business(loop, route)
+    _original_source(loop,risk=True,request='请求 field_source 默认完整概况，保留所有字段及其统计；先解决影响统计的字段解释。')
+    arguments={'name':'field_source',**profile_arguments}
+    _begin_business(loop, route, [('describe_dataset',arguments)])
     # The existing explicit-row/Amount test above now carries this exact
     # real-risk row-only positive. Here the requested default profile starts
     # before any completed step; synthesis never grants a new raw read.
@@ -183,7 +176,7 @@ def test_default_profile_risk_precedes_physical_statistics_but_explicit_rows_is_
     with monkeypatch.context() as observed:
         calls = _reject_unselected_numeric_work(observed, NUMERIC_COLUMNS)
         receipt, pending = native_tool_receipt(loop, route, 'describe_dataset',
-            {'name': 'field_source', **profile_arguments})
+            arguments)
     assert not receipt and pending['status'] == 'suspended', pending
     assert 'amount' in pending['question']
     assert calls == []

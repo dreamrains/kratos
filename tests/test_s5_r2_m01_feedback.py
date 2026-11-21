@@ -183,18 +183,27 @@ def test_synthesis_hidden_raw_view_does_not_claim_sources_are_absent(engine):
 
 
 def test_real_empty_workspace_keeps_missing_data_recovery(engine):
+    from tests.support.publication_runtime import _NativeProductModel
+    from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     loop.context.workspace.remove('orders')
-    loop._reset_turn_tracking()
     original = '请分析上传数据，当前还没有上传。'
-    loop.messages.append({'role': 'user', 'content': original, 'request_id': 'missing-source'})
-    loop._prepare_analysis_turn(original)
-    # Preserve the existing explicit data-analysis/no-source prompt branch;
-    # this intent object does not grant any tool or source permission.
-
-
+    # The retired intent flag/prompt marker is no longer a decision owner.
+    # Exercise the unchanged question through the normal turn, with an explicit
+    # independent missing-data author/reviewer; no tool or source is granted.
+    model=_NativeProductModel('当前没有可分析的数据，请上传数据文件。',None,None,None,[],
+        expected_result_available=False,authorization_permissions='none')
+    loop.client=loop.auxiliary_llm_client=model
+    response=loop.run_turn_structured(original)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert not loop.context.workspace.list_datasets()
-    assert '<no_data_recovery>' in loop._get_system_prompt()
+    assert '当前没有可分析的数据' in response.content and '上传数据文件' in response.content
+    assert answer['body']==response.content
+    assert not answer['source_snapshot']['claims'] and not loop.context.analysis_state.tool_receipts
+    assert not loop.context.analysis_state.analysis_plan and not model.authorization_requests
+    assert len(model.audit_requests)==1
+    assert [p['text'] for p in model.audit_requests[0]['parts'].values() if p['kind']=='request']==[original]
+    assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
 
 
 def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_reject_tamper(engine, tmp_path):

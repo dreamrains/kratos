@@ -179,7 +179,7 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     assert len(state.tool_receipts) == before
 
 
-@pytest.mark.parametrize('prefix',['文件','附件','本轮附件'])
+@pytest.mark.parametrize('prefix',['文件','附件','本轮附件','本附件'])
 @pytest.mark.parametrize('filename',['a.csv','b.csv'])
 @pytest.mark.parametrize('quote',['','`'])
 def test_later_named_file_prohibition_keeps_the_actual_source_boundary(prefix,filename,quote):
@@ -187,6 +187,143 @@ def test_later_named_file_prohibition_keeps_the_actual_source_boundary(prefix,fi
     root={'request_upload_sources':{'a':{'filename':'a.csv'}},
           'original_text':'加载a.csv将其命名为a。不要加载'+prefix+quote+filename+quote+'。'}
     assert upload_input_requested(root,'a','load_data','a') is (filename!='a.csv')
+
+
+@pytest.mark.parametrize('fault',['current','multiple','duplicate_filename','wrong_alias','negative','standby','forbidden',
+                                'only_statistics','only_analysis'])
+def test_this_attachment_alias_keeps_single_ticket_and_original_prohibitions(fault):
+    from data_agent.agent.request_requirements import upload_input_requested,_analysis_source_excluded
+    original='请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。'
+    uploads={'M06-promo':{'filename':'M06-promo.csv'}}
+    if fault in {'multiple','duplicate_filename'}:
+        uploads['other']={'filename':'M06-promo.csv' if fault=='duplicate_filename' else 'other.csv'}
+    if fault=='negative':original='不要'+original
+    if fault=='standby':original+='本附件仅供备用。'
+    if fault=='forbidden':original+='不要读取或加载本附件。'
+    if fault=='only_statistics':original+='不要统计本附件。'
+    if fault=='only_analysis':original+='不要分析本附件。'
+    target='another_alias' if fault=='wrong_alias' else 'm06_promo'
+    root={'original_text':original,'request_upload_sources':uploads}
+    assert upload_input_requested(root,'M06-promo','load_data',target) is (fault in {'current','only_statistics','only_analysis'})
+    if len(uploads)>1:assert not upload_input_requested(root,'other','load_data',target)
+    if fault in {'standby','forbidden','only_statistics','only_analysis'}:
+        identity={'source_origins':[{'source_id':'actual-fixture-ticket'}]}
+        uploads['M06-promo']['identity']=identity
+        assert _analysis_source_excluded(original,'M06-promo',uploads,[])
+        assert _analysis_source_excluded(original,'m06_promo',uploads,[],identity=identity)
+
+
+@pytest.mark.parametrize('restriction',['不要统计本附件。','不要分析本附件。','不要读取或加载本附件。'])
+@pytest.mark.parametrize('consumer',['describe_dataset','run_python','ask_user_question'])
+def test_this_attachment_prohibitions_follow_actual_load_alias_before_computation(engine,monkeypatch,restriction,consumer):
+    from data_agent.tools.registry import registry
+    main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
+    sid='this_attachment_'+str(len(restriction))
+    calls=[]
+    monkeypatch.setattr(registry,'_before_hooks',[*registry._before_hooks,
+        lambda name,args:calls.append(name)])
+    with app.test_client() as http:
+        ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n'+b'10\n'*12),'M06-promo.csv')},
+            content_type='multipart/form-data').get_json()
+        argument={'name':'m06_promo','record_count':True,'sum_columns':['amount']}
+        if consumer=='run_python':argument={'code':"result = {'checks': []}",'inputs':['m06_promo'],
+            'outputs':[{'key':'checks','kind':'table'}]}
+        if consumer=='ask_user_question':argument={'question':'请确认amount字段含义',
+            'measurement_mapping':{'exact_span':'amount','dataset':'m06_promo','column':'amount'}}
+        assert not registry.get(consumer).argument_errors(argument)
+        main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}),
+            ('start_analysis',{'datasets':['m06_promo']}),(consumer,argument)]
+        events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[ticket],
+            'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。'+restriction}))
+    state=manager.get(sid).context.analysis_state
+    loads=[r for r in state.tool_receipts if r['tool_name']=='load_data']
+    assert len(loads)==(0 if '读取' in restriction else 1),events
+    if loads:
+        assert loads[0]['arguments']=={'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}
+        assert loads[0]['operation_binding']['input_file']['sha256']==ticket['sha256']
+    assert consumer not in calls
+    assert not any(r['tool_name']==consumer for r in state.tool_receipts)
+    assert any(kind=='tool_issue' for kind,_ in events)
+    assert len(review.authorization_requests)<=1
+
+
+@pytest.mark.parametrize('filename',['M06-promo.csv','本附件.csv','this attachment.csv','本轮附件.csv'])
+@pytest.mark.parametrize('prohibited',['backup.csv','本附件.csv','this attachment.csv','本轮附件.csv'])
+def test_attachment_words_inside_a_full_filename_keep_exact_ticket_identity(filename,prohibited):
+    from data_agent.agent.request_requirements import upload_input_requested,_analysis_source_excluded
+    original='请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取'+prohibited+'。'
+    uploads={'current_ticket':{'filename':filename}}
+    root={'original_text':original,'request_upload_sources':uploads}
+    assert upload_input_requested(root,'current_ticket','load_data','m06_promo') is (filename!=prohibited)
+    assert _analysis_source_excluded(original,'current_ticket',uploads,[]) is (filename==prohibited)
+
+
+@pytest.mark.parametrize('filename',['M06-promo.csv','本附件.csv'])
+def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_http(engine,filename):
+    main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
+    with app.test_client() as http:
+        ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n'+b'10\n'*12),filename)},
+            content_type='multipart/form-data').get_json()
+        main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}),
+            ('start_analysis',{'datasets':['m06_promo']}),
+            ('describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})]
+        events=_events(http.post('/api/chat',json={'session_id':'exact_attachment_filename','uploads':[ticket],
+            'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。'}))
+    state=manager.get('exact_attachment_filename').context.analysis_state
+    loads=[r for r in state.tool_receipts if r['tool_name']=='load_data']
+    measured=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    if filename=='本附件.csv':
+        assert not loads and not measured,events
+    else:
+        assert len(loads)==len(measured)==1,events
+        assert loads[0]['operation_binding']['input_file']['sha256']==ticket['sha256']
+        assert measured[0]['arguments']=={'name':'m06_promo','record_count':True,'sum_columns':['amount']}
+        from data_agent.agent.publication.native import resolve_native_products
+        from data_agent.agent.context import use_agent_context
+        loop=manager.get('exact_attachment_filename')
+        with use_agent_context(loop.context):
+            claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=measured[0]['id'])
+        assert {c['target']['statistic']:c['value'] for c in claims
+            if c['target'].get('statistic') in {'rows','sum'}}=={'rows':12,'sum':120}
+
+
+def test_late_c14_after_actual_input_still_refuses_an_external_source_write(engine,monkeypatch):
+    import pandas as pd
+    from tests.support.execution_authorization import is_authorization_request
+    from data_agent.tools.registry import registry
+    main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
+    original_chat=review.chat
+    observed=[];physical=[];sid='late_c14_external_write'
+    monkeypatch.setattr(registry,'_before_hooks',[*registry._before_hooks,
+        lambda name,args:physical.append(name)])
+    def external_write(messages,system='',tools=None,**kwargs):
+        response=original_chat(messages,system=system,tools=tools,**kwargs)
+        if is_authorization_request(tools):
+            loop=manager.get(sid)
+            loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+            assert len(loads)==1
+            before=deepcopy(loop.context.workspace._publication_source_identities())
+            loop.context.workspace.add('m06_promo',pd.DataFrame({'amount':[999]*12}))
+            assert loop.context.workspace._publication_source_identities()!=before
+            observed.append(deepcopy(loads[0]))
+        return response
+    monkeypatch.setattr(review,'chat',external_write)
+    with app.test_client() as http:
+        ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n'+b'10\n'*12),'M06-promo.csv')},
+            content_type='multipart/form-data').get_json()
+        main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}),
+            ('start_analysis',{'datasets':['m06_promo']}),
+            ('describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})]
+        events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[ticket],
+            'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。'}))
+    state=manager.get(sid).context.analysis_state
+    assert len(observed)==len(review.authorization_requests)==1,events
+    assert 'describe_dataset' not in physical
+    assert not any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
+    assert observed[0] in state.tool_receipts
+    assert observed[0]['operation_binding']['input_file']['sha256']==ticket['sha256']
+    root=next(r for r in state.answer_requirements if r.get('request_root'))
+    assert root['execution_authorization']['status']=='unavailable'
 
 
 def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(engine,tmp_path):
