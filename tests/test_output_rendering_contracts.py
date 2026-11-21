@@ -60,7 +60,7 @@ def test_static_failure_is_receipted_once_and_exported_as_partial(context, monke
     assert meta['static_image']['status'] == 'failed'
     assert meta['static_image']['exception_type'] == 'RuntimeError'
     assert 'first attempt' in meta['static_image']['message']
-    assert len(attempts) == 1 and '静态图不可用' in result
+    assert len(attempts) == 1 and '静态图不可用' in result.to_cli()
     assert not list(root.glob('*.png'))
     exported = _validated_chart_entries(context.session_id)
     assert len(exported) == 1 and '静态图不可用' in exported[0]['markdown']
@@ -82,15 +82,22 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
     snapshot=component_snapshot(loop)
     payload=json.loads(draft(snapshot))
     payload["sections"][0]["parts"] += [
-        {"kind":"text","purpose":"interpretation","text":"零值证明未到期，ROI最高。","claim_refs":[snapshot.as_dict()["claims"][0]["id"]]},
-        {"kind":"text","purpose":"interpretation","text":"零值含义未知；排除零值不证明其为未观测。","claim_refs":[snapshot.as_dict()["claims"][0]["id"]]}]
+        {"kind":"text","purpose":"interpretation","text":"零值证明未到期，ROI最高。","claim_refs":[]},
+        {"kind":"text","purpose":"interpretation","text":"零值含义未知；排除零值不证明其为未观测。","claim_refs":[]}]
     calls=[]
     def scoped_audit(candidate):
         calls.append(candidate)
         # Frozen independent fixture decisions, not a product prose validator.
         from tests.support.audit_return import bind,document
-        return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":disposition,"reason":reason,"evidence_refs":p["requirement_ids"]+p["claim_refs"]}
-                for p,disposition,reason in zip(candidate["parts"],["reject","accept"],["no maturity or ROI evidence","descriptive boundary"])]))
+        text_parts = [p for p in candidate["parts"] if p["kind"] == "text"]
+        assert {p["text"] for p in text_parts} == {"零值证明未到期，ROI最高。", "零值含义未知；排除零值不证明其为未观测。"}
+        decisions = []
+        for part in candidate["parts"]:
+            bad = part["text"] == "零值证明未到期，ROI最高。"
+            decisions.append({"part_id": part["part_id"], "disposition": "reject" if bad else "accept",
+                "reason": "no maturity or ROI evidence" if bad else "descriptive boundary",
+                "evidence_refs": part["requirement_ids"] + part["claim_refs"]})
+        return bind(candidate, document(candidate, decisions))
     answer=compose_component(PublicationService(snapshot,auditor=scoped_audit), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     assert len(calls)==1 and "ROI最高" not in answer["body"]
     assert "零值含义未知" in answer["body"]
@@ -131,7 +138,7 @@ def test_combined_bar_labels_keep_full_identity_and_use_bounded_ticks(context):
     original = context.workspace.get('combinations').copy(deep=True)
     result = create_chart('bar', data='combinations', label_columns='region,channel,campaign',
                           y_col='revenue', title='组合收入')
-    assert 'Chart saved:' in result
+    assert 'Chart saved:' in result.to_cli()
     root = get_config().sessions_resolved / context.session_id / 'charts'
     meta = json.loads(next(root.glob('*.json')).read_text('utf8'))
     xaxis = meta['figure']['layout']['xaxis']
@@ -267,7 +274,11 @@ def test_business_ungrouped_ratio_table_uses_exact_values_and_original_operand_s
     body=claim_text(c)
     assert "| 0.423456789012345 | 未知 | 未知 | 未知 |" in body and "前期值" in body
     assert "| 前期 | 1.270370367037035 | 3 |" in body and "| 后期 | 7 | 0 |" in body
-    assert "cost 合计 ÷ orders 合计" in body and "零分母，比率未知" in body and "日均" not in body
+    assert "cost 合计 ÷ orders 合计" in body and "零分母，比率未知" in body
+    # The generic disclosure title names daily detail; the ratio has no daily
+    # values or columns. Preserve that method boundary instead of matching prose.
+    headers = {cell for table in table_rows(body) for cell in table[0]}
+    assert not headers & {"前期日均", "后期日均", "日均差值", "日均变化率"}
 
 
 def test_business_rendering_keeps_json_strings_literal_and_structured_data_complete():

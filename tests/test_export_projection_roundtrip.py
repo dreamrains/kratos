@@ -28,7 +28,7 @@ def test_public_history_and_both_export_scopes_share_confirmation_and_charts(tmp
         protocol = '<confirmation_response confirmation_id="c">\nOriginal question: methods\nUser answered: confirm_method\n</confirmation_response>'
         save_session([{"role":"user","content":"Analyze"}, {"role":"assistant","content":"Choose a method"}, {"role":"user","content":protocol},
                       {"role":"assistant","content":"","tool_calls":[]},
-                      {"role":"tool","content":chart},
+                      {"role":"tool","content":chart.to_cli()},
                       {"role":"assistant","content":"Fit and actual use the same result: 0.98240474."}], sid)
         client = create_app().test_client()
         snapshot = client.get(f"/api/sessions/{sid}").get_json()

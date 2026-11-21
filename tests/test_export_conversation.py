@@ -252,3 +252,131 @@ def test_s3_r07_historical_reply_collision_is_read_only(route):
     assert replies[0]["answer_ref"] == answer["answer_ref"]
     assert replies[1]["reply_id"].startswith("legacy_") and replies[1]["reply_id"] != answer["reply_id"]
     assert replies[1]["content"] == notice["content"] and not replies[1].get("answer_ref")
+
+
+_HOST_COMPARISON_DETAILS = '<details><summary>观测与日均详情</summary>'
+
+
+def test_host_comparison_disclosure_contains_real_tables_without_literal_markup():
+    from data_agent.agent.publication.renderer import _table
+    from data_agent.tools.report import _markdown_to_html
+
+    source = (_HOST_COMPARISON_DETAILS + '\n\n'
+              + _table(['时段', '原始数', '有效数'], [['前期', 12, 11], ['后期', 7, 7]])
+              + '\n\n</details>')
+    rendered = _markdown_to_html(source)
+    parsed = _Tags()
+    parsed.feed(rendered)
+    assert parsed.tags.count(('details', [])) == 1
+    assert parsed.tags.count(('summary', [])) == 1
+    assert parsed.tags.count(('table', [])) == 1
+    assert rendered.index('<details>') < rendered.index('<table>') < rendered.index('</details>')
+    assert '观测与日均详情' in ''.join(parsed.text)
+    assert '<details>' not in ''.join(parsed.text)
+    assert all(value in ''.join(parsed.text) for value in ['前期', '后期', '12', '11', '7'])
+
+
+@pytest.mark.parametrize('form', ['code', 'inline', 'cell', 'entities', 'attribute', 'other_summary', 'same_block_payload'])
+def test_literal_and_noncanonical_disclosures_remain_inert_in_exports(form):
+    from html import escape as html_escape
+    from data_agent.agent.publication.renderer import _table
+    from data_agent.tools.report import _markdown_to_html
+
+    marker = _HOST_COMPARISON_DETAILS + '\n\n正文\n\n</details>'
+    source = {
+        'code': '```html\n' + marker + '\n```',
+        'inline': '`' + _HOST_COMPARISON_DETAILS + '`',
+        'cell': _table(['原字段'], [[_HOST_COMPARISON_DETAILS]]),
+        'entities': html_escape(marker),
+        'attribute': marker.replace('<details>', '<details open ontoggle="bad()">'),
+        'other_summary': marker.replace('观测与日均详情', '原始用户输入'),
+        'same_block_payload': _HOST_COMPARISON_DETAILS + '<img src=x onerror=bad()>',
+    }[form]
+    rendered = _markdown_to_html(source)
+    parsed = _Tags()
+    parsed.feed(rendered)
+    assert not any(tag in {'details', 'summary'} for tag, _ in parsed.tags)
+    assert ('观测与日均详情' if form != 'other_summary' else '原始用户输入') in ''.join(parsed.text)
+    assert not any(key.startswith('on') for _, attrs in parsed.tags for key, _ in attrs)
+
+
+@pytest.mark.parametrize('payload', [
+    '<script>bad()</script>',
+    '<img src=x onerror="bad()">',
+    '<svg onload="bad()"><script>bad()</script></svg>',
+    '<iframe src="https://example.test/"></iframe>',
+    '<style>body{display:none}</style>',
+    '[click](javascript:bad)',
+    '[click](&#106;avascript:bad)',
+    '[click](data:text/html;base64,PHNjcmlwdD4=)',
+])
+def test_comparison_disclosure_never_enables_raw_payloads_or_unsafe_urls(payload):
+    from data_agent.tools.report import _markdown_to_html
+
+    rendered = _markdown_to_html(_HOST_COMPARISON_DETAILS + '\n\n' + payload + '\n\n</details>')
+    parsed = _Tags()
+    parsed.feed(rendered)
+    assert parsed.tags.count(('details', [])) == 1
+    assert not any(tag in {'script', 'img', 'svg', 'iframe', 'style'} for tag, _ in parsed.tags)
+    assert not any(key.lower().startswith('on') or key in {'href', 'src'}
+                   and str(value).lower().startswith(('javascript:', 'vbscript:', 'data:text/html'))
+                   for _, attrs in parsed.tags for key, value in attrs)
+
+
+@pytest.mark.parametrize('scenario', ['M01', 'M03'])
+def test_current_comparison_exports_render_same_saved_details_through_cold_http(
+        engine, tmp_path, monkeypatch, scenario):
+    from contextvars import Context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from tests.test_n2_publication_simplification import run_original
+    from tests.test_shared_contract_normal_chains import _app
+
+    from plotly.graph_objects import Figure
+    def unavailable_png(*args, **kwargs):
+        raise OSError('Optional PNG unavailable; original HTML is required.')
+    monkeypatch.setattr(Figure, 'to_image', unavailable_png)
+    loop, saved, answer, main, reviewer = run_original(engine, tmp_path, scenario)
+    count = answer['body'].count(_HOST_COMPARISON_DETAILS)
+    assert count == (5 if scenario == 'M01' else 6)
+    cfg = engine[1]
+    sid = loop.session_id
+    answer_path = cfg.sessions_resolved / sid / saved['answer_ref']['path']
+    original_bytes = answer_path.read_bytes()
+    receipts = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True)
+    calls = len(main.views), len(reviewer.wire)
+
+    def cold_exports():
+        app, manager = _app(object(), object())
+        with app.test_client() as http:
+            current = manager.get_or_create(session_id=sid)
+            with use_agent_context(current.context):
+                assert read_answer(sid, saved['answer_ref']) == answer
+            public = http.get('/api/sessions/' + sid).get_json()
+            formal, = [m for m in public['messages'] if m.get('answer_id') == answer['answer_id']]
+            for route in ('reply', 'session'):
+                if route == 'reply':
+                    response = http.post('/api/sessions/' + sid + '/export-reply', json={
+                        'reply_id': formal['reply_id'], 'format': 'html'})
+                else:
+                    response = http.get('/api/sessions/' + sid + '/export?format=html')
+                assert response.status_code == 200, response.get_json()
+                result = response.get_json()
+                artifact = result['artifact_path']
+                downloaded = http.get('/api/files/' + artifact)
+                assert downloaded.status_code == 200
+                raw = downloaded.get_data()
+                assert raw == (cfg.sessions_resolved.parent / artifact).read_bytes()
+                parsed = _Tags()
+                parsed.feed(raw.decode('utf-8'))
+                assert parsed.tags.count(('details', [])) == count
+                assert parsed.tags.count(('summary', [])) == count
+                assert '<details>' not in ''.join(parsed.text)
+                assert '观测与日均详情' in ''.join(parsed.text)
+                assert answer['answer_id'] in raw.decode('utf-8')
+                assert answer_path.read_bytes() == original_bytes
+            assert json.dumps(current.context.analysis_state.tool_receipts, sort_keys=True) == receipts
+            with use_agent_context(current.context):
+                assert read_answer(sid, saved['answer_ref']) == answer
+    Context().run(cold_exports)
+    assert (len(main.views), len(reviewer.wire)) == calls

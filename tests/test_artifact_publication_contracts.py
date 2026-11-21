@@ -269,7 +269,9 @@ def test_formal_chart_rejects_unrelated_or_stale_evidence(context, monkeypatch):
     assert json.loads(create_chart(**args))["error_code"] == "chart_evidence_binding_mismatch"
     receipt = state.add_tool_receipt({"id": "r", "result_sha256": "sha256:test", "data_identities": {"series": identity}})
     record["result_bindings"] = [{"receipt_id": "r", "result_sha256": receipt["result_sha256"], "data_identities": receipt["data_identities"]}]
-    assert create_chart(**args).startswith("Chart saved:")
+    current = create_chart(**args)
+    assert current.to_cli().startswith("Chart saved:")
+    assert current.artifacts and current.data["chart_metadata_sha256"].startswith("sha256:")
     context.workspace.add("series", pd.DataFrame({"x": [1, 2], "y": [50, 80]}))
     assert json.loads(create_chart(**args))["error_code"] == "chart_evidence_binding_mismatch"
 

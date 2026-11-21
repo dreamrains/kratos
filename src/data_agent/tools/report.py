@@ -47,6 +47,16 @@ class _ExportHTMLRenderer(mistune.HTMLRenderer):
             return html.replace('<p class="metadata">Supplemental chart / 补充图表</p>', '', 1)
         return super().link(text, url, title)
 
+    def block_html(self, html: str) -> str:
+        # These two attribute-free block tokens are emitted by the canonical
+        # comparison renderer. Tables between them still use Markdown parsing;
+        # arbitrary raw HTML, inline HTML and URLs keep their existing guards.
+        if html.rstrip("\n") in {
+            "<details><summary>观测与日均详情</summary>", "</details>",
+        }:
+            return html
+        return super().block_html(html)
+
     def text(self, text: str) -> str:
         # Markdown entities represent text, not an additional HTML parsing pass.
         # Raw HTML handlers still use escape=True; URLs retain safe_url checks.
