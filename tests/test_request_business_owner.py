@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -1117,7 +1118,7 @@ def test_legacy_cold_confirmation_without_execution_checkpoint_never_buys_allowa
         'question':'请选择当前业务的日期范围。','options':[{'label':'原7日','value':'seven'}],
         'necessary_scope':_original_seven_day_count_scope(),
         'confirmation_type':'time_window','blocking_reason':'日期范围尚未定义。'})])
-    service=loop._confirmation_runtime();current=service.checkpoint(loop.session_id)
+    service=confirmation_runtime.confirmation_service(loop);current=service.checkpoint(loop.session_id)
     prepared=dict(current.continuation_context);assert prepared.pop('execution') is not None
     prepared.pop('tracking')
     legacy=replace(current,version=current.version+1,continuation_context=prepared)
@@ -1194,7 +1195,7 @@ def test_failed_confirmation_continuation_cannot_reexecute_or_reset_budget(engin
     assert failed_model.calls==(1 if failure_kind=='model' else 0)
     accepted=deepcopy(loop.context.analysis_state.accepted_answers)
     count=loop.context.turn_state.tool_calls;calls=list(model.calls)
-    service=loop._confirmation_runtime();record=service.get(loop.session_id,suspension.confirmation_id)
+    service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspension.confirmation_id)
     assert record.status.value=='resolved'
     from data_agent.web.agent_manager import AgentManager
     client=failed_model if failure_kind=='model' else model
@@ -1513,7 +1514,7 @@ def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_p
         assert rejected.value.code=='input_effect_pending'
         assert loop.context.workspace._publication_source_identities()==before
     else:
-        sources,bindings=bind_proposed_analysis_obligations(loop,root,{'datasets':[alias]})
+        sources,bindings,proposed=bind_proposed_analysis_obligations(loop,root,{'datasets':[alias]})
         if case=='intake_collision':
             assert sources==bindings=={}
             assert loop.context.workspace._publication_source_identities()==before
@@ -1680,7 +1681,7 @@ def test_actual_allowed_input_cannot_reenter_analysis_through_either_loaded_fall
         with pytest.raises(ContractError,match='完整原问禁止读取'):
             bind_proposed_analysis_obligations(loop,root,args)
     else:
-        assert bind_proposed_analysis_obligations(loop,root,args)==({},{})
+        assert bind_proposed_analysis_obligations(loop,root,args)==({},{},[])
     assert loop.context.analysis_state.tool_receipts==before
     assert not root.get('business_request') and not root.get('local_analysis_binding')
 
@@ -1725,7 +1726,7 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
             bind_proposed_analysis_obligations(loop,root,args)
         sources,bindings={},{}
     else:
-        sources,bindings=bind_proposed_analysis_obligations(loop,root,args)
+        sources,bindings,proposed=bind_proposed_analysis_obligations(loop,root,args)
     assert bool(sources)==bool(bindings)==allowed
     if allowed:assert sources=={'orders':identities['orders']}
     assert loop.context.analysis_state.tool_receipts==receipts

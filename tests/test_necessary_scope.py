@@ -1,4 +1,5 @@
 """Original intent through real tools, the original card and durable choices."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
 import json
@@ -64,8 +65,8 @@ def test_current_root_scope_before_business_does_not_grant_execution_or_borrow_o
     state=loop.context.analysis_state;root=current_request_root(state,loop.messages)
     assert not root.get('business_requirement_id') and root['id']!=prior
     before=deepcopy(state.answer_requirements);plan=deepcopy(state.analysis_plan)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='root_scope',frame=frame)
-    service=loop._confirmation_runtime();record=service.get(loop.session_id,active.confirmation_id)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='root_scope',frame=frame)
+    service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,active.confirmation_id)
     payload=record.resolution_params['necessary_scope']
     assert payload['requirement_id']==payload['business_requirement_id']==root['id']
     assert record.spec_version=='necessary_scope.v2'
@@ -104,7 +105,7 @@ def effective(loop):
 
 
 def answer(loop,active,value):
-    service=loop._confirmation_runtime()
+    service=confirmation_runtime.confirmation_service(loop)
     return service.respond(session_id=loop.session_id,confirmation_id=active.confirmation_id,
         expected_version=active.version,idempotency_key='scope_'+value,answer=value)
 
@@ -113,11 +114,11 @@ def answer(loop,active,value):
 def test_original_scope_proposal_needs_real_choice_and_is_reused_once(engine,route):
     loop,_,frame,proposal,signal=scope_request(engine,route=route)
     before=deepcopy(loop.context.analysis_state.answer_requirements)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='first_scope',frame=frame)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='first_scope',frame=frame)
     assert loop.context.analysis_state.answer_requirements==before
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
     weak=UserConfirmationRequired('需要近7日还是近30日？',[{'label':'近7日','value':'7'},{'label':'近30日','value':'30'}],confirmation_type='time_window')
-    ordinary=loop._suspend_for_confirmation_request(weak,turn_id='before_answer',frame=frame)
+    ordinary=confirmation_runtime.suspend_confirmation(loop, weak,turn_id='before_answer',frame=frame)
     ordinary_record=answer(loop,ordinary,'7')
     assert ordinary_record.resolution_action=='record_confirmation_answer'
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
@@ -125,20 +126,20 @@ def test_original_scope_proposal_needs_real_choice_and_is_reused_once(engine,rou
     current=next(r for r in effective(loop) if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
     assert current['confirmed_necessary_scope']['confirmation_id']==record.confirmation_id
     assert len(current['necessary_deliveries'])==1 and current['necessary_deliveries'][0]['scope']==proposal['results'][0]['scope']
-    assert isinstance(loop._suspend_for_confirmation_request(weak,turn_id='after_answer',frame=frame),str)
-    assert isinstance(loop._suspend_for_confirmation_request(signal,turn_id='repeat_scope',frame=frame),str)
+    assert isinstance(confirmation_runtime.suspend_confirmation(loop, weak,turn_id='after_answer',frame=frame),str)
+    assert isinstance(confirmation_runtime.suspend_confirmation(loop, signal,turn_id='repeat_scope',frame=frame),str)
     proposal['results'][0]['meaning']='同一原范围换一种显示措辞，仍计算当前来源全表记录数'
     signal.necessary_scope=json.dumps(proposal)
-    assert isinstance(loop._suspend_for_confirmation_request(signal,turn_id='reworded_scope',frame=frame),str)
-    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==2
+    assert isinstance(confirmation_runtime.suspend_confirmation(loop, signal,turn_id='reworded_scope',frame=frame),str)
+    assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records())==2
     assert loop.context.analysis_state.answer_requirements==before
 
 
 @pytest.mark.parametrize('choice',['revise_scope','arbitrary prose','skip','cancel'])
 def test_scope_decline_skip_cancel_and_prose_never_grant_closed_scope(engine,choice):
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame)
-    service=loop._confirmation_runtime()
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame)
+    service=confirmation_runtime.confirmation_service(loop)
     if choice in {'skip','cancel'}:
         getattr(service,choice)(loop.session_id,active.confirmation_id,active.version,'scope_'+choice)
     else:answer(loop,active,choice)
@@ -156,9 +157,9 @@ def test_invalid_scope_is_rejected_before_any_card_or_state_write(engine,fault):
     if fault=='producer_output':proposal['results'][0]['scope']['parameters']={'forecast_output':'forecast'}
     signal.necessary_scope='{' if fault=='invalid_json' else json.dumps(proposal)
     with pytest.raises(ContractError) as rejected:
-        loop._suspend_for_confirmation_request(signal,turn_id='invalid_scope',frame=frame)
+        confirmation_runtime.suspend_confirmation(loop, signal,turn_id='invalid_scope',frame=frame)
     assert rejected.value.fault_scope=='call' and rejected.value.recoverability=='correct_proposal'
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert loop.context.analysis_state.answer_requirements==before
 
 
@@ -166,8 +167,8 @@ def test_pending_scope_versions_and_new_request_ownership_cannot_be_bypassed(eng
     from data_agent.agent.confirmation.service import ConfirmationVersionConflict
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame)
-    service=loop._confirmation_runtime();record=service._store(loop.session_id).load_records()[active.confirmation_id]
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame)
+    service=confirmation_runtime.confirmation_service(loop);record=service._store(loop.session_id).load_records()[active.confirmation_id]
     with pytest.raises(ConfirmationVersionConflict):
         service.respond(session_id=loop.session_id,confirmation_id=active.confirmation_id,
             expected_version=active.version-1,idempotency_key='bad_version',answer='confirm_scope')
@@ -183,7 +184,7 @@ def test_confirmed_scope_is_derived_again_after_cold_load_and_preserves_metric_s
     scopes=[{'meaning':'金额和成本各自求和','scope':{'datasets':['orders'],'metrics':['amount','cost'],'quantity':'sum'}}]
     if units:scopes[0]['scope']['parameters']={'source_unit_columns':{'amount':'currency','cost':'currency'}}
     loop,cfg,frame,_,signal=scope_request(engine,results=scopes)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
     raw=deepcopy(loop.context.analysis_state.answer_requirements)
     native_operation_request(loop,'撤回amount求和，保留cost。',['withdraw_current_analysis'])
     receipt,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
@@ -202,7 +203,7 @@ def test_confirmed_scope_is_derived_again_after_cold_load_and_preserves_metric_s
 
 def test_real_same_business_source_replacement_rebinds_original_confirmed_scope(engine):
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
     loop.context.workspace.add('revised',pd.DataFrame({'amount':[8,9]}))
     loop.context.workspace.persist_dataset(loop.session_id,'revised');loop.context.workspace.save_meta(loop.session_id)
     native_operation_request(loop,'原任务改用revised，保持原必要结果。',['replace_current_analysis_source'])
@@ -221,7 +222,7 @@ def test_cached_scope_without_original_confirmation_cannot_authorize(engine):
     root['necessary_deliveries']=[{'id':'cached','kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}]
     assert not any(r.get('confirmed_necessary_scope') or r.get('necessary_deliveries') for r in effective(loop))
     weak=UserConfirmationRequired('选择哪个时间窗口？',[{'label':'7日','value':'7'},{'label':'30日','value':'30'}],confirmation_type='time_window')
-    ordinary=loop._suspend_for_confirmation_request(weak,turn_id='cached_scope')
+    ordinary=confirmation_runtime.suspend_confirmation(loop, weak,turn_id='cached_scope')
     record=answer(loop,ordinary,'7')
     assert record.resolution_action=='record_confirmation_answer'
     assert not any(r.get('confirmed_necessary_scope') or r.get('necessary_deliveries') for r in effective(loop))
@@ -232,8 +233,8 @@ def test_scope_card_cannot_authorize_after_relevant_identity_changes(engine,chan
     from dataclasses import replace
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame)
-    record=loop._confirmation_runtime().get(loop.session_id,active.confirmation_id)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame)
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     scope=loop.context.workspace_scope
     if change=='source_version':loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
     else:scope=replace(scope,phase='execution',allowed_datasets=frozenset())
@@ -246,7 +247,7 @@ def test_confirmed_result_cannot_borrow_same_source_product_from_other_business(
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.llm.client import ToolCall
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
     start={'datasets':['orders']}
     profile_args={'name':'orders'}
     measure={'name':'orders','record_count':True}
@@ -276,13 +277,13 @@ def test_original_scope_choice_confirms_only_selected_complete_alternative(engin
     signal.necessary_scope=json.dumps({'choices':[{'value':value,'label':value,
         'results':[{'source_ref':source,'meaning':('全表行数' if value=='whole_rows' else 'amount总和'),'scope':scope}],
         'explicit_limit_refs':[source]} for value,scope in scopes.items()]})
-    active=loop._suspend_for_confirmation_request(signal,turn_id='choose_original_scope',frame=frame)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='choose_original_scope',frame=frame)
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
     assert {o['value'] for o in active.options}=={'whole_rows','amount_sum','revise_scope'}
     record=answer(loop,active,selection)
     approved=next(r for r in effective(loop) if r.get('confirmed_necessary_scope'))
     assert [d['scope'] for d in approved['necessary_deliveries']]==[scopes[selection]]
-    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==1
+    assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records())==1
     assert record.response==selection
 
 
@@ -290,9 +291,9 @@ def test_noncanonical_scope_choice_value_is_rejected_before_card(engine):
     loop,_,frame,proposal,signal=scope_request(engine)
     signal.necessary_scope=json.dumps({'choices':[dict(value=' whole_rows ',label='全表行数',**proposal)]})
     with pytest.raises(ContractError) as rejected:
-        loop._suspend_for_confirmation_request(signal,turn_id='invalid_choice_value',frame=frame)
+        confirmation_runtime.suspend_confirmation(loop, signal,turn_id='invalid_choice_value',frame=frame)
     assert rejected.value.code=='necessary_scope_choices' and rejected.value.recoverability=='correct_proposal'
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
 
 
 @pytest.mark.parametrize('selections',[['whole_rows'],['amount_sum'],['whole_rows','amount_sum'],
@@ -305,8 +306,8 @@ def test_original_multiselect_scope_uses_only_exact_confirmed_combination(engine
     signal.necessary_scope=json.dumps({'multi_select':True,'choices':[{'value':v,'label':v,
         'results':[{'source_ref':source,'meaning':v,'scope':s}],'explicit_limit_refs':[]}
         for v,s in scopes.items()]})
-    active=loop._suspend_for_confirmation_request(signal,turn_id='choose_several',frame=frame)
-    record=loop._confirmation_runtime().respond(session_id=loop.session_id,confirmation_id=active.confirmation_id,
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='choose_several',frame=frame)
+    record=confirmation_runtime.confirmation_service(loop).respond(session_id=loop.session_id,confirmation_id=active.confirmation_id,
         expected_version=active.version,idempotency_key='exact_combination',answer=selections)
     approved=[r for r in effective(loop) if r.get('confirmed_necessary_scope')]
     if set(selections).issubset(scopes):
@@ -319,20 +320,20 @@ def test_original_multiselect_scope_uses_only_exact_confirmed_combination(engine
 
 def test_ordinary_answer_does_not_expand_the_approved_necessary_scope(engine):
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame);answer(loop,active,'confirm_scope')
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame);answer(loop,active,'confirm_scope')
     extra=UserConfirmationRequired('净收益是否还必须计算券成本？',
         [{'label':'必须','value':'include'},{'label':'不需要','value':'exclude'}],confirmation_type='metric_scope')
-    ordinary=loop._suspend_for_confirmation_request(extra,turn_id='ordinary_extra',frame=frame)
+    ordinary=confirmation_runtime.suspend_confirmation(loop, extra,turn_id='ordinary_extra',frame=frame)
     record=answer(loop,ordinary,'include')
     assert record.resolution_action=='record_confirmation_answer'
-    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==2
+    assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records())==2
     assert all(d['scope']=={'datasets':['orders'],'quantity':'rows'} for r in effective(loop) for d in r.get('necessary_deliveries',[]))
 
 
 def test_durable_scope_reaches_real_host_snapshot_and_rejects_duplicate_need_identity(engine):
     from data_agent.agent.request_requirements import validate_confirmed_necessary_scope
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='scope_snapshot',frame=frame)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope_snapshot',frame=frame)
     record=answer(loop,active,'confirm_scope')
     snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     current=next(r for r in snapshot['requirements'] if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
@@ -354,7 +355,7 @@ def test_old_scope_record_cannot_gain_new_protocol_authority(engine):
     from dataclasses import replace
     from data_agent.agent.request_requirements import confirmed_scope_requirements
     loop,_,frame,_,signal=scope_request(engine)
-    active=loop._suspend_for_confirmation_request(signal,turn_id='new_scope',frame=frame)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='new_scope',frame=frame)
     record=answer(loop,active,'confirm_scope')
     before=deepcopy(effective(loop))
     with pytest.raises(ContractError) as rejected:
@@ -362,7 +363,7 @@ def test_old_scope_record_cannot_gain_new_protocol_authority(engine):
             [replace(record,spec_version='necessary_scope.v1')])
     assert rejected.value.code=='necessary_scope_protocol'
     assert effective(loop)==before
-    assert loop._confirmation_runtime().get(loop.session_id,record.confirmation_id)==record
+    assert confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id)==record
 
 
 def two_source_scope_request(engine, *, prior_b=False):
@@ -382,7 +383,7 @@ def two_source_scope_request(engine, *, prior_b=False):
         with pytest.raises(UserConfirmationRequired) as raised:
             registry.execute('ask_user_question',{'question':'请选择本次完整必要范围',
                 'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
-        return loop._suspend_for_confirmation_request(raised.value,turn_id=turn,frame=frame)
+        return confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=turn,frame=frame)
     previous=None
     if prior_b:
         frame=kernel_request_frame(loop,['ask_user_question'])
@@ -421,7 +422,7 @@ def test_resolved_choice_keeps_only_selected_source_applicability_without_rewrit
     approved=next(r for r in effective(loop) if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
     assert [d['scope'] for d in approved['necessary_deliveries']]==[{'datasets':['A'],'quantity':'rows'}]
     assert set(approved['source_data_identities'])=={'A'}
-    stored=loop._confirmation_runtime().get(loop.session_id,record.confirmation_id)
+    stored=confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id)
     assert stored.data_version==record.data_version
     assert json.dumps(stored.to_dict(),ensure_ascii=False,sort_keys=True)==original
 
@@ -432,7 +433,7 @@ def test_pending_choices_keep_all_dependencies_and_a_cached_resolved_flag_does_n
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     loop,_,_,active,_=two_source_scope_request(engine)
-    record=loop._confirmation_runtime().get(loop.session_id,active.confirmation_id)
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     scope=loop.context.workspace_scope
     if fault=='version':
         loop.context.workspace.add('B',pd.DataFrame({'amount':[99]}))
@@ -442,7 +443,7 @@ def test_pending_choices_keep_all_dependencies_and_a_cached_resolved_flag_does_n
     assert not confirmation_binding_is_current(record,context=loop.context,scope=scope)
     forged=replace(record,status=ConfirmationStatus.RESOLVED,response='a',response_id='not-a-durable-response')
     assert not confirmation_binding_is_current(forged,context=loop.context,scope=scope)
-    assert loop._confirmation_runtime().get(loop.session_id,record.confirmation_id)==record
+    assert confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id)==record
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
 
 
@@ -463,7 +464,7 @@ def test_withdrawing_other_existing_scope_keeps_exact_selected_source_choice(eng
     old=next(r for r in projected if r['id']==prior.resolution_params['necessary_scope']['requirement_id'])
     assert [d['scope'] for d in current['necessary_deliveries']]==[{'datasets':['A'],'quantity':'rows'}]
     assert not old['necessary_deliveries']
-    assert json.dumps(loop._confirmation_runtime().get(loop.session_id,selected.confirmation_id).to_dict(),
+    assert json.dumps(confirmation_runtime.confirmation_service(loop).get(loop.session_id,selected.confirmation_id).to_dict(),
         ensure_ascii=False,sort_keys=True)==original
 
 
@@ -495,8 +496,8 @@ def test_business_metadata_card_authority_is_record_only_and_revocable(engine, m
     with pytest.raises(UserConfirmationRequired) as raised:
         registry.get('ask_user_question').func(necessary_scope=json.dumps(proposal, ensure_ascii=False))
     before = deepcopy(loop.context.analysis_state.answer_requirements)
-    active = loop._suspend_for_confirmation_request(raised.value, turn_id=frame.turn_id, frame=frame)
-    service = loop._confirmation_runtime()
+    active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id=frame.turn_id, frame=frame)
+    service = confirmation_runtime.confirmation_service(loop)
     record = service.get(loop.session_id, active.confirmation_id)
     payload = record.resolution_params['necessary_scope']
     binding = record.resolution_params['necessary_scope_binding']
@@ -585,8 +586,8 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
     original_requirements = deepcopy(state.answer_requirements)
     original_plan = deepcopy(state.analysis_plan)
     original_receipts = deepcopy(state.tool_receipts)
-    active = loop._suspend_for_confirmation_request(signal, turn_id='consult_scope', frame=frame)
-    service = loop._confirmation_runtime()
+    active = confirmation_runtime.suspend_confirmation(loop, signal, turn_id='consult_scope', frame=frame)
+    service = confirmation_runtime.confirmation_service(loop)
     pending = service.get(loop.session_id, active.confirmation_id)
     frozen = deepcopy(pending.to_dict())
     assert pending.resolution_params['necessary_scope']['choices'][1]['results'][0]['scope'] == {}
@@ -634,7 +635,7 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
     cold = manager.get_or_create(loop.session_id)
     assert cold is not loop and cold.context.analysis_state is not state
     with use_agent_context(cold.context):
-        restored = cold._confirmation_runtime().get(cold.session_id, record.confirmation_id)
+        restored = confirmation_runtime.confirmation_service(cold).get(cold.session_id, record.confirmation_id)
         assert restored.to_dict() == frozen_resolved and record.to_dict() == frozen_resolved
         assert confirmation_binding_is_current(restored, context=cold.context, scope=cold.context.workspace_scope)
         projected = next(r for r in effective(cold) if r['id'] == root['id'])
@@ -694,7 +695,7 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
 
     def reject_group(frame,cases):
         state=loop.context.analysis_state
-        store=loop._confirmation_runtime()._store(loop.session_id)
+        store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
         original_records=deepcopy(store.read_only().records)
         original_state=deepcopy(state.to_dict())
         paths=[_state_path(loop.session_id),store.events_path,store.snapshot_path]

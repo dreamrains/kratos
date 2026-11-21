@@ -137,7 +137,7 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, c
 
 def _bind_business_request(loop,current,owner, *, continuation=False):
     from copy import deepcopy
-    current['uses_data'] = True
+    current['uses_data'] = bool(owner.get('source_data_identities'))
     if not continuation:
         current['business_requirement_id'] = owner['id']
     reference={k:deepcopy(current[k]) for k in ('source_message_ref','source_start','source_end','original_text','source_history_revision','source_history_digest')}
@@ -150,23 +150,30 @@ def _bind_business_request(loop,current,owner, *, continuation=False):
 
 
 def _business_obligations_schema(*, scope_required=False):
-    required = ['dataset', 'source_text']
+    from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS, business_scope_schema
     properties = {'dataset': {'type':'string', 'minLength':1, 'maxLength':128},
-                  'source_text': {'type':'string', 'minLength':1, 'maxLength':128000}}
-    if scope_required:
-        from data_agent.agent.analysis_plan_contracts import business_scope_schema
-        required.append('scope')
-        properties['scope'] = business_scope_schema(required=True, measurement=True)
+                  'source_text': {'type':'string', 'minLength':1, 'maxLength':128000},
+                  'kind': {'enum':sorted(DELIVERY_KINDS)},
+                  'scope': business_scope_schema(operation=False),
+                  'action_index': {'type':'integer','minimum':0,'maximum':199}}
     return {'type':'array', 'minItems':1, 'maxItems':32, 'items':{
-        'type':'object', 'additionalProperties':False, 'required':required, 'properties':properties}}
+        'type':'object', 'additionalProperties':False, 'properties':properties,
+        'allOf':[
+            {'anyOf':[{'required':['source_text']},{'required':['kind']},{'required':['scope']}]},
+            {'if':{'required':['kind'],'properties':{'kind':{'const':'operation'}}},
+             'then':{'required':['action_index'],'not':{'required':['scope']}},
+             'else':{'not':{'required':['action_index']}}},
+            {'if':{'required':['kind'],'properties':{'kind':{'not':{'const':'operation'}}}},
+             'then':{'required':['scope']}},
+            *([{'anyOf':[{'required':['kind']},{'required':['scope']}]}] if scope_required else [])]}}
 
 
 _REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务。用 obligations 定位原问片段，comparison_charts 只在需要定位制图语义时提交真实 chart_text；比较范围由宿主绑定，不重复抄写比较原句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
-    declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
-    schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+def _start_analysis_parameters():
+    """Expose the same pure-operation exception to discovery, C14 and dispatch."""
+    properties = {'datasets':{'type':'array','minItems':0,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
                       'obligations':_business_obligations_schema(),
                       'comparison_charts': {'type': ['object', 'null'], 'additionalProperties': False,
                           'required': ['chart_text'],
@@ -174,7 +181,20 @@ _REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
                       'report_export_text': {**_REQUEST_QUOTE, 'type': ['string', 'null']},
                       'missing_source': {'type': ['object', 'null'], 'additionalProperties': False,
                           'required': ['source_text'], 'properties': {'source_text': _REQUEST_QUOTE,
-                              'next_step_text': _REQUEST_QUOTE}}},
+                              'next_step_text': _REQUEST_QUOTE}}}
+    return {'type':'object','required':['datasets'],'additionalProperties':False,
+        'properties':properties,'allOf':[{
+            'if':{'required':['datasets'],'properties':{'datasets':{'maxItems':0}}},
+            'then':{'required':['obligations'],'properties':{
+                'obligations':{'items':{'required':['kind','action_index'],
+                    'properties':{'kind':{'const':'operation'}},'not':{'required':['dataset']}}},
+                'comparison_charts':{'type':'null'},'missing_source':{'type':'null'},
+                'report_export_text':{'type':'null'}}}}]}
+
+
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务。仅不涉及数据的纯操作可用 datasets=[]，此时 obligations 每项须以 kind=operation/action_index 引用本次完整响应中的真实操作，不建数据分析计划。用 obligations 定位原问片段，comparison_charts 只在需要定位制图语义时提交真实 chart_text；比较范围由宿主绑定，不重复抄写比较原句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
+    declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
+    parameters=_start_analysis_parameters(),
     capability={'capability_id':'business.start','category':'analysis_control'})
 def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
                    comparison_charts: dict | None = None, missing_source: dict | None = None,
@@ -191,8 +211,15 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
     if root.get('business_requirement_id') or root.get('business_request',{}).get('action') not in {None,'start_analysis'}:
         raise ContractError('business_already_bound','本原请求已登记业务关系，不能再次新建。')
     identities={n:loop.context.workspace._publication_data_identity(n) for n in datasets}
-    if not identities or any(not v for v in identities.values()):
+    if any(not v for v in identities.values()):
         raise ContractError('business_source_missing','新业务须绑定明确、真实加载的当前来源。')
+    if not datasets:
+        from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
+        _, _, proposed = bind_proposed_analysis_obligations(loop, root, {
+            'datasets':datasets,'obligations':obligations,'comparison_charts':comparison_charts,
+            'missing_source':missing_source,'report_export_text':report_export_text},proposed_calls=frame.proposed_actions)
+        if not proposed or proposed != root.get('request_obligations'):
+            raise ContractError('business_obligations','纯操作须先绑定本请求准确的原问义务。')
     def mutate(current):
         current['business_scope']={'datasets':sorted(identities)}
         current['source_data_identities']=deepcopy(identities)
@@ -208,11 +235,13 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
-@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；多个任务真歧义时由原确认选择。只读回单项已交付统计时，用 readback 指定来源、统计量、字段及用户原话中的精确统计片段，例如 amount 合计；记录数的 metric 用 null。继续补充工作时，obligations 给出属于该业务的原问精确片段、当前来源和拟交付范围。',
+@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；多个任务真歧义时由原确认选择。只读回单项已交付统计时，用readback给quantity及sum/mean的metric；唯一当前业务来源及原文锚点由宿主绑定，可省dataset/source_text；rows无metric时省略。显式锚点仍严格核真；多源或原文多解时须给所指来源/原统计片段。补充工作用obligations表达尚缺的kind/scope，机械身份不重复抄写。',
     declare=lambda context,args:operation_deliveries(context,args,'continue_analysis'),
     schema_overrides={'obligations':_business_obligations_schema(scope_required=True),
                       'readback': {'type': ['object', 'null'], 'additionalProperties': False,
-                          'required': ['dataset', 'source_text', 'quantity', 'metric'],
+                          'required': ['quantity'],
+                          'allOf':[{'if':{'required':['quantity'],'properties':{'quantity':{'enum':['sum','mean']}}},
+                              'then':{'required':['metric'],'properties':{'metric':{'type':'string','minLength':1,'maxLength':256}}}}],
                           'properties': {'dataset': {'type': 'string', 'minLength': 1, 'maxLength': 128},
                               'source_text': _REQUEST_QUOTE, 'quantity': {'enum': ['rows', 'sum', 'mean']},
                               'metric': {'type': ['string', 'null'], 'minLength': 1, 'maxLength': 256}}}},
@@ -232,11 +261,18 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
     if continuation and obligations is None:
         raise ContractError('business_obligations', '续用业务须提交属于它的原问片段、指标和范围。',
                             fault_scope='call', recoverability='correct_proposal')
-    binding = qualify_continued_measurements(loop, root, owner, obligations) if continuation else None
+    binding, proposed = (qualify_continued_measurements(loop, root, owner, obligations,proposed_calls=frame.proposed_actions)
+                         if obligations is not None else (None, None))
     def mutate(current):
         _bind_business_request(loop,current,owner,continuation=continuation)
+        if proposed is not None:
+            current['request_obligations'] = deepcopy(proposed)
         if not continuation:
             current['source_data_identities'] = deepcopy(owner.get('source_data_identities', {}))
+            if binding:
+                from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
+                current.update(local_analysis_sources=deepcopy(binding['source_data_identities']),
+                    local_analysis_binding=deepcopy(binding['bindings']),local_analysis_binding_version=LOCAL_ANALYSIS_BINDING_VERSION)
         return {'status':'continued','original_request':owner['original_text'],'business_requirement_id':owner['id']}
     arguments = {'task_id': task_id}
     if obligations is not None:
@@ -722,10 +758,13 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
                 state.answer_requirements = validation.requirements
                 state.requirement_revision += 1
             from data_agent.session.task_manager import task_manager
-            from data_agent.tools.task_tools import create_workflow_tasks_from_spec
+            from data_agent.agent.workflow_projection import project_plan_to_workflow_tasks
             with task_manager.plan_transaction():
                 payload = state.set_analysis_plan(payload)
-                workflow = create_workflow_tasks_from_spec(payload)
+                workflow = project_plan_to_workflow_tasks(
+                    task_manager, payload, session_id=state.session_id,
+                    project_name=ctx.project_name or "", source="analysis_plan",
+                )
                 if workflow.get("error"):raise ValueError(workflow["error"])
                 if dispatch_step_id is not None:
                     task_manager.activate_registered_step(state,dispatch_step_id)
@@ -966,18 +1005,6 @@ def record_evidence_record(record_json: str | dict) -> str:
     if state is not None:
         result["state_stage"] = state.stage
         result["evidence_id"] = payload.get("id")
-        try:
-            from data_agent.session.task_manager import task_manager
-            spec = state.analysis_spec if state is not None else {}
-            completed_task_ids = task_manager.complete_matching_tasks_from_evidence(
-                session_id=state.session_id,
-                evidence=payload,
-                analysis_spec_id=(spec or {}).get("id", ""),
-            )
-            if completed_task_ids:
-                result["completed_task_ids"] = completed_task_ids
-        except Exception as e:
-            result["task_completion_error"] = str(e)
     if not is_stage3c0b_evidence:
         result["statistical_detail_status"] = payload.get("statistical_detail_status")
         result["statistical_detail_gaps"] = payload.get("statistical_detail_gaps", [])

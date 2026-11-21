@@ -2,6 +2,7 @@
 
 Fixed semantic decisions verify dispatch/ownership and raw SDK paths only.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import json
@@ -643,7 +644,7 @@ def test_actual_question_resume_uses_same_original_authorization_without_second_
     loop,_=engine;author=_confirmation_author(loop);install(loop,author,'direct')
     first=loop.run_turn_structured(CHOICE_REQUEST)
     assert isinstance(first,SuspendedForConfirmation)
-    record=loop._confirmation_runtime().get(loop.session_id,first.confirmation_id)
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,first.confirmation_id)
     assert record.spec_version=='necessary_scope.v2'
     assert record.options[0].value=='rows'
     if streaming:
@@ -663,7 +664,7 @@ def test_actual_question_resume_uses_same_original_authorization_without_second_
     assert request['host_obligation_checks'] and all(c['outcome']=='satisfied' for c in request['host_obligation_checks'])
     assert answer['requirement_outcomes'][0]['status']=='answered'
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
-    assert loop._confirmation_runtime().get(loop.session_id,record.confirmation_id).response=='rows'
+    assert confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id).response=='rows'
 
 
 class LostAuthorizationCaller(BaseException):

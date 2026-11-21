@@ -215,7 +215,8 @@ def test_publication_snapshot_reads_normal_persisted_binding_and_rejects_tamper(
     (directory/"analyses").mkdir(parents=True)
     body="current original body"
     sha="sha256:"+hashlib.sha256(body.encode()).hexdigest()
-    answer={"schema":"answer_bindings.v2","session_id":sid,"answer_id":"a1","body":body,
+    from data_agent.agent.publication.contracts import SCHEMA
+    answer={"schema":SCHEMA,"session_id":sid,"answer_id":"a1","body":body,
             "content_sha256":sha,"snapshot_digest":"snap","artifact_refs":[],"source_snapshot":{"data_identities":{}}}
     path=directory/"analyses/answer.json"
     path.write_text(json.dumps(answer))

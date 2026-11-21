@@ -271,3 +271,12 @@ def confirmation_order(root):
                       r'[。；;！？!，,\n]+\s*(?:用户)?(?:选择|确认)后[，,\s]*再', original)
     if match and re.search(r'(?:提出|确认|选择|询问)', match['choice']):
         return {'start': match.start('choice'), 'end': match.end()}
+
+
+def scope_confirmation_control(root):
+    """Locate the literal control clause; this grants no execution permission."""
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    control = re.search(r'(?:^|[。；;！？!\n])\s*(?P<control>(?:请\s*)?先(?:确认|选择)(?:此|该|本次)'
+        r'(?:必要)?(?:口径|范围)\s*[，,]\s*再执行)[。！？!?]?(?=$|[。；;！？!\n])', original)
+    if control:
+        return {'start': control.start('control'), 'end': control.end()}

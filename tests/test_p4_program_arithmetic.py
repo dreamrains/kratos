@@ -18,6 +18,18 @@ from tests.test_trusted_publication_runtime import request
 from tests.test_s5_retained_publication import fixed_review
 
 
+def _program_snapshot(loop,dataset,keys):
+    host=component_snapshot(loop).as_dict()
+    requirement,=host['requirements']
+    context=[c['id'] for c in host['claims'] if c['scope']['dataset']==dataset
+        and c['basis_refs'][0]['result_path'] in [['result_data',key] for key in keys]]
+    assert len(context)==len(keys)
+    binding={key:deepcopy(requirement[key]) for key in
+        ('claim_ids','artifact_ids','effect_ids','gap','pending_deliveries','open_purposes') if key in requirement}
+    binding['context_claim_ids']=context
+    return component_snapshot(loop,bindings={requirement['id']:binding})
+
+
 def original_program(engine,*,zero=False):
     loop,_=engine
     loop.context.workspace.add('program_source',pd.DataFrame({'baseline':[0 if zero else .16803],'comparison':[.1708]}))
@@ -27,7 +39,7 @@ def original_program(engine,*,zero=False):
     code="df=get_dataset('program_source');a=float(df['baseline'].iloc[0]);b=float(df['comparison'].iloc[0]);d=b-a;v={'baseline':a,'comparison':b,'difference':d,'points':100*d,'relative':100*d/a if a else 0};result={'published':v,'neighbor':dict(v)}"
     _,result=execute(loop,'run_python',{'code':code,'inputs':['program_source'],
         'outputs':[{'key':key,'kind':'table'} for key in ('published','neighbor')]})
-    host=component_snapshot(loop);claims=host.as_dict()['claims']
+    host=_program_snapshot(loop,'program_source',('published','neighbor'));claims=host.as_dict()['claims']
     by_key={claim['basis_refs'][0]['result_path'][1]:claim for claim in claims}
     assert set(by_key)=={'published','neighbor'}
     assert by_key['published']['value']==by_key['neighbor']['value']==result['result_data']['published']
@@ -131,12 +143,12 @@ def test_original_unqualified_cp24_sentence_still_fails_forced_accept(engine):
     _,result=execute(loop,'run_python',{'code':code+"\nresult={'calculation':result}",
         'inputs':['numeric_source'],'outputs':[{'key':'calculation','kind':'table'}]})
     assert result['result_data']['calculation']['original_note']==literal
-    host=component_snapshot(loop);owner=host.as_dict()['requirements'][0]['id'];original=texts['ac24'][0]
+    host=_program_snapshot(loop,'numeric_source',('calculation',));owner=host.as_dict()['requirements'][0]['id'];original=texts['ac24'][0]
     raw={'schema':SCHEMA,'sections':[{'requirement_ids':[owner],'parts':[
         {'kind':'text','purpose':'interpretation','text':original,'claim_refs':[c['id'] for c in host.as_dict()['claims']]},
         {'kind':'text','purpose':'limitation','text':'独立原文件和程序输出保留；方法仍待核。','claim_refs':[]}]}]}
     seen=[];answer=compose_component(PublicationService(host,auditor=fixed_review(seen)), sections=_component_json.loads(encode(raw)).get('sections', [])).as_dict()
     assert len(seen)==1 and original not in answer['body']
     assert '独立原文件和程序输出保留；方法仍待核。' in answer['body']
-    assert any(issue['code']=='audit_numeric_coverage' for issue in answer['issues'])
+    assert any(issue['code']=='unbound_text_quantity' for issue in answer['issues'])
     assert answer['source_snapshot']==host.as_dict() and answer['requirement_outcomes'][0]['status']=='partial'

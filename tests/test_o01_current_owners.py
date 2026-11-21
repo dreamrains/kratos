@@ -1,4 +1,5 @@
 """Current entry/host authority; scripted authors do not sign natural semantics."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json
 from copy import deepcopy
 
@@ -105,7 +106,7 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     install(loop, author, 'direct')
     first = loop.run_turn_structured(question)
     assert isinstance(first, SuspendedForConfirmation)
-    record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)
     assert record.spec_version == 'necessary_scope.v2' and record.options[0].value == 'rows'
     root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     assert not root.get('execution_authorization') and not author.authorizations
@@ -132,7 +133,7 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows'
                for c in answer['source_snapshot']['claims'])
     assert [r['tool_name'] for r in cold.context.analysis_state.tool_receipts] == ['start_analysis', 'describe_dataset']
-    assert cold._confirmation_runtime().get(cold.session_id, record.confirmation_id).response == 'rows'
+    assert confirmation_runtime.confirmation_service(cold).get(cold.session_id, record.confirmation_id).response == 'rows'
     assert len(author.main.native.audit_requests) == 0
     assert answer['audit_status'] == 'not_applicable'
     saved = load_canonical_history(cold.session_id)

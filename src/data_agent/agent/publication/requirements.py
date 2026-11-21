@@ -23,7 +23,7 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
         if req.get("origin") != _owned_request_context.ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
-        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context","pending_deliveries","uncovered_request_spans"})
+        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context","pending_deliveries","uncovered_request_spans","obligation_origins"})
         projected = dict(id=req["id"], text=req["original_text"], source_turn=req["source_message_ref"],
             claim_ids=[], artifact_ids=[], open_purposes=[], gap=None, withdrawn=req["lifecycle_status"] == "withdrawn")
         result.append(projected)
@@ -96,6 +96,16 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
+        if req.get('request_root') and (req.get('business_request') or req.get('business_continuation')) and not req.get('source_answer_id'):
+            origins=binding.get('obligation_origins',_owned_request_requirements.business_obligation_origins(req))
+            if origins:projected['obligation_origins']=origins
+            elif not (req.get('confirmed_necessary_scope') or req.get('necessary_deliveries')
+                      or req.get('business_request',{}).get('arguments',{}).get('readback')):
+                projected['unresolved_business_obligations']=True
+                projected['gap']=projected['gap'] or {'status':'evidence_insufficient',
+                    'reason':('business_obligations_unresolved：原问的业务交付语义未绑定。请在start/continue的obligations中'
+                              '表达尚缺的kind/scope；唯一dataset及原文由宿主绑定，多解时才补准确来源／source_text。操作只引用本响应action_index，'
+                              '不重填工具参数。实际执行或选择产品不能代替原问义务。')}
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
         for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs',
@@ -182,6 +192,16 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS]
             explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []))
             resolved = [p for p in explicit if not p['gap'] and not p['has_alternatives']]
+            declared=[]
+            for origin in req.get('request_obligations',()):
+                product=projection[origin['delivery']['id']]
+                refs=([ref for key in ('claim_ids','artifact_ids','effect_ids') for ref in product[key]]
+                      if not product['gap'] and not product['has_alternatives'] else [])
+                item={key:deepcopy(origin[key]) for key in ('source','kind')}
+                item['products']=list(dict.fromkeys(refs))
+                item['proposed_delivery']=deepcopy(origin['delivery'])
+                if item not in declared:declared.append(item)
+            if declared:binding['obligation_origins']=declared+_owned_request_requirements.business_obligation_origins(req)
             for key in ('claim_ids', 'artifact_ids', 'effect_ids'):
                 binding[key] = list(dict.fromkeys(ref for p in resolved for ref in p[key]))
             original_duties = project_original_measurements(req, owner_receipts,
@@ -193,8 +213,8 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 # member.  The named gap carries the legal shape for the next
                 # proposal instead of letting an old product complete it.
                 binding['gap'] = {'status': 'evidence_insufficient',
-                    'reason': ('未提交 readback，未读取任何旧成员。请按 dataset、source_text、'
-                               'quantity、metric 提交要读回的精确统计。')}
+                    'reason': ('未提交 readback，未读取任何旧成员。请用 quantity 及 sum/mean 所需的 metric '
+                               '指定精确统计；唯一来源和原文可省略，rows 无须 metric:null。')}
             if original_duties:
                 excluded = original_duties['excluded_claims']
                 binding['context_claim_ids'] = [ref for ref in binding['context_claim_ids'] if ref not in excluded]
@@ -221,17 +241,19 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             binding['product_claim_ids'] = list(dict.fromkeys(cid
                 for row in catalogue_rows
                 for cid in row['claim_ids'] if cid in allowed))
-            visible = allowed | set(binding['product_artifact_ids'])
+            visible = allowed | set(binding['product_artifact_ids']) | set(binding['product_effect_ids'])
             from data_agent.agent.publication.presentation_scope import presentation_products
             display, direct = presentation_products(req, catalogue_rows, owner_receipts, business=original,
                                                     receipt_owners=receipt_owners, request_id=request_id)
-            binding['display_product_refs'] = [ref for ref in display if ref in visible]
             binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
                 [*direct, *(ref for p in resolved
-                             for key in ('claim_ids', 'artifact_ids') for ref in p[key]),
+                             for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in p[key]),
+                 *(ref for origin in declared for ref in origin['products']),
                  *(original_duties['claim_ids'] if original_duties else ()),
                  *((comparison_refs + chart_refs) if req['source_message_ref'] == request_id else ())]
                 if ref in visible))
+            binding['display_product_refs'] = list(dict.fromkeys(ref for ref in
+                [*display, *binding['direct_product_refs']] if ref in visible))
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
                 # A real attempted original product failed its current source
                 # proof. Reuse the request-owned selector, never infer a need

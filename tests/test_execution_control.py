@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_draft
@@ -279,7 +280,7 @@ def test_registered_business_question_uses_durable_confirmation_runtime(engine):
     assert result.version >= 2
     assert (cfg.sessions_resolved / loop.session_id / "confirmations" / "events.jsonl").exists()
     assert list(cfg.sessions_resolved.glob("suspension_*.json")) == []
-    record = loop._confirmation_runtime().get(loop.session_id, result.confirmation_id)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, result.confirmation_id)
     assert record.status == ConfirmationStatus.SUSPENDED and record.source == "ask_user_question"
 
 
@@ -336,7 +337,7 @@ def test_ordinary_topic_does_not_duplicate_existing_legacy_suspension(engine):
     body, events = turn(loop, '换个话题，什么是方差？', FixedAuthor('方差衡量数据围绕均值的离散程度。'), True)
     assert body and not any(e['type'] == 'suspended' for e in events)
     assert state.pending_confirmations == before
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
 
 
 def test_current_business_question_does_not_promote_other_pending_record(engine):
@@ -358,7 +359,7 @@ def test_current_business_question_does_not_promote_other_pending_record(engine)
     assert isinstance(result, SuspendedForConfirmation) and result.question == question
     assert result.confirmation_id == result.suspension_id
     assert state.pending_confirmations == before
-    records = loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    records = confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     assert set(records) == {result.confirmation_id}
 
 
@@ -377,7 +378,7 @@ def test_ordinary_topic_does_not_promote_unregistered_preexisting_confirmation(e
                          FixedAuthor('中位数是把观测值排序后位于中间的数。'), True)
     assert reply and not any(e['type'] == 'suspended' for e in events)
     assert state.pending_confirmations == before
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
 
 
 def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):

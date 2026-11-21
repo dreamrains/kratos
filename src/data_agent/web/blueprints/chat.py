@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent.confirmation import runtime as confirmation_runtime
+
 import json
 import threading
 import uuid
@@ -325,7 +327,7 @@ def resume_chat():
         agent_loop = manager.get_or_create(session_id=session_id)
 
     try:
-        agent_loop._confirmation_runtime().get(agent_loop.session_id, confirmation_id)
+        confirmation_runtime.confirmation_service(agent_loop).get(agent_loop.session_id, confirmation_id)
     except KeyError:
         return jsonify({"error": f"runtime confirmation {confirmation_id} not found"}), 404
 

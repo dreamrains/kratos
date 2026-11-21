@@ -1,4 +1,5 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -454,7 +455,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
                     rejected = _events(http.post('/api/chat/resume', json=resume))
                 assert [row['status'] for name,row in rejected if name == 'turn_end'] == ['failed']
                 current_loop = manager.get(sid)
-                stored = current_loop._confirmation_runtime().get(sid, card['confirmation_id'])
+                stored = confirmation_runtime.confirmation_service(current_loop).get(sid, card['confirmation_id'])
                 assert stored.status.value == 'expired' and stored.response is None
                 assert current_loop.context.analysis_state.accepted_answers == refs
                 assert [r['id'] for r in current_loop.context.analysis_state.tool_receipts] == receipt_ids

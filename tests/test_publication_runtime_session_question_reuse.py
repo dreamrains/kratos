@@ -1,4 +1,5 @@
 """Confirmation reuse, current upload scope, and original follow-up delivery."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import hashlib
 import io
@@ -173,7 +174,7 @@ def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(
         cost_events=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,
             'confirmation_id':active['confirmation_id'],'expected_version':active['version'],
             'idempotency_key':'ordinary_cost_once','user_response':'include'}))
-        ordinary=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+        ordinary=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id'])
         assert ordinary.resolution_action=='record_confirmation_answer' and ordinary.response=='include'
         assert not ordinary.resolution_params.get('state_updates')
         active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
@@ -187,7 +188,7 @@ def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(
         final=_askq_events(http.post("/api/chat/resume",json=payload));calls=list(model.calls)
         replay=_askq_events(http.post("/api/chat/resume",json=payload));refreshed=http.get("/api/sessions/"+sid).get_json();view=http.get("/api/sessions/"+sid+"/trust").get_json()
     saved=load_session(sid);loop=manager.get(sid);last=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));answer=read_answer(sid,last["answer_ref"])
-    service=loop._confirmation_runtime();record=service.get(sid,batch["confirmation_id"])
+    service=confirmation_runtime.confirmation_service(loop);record=service.get(sid,batch["confirmation_id"])
     assert record.source=='host_necessary_scope.v1' and record.response=='window7'
     assert len(service._store(sid).load_records())==2
     assert record.resolution_params['necessary_scope']['choices'][0]['results'][0]['scope']=={
@@ -295,7 +296,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
         changed=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":replacement,"uploads":[new_ticket]}))
         current=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert current and current["confirmation_id"]!=old["confirmation_id"],changed
-        loop=manager.get(sid);service=loop._confirmation_runtime();old_record=service.get(sid,old["confirmation_id"])
+        loop=manager.get(sid);service=confirmation_runtime.confirmation_service(loop);old_record=service.get(sid,old["confirmation_id"])
         assert old_record.status.value==("resolved" if prior_answer else "expired")
         assert old_record.response==("last_7_vs_previous_7" if prior_answer else None)
         new_record=service.get(sid,current["confirmation_id"])
@@ -393,7 +394,6 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
                 permitted=(('ask_user_question',) if self.phase==1 else
                     ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
                 return _s3_original_authorization(self,messages,kw['tools'],permitted=permitted)
-            if not is_publication_review(system):self.observe_loaded_uploads(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
             if self.phase==1 and not self.cost_asked:
                 self.cost_asked=True;self.calls.append("ask_cost")
                 source=json.loads(system.split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']
@@ -417,7 +417,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":first_text,"uploads":tickets}));old=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert old and old['confirmation_type']=='scope_confirmation' and first_text in old['question'],first
         assert {o['value'] for o in old['options']}=={'include','exclude','revise_scope'}
-        original_loop=manager.get(sid);original=original_loop._confirmation_runtime().get(sid,old['confirmation_id'])
+        original_loop=manager.get(sid);original=confirmation_runtime.confirmation_service(original_loop).get(sid,old['confirmation_id'])
         assert original.source=='host_necessary_scope.v1' and original.spec_version=='necessary_scope.v2'
         assert original.response is None and set(original.resolution_params['necessary_scope_binding']['objects'])=={'left','right'}
         payload_scope=original.resolution_params['necessary_scope']
@@ -433,7 +433,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
         second=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":second_text}));current=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert current and current['confirmation_id']!=old['confirmation_id'] and current['confirmation_type']=='scope_confirmation' and second_text in current['question'],second
         assert {o['value'] for o in current['options']}=={'window7','revise_scope'}
-        service=manager.get(sid)._confirmation_runtime();expired=service.get(sid,old["confirmation_id"])
+        service=confirmation_runtime.confirmation_service(manager.get(sid));expired=service.get(sid,old["confirmation_id"])
         assert expired.status.value=="expired" and expired.response is None and expired.resolution_params==original.resolution_params
         fresh=service.get(sid,current['confirmation_id']);assert fresh.source=='host_necessary_scope.v1' and set(fresh.resolution_params['necessary_scope_binding']['objects'])=={'right'}
         assert fresh.response is None

@@ -1,4 +1,5 @@
 """Unique named-delta guards; original v2, numerical and app matrices remain."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.request_requirements as _owner_data_agent_agent_request_requirements
 from data_agent.agent.publication import runtime as _publication_owner
 import json
@@ -55,7 +56,7 @@ def _suspend(loop,frame,proposal):
     with pytest.raises(UserConfirmationRequired) as raised:
         registry.execute('ask_user_question',{'question':'只确认原公开引用的本次具名变更',
             'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
-    return loop._suspend_for_confirmation_request(raised.value,turn_id=frame.request_id,frame=frame)
+    return confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=frame.request_id,frame=frame)
 
 
 def _entries(loop):
@@ -70,7 +71,7 @@ def test_named_delta_real_choice_preserves_unclosed_original_siblings_and_cold_r
     loop,_,frame,proposal,initial=_setup(engine)
     raw=deepcopy(loop.context.analysis_state.answer_requirements)
     active=_suspend(loop,frame,proposal)
-    record=loop._confirmation_runtime().get(loop.session_id,active.confirmation_id)
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     assert record.source=='host_necessary_scope_amendment.v1'
     assert record.resolution_action=='record_confirmation_answer'
     assert _ORIGINAL in record.question and '非历史完整确认' in record.question
@@ -101,7 +102,7 @@ def test_named_delta_real_choice_preserves_unclosed_original_siblings_and_cold_r
 @pytest.mark.parametrize('choice',['revise_scope','arbitrary prose','skip','cancel'])
 def test_decline_skip_cancel_and_free_text_do_not_create_after_needs(engine,choice):
     loop,_,frame,proposal,_=_setup(engine)
-    active=_suspend(loop,frame,proposal);service=loop._confirmation_runtime()
+    active=_suspend(loop,frame,proposal);service=confirmation_runtime.confirmation_service(loop)
     if choice in {'skip','cancel'}:
         getattr(service,choice)(loop.session_id,active.confirmation_id,active.version,'amend_'+choice)
     else:
@@ -130,7 +131,7 @@ def test_nonoffered_sources_changed_subject_overlap_and_capacity_reject_before_c
     before=deepcopy(loop.context.analysis_state.answer_requirements)
     with pytest.raises(ContractError) as rejected:_suspend(loop,frame,proposal)
     assert rejected.value.code==code
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     assert loop.context.analysis_state.answer_requirements==before
 
 
@@ -138,7 +139,7 @@ def test_nonoffered_sources_changed_subject_overlap_and_capacity_reject_before_c
 def test_pending_card_currentness_uses_actual_source_permission_canonical_and_durable_payload(engine,fault):
     from data_agent.session.history import save_session
     loop,_,frame,proposal,_=_setup(engine)
-    active=_suspend(loop,frame,proposal);service=loop._confirmation_runtime()
+    active=_suspend(loop,frame,proposal);service=confirmation_runtime.confirmation_service(loop)
     record=service.get(loop.session_id,active.confirmation_id)
     scope=loop.context.workspace_scope
     assert confirmation_binding_is_current(record,context=loop.context,scope=scope)
@@ -171,8 +172,8 @@ def test_stale_actual_source_is_rejected_at_original_resume_before_answer_applic
     loop.context.workspace.add('orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[88]*12}))
     loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
     with pytest.raises(ConfirmationVersionConflict):
-        loop._resolve_runtime_confirmation(active,'confirm_amendment',expected_version=active.version,idempotency_key='actual_stale')
-    record=loop._confirmation_runtime().get(loop.session_id,active.confirmation_id)
+        confirmation_runtime.resolve_confirmation(loop, active,'confirm_amendment',expected_version=active.version,idempotency_key='actual_stale')
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     assert record.status==ConfirmationStatus.EXPIRED and not record.response_id
     assert not _entries(loop)
 
@@ -183,7 +184,7 @@ def test_same_card_reuses_once_and_later_change_must_name_latest_selected_before
     active=_suspend(loop,frame,proposal);first=answer(loop,active,'confirm_amendment')
     original_bytes=json.dumps(first.to_dict(),sort_keys=True,ensure_ascii=False)
     assert isinstance(_suspend(loop,frame,proposal),str)
-    assert len(loop._confirmation_runtime()._store(loop.session_id).read_only().records)==1
+    assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records)==1
     native_operation_request(loop,'只将已选9月7日至12日均值改为9月1日至6日；其他原义务和历史保持。',
         ['continue_analysis','ask_user_question'])
     rid,result=native_tool_receipt(loop,'registry','continue_analysis',{})
@@ -198,7 +199,7 @@ def test_same_card_reuses_once_and_later_change_must_name_latest_selected_before
     assert len(entries)==2 and entries[0]['effective_after']==[]
     assert entries[1]['effective_after']==good['amendments'][0]['after']
     assert second.confirmation_id!=first.confirmation_id
-    assert json.dumps(loop._confirmation_runtime().get(loop.session_id,first.confirmation_id).to_dict(),
+    assert json.dumps(confirmation_runtime.confirmation_service(loop).get(loop.session_id,first.confirmation_id).to_dict(),
         sort_keys=True,ensure_ascii=False)==original_bytes
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
 
@@ -215,7 +216,7 @@ def test_actual_resolved_write_failure_and_corrupt_event_order_never_grant_after
         patch.setattr(ConfirmationStore,'append',fail_resolved)
         with pytest.raises(OSError,match='actual resolved append'):answer(loop,active,'confirm_amendment')
     assert not _entries(loop)
-    store=loop._confirmation_runtime()._store(loop.session_id)
+    store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     raw=store.events_path.read_bytes();lines=raw.splitlines(keepends=True)
     assert len(lines)>=4
     store.events_path.write_bytes(b''.join(reversed(lines)))
@@ -307,7 +308,7 @@ def test_amendment_whole_original_owner_keeps_legitimate_partial_citations(engin
     proposal['amendments'][0]['source_ref']=change['ref']
     proposal['explicit_limit_refs']=[limit['ref']]
     active=_suspend(loop,frame,proposal)
-    record=loop._confirmation_runtime().get(loop.session_id,active.confirmation_id)
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     payload=record.resolution_params['necessary_scope_amendment']
     assert payload['amendments'][0]['original']['original_text']==_ORIGINAL
     assert payload['amendments'][0]['original']['source_end']==len(_ORIGINAL)
@@ -324,7 +325,7 @@ def test_amendment_whole_original_owner_keeps_legitimate_partial_citations(engin
     chosen=answer(loop,active,'confirm_amendment')
     assert _entries(loop)[0]['confirmation_id']==chosen.confirmation_id
     assert _entries(loop)[0]['effective_after']==proposal['amendments'][0]['after']
-    store=loop._confirmation_runtime()._store(loop.session_id)
+    store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     selected_bytes=store.events_path.read_bytes()
     # The same whole-owner invariant also applies to actual resolved replay.
     changed=deepcopy(load_canonical_history(loop.session_id).messages)
@@ -342,7 +343,7 @@ def _selected_amendment_native_mean(engine):
     from tests.test_filter_scope_proof import _run_filter_actions
     loop,cfg,frame,proposal,_=_setup(engine)
     active=_suspend(loop,frame,proposal)
-    pending_events=loop._confirmation_runtime()._store(loop.session_id).events_path.read_bytes()
+    pending_events=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).events_path.read_bytes()
     selected=answer(loop,active,'confirm_amendment')
     root, ((_, continued), (produced, result), (described, detail)) = _run_filter_actions(loop,
         '继续同一orders业务，按已选日期范围生成子表，并报告子表amount均值。', [
@@ -414,7 +415,7 @@ def test_selected_amendment_need_ownership_comes_from_real_store_not_cached_scop
     assert proof[key]['confirmation_id']==selected.confirmation_id and proof[key]['response_id']==selected.response_id
     cold=Context().run(lambda:_read_amendment_ownership(load_analysis_state(loop.session_id),load_canonical_history(loop.session_id)))
     assert cold==proof  # Own-session Store replay only, not a cold-frame grant.
-    store=loop._confirmation_runtime()._store(loop.session_id)
+    store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     before_events=store.events_path.read_bytes();before_snapshot=store.snapshot_path.read_bytes()
     before_requirements=deepcopy(state.answer_requirements);before_receipts=deepcopy(state.tool_receipts);before_plan=deepcopy(state.analysis_plan)
     positive=_observe_amendment_projection(monkeypatch,state,owner,mean)
@@ -466,7 +467,7 @@ def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_
     positive=_observe_amendment_projection(monkeypatch,state,owner,mean)
     assert positive['matches'] and all(row['explicit'] is True and row['matched'] is True for row in positive['matches'])
     assert positive['projection'][delivery['id']]['claim_ids']==[mean['id']]
-    store=loop._confirmation_runtime()._store(loop.session_id)
+    store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     before_events=store.events_path.read_bytes();before_snapshot=store.snapshot_path.read_bytes()
     before_requirements=deepcopy(state.answer_requirements);before_receipts=deepcopy(state.tool_receipts);before_plan=deepcopy(state.analysis_plan)
     evidence={'positive':positive,'negative_cases':[]}

@@ -1,4 +1,5 @@
 """Approved business contracts through the same actual native call kernel."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
 import json
@@ -400,7 +401,7 @@ def test_ambiguous_continue_uses_the_original_confirmation_store(engine,monkeypa
     monkeypatch.setattr(module,'_interaction_mode','web')
     model,result=run(loop,'继续。',[('continue_analysis',{})])
     assert isinstance(result,SuspendedForConfirmation),(result,loop.messages[-3:])
-    record=loop._confirmation_runtime().checkpoint(loop.session_id)
+    record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert record.source=='native_business' and len(record.options)==2
     assert {o.label for o in record.options}=={'分析甲：记录数和总额。','分析乙：记录数和总额。'}
     assert not state.active_business_requirement_id
@@ -963,7 +964,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
                     'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'}}}],
              'explicit_limit_refs':['$original_message']}]})
     assert is_suspended(initial)
-    service=loop._confirmation_runtime();old=service.checkpoint(loop.session_id);before=deepcopy(old.to_dict())
+    service=confirmation_runtime.confirmation_service(loop);old=service.checkpoint(loop.session_id);before=deepcopy(old.to_dict())
     old_owner=loop.context.analysis_state.active_business_requirement_id
     if selection=='continue':
         actions=[('continue_analysis',{}),('compare_periods',{'name':'orders','date_col':'day','metrics':'amount',
@@ -1012,9 +1013,9 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         original_tracking=deepcopy(loop._continuation_tracking())
         current_business=state.active_business_requirement_id
         original_calls=list(model.calls)
-        suspension=loop._runtime_suspension_for_resume(old.confirmation_id)
+        suspension=confirmation_runtime.load_suspension(loop, old.confirmation_id)
         with pytest.raises(ConfirmationVersionConflict):
-            loop._resolve_runtime_confirmation(suspension,'split6',expected_version=old.version,idempotency_key='wrong_business')
+            confirmation_runtime.resolve_confirmation(loop, suspension,'split6',expected_version=old.version,idempotency_key='wrong_business')
         assert state.active_business_requirement_id==current_business
         assert loop._continuation_tracking()==original_tracking and model.calls==original_calls
         assert service.get(loop.session_id,old.confirmation_id).to_dict()==before

@@ -1,4 +1,5 @@
 """Confirmed changes retain the original necessary-result owner and history."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
 import json
@@ -20,7 +21,7 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
     required=[{'meaning':'全表记录数','scope':rows},{'meaning':'amount的合计','scope':old_sum}]
     loop,_,frame,_,signal=scope_request(engine,results=required,route=route,
         content='计算orders全表记录数和amount合计，不按时间筛选。')
-    active=loop._suspend_for_confirmation_request(signal,turn_id='original_scope',frame=frame)
+    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='original_scope',frame=frame)
     original=answer(loop,active,'confirm_scope')
     first=next(r for r in effective(loop) if r.get('confirmed_necessary_scope'))
     old_ids={d['scope']['quantity']:d['id'] for d in first['necessary_deliveries']}
@@ -42,7 +43,7 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
         args={'question':'只替换原amount必要项','necessary_scope':json.dumps(proposal,ensure_ascii=False)}
         if route=='direct':registry.get('ask_user_question').func(**args)
         else:registry.execute('ask_user_question',args)
-    changed=loop._suspend_for_confirmation_request(raised.value,turn_id='named_change',frame=frame)
+    changed=confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id='named_change',frame=frame)
     assert '替换' in changed.question and 'sum' in changed.question and 'mean' in changed.question
     before=next(r for r in effective(loop) if r['id']==first['id'])
     assert {d['scope']['quantity'] for d in before['necessary_deliveries']}=={'rows','sum'}
@@ -54,7 +55,7 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
     assert not current.get('necessary_deliveries') and current['necessary_delivery_refs']==[old_ids['sum']]
     assert owner['confirmed_necessary_scope']['confirmation_id']==original.confirmation_id
     assert owner['confirmed_necessary_scope']['scope_changes'][-1]['confirmation_id']==chosen.confirmation_id
-    assert json.dumps(loop._confirmation_runtime().get(loop.session_id,original.confirmation_id).to_dict(),
+    assert json.dumps(confirmation_runtime.confirmation_service(loop).get(loop.session_id,original.confirmation_id).to_dict(),
         sort_keys=True,ensure_ascii=False)==original_bytes
     state_before=deepcopy(loop.context.analysis_state.answer_requirements)
     assert all(not r.get('confirmed_necessary_scope') for r in state_before)
@@ -79,7 +80,7 @@ def change_scope(loop,confirmation_id,before,after,content,*,turn_id):
     with pytest.raises(UserConfirmationRequired) as raised:
         registry.execute('ask_user_question',{'question':'只变更具名必要项',
             'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
-    active=loop._suspend_for_confirmation_request(raised.value,turn_id=turn_id,frame=frame)
+    active=confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=turn_id,frame=frame)
     return active,frame,raised.value
 
 
@@ -92,7 +93,7 @@ def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_aft
     mean={**total,'quantity':'mean'};maximum={**total,'quantity':'max'}
     loop,_,frame,_,signal=scope_request(engine,results=[{'meaning':'全表记录数','scope':rows},
         {'meaning':'amount合计','scope':total}],content='计算orders全表记录数和amount合计。')
-    original=answer(loop,loop._suspend_for_confirmation_request(signal,turn_id='initial_scope',frame=frame),'confirm_scope')
+    original=answer(loop,confirmation_runtime.suspend_confirmation(loop, signal,turn_id='initial_scope',frame=frame),'confirm_scope')
     initial=next(r for r in effective(loop) if r.get('confirmed_necessary_scope'))
     ids={d['scope']['quantity']:d['id'] for d in initial['necessary_deliveries']}
     active,frame,signal=change_scope(loop,original.confirmation_id,total,mean,
@@ -100,7 +101,7 @@ def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_aft
     first=answer(loop,active,'confirm_scope')
     original_bytes=json.dumps(original.to_dict(),sort_keys=True,ensure_ascii=False)
     first_bytes=json.dumps(first.to_dict(),sort_keys=True,ensure_ascii=False)
-    assert isinstance(loop._suspend_for_confirmation_request(signal,turn_id='same_change_reuse',frame=frame),str)
+    assert isinstance(confirmation_runtime.suspend_confirmation(loop, signal,turn_id='same_change_reuse',frame=frame),str)
     active,_,_=change_scope(loop,first.confirmation_id,mean,maximum,
         '只将amount均值改为最大值，记录数保持。',turn_id='scope_max')
     assert '替换旧必要范围' in active.question and 'mean' in active.question and 'max' in active.question
@@ -113,9 +114,9 @@ def test_two_named_changes_use_durable_event_order_and_keep_original_sibling_aft
     host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     projected=next(r for r in host['requirements'] if r['id']==initial['id'])
     assert projected['necessary_scope']==original_root['confirmed_necessary_scope']
-    assert json.dumps(loop._confirmation_runtime().get(loop.session_id,original.confirmation_id).to_dict(),
+    assert json.dumps(confirmation_runtime.confirmation_service(loop).get(loop.session_id,original.confirmation_id).to_dict(),
         sort_keys=True,ensure_ascii=False)==original_bytes
-    assert json.dumps(loop._confirmation_runtime().get(loop.session_id,first.confirmation_id).to_dict(),
+    assert json.dumps(confirmation_runtime.confirmation_service(loop).get(loop.session_id,first.confirmation_id).to_dict(),
         sort_keys=True,ensure_ascii=False)==first_bytes
 
 
@@ -124,7 +125,7 @@ def test_partial_metric_replacement_keeps_unselected_metric_and_its_unit_binding
               'parameters':{'source_unit_columns':{'amount':'currency','cost':'currency'}}}
     loop,_,frame,_,signal=scope_request(engine,results=[{'meaning':'amount和cost各自合计','scope':original}],
         content='计算orders的amount和cost各自合计；单位取currency。')
-    first=answer(loop,loop._suspend_for_confirmation_request(signal,turn_id='two_metrics',frame=frame),'confirm_scope')
+    first=answer(loop,confirmation_runtime.suspend_confirmation(loop, signal,turn_id='two_metrics',frame=frame),'confirm_scope')
     root=next(r for r in effective(loop) if r.get('confirmed_necessary_scope'))
     need=root['necessary_deliveries'][0]['id']
     before={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
@@ -150,7 +151,7 @@ def test_invalid_combined_replacements_are_rejected_before_any_new_card(engine,f
         for i in range(32)])
     loop,_,frame,_,signal=scope_request(engine,results=originals,
         content='保留列明的全部必要合计项，未经具名选择不缩减其他项。')
-    first=answer(loop,loop._suspend_for_confirmation_request(signal,turn_id='original_set',frame=frame),'confirm_scope')
+    first=answer(loop,confirmation_runtime.suspend_confirmation(loop, signal,turn_id='original_set',frame=frame),'confirm_scope')
     native_operation_request(loop,'只更替列明子范围，保留所有其他必要项。',['continue_analysis','ask_user_question'])
     receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{})
     assert receipt and result['status']=='continued'
@@ -169,18 +170,18 @@ def test_invalid_combined_replacements_are_rejected_before_any_new_card(engine,f
             'necessary_scope':json.dumps({'results':results,'explicit_limit_refs':[source]})})
     before=deepcopy(loop.context.analysis_state.answer_requirements)
     with pytest.raises(ContractError) as rejected:
-        loop._suspend_for_confirmation_request(raised.value,turn_id='invalid_combination',frame=frame)
+        confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id='invalid_combination',frame=frame)
     assert rejected.value.code==('necessary_scope_overlap' if fault=='overlap' else 'necessary_scope_choices')
     assert rejected.value.recoverability=='correct_proposal'
     assert loop.context.analysis_state.answer_requirements==before
-    assert len(loop._confirmation_runtime()._store(loop.session_id).load_records())==1
+    assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records())==1
 
 
 def test_pending_named_change_cannot_authorize_after_another_real_choice_changed_its_target(engine):
     from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate,confirmation_binding_is_current
     total={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
     loop,_,frame,_,signal=scope_request(engine,results=[{'meaning':'amount合计','scope':total}])
-    original=answer(loop,loop._suspend_for_confirmation_request(signal,turn_id='sum',frame=frame),'confirm_scope')
+    original=answer(loop,confirmation_runtime.suspend_confirmation(loop, signal,turn_id='sum',frame=frame),'confirm_scope')
     native_operation_request(loop,'将原合计更替为新选择的统计口径。',['continue_analysis','ask_user_question'])
     receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{})
     assert receipt and result['status']=='continued'
@@ -191,7 +192,7 @@ def test_pending_named_change_cannot_authorize_after_another_real_choice_changed
             'scope':{**total,'quantity':quantity},
             'replaces':{'confirmation_id':original.confirmation_id,'scope':total}}],'explicit_limit_refs':[source]}
     candidates=[build_necessary_scope_candidate(loop,frame,proposal(q),turn_id='pending_'+q) for q in ('mean','max')]
-    service=loop._confirmation_runtime()
+    service=confirmation_runtime.confirmation_service(loop)
     first=service.request(candidates[0]).record
     second=service.request(candidates[1]).record
     first=service.checkpoint(loop.session_id,eligible_ids={first.confirmation_id})

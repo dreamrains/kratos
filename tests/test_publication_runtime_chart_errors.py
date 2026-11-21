@@ -1,4 +1,5 @@
 """Chart failure evidence, original request bindings, and visible reasons."""
+from data_agent.agent import operation_effects
 
 import base64
 import io
@@ -42,7 +43,7 @@ def _chart_error_args(case,name):
 @pytest.mark.parametrize('case',_S3_CHART_ERROR_CASES)
 def test_s3_chart_error_failed_producer_result_is_retained_with_binding(engine,route,case):
  from data_agent.tools.visualization import create_chart
- loop,cfg=engine;loop.context.workspace.add('error_input',_chart_error_frame(case));request(loop,'交付指定图表，明确失败原因',{'kind':'chart','scope':{'datasets':['error_input']}});plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];p=_chart_error_args(case,'error_input');binding=loop._capture_tool_execution_binding('create_chart',p);binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']]);r=create_chart(**p) if route=='direct' else registry.execute('create_chart',p);summary=str(r) if route=='direct' else r.summary;structured=json.loads(summary) if route=='direct' else r.data;rid=loop._record_turn_tool_result('create_chart',summary,p,'failed-chart-call',structured,execution_binding=binding);_save_chart_error_probe('record_'+case+'_'+route+'.json',{'input':p,'structured_error':structured,'binding':binding,'recorded_id':rid,'receipts':loop.context.analysis_state.tool_receipts,'provider_calls':0,'scope':'unit-isolated before-execution fixture binding;not normal app'});assert structured.get('error_type')=='chart_validation';assert not rid, 'A failed producer must not grant a successful receipt'
+ loop,cfg=engine;loop.context.workspace.add('error_input',_chart_error_frame(case));request(loop,'交付指定图表，明确失败原因',{'kind':'chart','scope':{'datasets':['error_input']}});plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];p=_chart_error_args(case,'error_input');binding=operation_effects.capture_execution_binding(loop, 'create_chart',p);binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']]);r=create_chart(**p) if route=='direct' else registry.execute('create_chart',p);summary=str(r) if route=='direct' else r.summary;structured=json.loads(summary) if route=='direct' else r.data;rid=loop._record_turn_tool_result('create_chart',summary,p,'failed-chart-call',structured,execution_binding=binding);_save_chart_error_probe('record_'+case+'_'+route+'.json',{'input':p,'structured_error':structured,'binding':binding,'recorded_id':rid,'receipts':loop.context.analysis_state.tool_receipts,'provider_calls':0,'scope':'unit-isolated before-execution fixture binding;not normal app'});assert structured.get('error_type')=='chart_validation';assert not rid, 'A failed producer must not grant a successful receipt'
  from data_agent.agent.publication.deliveries import project_deliveries
  _,projection=project_deliveries(loop.context.analysis_state.answer_requirements,[])
  gap=projection[step['required_deliveries'][0]['id']]['gap']
@@ -112,7 +113,7 @@ def _chart_error_attempt(loop):
  from data_agent.tools.visualization import create_chart
  loop.context.workspace.add('error_input',_chart_error_frame('scatter_incomplete'))
  request(loop,'交付指定图表，明确失败原因',{'kind':'chart','scope':{'datasets':['error_input']}})
- plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];p=_chart_error_args('scatter_incomplete','error_input');binding=loop._capture_tool_execution_binding('create_chart',p)
+ plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];p=_chart_error_args('scatter_incomplete','error_input');binding=operation_effects.capture_execution_binding(loop, 'create_chart',p)
  binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
  r=create_chart(**p);return p,binding,json.loads(str(r)),step
 

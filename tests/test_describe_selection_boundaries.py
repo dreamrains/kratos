@@ -3,6 +3,7 @@
 Authored values below come from the retained field_source fixture. These tests
 never call the proposed selection helper to manufacture an expected result.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json
 import math
 
@@ -72,7 +73,7 @@ def test_explicit_row_and_one_column_selection_control_real_computation(engine, 
         calls=_reject_unselected_numeric_work(observed, NUMERIC_COLUMNS if selection=='rows' else NUMERIC_COLUMNS-{'Amount'})
         receipt, selected = native_tool_receipt(loop, route, 'describe_dataset', arguments)
     assert receipt, selected
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert selected['shape']=={'rows':12,'columns':6}
     _observed_date_only(selected)
     claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=receipt)
@@ -136,7 +137,7 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
             '25%': 3.75, '50%': 6.5, '75%': 9.25, 'max': 12})
         assert next(field for field in result['field_statistics'] if field['name'] == 'group')['top_values'] == {'A': 6, 'B': 6}
         _observed_date_only(result)
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     if count:
         from data_agent.agent.execution_scope import resolve_workspace_scope
         from data_agent.session.task_manager import task_manager
@@ -181,5 +182,5 @@ def test_default_profile_risk_precedes_physical_statistics_but_explicit_rows_is_
     assert 'amount' in pending['question']
     assert calls == []
     assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str) == prior_receipts
-    records = loop._confirmation_runtime()._store(loop.session_id).load_records()
+    records = confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert len(records) == 1

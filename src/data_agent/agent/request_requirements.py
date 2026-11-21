@@ -4,6 +4,7 @@ import data_agent.agent.confirmation.models as _owned_models
 import data_agent.agent.publication.source_scope as _owned_source_scope
 from copy import deepcopy
 import hashlib
+import json
 import re
 from data_agent.file_formats import SUPPORTED_DATA_EXTENSIONS
 from data_agent.agent.publication.contracts import ContractError, fields, text, encode, digest
@@ -355,6 +356,9 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
     from data_agent.agent.confirmation.models import ConfirmationStatus
     staged = deepcopy(state.answer_requirements)
     for requirement in staged:
+        # This normalized view is rebuilt once from the real card records;
+        # no separately cached control verdict survives into a new snapshot.
+        requirement.pop('obligation_origins', None)
         if requirement.pop('confirmed_necessary_scope',None) is not None:
             # A cached projection has no independent authority. Rebuild its
             # derived denominator only from the durable original user choice.
@@ -437,6 +441,13 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
             for change in changes[stage:prefix]:apply_change(change,business)
             stage=prefix
             rid=payload['requirement_id']
+            prepared = record.continuation_context
+            control = _owned_request_context.scope_confirmation_control(by_id[rid])
+            if (control and prepared.get('request_id') == by_id[rid]['source_message_ref']
+                    and rid in prepared.get('requirement_ids', ())
+                    and prepared.get('tracking', {}).get('_turn_successful_substantive_tools') == []):
+                by_id[rid].setdefault('obligation_origins', []).append({
+                    'source': control, 'kind': 'explanation', 'closed_source': True})
             views[rid]={'ids':[], 'base':{**{k:deepcopy(payload[k]) for k in
                 ('requirement_id','business_requirement_id','request_source')},
                 'confirmation_id':record.confirmation_id,'response_id':record.response_id,
@@ -535,7 +546,60 @@ def load_confirmed_scope_requirements(state, history, *, exclude_confirmation_id
         for event in [loaded.events_by_id[event_id]] if event.event_type=='resolved'}
     records=[r for r in loaded.records.values() if r.confirmation_id!=exclude_confirmation_id]
     effective=confirmed_scope_requirements(state,history,records,resolution_order=order)
-    return _project_scope_amendments(state, history, effective, records, order, ownership=amendment_ownership)
+    effective=_project_scope_amendments(state, history, effective, records, order, ownership=amendment_ownership)
+    return _project_request_obligations(effective)
+
+
+def _project_request_obligations(requirements):
+    """Apply the same actual source/withdrawal transactions to proposed duties.
+
+    This is the existing normalized read view. Stored original proposals, old
+    receipts and AcceptedAnswer bytes stay unchanged, just like original cards.
+    """
+    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    by_id={r['id']:r for r in requirements}
+    by_request={r['source_message_ref']:r for r in requirements if r.get('request_root')}
+    for root in requirements:
+        if not root.get('request_obligations'):continue
+        owner=by_id.get(root.get('business_continuation',{}).get('owner_id',root.get('business_requirement_id')))
+        if owner is None:continue
+        sources,_=request_analysis_delivery_bindings(root)
+        sources=deepcopy(sources)
+        for change in owner.get('business_changes',()):
+            original=by_request.get(change['source_message_ref'])
+            if original is None:
+                raise ContractError('business_origin','业务变更缺少准确规范原请求。')
+            if original['source_history_revision']<root['source_history_revision']:continue
+            replacement=(change.get('operation')=='replace_source'
+                and sources.get(change['data'])==change['old_identity'])
+            withdrawal=(change.get('operation')=='withdraw' and change.get('scope')
+                and change.get('source_request') in (None,root['source_message_ref']))
+            if not replacement and not withdrawal:continue
+            projected=[]
+            for origin in root['request_obligations']:
+                delivery=origin['delivery']
+                if delivery['kind']=='operation':
+                    projected.append(origin);continue  # A historical action is never re-authored.
+                scopes=[deepcopy(delivery['scope'])]
+                if replacement:
+                    _replace_scope_source(scopes[0],change,conflict='business_source_roles')
+                if withdrawal:
+                    kept,_=subtract_necessary_results([{'scope':scopes[0]}],change['scope'])
+                    scopes=[row['scope'] for row in kept]
+                for scope in scopes:
+                    proposal={key:deepcopy(delivery[key]) for key in ('requirement_id','kind','label')}
+                    projected.append({**origin,'delivery':normalize_delivery({**proposal,'scope':scope})})
+            root['request_obligations']=projected
+            if replacement:
+                _replace_scope_identity(sources,change)
+                proof=root.get('business_continuation',{}).get('measurement_binding',{})
+                for identities,bindings in [(root.get('local_analysis_sources',{}),root.get('local_analysis_binding',{})),
+                        (proof.get('source_data_identities',{}),proof.get('bindings',{}))]:
+                    if identities.get(change['data'])!=change['old_identity']:continue
+                    _replace_scope_identity(identities,change)
+                    if change['data'] in bindings:
+                        bindings[change['replacement']]=bindings.pop(change['data'])
+    return requirements
 
 def validate_confirmed_necessary_scope(value):
     from data_agent.agent.analysis_plan_contracts import validate_business_scope
@@ -717,14 +781,22 @@ def independent_continuation(root, owner, *, proposed=False):
                  or root.get('business_requirement_id') == root['id']
                  and root.get('source_data_identities', {}).keys() <= sources.keys()))
 
-def qualify_continued_measurements(loop, root, owner, proposals):
+def qualify_continued_measurements(loop, root, owner, proposals, *, proposed_calls=()):
     """Bind a continuation's proposed results to that business's live sources."""
     from data_agent.agent.analysis_plan_contracts import validate_business_scope
     if not isinstance(proposals, list) or not 1 <= len(proposals) <= 32:
         raise ContractError('business_obligations', '续用义务提议必须为有界清单。', recoverability='correct_proposal')
+    proposals=_obligation_anchors(root,{'datasets':list(owner.get('source_data_identities',{})),
+        'obligations':proposals},proposed_calls)['obligations']
+    declared=_declared_business_obligations(loop,root,{'datasets':list(owner.get('source_data_identities',{})),
+        'obligations':[p for p in proposals if 'kind' in p]},proposed_calls)
     bindings = {}
-    identities = {}
+    declared_sources={name for origin in declared for name in origin['delivery']['scope'].get('datasets',())}
+    identities = {name:loop.context.workspace._publication_data_identity(name) for name in declared_sources}
+    if any(identity!=owner.get('source_data_identities',{}).get(name) for name,identity in identities.items()):
+        raise ContractError('business_obligation_origin','续用义务必须属于准确原业务的当前来源。',fault_scope='call',recoverability='correct_proposal')
     for proposal in proposals:
+        if 'kind' in proposal:continue
         fields(proposal, {'dataset', 'source_text', 'scope'})
         dataset, quote = proposal['dataset'], text(proposal['source_text'], limit=128000)
         scope = validate_business_scope(proposal['scope'], required=True, measurement=True)
@@ -745,7 +817,7 @@ def qualify_continued_measurements(loop, root, owner, proposals):
         measure.update(original_text=quote, source_start=offset)
         identities[dataset] = expected
         bindings.setdefault(dataset, {'filename':dataset, 'measurements':[]})['measurements'].append(measure)
-    return {'source_data_identities': identities, 'bindings': bindings}
+    return {'source_data_identities': identities, 'bindings': bindings}, declared
 
 def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=None):
     """Current business/source membership, separate from product-byte proof."""
@@ -1115,7 +1187,12 @@ def validate_scope_amendment_view(entries):
         for key in ('confirmation_id','response_id','owner_requirement_id'):text(entry[key],limit=128)
 
 _ATTACHMENT = r'本轮(?:独立)?附件|本次附件|本附件|新附件|(?:本轮|新|当前)上传的|this attachment'
-_UNNAMED_ATTACHMENT_END = r'(?!\s*[`“「"]?[\w.-]*\.[A-Za-z0-9]+)'
+# A filename qualifier belongs to the immediate operand, not a later action.
+_ATTACHMENT_PREFIX = r'(?:'+_ATTACHMENT+r'|(?:上传)?(?:文件|附件)|上传(?:的)?数据)'
+_FILE_TOKEN = r'[^\s，,。；;！？!?`“”「」"]*\.[A-Za-z][A-Za-z0-9_-]*'
+_QUOTED_FILE_HEAD = r'[`“「"][^`”」"\n]*\.[A-Za-z0-9]+'
+_UNNAMED_ATTACHMENT_END = (r'(?!\s*(?:的\s*(?:'+_QUOTED_FILE_HEAD+'|'+_FILE_TOKEN+r')|'
+    +_QUOTED_FILE_HEAD+r'|[A-Za-z0-9_./\\-]*\.[A-Za-z][A-Za-z0-9_-]*))')
 
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 
@@ -1147,20 +1224,41 @@ _MEASUREMENT_EXPLANATION = re.compile(
     r'(?:[，,]\s*(?:并\s*)?|\s*并\s*)(?:解释|说明)'
     r'(?:(?:当前|仍未核验|解释|限制|口径|范围|单位未知|未知单位|及其|和|与|及|的|、)\s*)+[。！？!?]?\s*$')
 
-def _literal_measurement(text):
-    # Recognize only a complete trailing explanation made of these literal
-    # nouns. A comma, date, filter or another action after it cannot match;
-    # those bytes must remain an unresolved measurement restriction.
-    text = _MEASUREMENT_EXPLANATION.sub('', text)
+def _measurement_atom():
+    """One grammar for a supplied literal and its mechanically located anchor."""
     # A quoted field ends at its matching quote, before any aggregation word.
     column = r'[^\s`“”"，,。；;]+'
     operand = (rf'(?:`(?P<backtick>{column})`|“(?P<chinese>{column})”|'
                rf'"(?P<double>{column})"|(?P<bare>{column}?))')
-    match = re.fullmatch(r'(?:(?:(?:当前\s*)?(?:记录数|行数)|row count|record count)|'
+    return (r'(?:(?:(?:当前\s*)?(?:记录数|行数)|row count|record count)|'
                          r'(?:(?:新版|新版本|当前版|原始|原)\s*)?'
                         + operand + r'(?:\s+列|(?<=[`”"])列)?'
-                         r'\s*(?:的\s*)?(?:原(?:始)?)?(?:合计|总额|求和|(?P<mean>均值|平均值)))'
-                         r'(?P<scope>[\s\S]*)', text, re.IGNORECASE)
+                         r'\s*(?:的\s*)?(?:原(?:始)?)?(?:合计|总额|求和|(?P<mean>均值|平均值)))')
+
+
+def literal_measurement_anchor(original,quantity,metrics):
+    """Locate a declared exact statistic, never choose the statistic's meaning."""
+    atom=re.compile(_measurement_atom(),re.IGNORECASE)
+    if metrics:
+        starts=[]
+        for match in re.finditer(r'(?<![A-Za-z0-9_])'+re.escape(metrics[0])+r'(?![A-Za-z0-9_])',original):
+            starts.append(match.start()-1 if match.start() and original[match.start()-1] in '`“"' else match.start())
+        matches=[match for start in starts if (match:=atom.match(original,start)) is not None]
+    else:matches=list(atom.finditer(original))
+    candidates=[]
+    for match in matches:
+        quote=match[0];measure=_literal_measurement(quote)
+        if measure and measure['quantity']==quantity and measure['metrics']==metrics:
+            candidate=(match.start(),match.end(),quote)
+            if candidate not in candidates:candidates.append(candidate)
+    return candidates[0][2] if len(candidates)==1 else None
+
+
+def _literal_measurement(text):
+    # A trailing scope stays attached to the exact literal; only the existing
+    # complete explanation suffix can be removed.
+    text = _MEASUREMENT_EXPLANATION.sub('', text)
+    match = re.fullmatch(_measurement_atom()+r'(?P<scope>[\s\S]*)', text, re.IGNORECASE)
     if not match:
         return None
     metric = next((match[key] for key in ('backtick', 'chinese', 'double', 'bare')
@@ -1412,13 +1510,190 @@ def _implicit_order_measurements(workspace, intake, request_text):
     source = uploaded_name if candidates == [uploaded_name] else None
     return source, anchor, measures
 
-def bind_proposed_analysis_obligations(loop, root, arguments):
+def _obligation_anchors(root,arguments,proposed_calls):
+    """Bind mechanical anchors; never infer the proposed business meaning."""
+    if arguments.get('obligations') is None:return arguments
+    original=_owned_request_context._without_upload_footer(root['original_text'],root.get('request_upload_sources',{}))
+    names=arguments['datasets'];resolved=[]
+    for proposal in arguments['obligations']:
+        fields(proposal,set(),{'dataset','source_text','kind','scope','action_index'})
+        row=deepcopy(proposal)
+        if 'source_text' not in row:row['source_text']=original
+        if 'dataset' not in row:
+            sources=row.get('scope',{}).get('datasets',[])
+            if sources and set(sources).issubset(names):
+                # The complete multi-source scope stays in the one delivery;
+                # this optional anchor cannot narrow that scope.
+                row['dataset']=sources[0]
+            elif row.get('kind')=='operation':
+                index=row.get('action_index')
+                if type(index) is not int or not 0<=index<len(proposed_calls):
+                    raise ContractError('business_obligation_action','操作义务没有本响应准确动作。',recoverability='correct_proposal')
+                call=proposed_calls[index]
+                action=call['name'] if isinstance(call,dict) else call.name
+                args=call['arguments'] if isinstance(call,dict) else call.arguments
+                from data_agent.agent.operation_contracts import operation_spec,operation_sources
+                operation=operation_spec(action,args)
+                sources=operation_sources(action,operation['arguments'])
+                if not set(sources).issubset(names):
+                    raise ContractError('business_obligation_origin','操作义务来源不属于当前准确业务。',recoverability='correct_proposal')
+                if sources:row['dataset']=sources[0]
+            elif len(names)==1:row['dataset']=names[0]
+            else:
+                raise ContractError('business_obligation_origin','多个当前来源且提议没有来源范围；请给出所指dataset或合法业务scope。',
+                    fault_scope='call',recoverability='correct_proposal')
+        resolved.append(row)
+    return {**arguments,'obligations':resolved}
+
+
+def _declared_business_obligations(loop, root, arguments, proposed_calls):
+    """Bind proposed missing meaning to the original, never to chosen products."""
+    from data_agent.agent.analysis_plan_contracts import normalize_delivery, OPEN_KINDS
+    proposed_calls=[call if isinstance(call,dict) else {'id':call.id,'name':call.name,'arguments':call.arguments}
+                    for call in proposed_calls]
+    declared = []
+    for proposal in arguments.get('obligations') or ():
+        if 'kind' not in proposal and 'scope' not in proposal:
+            continue
+        fields(proposal, {'source_text'}, {'dataset','kind','scope','action_index'})
+        name, quote = proposal.get('dataset'), text(proposal['source_text'], limit=128000)
+        span = _clause_span(root['original_text'], quote)
+        original = _owned_request_context._without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+        if (span is None or original[span[0]:span[1]] != quote
+                or name is not None and name not in arguments['datasets']):
+            raise ContractError('business_obligation_origin','业务义务须绑定本请求唯一原文及准确当前来源。',
+                                fault_scope='call',recoverability='correct_proposal')
+        kind = proposal.get('kind','measurement')
+        action = None
+        if kind=='operation':
+            index=proposal.get('action_index')
+            if type(index) is not int or not 0 <= index < len(proposed_calls) or 'scope' in proposal:
+                raise ContractError('business_obligation_action','操作义务须引用本次完整响应中准确动作位置。',
+                                    fault_scope='call',recoverability='correct_proposal')
+            call=proposed_calls[index]
+            from data_agent.tools.registry import registry
+            from data_agent.agent.execution_authorization import canonical_action_arguments
+            tool=registry.get(call['name'])
+            if tool is None or tool.argument_errors(call['arguments']) or call['name'] in {'start_analysis','continue_analysis'}:
+                raise ContractError('business_obligation_action','所指动作没有当前真实操作合同。',fault_scope='call',recoverability='correct_proposal')
+            from data_agent.agent.operation_contracts import (operation_sources, operation_spec,
+                INPUT_OPERATIONS, BUSINESS_OPERATIONS, DATASET_OPERATIONS)
+            action=operation_spec(call['name'],canonical_action_arguments(loop,call['name'],call['arguments']))
+            if action is None:
+                raise ContractError('business_obligation_action','所指动作不是可核操作效果。',fault_scope='call',recoverability='correct_proposal')
+            sources=list(operation_sources(action['action'],action['arguments']))
+            if not arguments['datasets'] and (sources or action['action'] in
+                    INPUT_OPERATIONS | BUSINESS_OPERATIONS | DATASET_OPERATIONS):
+                raise ContractError('business_obligation_origin','空来源只允许不涉及数据的真实操作。',
+                                    fault_scope='call',recoverability='correct_proposal')
+            scope={**({'datasets':sources} if sources else {}),'operation':action}
+        else:
+            if not arguments['datasets']:
+                raise ContractError('business_obligation_origin','空来源不能登记结果或解释义务。',
+                                    fault_scope='call',recoverability='correct_proposal')
+            if 'action_index' in proposal:
+                raise ContractError('business_obligation_action','结果义务不以执行步骤代替业务范围。',fault_scope='call',recoverability='correct_proposal')
+            scope=proposal.get('scope',{})
+        delivery=normalize_delivery({'requirement_id':root['id'],'kind':kind,'label':quote[:512],'scope':scope})
+        ready=True
+        for source in delivery['scope'].get('datasets',()):
+            if source not in arguments['datasets']:
+                raise ContractError('business_obligation_origin','业务范围含未登记来源。',recoverability='correct_proposal')
+            identity=loop.context.workspace._publication_data_identity(source)
+            loads=[call for call in proposed_calls if call['name'] in {'load_data','reload_data','load_sql'}
+                   and isinstance(call['arguments'],dict) and call['arguments'].get('name')==source]
+            if identity is None or any(not any(r.get('request_requirement_id')==root['id'] and r.get('tool_call_id')==load['id']
+                    for r in loop.context.analysis_state.tool_receipts) for load in loads):
+                ready=False;break
+            if _analysis_source_excluded(original,source,root.get('request_upload_sources',{}),
+                    _named_upload_alias_clauses(original,root.get('request_upload_sources',{})),identity=identity):
+                raise ContractError('business_obligation_origin','业务范围含原问禁止的来源。',recoverability='correct_proposal')
+        if not ready:continue
+        if (kind not in OPEN_KINDS and name is not None and name not in delivery['scope'].get('datasets',[])
+                and not (kind=='operation' and not delivery['scope'].get('datasets'))):
+            raise ContractError('business_obligation_origin','义务范围不属于所提当前业务来源。',fault_scope='call',recoverability='correct_proposal')
+        row={'delivery':delivery,'source':{'start':span[0],'end':span[1]},
+             'kind':'operation' if kind=='operation' else 'explanation' if kind in OPEN_KINDS else 'result'}
+        if action is not None:row['action_call_id']=proposed_calls[proposal['action_index']]['id']
+        if row not in declared:declared.append(row)
+    return declared
+
+
+def business_obligation_origins(root):
+    """Original roles and anchors, independent of receipts and composition."""
+    _,bindings=request_analysis_delivery_bindings(root)
+    origins=deepcopy(root.get('obligation_origins', []))
+    transition=root.get('business_request',{})
+    if transition.get('action') in {'replace_current_analysis_source','withdraw_current_analysis'}:
+        origins.append({'source':{'start':0,'end':len(root['original_text'])},'kind':'operation'})
+    if transition.get('arguments',{}).get('readback'):
+        origins.append({'source':{'start':0,'end':len(root['original_text'])},'kind':'result'})
+    elif (transition.get('action')=='continue_analysis' and not transition.get('arguments',{}).get('obligations')
+            and not root.get('business_continuation',{}).get('measurement_binding')):
+        # The existing empty continue contract proposes reuse of that exact
+        # business, with no new result definition. Its full new wording still
+        # goes to the same review; the original business keeps its denominator.
+        origins.append({'source':{'start':0,'end':len(root['original_text'])},'kind':'explanation'})
+    for binding in bindings.values():
+        for measure in binding.get('measurements',()):
+            if not measure.get('quantity') or 'source_start' not in measure:continue
+            start=measure['source_start'];quote=measure['original_text']
+            if root['original_text'][start:start+len(quote)]!=quote:continue
+            item={'source':{'start':start,'end':start+len(quote)},'kind':'result'}
+            if not _restricted(measure) and not measure.get('unverified_scope'):
+                item['closed_source']=True
+            if item not in origins:origins.append(item)
+        if binding.get('comparison'):
+            item={'source':{'start':0,'end':len(root['original_text'])},'kind':'result'}
+            if item not in origins:origins.append(item)
+    return origins
+
+
+def business_delivery_proposals(root):
+    """Unconfirmed proposals share matching, never the necessary denominator."""
+    return [row['delivery'] for row in root.get('request_obligations',())]
+
+
+def bind_proposed_analysis_obligations(loop, root, arguments, *, proposed_calls=()):
     """Check the actual start action against its proposed original source spans."""
+    arguments=_obligation_anchors(root,arguments,proposed_calls)
     intake = root.get('request_upload_sources', {})
     datasets = arguments['datasets']
     proposals = arguments.get('obligations')
     if proposals is not None and (not isinstance(proposals, list) or not 1 <= len(proposals) <= 32):
         raise ContractError('business_obligations', '原问义务提议必须为有界清单。', recoverability='correct_proposal')
+    if not datasets and (not proposals or any(p.get('kind')!='operation' for p in proposals)
+            or any(arguments.get(key) is not None for key in ('comparison_charts','missing_source','report_export_text'))):
+        raise ContractError('business_obligations','空来源只允许用 action_index 定位纯操作义务。',
+                            fault_scope='call',recoverability='correct_proposal')
+    # The existing typed measurement-mapping proposal already supplies this
+    # business meaning. Carry it once, without requiring a duplicate start
+    # obligation or treating a selected definition as necessary_scope.
+    mapping_proposals=[]
+    for call in proposed_calls:
+        action=call['name'] if isinstance(call,dict) else call.name
+        args=call['arguments'] if isinstance(call,dict) else call.arguments
+        if action!='ask_user_question' or not isinstance(args,dict):continue
+        mapping=args.get('measurement_mapping')
+        if isinstance(mapping,str):
+            try:mapping=json.loads(mapping)
+            except (ValueError,TypeError):continue
+        if not isinstance(mapping,dict):continue
+        # Name/scale and field-type confirmations qualify source attributes;
+        # they do not propose an aggregation or create an answer obligation.
+        # The existing formula variant explicitly proposes a computed value.
+        if mapping.get('cost_scopes') is None:continue
+        name,quote=mapping.get('dataset'),mapping.get('exact_span')
+        if (name not in datasets or not isinstance(quote,str) or not quote
+                or mapping.get('source_message_ref',root['source_message_ref'])!=root['source_message_ref']
+                or _clause_span(root['original_text'],quote) is None):continue
+        mapping_proposals.append({'dataset':name,'source_text':quote,'kind':'measurement',
+            'scope':{'datasets':[name],'metrics':[quote],'quantity':'value'}})
+    declared=_declared_business_obligations(loop,root,{**arguments,
+        'obligations':[*(proposals or ()),*mapping_proposals]},proposed_calls)
+    if not datasets:
+        return {}, {}, declared
+    proposals=[p for p in proposals or () if 'kind' not in p and 'scope' not in p]
     original = root['original_text']
     request_text = _owned_request_context._without_upload_footer(original, intake)
     export_span = None
@@ -1446,13 +1721,13 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             loaded_upload = None  # Both the measured and open-method returns share this qualification.
         if loaded_upload:
             measures = _loaded_request_measurements(loop, root, alias, alias_identity, preserve_suffix=False)
-            if measures:
-                return {alias: alias_identity}, {alias: {'filename': loaded_upload['filename'], 'measurements': measures}}
+            if measures and not declared:
+                return {alias: alias_identity}, {alias: {'filename': loaded_upload['filename'], 'measurements': measures}}, declared
     order_source, order_anchor, order_measures = _implicit_order_measurements(workspace, intake, request_text)
     if order_anchor:
-        if order_source is None:
-            return {}, {}
-        clauses_by_name[order_source] = [order_anchor]
+        if order_source is None and not declared:
+            return {}, {}, declared
+        if order_source is not None:clauses_by_name[order_source] = [order_anchor]
     named = [name for name, upload in intake.items() if any(_verify_source_measurements(clause, upload['filename'], False, dataset=name)
              for clause in clauses_by_name[name])]
     original_operand = order_source or (named[0] if len(named) == 1 else None)
@@ -1593,11 +1868,15 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     if chart:
         for binding in bindings.values():
             binding['comparison_chart'] = chart.copy()
+    for origin in declared:
+        for source in origin['delivery']['scope'].get('datasets',()):
+            sources[source]=workspace._publication_data_identity(source)
+            bindings.setdefault(source,{'filename':source,'measurements':[]})
     if not sources and loaded_upload:
         # Register only the proven object. An open formula or method still
         # uses its own contract and permissions.
-        return {alias: alias_identity}, {alias: {'filename': loaded_upload['filename'], 'measurements': []}}
-    return sources, bindings
+        return {alias: alias_identity}, {alias: {'filename': loaded_upload['filename'], 'measurements': []}}, declared
+    return sources, bindings, declared
 
 def _bind_measurement_columns(measure, columns):
     exact = [[column for column in columns if column.casefold() == metric.casefold()]
@@ -1778,7 +2057,7 @@ def _source_operand(name):
     return r'(?:'+quoted+r'|(?<![`“「"])'+literal+boundary+r')'
 
 def _attachment_operand(subject, *, implicit=False):
-    named = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + subject
+    named = r'(?:'+_ATTACHMENT_PREFIX+r'\s*(?:的\s*)?)?' + subject
     return (r'(?:' + named + r'|(?:' + _ATTACHMENT + r')'+_UNNAMED_ATTACHMENT_END+r')' if implicit else named)
 
 _CN_COUNT = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5,
@@ -1828,7 +2107,7 @@ def _positive_source_clause(clause, name, attachment):
     # Only the same affirmative directive's named operands can share a verb.
     # A later comma/prohibition cannot lend its names to this source set.
     operands=re.split(r'[，,。；;！？!?\n]',clause.strip()[head.end():],maxsplit=1)[0].lstrip()
-    operands=re.sub(r'^(?:现有|当前|已加载的)\s*','',operands)
+    operands=re.sub(r'^(?:现有|当前|已加载的|(?:本|新)会话(?:内|中)?的?)\s*','',operands)
     from data_agent.agent.request_language import affirmative_directive
     if not affirmative_directive(head[0]):return False
     return bool(re.match(named,operands,re.IGNORECASE) or affirmative_directive(operands)
@@ -1856,14 +2135,17 @@ def _named_upload_alias_clauses(original,uploads):
             source,alias,_=matches[0]
             if alias not in uploads or alias==source:rows.extend(matches)
         # Equal filenames cannot choose a ticket, even via the proposed alias.
-    # An explicit analysis directive can name its one current attachment and
+    # An explicit data directive can name its one current attachment and
     # exact alias before further analysis constraints. The attachment is
     # implicit only for one actual ticket; names, versions and hashes stay exact.
     for source,upload in uploads.items():
         operand=_attachment_operand(_source_operand(upload['filename']),implicit=len(uploads)==1)
-        if len(uploads)==1:operand=r'(?:'+operand+r'|(?:上传)?(?:附件|文件))'
-        pattern=(r'(?:^|(?<=[。；;！？!\n]))\s*(?P<directive>'+_REQUEST+r'分析\s*'+operand+
-            r'\s*[，,]\s*(?:把|将)其命名为\s*'+alias_name+
+        if len(uploads)==1:
+            operand=r'(?:'+operand+r'|(?:上传)?(?:附件|文件)'+_UNNAMED_ATTACHMENT_END+\
+                r'|上传(?:的)?数据'+_UNNAMED_ATTACHMENT_END+r')'
+        pattern=(r'(?:^|(?<=[。；;！？!\n]))\s*(?P<directive>'+_REQUEST+
+            r'(?:分析|检测|诊断|检查|处理|解释|评估|加载|载入|导入)\s*'+operand+
+            r'(?:的[^，,。；;！？!\n]*)?\s*(?:[，,]|并)\s*(?:把|将)其命名为\s*'+alias_name+
             r')(?:\s*[；;]\s*(?P<use>[^。；;！？!\n]+))?[。；;！？!]?')
         for match in re.finditer(pattern,original):
             if sum(other['filename']==upload['filename'] for other in uploads.values())!=1:continue
@@ -1911,7 +2193,7 @@ def _declared_upload_set(original, uploads):
 
 def _source_operation_forbidden(original, operand, *, input_only, whole=False):
     """Check complete coordinated source prohibitions for this consumer."""
-    from data_agent.agent.request_language import affirmative_operation
+    from data_agent.agent.request_language import affirmative_operation,operation_segments
 
     action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析)'
     operation = r'(?P<actions>' + action + r'(?:\s*(?:或|和|及|与)\s*' + action + r')*)\s*' + operand
@@ -1920,17 +2202,23 @@ def _source_operation_forbidden(original, operand, *, input_only, whole=False):
     bare = re.compile((_REQUEST if whole else '') + r'(?:不要|不得|禁止|别|不)\s*' + operand, re.IGNORECASE)
     for part in _DIRECTIVE_CLAUSES.finditer(original):
         clause = part[0].strip()
-        if (bare.fullmatch(clause) if whole else bare.search(clause)):
-            return True
-        if whole:
-            match = pattern.fullmatch(clause)
-            matches = [match] if match else []
-        else:
-            matches = pattern.finditer(clause)
-        for match in matches:
-            prefix = match['prefix'] if whole else clause[:match.start()]
-            if re.search(applicable, match['actions']) and not affirmative_operation(prefix, match['actions']):
+        # Unknown explicit filename qualifiers are lexical identities too; a
+        # connector inside one cannot turn its prefix into a generic source.
+        protected=r'(?:'+operand+'|'+_ATTACHMENT_PREFIX+r'\s*的\s*'+_FILE_TOKEN+')'
+        segments=[(0,len(clause))] if whole else operation_segments(clause,literal_operand=protected)
+        for start,end in segments:
+            current=clause[start:end]
+            if (bare.fullmatch(current) if whole else bare.search(current)):
                 return True
+            if whole:
+                match = pattern.fullmatch(current)
+                matches = [match] if match else []
+            else:
+                matches = pattern.finditer(current)
+            for match in matches:
+                prefix = match['prefix'] if whole else clause[:start+match.start()]
+                if re.search(applicable, match['actions']) and not affirmative_operation(prefix, match['actions']):
+                    return True
     return False
 
 
@@ -1959,12 +2247,12 @@ def _analysis_source_excluded(original, name, intake, aliases, *, identity=None,
         sources.update(actual_sources)
     linked={name,*sources,*[alias for source,alias,_ in aliases if source in sources],
         *[intake[source]['filename'] for source in sources]}
-    operand=r'(?:'+'|'.join(_source_operand(value) for value in
-        sorted(linked))+')'
+    operand=_attachment_operand(r'(?:'+'|'.join(_source_operand(value) for value in
+        sorted(linked))+')',implicit=False)
     if len(intake)==1 and sources:
         # A sole actual attachment's generic reference has the same exclusion
         # authority as its exact filename/alias, never a different named file.
-        generic=(r'(?:(?:'+_ATTACHMENT+r')|(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件))'
+        generic=(r'(?:(?:'+_ATTACHMENT+r')|(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件)|上传(?:的)?数据)'
                  +_UNNAMED_ATTACHMENT_END)
         operand=r'(?:'+operand+'|'+generic+')'
     verbs = r'读取|读|使用|用|加载|载入|导入' if input_only else r'读取|读|使用|用|计算|统计|分析'
@@ -2146,12 +2434,12 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     source = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + name
     if sole_upload:
         source = '(?:' + source + '|(?:' + _ATTACHMENT + ')'+_UNNAMED_ATTACHMENT_END+')'
-    prefix = re.match(r'\s*' + _REQUEST + rf'(?:计算|统计|{_REPORT}|给出|calculate|compute)\s*(?:(?:现有|当前|已加载的)\s*)?'
+    prefix = re.match(r'\s*' + _REQUEST + rf'(?:计算|统计|{_REPORT}|给出|calculate|compute)\s*(?:(?:现有|当前|已加载的|(?:本|新)会话(?:内|中)?的?)\s*)?'
                       + source + r'\s*', quote, re.IGNORECASE)
     if not prefix:
         return []
     measurement_text = _MEASUREMENT_PRESENTATION.sub('', quote)
-    tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', measurement_text[prefix.end():])
+    tail = re.sub(r'^\s*(?:全表\s+|表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', measurement_text[prefix.end():])
     tail = tail.strip().rstrip('。！？!?；;，,').strip()
     tail = _MEASUREMENT_EXPLANATION.sub('', tail).strip()
     day = _INLINE_DAY.match(tail)
@@ -2413,7 +2701,6 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
     """Bind only uniquely declared current needs and existing read permissions."""
     from data_agent.agent.request_context import ORIGIN
     from data_agent.agent.request_context import _source
-    from data_agent.agent.request_requirements import target_datasets
     from data_agent.session.history import load_canonical_history
     state = context.analysis_state
     if state is None or scope is None or scope.phase == "error":
@@ -2471,3 +2758,90 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
                     "allowed_datasets": sorted(scope.allowed_datasets)}}
     except (ValueError, OSError, KeyError, TypeError, PermissionError):
         return None
+
+
+def record_input_attempt(context, tool_name, tool_args, structured_data, *, failed, execution_binding):
+    """Update the existing source/operation obligation from its actual execution observation."""
+    state = context.analysis_state
+    if state is not None and execution_binding is not None and tool_name in {"load_data", "reload_data", "load_sql"}:
+        # A load attempt makes success evidence mandatory for this pending
+        # replacement even when a failure leaves the old identity intact.
+        # This annotates the existing goal; it is not another receipt ledger.
+        from copy import deepcopy
+        before_requirements = deepcopy(state.answer_requirements)
+        for req in state.answer_requirements:
+            pending = req.get("source_binding", {})
+            name = (tool_args or {}).get("name", "main")
+            if req.get("lifecycle_status") == "active" and req["id"] in context.turn_requirement_ids and name in target_datasets(req):
+                # Typed host ingestion failures belong to the existing goal,
+                # not a fact receipt or a separate failure ledger.
+                failure = structured_data if tool_name == "load_sql" and isinstance(structured_data, dict) else {}
+                if failure.get("error_type") in {"sql_read_only_unsupported", "sql_read_only_unverified", "sql_read_only_violation"}:
+                    pending = req.setdefault("source_binding", {})
+                    pending.setdefault("load_failures", {})[name] = {"error_type": failure["error_type"], "reason": failure["error"]}
+                elif not failed:
+                    pending.get("load_failures", {}).pop(name, None)
+            if req.get("lifecycle_status") == "active" and req["id"] in context.turn_requirement_ids and pending.get("status") == "pending" and name in target_datasets(req):
+                pending["required_load_datasets"] = sorted(set(pending.get("required_load_datasets", [])) | {name})
+                pending.get("verified_load_receipts", {}).pop(name, None)
+        if state.answer_requirements != before_requirements:
+            try: state.save()
+            except Exception:
+                state.answer_requirements = before_requirements
+                raise
+
+
+def record_operation_delivery_failure(context, tool_name, tool_args, structured_data, *, failed, execution_binding):
+    """Update the existing source/operation obligation from its actual execution observation."""
+    from data_agent.agent.operation_contracts import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
+    state = context.analysis_state
+    # A typed, predeclared configuration/export failure belongs to its necessary
+    # delivery. It grants no successful receipt, effect or data claim.
+    from data_agent.agent.operation_contracts import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
+    if state is not None and execution_binding is not None and tool_name in MCP_CONFIG_OPERATIONS | CONVERSATION_OPERATIONS:
+        before_requirements = deepcopy(state.answer_requirements)
+        spec = operation_spec(tool_name, tool_args or {})
+        bound = execution_binding.get("operation_binding", {})
+        exact = (bound.get("session_id") == context.session_id and bound.get("operation") == spec
+                 and bound.get("permission_scope") == ("configured_global_mcp" if tool_name in MCP_CONFIG_OPERATIONS else "current_session_conversation_export"))
+        failure = structured_data if isinstance(structured_data, dict) else {}
+        if exact:
+            for req in state.answer_requirements:
+                if req.get("lifecycle_status") != "active" or req["id"] not in execution_binding.get("requirement_ids", []):
+                    continue
+                for delivery in req.get("necessary_deliveries", []):
+                    if (delivery["id"] not in execution_binding.get("required_delivery_ids", [])
+                            or delivery["kind"] != "operation" or delivery["scope"].get("operation") != spec):
+                        continue
+                    failures = req.setdefault("source_binding", {}).setdefault("operation_failures", {})
+                    if failure.get("error_type") in ({"mcp_server_not_found", "mcp_config_write_failed"} if tool_name in MCP_CONFIG_OPERATIONS else {"conversation_export_failed"}):
+                        failures[delivery["id"]] = {"operation": spec, "code": failure["error_type"], "reason": failure["error"]}
+                    elif not failed:
+                        failures.pop(delivery["id"], None)
+        if state.answer_requirements != before_requirements:
+            try:
+                state.save()
+            except Exception:
+                state.answer_requirements = before_requirements
+                raise
+
+
+def bind_successful_input_receipt(context, tool_name, args, identities, receipt_id, *, execution_binding):
+    """Update the existing source/operation obligation from its actual execution observation."""
+    state = context.analysis_state
+    if receipt_id and execution_binding is not None and tool_name in {"load_data","reload_data","load_sql"}:
+        # Only a successful host load can verify a pending replacement's
+        # new source. Older goals and already frozen plans are untouched.
+        before_requirements=deepcopy(state.answer_requirements)
+        try:
+            for req in state.answer_requirements:
+                pending=req.get("source_binding",{})
+                if req.get("lifecycle_status")!="active" or req["id"] not in context.turn_requirement_ids or pending.get("status")!="pending": continue
+                for name in target_datasets(req):
+                    identity=context.workspace._publication_data_identity(name)
+                    if name==args.get("name","main") and identity and context.workspace._receipt_identity_matches(name,identities.get(name,{})):
+                        pending.setdefault("verified_load_receipts",{})[name]=receipt_id
+            if state.answer_requirements!=before_requirements: state.save()
+        except Exception:
+            state.answer_requirements=before_requirements
+            raise

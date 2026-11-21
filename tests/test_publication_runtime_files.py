@@ -1,3 +1,4 @@
+from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from tests.support.publication_runtime import is_publication_review
@@ -506,7 +507,7 @@ def test_interpret_all_actual_peer_reads_bound_before_dispatch_and_peer_replacem
     import pandas as pd
     from data_agent.agent.publication import native
     loop,_=engine;loop.context.workspace.add("peer",pd.DataFrame({"channel":["A","B"],"extra":[1,2]}))
-    binding=loop._capture_tool_execution_binding("interpret_dataset",{"name":"orders"})
+    binding=operation_effects.capture_execution_binding(loop, "interpret_dataset",{"name":"orders"})
     assert "peer" in binding["input_data_identities"]
     rid,_=execute(loop,"interpret_dataset",{"name":"orders"})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
@@ -591,7 +592,7 @@ def test_interpret_unfrozen_peer_added_during_execution_cannot_publish(engine):
     import pandas as pd
     from data_agent.tools.registry import registry
     from data_agent.agent.publication import native
-    loop,_=engine;args={"name":"orders"};binding=loop._capture_tool_execution_binding("interpret_dataset",args)
+    loop,_=engine;args={"name":"orders"};binding=operation_effects.capture_execution_binding(loop, "interpret_dataset",args)
     loop.context.workspace.add("new_peer",pd.DataFrame({"channel":["A","B"]}))
     result=registry.execute("interpret_dataset",args)
     rid=loop._record_turn_tool_result("interpret_dataset",result.summary,args,"new_peer_test",result.data,execution_binding=binding)
@@ -633,7 +634,11 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     sid="s3_interpret_two_sources";raws=[b"user_id,amount\n1,3\n2,4\n",b"user_id,visits\n1,2\n2,1\n"]
     with app.test_client() as http:
         tickets=[http.post("/api/upload",data={"file":(io.BytesIO(raw),f"source{i}.csv")},content_type="multipart/form-data").get_json() for i,raw in enumerate(raws)]
-        assert all(t["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest() for t,raw in zip(tickets,raws));model.tickets=dict(zip(["experiment","peer"],tickets))
+        assert all(t["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest() for t,raw in zip(tickets,raws))
+        model.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':name})
+            for name,ticket in zip(['experiment','peer'],tickets)]+[
+            ('start_analysis',{'datasets':['experiment','peer']}),('interpret_dataset',{'name':'experiment'})]
+        model.bind_new_business=False
         response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":tickets})
         events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
@@ -748,8 +753,9 @@ class _ReadPagingModel(_NativeProductModel):
             return super().chat(messages,system,tools,**kw)
         from data_agent.llm.client import Response,ToolCall
         if self.reading:
-            last=next(m for m in reversed(messages) if m.get("role")=="tool")
-            page=json.loads(last["content"]);assert page["schema_version"]=="file_page.v1";self.pages.append(page)
+            last=next(m for m in reversed(messages) if m.get("role")=="tool" and m.get('name')=='read_file')
+            page=json.JSONDecoder().raw_decode(last["content"].lstrip())[0]
+            assert page["schema_version"]=="file_page.v1";self.pages.append(page)
             if page["next_offset"] is not None:
                 self.calls.append("read_file")
                 return Response(tool_calls=[ToolCall("read-next-"+str(len(self.pages)),"read_file",dict(self.page_args,offset=page["next_offset"],expected_sha256=page["sha256"]))])
@@ -841,7 +847,7 @@ def test_file_delivery_formal_scope(engine,case):
     args={"pattern":"*.txt"} if tool=="list_files" else {"path":"read.txt","offset":6 if case=="page" else 0,"limit":1}
     request(loop,"仅交付文件原文或文件目录",_file_spec(tool,**args))
     rid,result=execute(loop,tool,args)
-    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    snap=component_snapshot(loop,data_identities={});body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert "单位未知" not in body
     assert snap.as_dict()["data_identities"]=={}
@@ -998,7 +1004,8 @@ class _TaskScopeModel(_NativeProductModel):
     """Task IDs come only from public results, followed by an ordinary data goal."""
     def __init__(self, case, foreign_id):
         content = "分析上传数据，将其命名为experiment；先维护本会话任务，再报告真实记录数。"
-        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
+        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'},
+            {'kind':'effect','action':'task_create'},{'kind':'effect','action':'task_update'}])
         self.case,self.foreign_id = case,foreign_id
         self.task_step=0;self.own_id=None;self.task_results=[];self.pending_task=None
     def chat(self,messages,system="",tools=None,**kw):
@@ -1008,45 +1015,73 @@ class _TaskScopeModel(_NativeProductModel):
             return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):
+            response=super().chat(messages,system=system,tools=tools,**kw)
+            if getattr(self,'reference_fault',None)=='changed_parameters':
+                next(c for c in self._sent_response.tool_calls if c.name=='task_update').arguments['status']='deleted'
+            return response
+        if is_publication_review(system):
             return super().chat(messages,system=system,tools=tools,**kw)
         from data_agent.llm.client import Response,ToolCall
-        if self.pending_task is not None:
-            message = next(m for m in reversed(messages) if m.get("role")=="tool")
-            raw = message.get("content","")
-            try: result=json.JSONDecoder().raw_decode(raw.lstrip())[0]
-            except (ValueError,TypeError): result=None
-            self.task_results.append((self.pending_task,result,raw))
-            if self.pending_task=="task_create" and self.own_id is None and result:
-                task=result["tasks"][0] if "tasks" in result else result
-                self.own_id=task.get("id")
-            self.pending_task=None
-        self.task_step+=1
-        if self.task_step==1:
-            name="task_create"
-            args={"tasks":json.dumps([{"subject":"LOCAL_TASK"}])} if self.case=="batch" else {"subject":"LOCAL_TASK"}
-        elif self.task_step==2:
-            name,args="task_get",{"task_id":self.own_id}
-        elif self.task_step==3:
-            name="task_update"
-            change={"task_id":self.own_id,"status":"completed","result_summary":"local todo only"}
-            args={"updates":json.dumps([change])} if self.case=="batch" else change
-        elif self.case.startswith("foreign_") and self.task_step==4:
-            name,args={
-                "foreign_get":("task_get",{"task_id":self.foreign_id}),
-                "foreign_update":("task_update",{"task_id":self.foreign_id,"status":"deleted"}),
-                "foreign_batch":("task_update",{"updates":json.dumps([{"task_id":self.own_id,"status":"failed"},{"task_id":self.foreign_id,"status":"completed"}])}),
-                "foreign_block":("task_update",{"task_id":self.own_id,"addBlocks":json.dumps([self.foreign_id])}),
-                "foreign_create":("task_create",{"tasks":json.dumps([{"subject":"INJECTED","session_id":"private_session"}])}),
-            }[self.case]
-        elif self.task_step==4:name,args="task_list",{}
-        else:return super().chat(messages,system=system,tools=tools,**kw)
+        view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+        if getattr(self,'task_emitted',False):
+            for message in messages:
+                if message.get('role')!='tool' or message.get('name') not in {'task_create','task_get','task_update','task_list'}:continue
+                raw=message.get('content','')
+                try:result=json.JSONDecoder().raw_decode(raw.lstrip())[0]
+                except (ValueError,TypeError):result=None
+                self.task_results.append((message['name'],result,raw))
+                if message['name']=='task_create' and result and result.get('task'):
+                    self.own_id=result['task']['id'];assert type(self.own_id) is int
+            if getattr(self,'reference_fault',None)=='cross_frame' and not getattr(self,'ref_second_frame',False):
+                from uuid import uuid4
+                self.ref_second_frame=True;self.calls.append('task_get')
+                return Response(tool_calls=[ToolCall(uuid4().hex,'task_get',{'task_id':{'producer_index':0,'result_path':['task','id']}})])
+            self.actions=[];self.bind_new_business=False
+            return super().chat(messages,system=system,tools=tools,**kw)
+        ref={'producer_index':0,'result_path':['task','id']}
+        fault=getattr(self,'reference_fault',None)
+        if fault=='forward':ref['producer_index']=1
+        elif fault=='out_of_range':ref['producer_index']=199
+        elif fault=='bool':ref['producer_index']=True
+        elif fault=='wrong_path':ref['result_path']=['id']
+        elif fault=='extra_key':ref['call_id']='invented'
+        create={'tasks':json.dumps([{'subject':'LOCAL_TASK'}])} if self.case=='batch' else {'subject':'LOCAL_TASK'}
+        if fault=='failed_producer':create={'subject':''}
+        elif fault=='multiple_results':create={'tasks':json.dumps([{'subject':'LOCAL_TASK'},{'subject':'ANOTHER_LOCAL_TASK'}])}
+        change={'task_id':ref,'status':'completed','result_summary':'local todo only'}
+        actions=[('task_create',create),('task_get',{'task_id':ref}),
+                 ('task_update',{'updates':json.dumps([change])} if self.case=='batch' else change)]
+        if self.case.startswith('foreign_'):
+            actions.append({
+                'foreign_get':('task_get',{'task_id':self.foreign_id}),
+                'foreign_update':('task_update',{'task_id':self.foreign_id,'status':'deleted'}),
+                'foreign_batch':('task_update',{'updates':json.dumps([{'task_id':ref,'status':'failed'},{'task_id':self.foreign_id,'status':'completed'}])}),
+                'foreign_block':('task_update',{'task_id':ref,'addBlocks':json.dumps([self.foreign_id])}),
+                'foreign_create':('task_create',{'tasks':json.dumps([{'subject':'INJECTED','session_id':'private_session'}])}),
+            }[self.case])
+        else:actions.append(('task_list',{}))
+        if fault=='not_create':actions.insert(0,('task_list',{}))
+        upload_source=self.current_upload_source(view,self.ticket)
+        present=any(row.get('dataset')=='experiment' and all(row.get(key)==self.ticket.get(key)
+                    for key in ('upload_id','sha256','filename')) for row in view.get('current_uploads',{}).get('uploads',[]))
+        if not present:actions.append(('load_data',{'source':upload_source,'name':'experiment'}))
+        actions.extend([('start_analysis',{'datasets':['experiment'],'obligations':[{'dataset':'experiment','source_text':self.content,
+                'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}]}),
+            ('describe_dataset',self.args)])
         offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
-        if name not in offered:
-            self.task_step-=1
+        missing=next((name for name,_ in actions if name not in offered),None)
+        if missing:
             self.calls.append("tool_search")
-            return Response(tool_calls=[ToolCall("task_discover_"+name,"tool_search",{"keyword":name})])
-        self.calls.append(name);self.pending_task=name
-        return Response(tool_calls=[ToolCall("task_scope_"+str(self.task_step),name,args)])
+            from uuid import uuid4
+            return Response(tool_calls=[ToolCall(uuid4().hex,'tool_search',{'keyword':missing})])
+        from uuid import uuid4
+        self.task_emitted=True
+        self.calls.extend(name for name,_ in actions)
+        if fault=='cross_frame':actions=actions[:1]
+        response=Response(tool_calls=[ToolCall(uuid4().hex,name,args) for name,args in actions])
+        self._sent_response=response
+        self.emitted_calls=deepcopy(response.tool_calls)
+        return response
 
 @pytest.mark.parametrize("case",["single","batch","foreign_get","foreign_update","foreign_batch","foreign_block","foreign_create"])
 def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(engine,case):
@@ -1072,6 +1107,13 @@ def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(en
         assert response.status_code==200
         events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
         ends=[d for e,d in events if e=="turn_end"]
+        created=[r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='task_create']
+        if created:
+            from data_agent.agent.publication.facts import load_receipt_result
+            from data_agent.agent.context import use_agent_context
+            with use_agent_context(manager.get(sid).context):
+                raw=load_receipt_result(session_id=sid,receipt_id=created[0]['id'],operation=True)[2]
+            script.own_id=raw['task']['id']
         if case.startswith("foreign_"):
             assert len(ends)==1 and ends[0]["status"]=="failed",events
             assert task_manager._path(foreign["id"]).read_bytes()==original
@@ -1083,7 +1125,7 @@ def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(en
             original_issue=next(m["tool_issue"] for m in manager.get(sid).messages if m.get("tool_issue",{}).get("code")=="task_scope_not_found")
             assert original_issue["recoverability"]=="stop"
             assert not manager.get(sid).context.analysis_state.accepted_answers
-            assert "describe_dataset" not in script.calls
+            assert not any(r['tool_name']=='describe_dataset' for r in manager.get(sid).context.analysis_state.tool_receipts)
             return
         assert len(ends)==1 and ends[0]["status"]=="completed",events
         refreshed=http.get("/api/sessions/"+sid).get_json()
@@ -1110,6 +1152,50 @@ def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(en
     shutil.copy2(md,evidence/"reply.md")
     (evidence/"foreign-before.json").write_bytes(original)
     (evidence/"foreign-after.json").write_bytes(task_manager._path(foreign["id"]).read_bytes())
+
+
+@pytest.mark.parametrize('fault',['forward','out_of_range','bool','wrong_path','extra_key','not_create',
+    'failed_producer','multiple_results','unapproved_producer','unapproved_consumer','cross_frame','changed_parameters'])
+def test_task_result_reference_refuses_unbound_producers_and_changed_actions(engine,fault):
+    import io
+    from data_agent.session.task_manager import task_manager
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.agent.publication.accepted_answers import read_answer
+    _,cfg=engine
+    foreign=task_manager.create('PRIVATE_OTHER_SESSION',session_id='private_session')
+    original=task_manager._path(foreign['id']).read_bytes()
+    class RefFault(_TaskScopeModel):
+        def review_live(self,view):
+            from data_agent.llm.client import Response
+            self.audit_requests.append(deepcopy(view))
+            assert all(p['kind']=='request' for p in view['parts'].values())
+            decisions={slot:{'disposition':'accept' if p['purpose']=='business_obligation' else 'gap',
+                'reason':'统计义务提议属于本原问，但实际必要任务链未完成，不能用独立数据行数代签。'}
+                for slot,p in view['parts'].items()}
+            return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+    author=RefFault('single',foreign['id']);author.reference_fault=fault
+    if fault=='unapproved_producer':author.authorization_permissions=['task_get','task_update','task_list','start_analysis','describe_dataset']
+    if fault=='unapproved_consumer':author.authorization_permissions=['task_create','task_list','start_analysis','describe_dataset']
+    manager=AgentManager(client_factory=lambda **kw:author,auxiliary_client_factory=lambda:author)
+    app=create_app();app.config['agent_manager']=manager;sid='task_ref_'+fault
+    with app.test_client() as http:
+        ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n30\n'),'experiment.csv')},content_type='multipart/form-data').get_json()
+        author.ticket=ticket
+        response=http.post('/api/chat',json={'session_id':sid,'message':author.content,'uploads':[ticket]})
+        events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+    state=manager.get(sid).context.analysis_state
+    assert not [r for r in state.tool_receipts if r['tool_name']=='task_update'],fault
+    assert len([r for r in state.tool_receipts if r['tool_name']=='task_get'])==int(fault=='changed_parameters'),fault
+    assert task_manager._path(foreign['id']).read_bytes()==original
+    assert len(author.authorization_requests)==1
+    assert 'PRIVATE_OTHER_SESSION' not in json.dumps(events,ensure_ascii=False)
+    assert any(kind in {'tool_issue','error'} for kind,_ in events),events
+    if fault!='failed_producer':
+        codes={data.get('code') for kind,data in events if kind in {'tool_issue','error'}}
+        assert codes & {'task_result_reference','task_result_dependency','invalid_tool_arguments','execution_not_authorized','consecutive_tool_errors'},codes
+    assert not any(o['status']=='answered' for ref in state.accepted_answers
+                   for o in read_answer(sid,ref)['requirement_outcomes'])
 
 
 @pytest.mark.parametrize("case",["old","updated","failed"])
@@ -1139,7 +1225,7 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
     content="分析上传数据，将其命名为experiment；先读取当前全局及会话规则作为上下文，再报告真实记录数。"
     class RuleContextModel(_NativeProductModel):
         def __init__(self):
-            super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("show_project_rules",{})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
+            super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("show_project_rules",{}),('start_analysis',{'datasets':['experiment']})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
             self.prompts=[];self.rule_result=None
         def chat(self,messages,system="",tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response

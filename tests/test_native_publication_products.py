@@ -256,7 +256,8 @@ def _oversized_program_review(request,original,*,professional=False):
     assert not effects[0].get('completion_gap')
     assert len(request['parts'])==1
     part=request['parts'][0];assert part.get('request_root') and part['text']==original
-    assert {report['id'],effects[0]['id']}<=set(part['support_refs'])
+    assert effects[0]['id'] in part['support_refs']
+    assert (report['id'] in part['support_refs']) is professional
     source={'start':0,'end':len(original)}
     checks=([{'source':source,'kind':'result','outcome':'satisfied','support_refs':[report['id']],
         'reason':'Deliberately overclaim a professional result from complete custom output.'}] if professional else [
@@ -312,17 +313,18 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
         _save_native_case_observation(tmp_path,loop,'python-review-input-'+str(len(audits)),review_input=request)
         return _oversized_program_review(request,original)
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],
-        'parts':[{'kind':'effect','ref':effect['id']},{'kind':'claim','ref':claim['id']}]}]})
+        'parts':[{'kind':'effect','ref':effect['id']}]}]})
     answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(proposal).get('sections', []),
-        selected={('claim',claim['id']):[root['id']],('effect',effect['id']):[root['id']]}).as_dict()
+        selected={('effect',effect['id']):[root['id']]}).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert len(audits)==1 and not answer['issues']
     retained=next(c for c in answer['source_snapshot']['claims'] if c['id']==claim['id'])
     assert retained['value']==result['result_data']['report'] and retained['target']['completion_gap']==claim['target']['completion_gap']
     shown=visible_text(answer['body'])
     assert all(value in shown for value in ['detail-'+str(i)+'x'*210 for i in range(280)])
-    assert has_number(answer['body'],'first',180)
-    assert 'last_required_group' in shown and any(['amount','999'] in table and ['name','final'] in table for table in table_rows(answer['body']))
+    output,_=json.JSONDecoder().raw_decode(shown[shown.index('{'):])
+    assert output=={'report':{'first':180,'oversized_group':['detail-'+str(i)+'x'*210 for i in range(280)],
+                             'last_required_group':{'name':'final','amount':999}}}
     assert answer['requirement_outcomes']==[{'requirement_id':root['id'],'source_turn':root['source_message_ref'],'status':'answered','reason':''}]
 
 

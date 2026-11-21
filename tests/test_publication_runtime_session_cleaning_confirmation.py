@@ -1,4 +1,5 @@
 """Cleaning and type mapping confirmations with original rows and completed answers."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import hashlib
 import io
@@ -39,15 +40,14 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
            "dataset_ref":"another_session/private","affected_operations":["*"],"blocked_surfaces":["*"]}
     actions=[('quick_profile',{'name':'experiment'})]
     if injected:
-        actions.extend([('ask_user_question',{'questions':json.dumps([child],ensure_ascii=False),'confirmation_type':'metric_scope'})]*2)
+        actions.append(('ask_user_question',{'questions':json.dumps([child],ensure_ascii=False),'confirmation_type':'metric_scope'}))
     proposal={'results':[{'source_ref':'$original_message','meaning':'仅计算experiment全表记录数，不筛选时间，不计算窗口指标',
                          'scope':scope}], 'explicit_limit_refs':['$original_message']}
     model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment','sum_columns':[]},specs,actions,
-        batch_actions=not injected,
+        batch_actions=True,
         necessary_scope_proposal=proposal if injected else None,
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
-    if not injected:
-        model.coalesce_tools = {'quick_profile', 'describe_dataset'}
+    model.coalesce_tools = {'start_analysis', 'quick_profile', 'ask_user_question', 'describe_dataset'}
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="q12_rows_"+str(injected)
     raw=b"day,amount\n2026-10-01,10\n2026-10-08,20\n2026-10-14,30\n"
@@ -61,9 +61,14 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
             assert active and '完整必要范围' in active['question'] and '不按时间筛选' in active['question']
             assert {o['value'] for o in active['options']}=={'confirm_scope','revise_scope'}
             assert not manager.get(sid).context.analysis_state.accepted_answers
+            # Resumption proposes only the already authorized method on the
+            # persisted named source; the old upload is not a new attachment.
+            model.ticket=None
             if restart:
                 manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
                 app.config['agent_manager']=manager
+            model.actions=[('ask_user_question',{'questions':json.dumps([child],ensure_ascii=False),'confirmation_type':'metric_scope'}),
+                           ('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})]
             events=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,
                 'confirmation_id':active['confirmation_id'],'expected_version':active['version'],
                 'idempotency_key':'necessary_scope_once','user_response':'confirm_scope'}))
@@ -75,7 +80,7 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
             assert model.calls==calls_before_replay
         refreshed=http.get("/api/sessions/"+sid).get_json();view=http.get("/api/sessions/"+sid+"/trust").get_json()
     saved=load_session(sid);last=next((m for m in reversed(saved["messages"]) if m.get("answer_ref")),None);answer=read_answer(sid,last["answer_ref"]) if last else None
-    loop=manager.get(sid);records=loop._confirmation_runtime()._store(sid).load_records()
+    loop=manager.get(sid);records=confirmation_runtime.confirmation_service(loop)._store(sid).load_records()
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"]);stem="q12_normal_rows_"+str(injected)+'_'+str(restart)
     captured={"raw_hex":raw.hex(),"ticket":ticket,"input":child if injected else None,"first":first,"active":active,"events":events,"saved":saved,"refreshed":refreshed,"view":view,"answer":answer,"records":{k:r.to_dict() for k,r in records.items()},"state":loop.context.analysis_state.to_dict(),"calls":model.calls,"provider_calls":0}
     (out/(stem+".json")).write_text(json.dumps(captured,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
@@ -84,7 +89,10 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
     assert refreshed["active_confirmation"] is None
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert [c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted]==[3]
-    assert [name for name in model.calls if name!="tool_search"]==["start_analysis","quick_profile"]+(["ask_user_question"]*2 if injected else [])+["describe_dataset"]
+    proposed=[name for name in model.calls if name!='tool_search']
+    assert proposed==['start_analysis','quick_profile']+(['ask_user_question','describe_dataset','ask_user_question'] if injected else [])+['describe_dataset']
+    actual=[r['tool_name'] for r in loop.context.analysis_state.tool_receipts]
+    assert actual.count('describe_dataset')==1 and len(model.authorization_requests)==1
     assert len(records)==int(injected)
     if injected:
         record=next(iter(records.values()))
@@ -140,7 +148,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
 
     model = _NativeProductModel(content, "experiment", tool, args, specs,
         preparatory_calls=[('quick_profile',{'name':'experiment'})],product_filters=filters,batch_actions=True)
-    model.coalesce_tools = {'quick_profile', tool}
+    model.coalesce_tools = {'start_analysis', 'quick_profile', tool}
     manager = AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     app = create_app(); app.config["agent_manager"] = manager
     sid = 'q12_'+hashlib.sha256(case.encode('utf-8')).hexdigest()[:8]
@@ -186,7 +194,8 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
     accepted = {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     claims = [c for c in answer["source_snapshot"]["claims"] if c["id"] in accepted]
     if case == "missing_original":
-        assert not claims and answer["requirement_outcomes"][0]["status"] == "evidence_insufficient", answer
+        assert not claims and answer["requirement_outcomes"][0]["status"] == "failed", answer
+        assert answer['source_snapshot']['requirements'][0]['gap_context']['code']=='source_trust_unavailable'
     else:
         assert all(r["status"] == "answered" for r in answer["requirement_outcomes"]), answer
         if case == "unrelated_rows": assert [c["value"] for c in claims] == [14]
@@ -206,7 +215,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
 
 
 @pytest.mark.parametrize("restart",[False,True])
-def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(engine,restart):
+def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(engine,monkeypatch,restart):
     import io,hashlib,os
     from pathlib import Path
     from concurrent.futures import ThreadPoolExecutor
@@ -228,33 +237,41 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     ask={"questions":encode([question]),"measurement_mapping":encode(mapping),"necessary_scope":encode(scope_proposal)}
     scope={"datasets":["comparison"],"metrics":["amount"],"quantity":"difference"}
     script=_NativeProductModel(content,"comparison","compare_periods",args,[{"kind":"measurement","scope":scope}],preparatory_calls=[("start_analysis",{'datasets':['comparison']}),("ask_user_question",ask)],product_filters=[{'kind':'claim','tool':'compare_periods','dataset':'comparison','metric':'amount','quantity':'difference'}])
+    script.coalesce_tools={'start_analysis','ask_user_question','compare_periods'}
+    from data_agent.agent.confirmation.service import ConfirmationService
+    original_candidate=ConfirmationService.request
+    captured=[]
+    def observe_candidate(owner,candidate):
+        captured.append(candidate)
+        return original_candidate(owner,candidate)
+    monkeypatch.setattr(ConfirmationService,'request',observe_candidate)
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config["agent_manager"]=manager
     raw=pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}).to_csv(index=False).encode();sid="s3_normal_q12_r09_"+str(restart)
     def events(response):return [(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={"file":(io.BytesIO(raw),'comparison.csv')},content_type='multipart/form-data').get_json();script.ticket=ticket
         assert ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
-        first=events(http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]}));loop=manager.get(sid);service=loop._confirmation_runtime();active=service.checkpoint(sid)
+        first=events(http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]}));loop=manager.get(sid);service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(sid)
         out=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']);(out/('normal_q12_r09_first_'+str(restart)+'.json')).write_text(json.dumps({'first':first,'active':active.to_dict() if active else None,'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8')
         assert len([d for e,d in first if e=='turn_end' and d['status']=='suspended'])==1 and active is not None
         assert active.source=='host_necessary_scope.v1' and 'measurement_mapping' not in active.resolution_params
         assert {o.value for o in active.options}=={'split6','revise_scope'}
-        from data_agent.agent.publication.turns import RequestFrame
-        frame=RequestFrame.capture(loop);source=json.loads(frame.request_source_json)['message_ref']
-        repeated=deepcopy(scope_proposal)
-        for choice in repeated['choices']:
-            choice['results'][0]['source_ref']=source;choice['explicit_limit_refs']=[source]
+        assert len(captured)==1
+        candidate=captured[0]
         barrier=Barrier(2)
         def arrive(index):
             with use_agent_context(loop.context):
                 barrier.wait(timeout=10)
-                return loop._suspend_for_confirmation_request(UserConfirmationRequired(question=question['question'],options=[],context=ask['questions'],measurement_mapping=ask['measurement_mapping'],necessary_scope=encode(repeated)),turn_id='arrival_'+str(index),frame=frame)
+                return service.request(candidate)
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures=[pool.submit(copy_context().run,arrive,index) for index in range(2)];same=[f.result(timeout=20) for f in futures]
-        assert all(isinstance(r,SuspendedForConfirmation) and r.confirmation_id==active.confirmation_id for r in same)
+        assert all(r.record.confirmation_id==active.confirmation_id for r in same)
         assert len(service._store(sid).load_records())==1
-        assert all({option['value'] for option in r.options}=={'split6','revise_scope'} for r in same)
+        assert all({option.value for option in r.record.options}=={'split6','revise_scope'} for r in same)
         answer_text='split6'
+        assert not any(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)
+        script.ticket=None
+        script.actions=[('compare_periods',dict(args))]
         if restart:
             manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app.config['agent_manager']=manager
         final=events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':active.confirmation_id,'user_response':answer_text,'expected_version':active.version,'idempotency_key':'q12_r09_once'}));refreshed=http.get('/api/sessions/'+sid).get_json()
@@ -266,7 +283,9 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     claimed=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
     assert answer['requirement_outcomes'][0]['status']=='answered' and len(claimed)==1
     assert claimed[0]['label']=='amount：差值' and claimed[0]['value']==60
-    assert [name for name in script.calls if name!="tool_search"]==['start_analysis','ask_user_question','compare_periods']
+    assert [name for name in script.calls if name!="tool_search"]==['start_analysis','ask_user_question','compare_periods','compare_periods']
+    assert len(script.authorization_requests)==1
+    assert len([r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==1
     with use_agent_context(loop.context):exported=export_assistant_reply(sid,body,'md',reply_id=owner['reply_id'])
     assert exported['status']=='exported';md=(cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8');assert body in md
     (out/('normal_q12_r09_'+str(restart)+'.json')).write_text(json.dumps({'raw_hex':raw.hex(),'ticket':ticket,'first':first,'final':final,'answer':answer,'saved':saved,'refreshed':refreshed,'calls':script.calls,'record':service.get(sid,active.confirmation_id).to_dict(),'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8');(out/('normal_q12_r09_'+str(restart)+'.md')).write_text(md,encoding='utf-8')

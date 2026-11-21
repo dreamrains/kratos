@@ -3,6 +3,7 @@
 These are local request views and an adapter to the original plan owner, not
 another planner, state machine or completion store.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.request_requirements as _owned_request_requirements
 import data_agent.agent.request_context as _owned_request_context
 from copy import deepcopy
@@ -180,8 +181,27 @@ def terminal_submission_record(response):
         else:
             row.update(raw_encoding='utf8', raw_arguments=raw)
         calls.append(row)
-    return {'request_id': response.request_frame.request_id, 'turn_id': response.request_frame.turn_id,
-            'calls': calls}
+    record={'request_id': response.request_frame.request_id, 'turn_id': response.request_frame.turn_id,'calls':calls}
+    if response.text:
+        try:response.text.encode('utf-8')
+        except UnicodeEncodeError:
+            record.update(text_encoding='utf8_surrogatepass_hex',text=response.text.encode('utf-8',errors='surrogatepass').hex())
+        else:record.update(text_encoding='utf8',text=response.text)
+    return record
+
+
+def record_terminal_failure(loop,response,error):
+    """Keep every actual refused submission, including the final failed B."""
+    from data_agent.agent.publication.accepted_answers import _archive_candidate
+    import logging
+    try:
+        record=terminal_submission_record(response)
+        raw=(record['text'] if not record['calls'] and record.get('text_encoding')=='utf8' else encode(record))
+        snapshot=getattr(getattr(loop,'_publication_runtime',None),'snapshot',None)
+        _archive_candidate(loop,snapshot,raw,[{'code':error.code,'reason':str(error),'path':error.path}])
+    except Exception as secondary:
+        # Fault observation cannot mask the original refusal or add a retry.
+        logging.getLogger(__name__).warning('Terminal rejection archive failed: %s',type(secondary).__name__)
 
 
 def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepared):
@@ -282,6 +302,23 @@ class RequestFrame:
     prerequisites_json: str = "{}"
     guards_json: str = "{}"
     checked_starts: set = field(default_factory=set, init=False, compare=False, repr=False)
+    proposed_actions_original: tuple = field(default=(), init=False, compare=False, repr=False)
+
+    @property
+    def proposed_actions(self):
+        return [strict_loads(raw) for raw in self.proposed_actions_original]
+
+    def bind_proposed_actions(self, calls):
+        proposed = tuple(encode({'id': call.id, 'name': call.name,
+            'arguments': deepcopy(call.arguments)}) for call in calls)
+        if self.proposed_actions_original and self.proposed_actions_original != proposed:
+            raise ContractError('request_proposals_changed', '本响应的完整动作顺序或参数已变化。')
+        identifiers = [call.id for call in calls]
+        if (any(not isinstance(value, str) or not value for value in identifiers)
+                or len(set(identifiers)) != len(identifiers)):
+            raise ContractError('request_proposals_identity', '本响应的实际动作身份缺失或重复。')
+        if not self.proposed_actions_original:
+            object.__setattr__(self, 'proposed_actions_original', proposed)
 
     @classmethod
     def capture(cls, loop, *, tools=None, _permission=_permission_identity, _guards=dispatch_guard_identity):
@@ -534,7 +571,7 @@ def current_business_owner(loop):
     return next(iter(request_business_owners(state, root).values()), None)
 
 
-def bind_start_obligations(loop, frame, arguments):
+def bind_start_obligations(loop, frame, arguments, *, proposed_calls=()):
     """Retain the proposed original duties before independent action permission."""
     from data_agent.agent.request_requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
     from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
@@ -544,28 +581,33 @@ def bind_start_obligations(loop, frame, arguments):
     # start/read guards still wait for the real choice; blocking this producer
     # would also prevent the existing record-only card from ever becoming ready.
     old = analysis_obligation_sources(root)
+    old_proposals = root.get('request_obligations', [])
+    if ((old or old_proposals) and root.get('business_request',{}).get('action')=='start_analysis'
+            and root['business_request']['arguments']==arguments):
+        return  # Same already-bound action; frame/source validation above still applies.
     key = (encode(arguments), frame.admitted_sources(loop),
-           encode([root['id'], root.get('request_upload_sources'), old, root.get('local_analysis_binding')]))
+           encode([root['id'], root.get('request_upload_sources'), old, root.get('local_analysis_binding'), old_proposals]))
     if key in frame.checked_starts:
         return
-    sources, obligations = bind_proposed_analysis_obligations(
-        loop, root, arguments)
-    if not sources:
+    sources, bindings, obligations = bind_proposed_analysis_obligations(
+        loop, root, arguments, proposed_calls=proposed_calls or frame.proposed_actions)
+    if not sources and not obligations:
         return
-    if old:
-        if sources == old and obligations == root['local_analysis_binding']:
+    if old or old_proposals:
+        if sources == old and bindings == root.get('local_analysis_binding', {}) and obligations == old_proposals:
             frame.checked_starts.add(key)
             return
         from data_agent.agent.execution_authorization import authorization_needed
-        grows_unexecuted=(not root.get('business_request') and set(old)<set(sources)
-            and all(sources[name]==identity and obligations.get(name)==root['local_analysis_binding'][name]
-                    for name,identity in old.items()) and authorization_needed(loop))
+        grows_unexecuted=(not root.get('business_request') and set(old)<=set(sources)
+            and all(sources[name]==identity and bindings.get(name)==root['local_analysis_binding'][name]
+                    for name,identity in old.items()) and all(row in obligations for row in old_proposals)
+            and authorization_needed(loop))
         if not grows_unexecuted:
             raise ContractError('business_obligations_changed', '原问已登记的义务不能由新工具参数覆盖。',
                                 fault_scope='call', recoverability='correct_proposal')
     state = loop.context.analysis_state
     revision, updated = state.requirement_revision, state.updated_at
-    keys = {'local_analysis_sources': sources, 'local_analysis_binding': obligations,
+    keys = {'local_analysis_sources': sources, 'local_analysis_binding': bindings, 'request_obligations': obligations,
             'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION}
     before = deepcopy(root)
     try:
@@ -580,7 +622,7 @@ def bind_start_obligations(loop, frame, arguments):
         loop.context.requirement_revision = revision
         raise
     frame.accept_admission(loop)
-    frame.checked_starts.add((key[0], key[1], encode([root['id'], root.get('request_upload_sources'), sources, obligations])))
+    frame.checked_starts.add((key[0], key[1], encode([root['id'], root.get('request_upload_sources'), sources, bindings, obligations])))
     loop._prompt_cache_dirty = True
 
 
@@ -951,7 +993,7 @@ def _select_rewrite_source(loop, response):
                                          json.loads(frame.view_json), json.loads(frame.products_json))
         if root['id'] not in loop.context.turn_requirement_ids:
             loop.context.turn_requirement_ids.append(root['id'])
-        suspended = loop._request_confirmation_candidate(candidate)
+        suspended = confirmation_runtime.request_confirmation(loop, candidate)
         if not isinstance(suspended, SuspendedForConfirmation):
             raise ContractError('execution_reference_unresolved', '本次原答候选未形成有效选择卡。')
         return suspended

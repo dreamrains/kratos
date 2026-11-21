@@ -3,6 +3,7 @@
 The C19 producer is tested separately with real ticket/choice/input chains.
 These checks exercise the existing durable confirmation owner and normal loop.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from dataclasses import replace
 
@@ -63,7 +64,7 @@ def test_retired_upload_originals_are_readable_but_never_actionable(tmp_path, mo
         with pytest.raises(InvalidConfirmationTransition,match="obsolete"):
             operation()
     loop=AgentLoop(client=object(),session_id=sid)
-    assert loop._load_confirmation_for_resume(record.confirmation_id) is None
+    assert confirmation_runtime.load_suspension(loop, record.confirmation_id) is None
     assert "not found" in loop.resume_turn(record.confirmation_id,"business").content
     events=list(loop.resume_turn_streaming(record.confirmation_id,"business"))
     assert len(events)==1 and events[0]["type"]=="error" and "not found" in events[0]["message"]
@@ -123,5 +124,5 @@ def test_normal_and_restored_managers_never_install_the_retired_upload_action(tm
     assert (after.revision,after.sha256,after.messages)==(history.revision,history.sha256,history.messages)
     assert {name:(cfg.sessions_resolved/restored_sid/name).read_bytes() for name in originals}==originals
     for loop in (fresh,restored):
-        assert "bind_uploaded_objects" not in loop._confirmation_runtime().action_registry._handlers
+        assert "bind_uploaded_objects" not in confirmation_runtime.confirmation_service(loop).action_registry._handlers
         assert not hasattr(loop,"_bind_current_uploads") and not hasattr(loop,"_after_confirmation_resolution")

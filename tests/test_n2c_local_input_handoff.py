@@ -1,4 +1,5 @@
 """The existing ticket-bound local load can precede a C14 consumer."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import io
 
@@ -425,7 +426,7 @@ def test_explicit_open_method_quote_requires_exact_dataset_token(engine, quoted,
     arguments = {'datasets':['orders'], 'obligations':[{'dataset':'orders','source_text':original}]}
     before = deepcopy(loop.context.analysis_state.answer_requirements)
     if accepted:
-        sources, bindings = bind_proposed_analysis_obligations(loop, root, arguments)
+        sources, bindings, proposed = bind_proposed_analysis_obligations(loop, root, arguments)
         assert sources == {'orders':loop.context.workspace._publication_data_identity('orders')}
         assert bindings['orders']['measurements'] == []
     else:
@@ -469,7 +470,7 @@ def test_explicit_open_method_quote_requires_exact_uploaded_filename(engine, pre
     arguments = {'datasets':[dataset], 'obligations':[{'dataset':dataset,'source_text':original}]}
     before = deepcopy(loop.context.analysis_state.answer_requirements)
     if not prefix:
-        sources, bindings = bind_proposed_analysis_obligations(loop, root, arguments)
+        sources, bindings, proposed = bind_proposed_analysis_obligations(loop, root, arguments)
         assert sources == {dataset:root['request_upload_sources'][dataset]['identity']}
         assert bindings[dataset]['measurements'] == []
     else:
@@ -519,7 +520,7 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
     assert not state.tool_receipts
     if allowed:
         assert any(event['type'] == 'suspended' for event in events), events
-        record = loop._confirmation_runtime().checkpoint(loop.session_id)
+        record = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
         assert record is not None and not record.resolution_params.get('state_updates')
         if fault != 'plain':
             assert len(record.resolution_params['question_bindings']) == 1
@@ -529,7 +530,7 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
     else:
         issues = [message['tool_issue'] for message in loop.messages if message.get('tool_issue')]
         assert issues and (fault == 'parent_mapping' or issues[-1]['code'] == 'execution_not_authorized'), events
-        assert loop._confirmation_runtime().checkpoint(loop.session_id) is None
+        assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
 
 
 @pytest.mark.parametrize('grouped', [False, True])
@@ -587,7 +588,7 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
         assert visible[0]['options'][-1]['label'].startswith('全局第22份')
         selections = ['sales_21', 'cost_b'] if grouped else ['sales_21']
         if grouped:
-            store = loop._confirmation_runtime()._store(sid)
+            store = confirmation_runtime.confirmation_service(loop)._store(sid)
             original = store.events_path.read_bytes()
             wrong = [{'question_id':q['question_id'], 'question':q['question'],
                       'answer':'sales_21', 'is_free_input':False} for q in visible]

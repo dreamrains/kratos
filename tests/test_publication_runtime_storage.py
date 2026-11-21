@@ -176,7 +176,7 @@ def test_knowledge_storage_normal_app_context_upload_and_accepted_answer(engine,
     library=KnowledgeLibrary(cfg.knowledge_dir)
     monkeypatch.setattr(knowledge_tools,"_knowledge_library",library)
     content="分析上传数据，将其命名为experiment；搜索METRIC_CTX知识作为上下文，再报告真实记录数。知识正文不作为数据事实。"
-    script=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("search_knowledge",{"query":"METRIC_CTX"})],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
+    script=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("search_knowledge",{"query":"METRIC_CTX"}),("start_analysis",{"datasets":["experiment"]})],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app=create_app();app.config["agent_manager"]=manager;app.config["PROPAGATE_EXCEPTIONS"]=False
     old="METRIC_CTX OLD\r\nreference\nend\r";new="METRIC_CTX NEW\r\nreference\nend\r";expected=new if case=="updated" else old
@@ -429,7 +429,7 @@ def test_memory_storage_normal_app_context_upload_and_accepted_answer(engine,mon
     monkeypatch.setattr(knowledge_tools,"_memory_store",store)
     monkeypatch.setattr(knowledge_tools,"_retrieval_service",KnowledgeRetrievalService(cfg.knowledge_dir))
     content="分析上传数据，将其命名为experiment；列出待审记忆并检索MEMCTX作低优先级上下文，再报告真实记录数。记忆不作为当前数据事实。"
-    script=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("list_memory_candidates",{}),("retrieve_knowledge_context",{"query":"MEMCTX"})],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
+    script=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("list_memory_candidates",{}),("retrieve_knowledge_context",{"query":"MEMCTX"}),("start_analysis",{"datasets":["experiment"]})],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app=create_app();app.config["agent_manager"]=manager;app.config["PROPAGATE_EXCEPTIONS"]=False
     old="MEMCTX OLD\r\nreference\nend\r";new="MEMCTX NEW\r\nreference\nend\r";expected=new if case=="updated" else old
@@ -504,7 +504,7 @@ def test_memory_promotion_normal_app_context_upload_and_accepted_answer(engine,m
     monkeypatch.setattr(knowledge_tools,"_memory_store",store);monkeypatch.setattr(knowledge_tools,"_knowledge_library",library);monkeypatch.setattr(knowledge_tools,"_retrieval_service",KnowledgeRetrievalService(cfg.knowledge_dir))
     original_item=library.create("Original policy","general","ORIGINAL_REFERENCE")
     content="分析上传数据，将其命名为experiment；搜索PROMOCTX知识和低优先级记忆上下文，报告真实记录数。引用材料不作为当前数据事实。"
-    script=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("search_knowledge",{"query":"PROMOCTX"}),("retrieve_knowledge_context",{"query":"PROMOCTX"})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
+    script=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("search_knowledge",{"query":"PROMOCTX"}),("retrieve_knowledge_context",{"query":"PROMOCTX"}),("start_analysis",{"datasets":["experiment"]})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config["agent_manager"]=manager;app.config["PROPAGATE_EXCEPTIONS"]=False
     text="PROMOCTX BODY\r\n中文\nend\r".strip();success=case in {"promoted","overrides"}
     with app.test_client() as http:
@@ -583,7 +583,7 @@ def test_extraction_normal_agentloop_failure_or_success_does_not_create_partial_
         assert after==before
         assert_native_failure(loop,events,'extract_memory_candidates',None)
         assert not loop.context.analysis_state.accepted_answers
-        assert 'describe_dataset' not in script.calls and 'list_memory_candidates' not in script.calls
+        assert not any(r['tool_name'] in {'describe_dataset','list_memory_candidates'} for r in loop.context.analysis_state.tool_receipts)
         end=next(d for e,d in events if e=='turn_end')
         durable=json.loads((cfg.sessions_resolved/sid/'run_state.json').read_text('utf-8'))
         assert durable['turn_id']==end['turn_id'] and durable['status']=='failed'

@@ -1,4 +1,5 @@
 """Application ownership of one current publication snapshot and answer."""
+from data_agent.agent import operation_effects
 import data_agent.agent.publication.products as _owned_products
 import data_agent.agent.publication.answer_source as _owned_answer_source
 import data_agent.agent.publication.snapshots as _owned_snapshots
@@ -780,7 +781,7 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
         before_receipts=deepcopy(state.tool_receipts)
         before_requirements=deepcopy(state.answer_requirements)
         before_turn_receipts=list(loop.context.turn_receipt_ids)
-        binding=loop._capture_tool_execution_binding("export_conversation",args)
+        binding=operation_effects.capture_execution_binding(loop, "export_conversation",args)
         binding.pop("plan_artifact_locator", None)
         for key in ('plan_id','plan_sha256','step_id','task_id','task_plan_id','execution_deliveries','method','method_parameters','input_data_identities'):
             if key in accepted:binding[key]=deepcopy(accepted[key])

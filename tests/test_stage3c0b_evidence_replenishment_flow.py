@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from tests.support.plan_inputs import annotate_then_reconcile
 from tests.support.component_drafts import component_snapshot
 from data_agent.tools.analysis_flow import commit_analysis_plan
 
@@ -263,7 +265,7 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     # Interpretation is a final-answer obligation, not a second calculation task.
     assert all(t["step_id"]!="step_synthesis" for t in tasks)
     assert any(d["kind"]=="interpretation" for r in state.answer_requirements for d in r["necessary_deliveries"])
-    assert manager.complete_matching_tasks_from_evidence(loop.session_id,_evidence(contract_id=contract_id))==[]
+    assert annotate_then_reconcile(manager, loop.session_id, _evidence(contract_id=contract_id))==[]
     loop._AgentLoop__context_operation("refresh")
     execute(loop,"describe_dataset",{"name":"orders"})
     (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=component_snapshot(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")

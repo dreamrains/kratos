@@ -6,6 +6,7 @@ The fixed transport only proves the host accepts this shape; it is not natural
 sign-off.  The first divergence in the sealed run was that the sole C14 was
 consumed by ``propose_hypotheses`` alone, so the later tests had no permission.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import hashlib
 import io
@@ -255,7 +256,7 @@ def test_m04_candidates_and_a_question_cannot_replace_actual_tests(tmp_path,isol
     assert run['author'].sequence==['main','main','terminal']
     assert not run['author'].authorizations
     assert not _receipts(run['loop'],'propose_hypotheses','describe_dataset','compare_periods')
-    assert not run['loop']._confirmation_runtime()._store(run['loop'].session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(run['loop'])._store(run['loop'].session_id).load_records()
     issues={CANDIDATES[0].id:'study_proposal_pending'}
     if question_kind=='measurement_mapping':issues[question.id]='study_proposal_pending'
     else:

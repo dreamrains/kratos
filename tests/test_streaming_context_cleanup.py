@@ -1,4 +1,5 @@
 """Context cleanup and durable delivery through the single publication path."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import pytest
 from data_agent.agent.context import AgentContext,get_current_context,use_agent_context
 from data_agent.agent.loop import AgentLoop
@@ -85,9 +86,9 @@ def configure_resume(monkeypatch,loop):
                 "question":"本次交付需要解释哪个分析主题？", "options":[],
                 "confirmation_type":"scope_confirmation",
                 "blocking_reason":"交付主题由用户提供。"})
-        suspension=loop._request_confirmation_candidate(candidate)
+        suspension=confirmation_runtime.request_confirmation(loop, candidate)
         assert isinstance(suspension,SuspendedForConfirmation)
-        records=loop._confirmation_runtime()._store(loop.session_id).read_only().records
+        records=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
         assert len(records)==1
         record=records[suspension.confirmation_id]
         assert record.status.value=="suspended" and record.version==suspension.version==2
@@ -145,7 +146,7 @@ def test_explicit_card_resumes_original_after_short_input_and_independent_topic(
         body, events = turn(loop, question, FixedAuthor(reply), True)
         assert body == reply
         assert not any(e['type'] == 'suspended' for e in events)
-    stored = loop._confirmation_runtime().get(loop.session_id, card.confirmation_id)
+    stored = confirmation_runtime.confirmation_service(loop).get(loop.session_id, card.confirmation_id)
     assert stored.status.value == 'suspended' and stored.response is None
     originals = deepcopy(loop.context.analysis_state.accepted_answers)
     author = FixedAuthor('回归分析用于刻画变量之间的条件关系。')
@@ -158,7 +159,7 @@ def test_explicit_card_resumes_original_after_short_input_and_independent_topic(
     assert [r['confirmation_id'] for r in accepted['source_snapshot']['confirmation_refs']] == [card.confirmation_id]
     assert cold.context.analysis_state.accepted_answers[:2] == originals
     assert all(read_answer(loop.session_id, ref) for ref in originals)
-    stored = cold._confirmation_runtime().get(loop.session_id, card.confirmation_id)
+    stored = confirmation_runtime.confirmation_service(cold).get(loop.session_id, card.confirmation_id)
     assert stored.status.value == 'resolved' and stored.response == '解释回归'
     assert len(author.generations) == 1
     again = list(cold.resume_turn_streaming(card.confirmation_id, '解释回归',

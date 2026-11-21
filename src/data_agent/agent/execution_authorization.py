@@ -729,7 +729,8 @@ def _create_execution_authorization_owner():
                 planned_sources.add(target)
         check_scoped_analysis_proposal(loop, root, name, arguments, replacement,
             child_permission=child, staged_inputs=staged_inputs, authorized_sources=authorized_sources,
-            planned_sources=planned_sources)
+            planned_sources=planned_sources,planned_registration={dataset for row in pending
+                if row['name']=='start_analysis' for dataset in row['action']['arguments']['datasets']})
         if name in {'start_analysis', 'preview_data', 'describe_dataset'}:
             # Explicit ordering belongs to the original request. A proposed
             # card or a quoted reply cannot stand in for a resolved card.
@@ -788,6 +789,9 @@ def _create_execution_authorization_owner():
         return {'task_id':task, 'source_data_identities':sources}, confirmed
 
     def canonical_action_arguments(loop, name, arguments):
+        if name=='task_update' and isinstance(arguments,dict) and arguments.get('updates'):
+            try:return {**arguments,'updates':encode(json.loads(arguments['updates']))}
+            except (ValueError,TypeError):return arguments
         if name == 'create_chart':
             from data_agent.tools.visualization import chart_input_arguments
             return chart_input_arguments(loop.context, arguments)
@@ -819,6 +823,148 @@ def _create_execution_authorization_owner():
                 loop, root, arguments, history=history, verified_history=verified_history)
         return result, confirmed
 
+    from data_agent.agent.authorization_contracts import task_result_references
+    from data_agent.agent.operation_contracts import resolve_task_result_bindings
+
+    def _task_proposal_metadata(frame, call, arguments):
+        actions=frame.proposed_actions
+        positions=[i for i,row in enumerate(actions) if row['id']==call.id and row['name']==call.name]
+        if len(positions)!=1:
+            raise ContractError('task_result_reference','任务提议不属于本次完整响应。',fault_scope='call',recoverability='correct_proposal')
+        index=positions[0]
+        metadata={'call_id':call.id,'response_index':index,'response_actions_sha256':digest(encode(actions))}
+        bindings=[]
+        for path,ref in task_result_references(call.name,arguments):
+            producer=ref['producer_index']
+            if producer>=index or producer>=len(actions) or actions[producer]['name']!='task_create':
+                raise ContractError('task_result_reference','引用必须指向本响应准确前序task_create，不能后向、越界或跨帧。',path=path,
+                                    fault_scope='call',recoverability='correct_proposal')
+            bindings.append({'argument_path':path,'producer_index':producer,'producer_call_id':actions[producer]['id'],
+                             'result_path':['task','id']})
+        if bindings:metadata['task_result_bindings']=bindings
+        return metadata
+
+    def _resolved_task_action(loop, root, record, slot):
+        """Recheck live scope after the shared immutable original restoration."""
+        from data_agent.tools.registry import registry
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.operation_effects import _operation_effect
+        from data_agent.session.task_manager import task_manager
+        frozen = record['request_original']['input']['proposed_actions'][slot]
+        if not frozen.get('task_result_bindings') or slot not in record['allowed_contracts'] or record['status'] != 'decided':
+            raise ContractError('task_result_reference', '本请求没有准确已批任务依赖。', fault_scope='call', recoverability='correct_proposal')
+        actions = record['request_original']['input']['proposed_actions']
+        wanted = {b['producer_call_id'] for b in frozen['task_result_bindings']}
+        originals = {}
+        for receipt in loop.context.analysis_state.tool_receipts:
+            proof = receipt.get('task_action_binding', {})
+            if (receipt.get('request_requirement_id') != root['id']
+                    or proof.get('approved_call_id') not in wanted
+                    or proof.get('authorization_digest') != record['input_digest']):
+                continue
+            producer_slot = proof.get('slot')
+            if (producer_slot not in actions or producer_slot not in record['allowed_contracts']
+                    or not _same_tool_contract(registry.get('task_create'), record['request_original']['tool_catalog_original'][producer_slot])):
+                raise ContractError('tool_contract_changed', '任务前序合同已变化。')
+            original = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'], operation=True)
+            _operation_effect(*original)
+            originals.setdefault(proof['approved_call_id'], []).append((original[1], original[2]))
+        args, proofs = resolve_task_result_bindings(record, frozen, originals)
+        for proof in proofs:
+            current = task_manager.get_for_scope(proof['task_id'], loop.session_id, loop.context.project_name or '')
+            if current is None or current.get('instance_id') != proof['task_instance_id']:
+                raise ContractError('task_result_dependency', '前序实例已删除、复用或超出当前作用域。', fault_scope='call', recoverability='correct_proposal')
+        return args, proofs
+
+    def resolve_task_arguments(loop, frame, call, arguments):
+        """Dispatch adapter; actual task implementations receive integers only."""
+        if call.name not in {'task_create','task_get','task_update'}:return arguments,{}
+        canonical=_canonical(loop);root=canonical[1];record=_current_record(loop,canonical)
+        refs=task_result_references(call.name,arguments)
+        if record is None or record['status']!='decided':
+            if refs:raise ContractError('task_result_reference','任务引用没有当前已闭合C14。',fault_scope='call',recoverability='correct_proposal')
+            return arguments,{}
+        if frame.request_id!=record['binding']['request_id']:
+            raise ContractError('task_result_reference','不能跨请求解析动态任务身份。',fault_scope='call',recoverability='correct_proposal')
+        metadata=_task_proposal_metadata(frame,call,arguments) if refs else None
+        actions=record['request_original']['input']['proposed_actions']
+        fresh_dependencies={}
+        for dependency in (metadata or {}).get('task_result_bindings',()):
+            receipts=[r for r in loop.context.analysis_state.tool_receipts
+                if r.get('request_requirement_id')==root['id'] and r['tool_name']=='task_create'
+                and r.get('tool_call_id')==dependency['producer_call_id']]
+            if len(receipts)!=1:
+                raise ContractError('task_result_dependency','本响应准确前序尚无唯一成功回执。',fault_scope='call',recoverability='correct_proposal')
+            producer=receipts[0].get('task_action_binding',{})
+            if (producer.get('request_id')!=frame.request_id or producer.get('authorization_digest')!=record['input_digest']
+                    or producer.get('actual_call_id')!=dependency['producer_call_id']):
+                raise ContractError('task_result_reference','本响应前序不属于原准确C14。',fault_scope='call',recoverability='correct_proposal')
+            fresh_dependencies[tuple(dependency['argument_path'])]=producer.get('approved_call_id')
+        producer_slots={slot for slot,row in actions.items() if row['name']=='task_create' and
+            any(binding['producer_call_id']==row.get('call_id') for consumer in actions.values()
+                for binding in consumer.get('task_result_bindings',()))}
+        producers=[slot for slot in producer_slots if slot in record['allowed_contracts']
+            and _action(call.name,arguments,canonical=True)==actions[slot]['action']] if call.name=='task_create' else []
+        exact=[slot for slot in producers if actions[slot].get('call_id')==call.id]
+        if producers and not exact and len(producers)!=1:
+            raise ContractError('task_result_reference','本次恢复不能唯一定位原已批创建动作。',fault_scope='call',recoverability='correct_proposal')
+        for slot in record['allowed_contracts']:
+            frozen=actions[slot]
+            if frozen['name']!=call.name:continue
+            proofs=[]
+            if frozen.get('task_result_bindings'):
+                normalized=arguments
+                if refs:
+                    dependencies=frozen['task_result_bindings']
+                    if (len(dependencies)!=len(fresh_dependencies) or any(
+                            fresh_dependencies.get(tuple(d['argument_path']))!=d['producer_call_id'] for d in dependencies)):
+                        continue
+                    # A resumed SDK response has fresh call IDs and positions.
+                    # Map only its successful, exactly approved producer back
+                    # to the original sealed reference; all other args agree.
+                    normalized=deepcopy(arguments)
+                    updates=json.loads(normalized['updates']) if normalized.get('updates') else None
+                    for dependency in dependencies:
+                        reference={'producer_index':dependency['producer_index'],'result_path':['task','id']}
+                        path=dependency['argument_path']
+                        if path==['task_id']:normalized['task_id']=reference
+                        else:updates[path[1]]['task_id']=reference
+                    if updates is not None:normalized['updates']=encode(updates)
+                    if _action(call.name,normalized,canonical=True)!=frozen['action']:continue
+                resolved,proofs=_resolved_task_action(loop,root,record,slot)
+                expected=frozen['action'] if refs else _action(call.name,resolved,canonical=True)
+                if _action(call.name,normalized,canonical=True)!=expected:continue
+                if _task_action_completed(loop,record,slot):
+                    raise ContractError('already_executed','本次准确任务后继已结案，不重复执行。',
+                                        fault_scope='call',recoverability='finalize')
+                result=resolved if refs else arguments
+            else:
+                if refs or _action(call.name,arguments,canonical=True)!=frozen['action']:continue
+                if slot in producer_slots and slot in (exact or producers):
+                    if _task_action_completed(loop,record,slot):
+                        raise ContractError('already_executed','本次准确任务生产者已结案，不重复创建。',
+                                            fault_scope='call',recoverability='finalize')
+                elif frozen.get('call_id')!=call.id:continue
+                result=arguments
+            proof={'task_action_binding':{'request_id':record['binding']['request_id'],'authorization_digest':record['input_digest'],
+                'slot':slot,'approved_call_id':frozen['call_id'],'actual_call_id':call.id}}
+            if proofs:proof['task_result_bindings']=proofs
+            return result,proof
+        if refs:raise ContractError('task_result_reference','当前引用不是本次C14冻结的准确后继。',fault_scope='call',recoverability='correct_proposal')
+        return arguments,{}
+
+    def _task_action_completed(loop, record, slot):
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.operation_effects import _operation_effect
+        for receipt in loop.context.analysis_state.tool_receipts:
+            proof = receipt.get('task_action_binding', {})
+            if proof.get('authorization_digest') == record['input_digest'] and proof.get('slot') == slot:
+                original = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'], operation=True)
+                if _operation_effect(*original) is None:
+                    raise ContractError('operation_task_origin', '已执行记录没有可核的真实原动作。')
+                return True
+        return False
+
     def _scoped_permitted(loop, root, tool, arguments, record):
         original = record['request_original']
         proposal, confirmed = _proposal(loop, root, tool.name, arguments)
@@ -832,6 +978,17 @@ def _create_execution_authorization_owner():
                     or not _same_tool_contract(tool, row)):
                 continue
             action = frozen['action']
+            if (tool.name in {'task_create', 'task_get', 'task_update'}
+                    and encode(proposal['action']) == encode(action)
+                    and _task_action_completed(loop, record, slot)):
+                raise ContractError('already_executed', '准确已批任务动作已经执行，未重复产生副作用。',
+                                    fault_scope='call', recoverability='finalize')
+            if frozen.get('task_result_bindings'):
+                resolved,_=_resolved_task_action(loop,root,record,slot)
+                if encode(_action(tool.name,arguments,canonical=True))==encode(_action(tool.name,resolved,canonical=True)):
+                    if _task_action_completed(loop,record,slot):continue
+                    return slot
+                continue
             if tool.name in {'read_file', 'list_files'}:
                 actual = proposal['action']['arguments']
                 offered = _action(tool.name, action['arguments'], canonical=True)['arguments']
@@ -1614,7 +1771,8 @@ def _create_execution_authorization_owner():
                     if (call.name == 'start_analysis' and root.get('business_requirement_id') != root['id']
                             and not any(row['name'] not in NON_EFFECT_TOOLS for row in proposed)):
                         registration_pending = True
-                    continue
+                        continue
+                    if call.name!='start_analysis':continue
             except ContractError:
                 continue  # Dispatch will return the original scope or target fault.
             if call.name not in INPUT_OPERATIONS and rejected.intersection(
@@ -1622,6 +1780,9 @@ def _create_execution_authorization_owner():
                 continue  # Only a real binding or independent local permission can unblock it.
             row = {'name': call.name, 'action': _action(call.name, arguments, canonical=True),
                    'provenance': _provenance(frame, round_num, binding)}
+            if call.name in {'task_create','task_get','task_update'}:
+                try:row.update(_task_proposal_metadata(frame,call,arguments))
+                except ContractError:continue  # Actual dispatch returns the same precise reference refusal.
             if call.name == 'continue_analysis':
                 row['business_target'] = target
             proposed.append(row)
@@ -1832,18 +1993,17 @@ def _create_execution_authorization_owner():
          _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition,
          _pending_for, _save_pending, _proposal_identity, _order_pending_proposals,
          _pending_study_candidates, _registered_study_candidates, _authorization_ready,
-         _bound_chart_proposal, _comparison_receipt, _chart_dependencies_ready))
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection
+         _bound_chart_proposal, _comparison_receipt, _chart_dependencies_ready,
+         task_result_references,resolve_task_result_bindings,_task_proposal_metadata,_resolved_task_action,resolve_task_arguments,_task_action_completed))
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, resolve_task_arguments
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, resolve_task_arguments) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 
 from data_agent.agent.publication.contracts import ContractError
 from data_agent.session.public_messages import _expanded_public_history
-from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.contracts import ContractError
 from data_agent.agent.publication.answer_source import _answer_origins, rewrite_choice_is_current, rewrite_original_targets
 
 def authorize_confirmed_rewrite(loop, record):

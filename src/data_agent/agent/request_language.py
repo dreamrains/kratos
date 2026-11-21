@@ -50,10 +50,24 @@ def affirmative_operation(prefix: str, operation: str) -> bool:
     contrasts = [match.end() for match in _BOUNDARY.finditer(prefix) if match[0].isalnum()]
     if contrasts:
         prefix = prefix[contrasts[-1]:]
-    if re.search(r'但\s*$', prefix):
+    if re.search(r'(?:但(?:是)?|然而|不过|并(?:且)?(?:允许|可以|可))\s*(?:(?:可以|可|允许|请|先|要|仅|只)\s*)*$', prefix):
         prefix = ''
     return not prefix.rstrip().endswith('不') and affirmative_directive(prefix + operation)
 
+
+
+def operation_segments(clause: str, *, literal_operand: str):
+    """Locate later operations without cutting known or quoted identities.
+
+    Offsets keep the complete preceding negation/contrast available to the
+    existing operation predicate. They do not rewrite a request or its duties.
+    """
+    quoted=r'`[^`\r\n]*`|“[^”\r\n]*”|「[^」\r\n]*」|"[^"\r\n]*"'
+    pattern=re.compile(r'(?P<quoted>'+quoted+r')|(?P<literal>'+literal_operand+r')|(?P<next>'
+        r'(?:但是|但|然而|不过|并且|并|而且|而|but|however))',re.IGNORECASE)
+    offsets=[0,*[m.start() for m in pattern.finditer(clause)
+                  if m.lastgroup=='next' and m.start()>0],len(clause)]
+    return list(zip(offsets,offsets[1:]))
 
 def has_affirmative_keyword(text: str, keywords) -> bool:
     for keyword in keywords:

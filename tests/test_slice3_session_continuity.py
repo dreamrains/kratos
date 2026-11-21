@@ -1,6 +1,8 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
 from tests.support.component_drafts import persist_component_answer
 from tests.support.rewrite_author import rewrite_response
@@ -242,7 +244,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
         active=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert active and active["confirmation_type"]=="scope_confirmation" and pending in active['question']
         assert {option['value'] for option in active['options']}=={'agree7','revise_scope'}
-        record_before=manager.get(sid)._confirmation_runtime().get(sid,active["confirmation_id"]).to_dict()
+        record_before=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active["confirmation_id"]).to_dict()
         scope_choice=record_before['resolution_params']['necessary_scope']['choices'][0]
         assert scope_choice['value']=='agree7'
         assert scope_choice['results'][0]['scope']=={'datasets':[dataset],'metrics':['amount','复购率'],
@@ -253,7 +255,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
     manager=factory();app.config["agent_manager"]=manager
     with app.test_client() as http:
         captures["cold_pending"]=http.get("/api/sessions/"+sid).get_json();assert captures["cold_pending"]["active_confirmation"]["confirmation_id"]==active["confirmation_id"]
-        assert manager.get_or_create(sid)._confirmation_runtime().get(sid,active["confirmation_id"]).to_dict()==record_before
+        assert confirmation_runtime.confirmation_service(manager.get_or_create(sid)).get(sid,active["confirmation_id"]).to_dict()==record_before
         payload=dict(session_id=sid,confirmation_id=active["confirmation_id"],expected_version=active["version"],idempotency_key="p6_once",user_response="agree7")
         captures["resume"]=final(http.post("/api/chat/resume",json=payload));calls=list(model.calls);saved_before_replay=load_canonical_history(sid)
         spent=manager.get(sid).context.turn_state.tool_calls

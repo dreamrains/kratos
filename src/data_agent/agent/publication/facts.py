@@ -13,7 +13,7 @@ from data_agent.config import get_config
 from data_agent.tools.file_ops import _safe_path
 from data_agent.tools.result_reference import structured_result_digest, verify_result_binding
 
-from data_agent.agent.publication.contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, text
+from data_agent.agent.publication.contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, text, fields
 
 MAX_RESULT_BYTES = 8_000_000
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.support.plan_inputs import annotate_then_reconcile
+
 import json
 import pytest
 
@@ -109,10 +111,7 @@ def test_whitespace_identity_fields_validate_normalize_and_complete_scoped_task(
         evidence_requirements=["click_rate"],
     )
 
-    completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence=validation.record,
-    )
+    completed = annotate_then_reconcile(mgr, "s1", validation.record)
 
     assert completed == []
     assert mgr.get(task["id"])["status"]!="completed" and not mgr.get(task["id"])["evidence_ids"]
@@ -291,10 +290,7 @@ def test_task_manager_requires_all_evidence_requirements_before_completion(tmp_p
         evidence_requirements=["click_rate", "conversion_rate"],
     )
 
-    completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence=_canonical_evidence(evidence_requirement="click_rate"),
-    )
+    completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="click_rate"))
 
     assert completed == []
     updated = mgr.get(task["id"])
@@ -317,14 +313,8 @@ def test_task_manager_completes_when_all_requirements_have_evidence_and_stores_i
         evidence_requirements=["click_rate", "conversion_rate"],
     )
 
-    first_completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence=_canonical_evidence(evidence_requirement="click_rate"),
-    )
-    second_completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence=_canonical_evidence(evidence_requirement="conversion_rate"),
-    )
+    first_completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="click_rate"))
+    second_completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="conversion_rate"))
 
     assert first_completed == []
     assert second_completed == []
@@ -351,7 +341,7 @@ def test_scoped_task_ignores_claim_key_without_evidence_requirement(tmp_path):
     evidence = _canonical_evidence(evidence_requirement="click_rate")
     evidence.pop("evidence_requirement")
 
-    completed = mgr.complete_matching_tasks_from_evidence(session_id="s1", evidence=evidence)
+    completed = annotate_then_reconcile(mgr, "s1", evidence)
 
     assert completed == []
     updated = mgr.get(task["id"])
@@ -382,10 +372,7 @@ def test_legacy_text_task_not_completed_while_scoped_stage3c0b_task_active(tmp_p
         evidence_requirements=["click_rate"],
     )
 
-    completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence=_canonical_evidence(evidence_requirement="click_rate"),
-    )
+    completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="click_rate"))
 
     assert completed == []
     assert mgr.get(scoped["id"])["status"] == "pending"

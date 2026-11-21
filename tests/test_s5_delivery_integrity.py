@@ -1,4 +1,5 @@
 """Real diagnostic failures replayed across their actual host owners."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
 from types import SimpleNamespace
@@ -302,7 +303,7 @@ def test_scope_resolution_retains_original_authority_and_is_atomic(engine, fault
     loop, cfg, frame, proposal, signal = scope_request(engine, content=content,
         results=[{"meaning": content, "scope": deepcopy(scope)}])
     state = loop.context.analysis_state
-    service = loop._confirmation_runtime()
+    service = confirmation_runtime.confirmation_service(loop)
     store = service._store(loop.session_id)
     directory = cfg.sessions_resolved / loop.session_id
     def originals():
@@ -314,11 +315,11 @@ def test_scope_resolution_retains_original_authority_and_is_atomic(engine, fault
     signal.necessary_scope = json.dumps(malformed)
     before = deepcopy(state.to_dict()); before_files = originals()
     with pytest.raises(ContractError) as rejected:
-        loop._suspend_for_confirmation_request(signal, turn_id="malformed_scope", frame=frame)
+        confirmation_runtime.suspend_confirmation(loop, signal, turn_id="malformed_scope", frame=frame)
     assert rejected.value.code == "necessary_scope_proposal"
     assert state.to_dict() == before and originals() == before_files
     signal.necessary_scope = original_signal
-    active = loop._suspend_for_confirmation_request(signal, turn_id="original_scope", frame=frame)
+    active = confirmation_runtime.suspend_confirmation(loop, signal, turn_id="original_scope", frame=frame)
     pending = store.read_only().records[active.confirmation_id]
     assert pending.source == "host_necessary_scope.v1" and pending.spec_version == "necessary_scope.v2"
     assert not any(r.get("confirmed_necessary_scope") for r in effective(loop))
@@ -487,7 +488,7 @@ def test_managed_auxiliary_failure_closes_actual_app_turn_before_dispatch(engine
     assert calls == ["main_proposal", "local_auxiliary_transport"]
     state = manager.get("closed_auxiliary").context.analysis_state
     assert not state.tool_receipts and not state.accepted_answers
-    assert manager.get("closed_auxiliary")._confirmation_runtime().checkpoint("closed_auxiliary") is None
+    assert confirmation_runtime.confirmation_service(manager.get("closed_auxiliary")).checkpoint("closed_auxiliary") is None
     assert '"status": "failed"' in wire
     assert "closed mock transport failure" not in wire + json.dumps(refreshed)
 

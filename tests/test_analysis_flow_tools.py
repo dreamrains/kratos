@@ -125,12 +125,12 @@ class TestRecordAnalysisSpec:
 
     def test_saved_specification_does_not_create_workflow(self, monkeypatch):
         from data_agent.tools.analysis_flow import record_analysis_spec
-        from data_agent.tools import task_tools
+        from data_agent.agent import workflow_projection
 
-        def fail_if_called(_payload):
+        def fail_if_called(*args, **kwargs):
             raise AssertionError("legacy specs must not create workflow tasks")
 
-        monkeypatch.setattr(task_tools, "create_workflow_tasks_from_spec", fail_if_called)
+        monkeypatch.setattr(workflow_projection, "project_plan_to_workflow_tasks", fail_if_called)
 
         ctx = _make_ctx("legacy_spec_display_only")
         with use_agent_context(ctx):

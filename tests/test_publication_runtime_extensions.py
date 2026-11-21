@@ -1,3 +1,4 @@
+from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -207,10 +208,12 @@ def test_normal_skills_catalog_load_then_list_and_other_session_isolation(engine
  from tests.support.native_publication_cases import _operation_spec
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
  _,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);monkeypatch.setitem(globals(),'_SKILLS_CATALOG_CASE_OUT',_SKILLS_CATALOG_OUT/'evidence'/cfg.sessions_resolved.parents[1].name)
+ _SKILLS_CATALOG_CASE_OUT.mkdir(parents=True,exist_ok=True)
  CurrentGoal=_NativeProductModel
  class Switch:
   active=None
   def chat(self,*args,**kwargs):return self.active.chat(*args,**kwargs)
+  def chat_once(self,*args,**kwargs):return self.active.chat_once(*args,**kwargs)
   def stream_chat_structured(self,*args,**kwargs):yield from self.active.stream_chat_structured(*args,**kwargs)
  client=Switch();manager=AgentManager(client_factory=lambda **kw:client,auxiliary_client_factory=lambda:client);app=create_app();app.config['agent_manager']=manager
  load='只加载catalog_on Skills。';listing='只列出当前全局Skills及本会话加载状态，不需要数据文件。'
@@ -374,7 +377,7 @@ def test_mcp_save_failure_preserves_existing_or_absent_target(engine,tmp_path,mo
 def test_mcp_config_missing_target_is_no_success_effect(engine,tmp_path,monkeypatch,action):
  from data_agent.agent.operation_effects import resolve_operation_effect
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
- loop=engine[0];request(loop,'仅操作缺失的MCP配置',_operation_spec(action,{'name':'missing'}));binding=loop._capture_tool_execution_binding(action,{'name':'missing'});result=registry.execute(action,{'name':'missing'})
+ loop=engine[0];request(loop,'仅操作缺失的MCP配置',_operation_spec(action,{'name':'missing'}));binding=operation_effects.capture_execution_binding(loop, action,{'name':'missing'});result=registry.execute(action,{'name':'missing'})
  assert result.data['error_type']=='mcp_server_not_found' and path.read_bytes()==old_bytes
  assert not loop._record_turn_tool_result(action,result.summary,{'name':'missing'},'missing-call',result.data,execution_binding=binding)
  assert not loop.context.analysis_state.tool_receipts
@@ -481,7 +484,7 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
 def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annotation(engine,tmp_path,monkeypatch,case):
  from data_agent.agent.operation_contracts import operation_spec
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];action='disable_mcp_server';args={'name':'old'}
- request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=loop._capture_tool_execution_binding(action,args)
+ request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=operation_effects.capture_execution_binding(loop, action,args)
  binding.update(plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
  before=deepcopy(state.answer_requirements);payload={'error':'EXACT_TYPED_FAILURE','error_type':'mcp_config_write_failed'}
  if case=='wrong_arguments':binding['operation_binding']['operation']=operation_spec(action,{'name':'other'})
@@ -736,7 +739,8 @@ def test_normal_mcp_error_context_then_native_data_delivery(engine,tmp_path,monk
   assert not any(text in end[0]['execution_notice'] for text in texts)
   original=loop.context.analysis_state.to_dict()
   sid=sid+'_independent'
-  model=_NativeProductModel('报告新会话experiment的真实记录数。','experiment','describe_dataset',{'name':'experiment','record_count':True},[])
+  model=_NativeProductModel('报告新会话experiment的真实记录数。','experiment','describe_dataset',{'name':'experiment','record_count':True},
+      [{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}])
   with app.test_client() as http:
    new_ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json()
    model.ticket=new_ticket
@@ -822,6 +826,7 @@ def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,f
    self.warm=_NativeProductModel('会话导出用于保存已经交流的公开消息，便于之后查看和分享；保存文本本身不验证数据结论。',None,None,None,[])
   @property
   def calls(self):return export_model.calls
+  def chat_once(self,*a,**kw):return self.chat(*a,**kw)
   def chat(self,*a,**kw):return (self.warm if self.warming else export_model).chat(*a,**kw)
   def stream_chat_structured(self,*a,**kw):return (self.warm if self.warming else export_model).stream_chat_structured(*a,**kw)
  model=ExportModel();manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager

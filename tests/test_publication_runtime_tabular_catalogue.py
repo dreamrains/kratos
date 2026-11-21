@@ -1,4 +1,5 @@
 """Visible dataset catalogues, metadata, and namespace validation."""
+from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
@@ -76,7 +77,7 @@ def test_list_data_receipt_rejects_incomplete_forged_or_stale_catalog(engine, fa
     from data_agent.agent.publication.native import resolve_native_products
     loop, _ = engine
     _list_catalog_fixture(loop)
-    binding = loop._capture_tool_execution_binding("list_data", {})
+    binding = operation_effects.capture_execution_binding(loop, "list_data", {})
     result = registry.execute("list_data", {}).data
     assert isinstance(result, dict)
     if fault == "missing_column": result["datasets"]["catalog"]["column_names"].pop()

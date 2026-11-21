@@ -4,6 +4,7 @@ The original F2 HTTP/value/export assertions remain unchanged. These shared
 counterexamples distinguish a categorical-use suggestion from a genuine
 unresolved numeric decision across the same native admission interfaces.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import hashlib
 import json
 from pathlib import Path
@@ -82,7 +83,7 @@ def test_f2_numeric_ages_weights_and_maturity_do_not_become_categorical_question
     assert result['points'][1]['n_excluded_zeros'] == 0
     assert result['points'][-1]['n_observed'] == 1
     assert not result.get('scenarios')
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert path.read_bytes() == raw  # Applicability never rewrites a pending original.
 
 
@@ -96,7 +97,7 @@ def test_same_low_cardinality_population_still_requires_confirmation_as_actual_g
         {'name': 'f2', 'group_col': 'population', 'metric_col': 'retention'})
     assert not receipt and result['status'] == 'suspended', result
     assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True) == before
-    records = loop._confirmation_runtime()._store(loop.session_id).load_records()
+    records = confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert len(records) == 1
     record = next(iter(records.values()))
     assert record.resolution_params['host_risk_fields'] == ['population']
@@ -116,7 +117,7 @@ def test_real_numeric_or_unknown_decision_is_not_cleared_by_numeric_role(engine,
         {'name': 'f2', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})
     assert not receipt and result['status'] == 'suspended', result
     assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True) == before
-    records = loop._confirmation_runtime()._store(loop.session_id).load_records()
+    records = confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert next(iter(records.values())).resolution_params['host_risk_fields'] == ['day']
     assert path.read_bytes() == raw
 
@@ -165,10 +166,10 @@ def test_nonnull_count_preserves_presence_and_every_actual_grouping_use(engine, 
         # not a new raw read of the derived f2_count object.
         assert result['measurement_records'] == [
             {'group': 'alpha', 'population_count': 1}, {'group': 'beta', 'population_count': 2}]
-        assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+        assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     else:
         assert not receipt and result['status'] == 'suspended', result
         assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True) == before
-        record = next(iter(loop._confirmation_runtime()._store(loop.session_id).load_records().values()))
+        record = next(iter(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records().values()))
         assert record.resolution_params['host_risk_fields'] == ['population']
     assert path.read_bytes() == raw

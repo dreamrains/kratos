@@ -243,3 +243,31 @@ def _create_authorization_contracts():
 
 (SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner) = _create_authorization_contracts()
 del _create_authorization_contracts
+
+
+def task_result_references(name, arguments):
+    import json
+    from data_agent.agent.publication.contracts import ContractError
+    if name not in {'task_get','task_update'} or not isinstance(arguments,dict):return []
+    refs=[]
+    if isinstance(arguments.get('task_id'),dict):refs.append((['task_id'],arguments['task_id']))
+    if name=='task_update' and arguments.get('updates'):
+        try:updates=json.loads(arguments['updates'])
+        except (ValueError,TypeError):updates=None
+        if isinstance(updates,list):
+            refs.extend((['updates',i,'task_id'],row['task_id']) for i,row in enumerate(updates)
+                        if isinstance(row,dict) and isinstance(row.get('task_id'),dict))
+    for path,ref in refs:
+        if (set(ref)!={'producer_index','result_path'} or type(ref['producer_index']) is not int
+                or not 0<=ref['producer_index']<=199 or ref['result_path']!=['task','id']):
+            raise ContractError('task_result_reference','任务引用仅接受本响应前序producer_index及固定[task,id]。',path=path,
+                                fault_scope='call',recoverability='correct_proposal')
+    return refs
+
+
+def task_id_argument_schema():
+    """Existing integers or a bounded same-response task-create handle."""
+    return {'type': ['integer', 'object'], 'anyOf': [{'type': 'integer'}, {'type': 'object', 'additionalProperties': False,
+        'required': ['producer_index', 'result_path'], 'properties': {
+            'producer_index': {'type': 'integer', 'minimum': 0, 'maximum': 199},
+            'result_path': {'type': 'array', 'const': ['task', 'id']}}}]}

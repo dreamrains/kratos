@@ -1,4 +1,5 @@
 """Public-input model and session fixtures shared by publication contract tests."""
+from data_agent.agent import operation_effects
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -82,6 +83,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
     if proposed:
+        frame.bind_proposed_actions(proposed)
         from data_agent.agent.publication.turns import bind_start_obligations
         for call in proposed:
             if call.name=='start_analysis':
@@ -154,7 +156,7 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
                     guarded_scope=loop.context.workspace_scope)
                 if suspension is not None:
                     return '', {'status': 'suspended', **loop._suspended_event(suspension)}
-            binding=loop._capture_tool_execution_binding(name,arguments)
+            binding=operation_effects.capture_execution_binding(loop, name,arguments)
             if isinstance(admission,dict):
                 binding.update(plan_id='',plan_sha256='',step_id='',task_id=0,task_plan_id='',**admission)
             root=next(r for r in loop.context.analysis_state.answer_requirements
@@ -222,6 +224,26 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
         # Fixed transport accepts wiring; each test retains its own original
         # numerical, scope, permission and missing-delivery oracle.
         loop.client = _NativeProductModel('', None, None, None, [])
+    if isinstance(loop.client,_NativeProductModel):
+        loop.client.review_originals.add(content)
+
+
+def rejected_untyped_terminal(loop, raw):
+    """Current terminal admission and fault owner; no raw publish adapter."""
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft,record_terminal_failure
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.llm.client import Response
+    from data_agent.agent.request_context import ensure_request_root
+    ensure_request_root(loop)
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+    loop._active_request_frame=frame
+    response=Response(text=raw);response.request_frame=frame
+    try:return prepare_terminal_draft(loop,response)
+    except ContractError as exc:
+        record_terminal_failure(loop,response,exc)
+        raise
 
 
 def native_terminal_draft(loop, *, product_refs=(), extra_slots=(), content=()):
@@ -249,12 +271,12 @@ def native_terminal_draft(loop, *, product_refs=(), extra_slots=(), content=()):
 
 def draft(snapshot):
     host=snapshot.as_dict()
-    return encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]}]})
+    return encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]}],"issues":[]})
 
 
 class AppClient:
     """Fixture setup plus public-native proposals; no retired plan tool."""
-    def __init__(self, loop, tool=None, args=None, *, authorization_permissions='all'):
+    def __init__(self, loop, tool=None, args=None, *, authorization_permissions='all', preparatory_calls=()):
         self.loop, self.tool, self.args, self.called = loop, tool, args, 0
         self.authorization_permissions=authorization_permissions
         self._permission_bad_requests=set()
@@ -266,9 +288,11 @@ class AppClient:
                     df=loop.context.workspace.get(name), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
         if tool == 'describe_dataset' and args is not None:
             args = dict(args, record_count=True, sum_columns=args.get('sum_columns', []))
-        self.native = _NativeProductModel('回归描述变量间的条件关系，不证明因果。', None, tool, args, [],
+        self.native = _NativeProductModel('回归描述变量间的条件关系，不证明因果。', None, tool, args, [], preparatory_calls,
             product_filters=([{'kind':'claim','tool':'describe_dataset','dataset':args['name'],'statistic':'rows'}]+[{'kind':'claim','tool':'describe_dataset','dataset':args['name'],'statistic':'sum','metric':metric} for metric in args.get('sum_columns',[])])
                 if tool == 'describe_dataset' else None,authorization_permissions=authorization_permissions)
+        if preparatory_calls:
+            self.native.coalesce_tools = {name for name, _ in self.native.actions}
         if authorization_permissions=='none':
             self.native.tool=None
             self.native.actions=[]
@@ -319,8 +343,10 @@ class AppClient:
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
+        self.review_originals={review_original} if review_original is not None else set()
+        self.review_texts=set()
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
         self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
@@ -331,6 +357,9 @@ class _NativeProductModel:
         self.reload_targets=frozenset(reload_targets)
         self.authorization_requests=[]
         self.preparatory_calls=list(preparatory_calls)
+        self.review_hypotheses={candidate['statement'] for name, values in
+            [*self.preparatory_calls, *(([(tool,args)]) if tool else [])]
+            if name=='propose_hypotheses' for candidate in values.get('candidates',())}
         # Explicit fixture declarations now travel through the producer's
         # public arguments, rather than the retired public plan tool.
         from data_agent.tools.registry import registry
@@ -375,21 +404,11 @@ class _NativeProductModel:
         if self.product_filters is None and tool and self.expected_root_kind=='operation' and operations=={tool}:
             self.product_filters=[{'kind':'effect','action':tool}]
         standalone_operations = bool(specs) and all(d['kind']=='operation' and not d['scope'].get('datasets') for d in specs)
-        self.bind_new_business = not standalone_operations and not any(name in {'start_analysis','continue_analysis','replace_current_analysis_source','withdraw_current_analysis'} for name,_ in self.actions)
+        self.source_free_operations = standalone_operations
+        self.bind_new_business = (not standalone_operations or batch_actions) and not any(name in {'start_analysis','continue_analysis','replace_current_analysis_source','withdraw_current_analysis'} for name,_ in self.actions)
         self.business_started = False
         self.terminal_requests = set()
         self.request_sources = []
-    def observe_loaded_uploads(self, view):
-        uploads = view.get('current_uploads', {}).get('uploads', [])
-        def loaded(name, ticket):
-            return bool(ticket) and any(u.get('dataset') == name and u.get('sha256') == ticket['sha256']
-                and u.get('upload_id') == ticket['upload_id'] and u.get('filename') == ticket['filename'] for u in uploads)
-        if self.ticket and self.dataset and loaded(self.dataset, self.ticket):
-            self.loaded = True
-        for name, ticket in getattr(self, 'tickets', {}).items():
-            if loaded(name, ticket):
-                self.loaded_names.add(name)
-
     @staticmethod
     def current_upload_source(view, ticket):
         # Cached tickets select the independent original fixture only. The
@@ -410,6 +429,24 @@ class _NativeProductModel:
         self.audit_requests.append(deepcopy(view))
         decisions = {}
         for slot, part in view['parts'].items():
+            if part['kind']=='request':
+                originals={value.partition('\n分析文件: ')[0] for value in self.review_originals}
+                if hasattr(self,'original_request'):originals.add(self.original_request.partition('\n分析文件: ')[0])
+                supplied=part['text'].partition('\n分析文件: ')[0]
+                if part.get('purpose')=='business_obligation':
+                    assert supplied and any(supplied in original for original in originals), 'Unknown business proposal cannot be accepted by a fixed author'
+                else:
+                    assert supplied in originals, 'Unknown original cannot be accepted by a fixed author'
+            elif part['kind']=='text':
+                authored=[*self.review_texts,*[row.get('text') for row in self.terminal_content or () if isinstance(row,dict)]]
+                if not self.tool and self.content:authored.append(self.content)
+                assert part['text'] in authored, 'Unknown open text cannot be accepted by a fixed author'
+            elif part['kind']=='hypothesis':
+                assert part['text'] in self.review_hypotheses or part['text'] in getattr(self,'hypothesis_relations',{}), 'Unknown hypothesis cannot be accepted by a fixed author'
+            elif part['kind']=='style':
+                assert part['text'].partition('\n分析文件: ')[0] in {value.partition('\n分析文件: ')[0] for value in self.review_originals} | {getattr(self,'original_request','').partition('\n分析文件: ')[0]}
+            else:
+                raise AssertionError('No fixed verdict author for this part kind')
             row = {'disposition': 'gap' if part['kind']=='request' and self.expected_result_available is False else 'accept',
                    'reason': '固定作者验证开放段传输'}
             if part['kind'] == 'hypothesis':
@@ -443,17 +480,21 @@ class _NativeProductModel:
         self.original_request_source=deepcopy(view['request_source'])
         _, self.original_request=public_request_original(view)
         self.request_sources.append(deepcopy(self.original_request_source))
-        self.observe_loaded_uploads(view)
         self.step+=1
         # Direct-client tests receive LLMClient's flat tool definitions; raw
         # transport tests receive the actual SDK function envelope.
         offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
+        def offered_input(name,ticket):
+            # This directory identifies the already named input. It is no
+            # execution receipt/grant: start and every real data action still
+            # go together to the original C14 and physical source guards.
+            return any(row.get('dataset')==name and all(row.get(key)==ticket.get(key)
+                for key in ('upload_id','filename','sha256'))
+                for row in view.get('current_uploads',{}).get('uploads',[]))
         pending_uploads = [(name, ticket) for name, ticket in getattr(self, 'tickets', {}).items()
-            if name not in self.loaded_names and not any(
-                upload.get('dataset') == name and upload.get('sha256') == ticket['sha256']
-                and upload.get('upload_id') == ticket['upload_id']
-                for upload in view.get('current_uploads', {}).get('uploads', []))]
-        loading=bool(pending_uploads or self.ticket and self.dataset and not self.loaded)
+            if name not in self.loaded_names and not offered_input(name,ticket)]
+        loading=bool(pending_uploads or self.ticket and self.dataset and not self.loaded
+            and not offered_input(self.dataset,self.ticket))
         if pending_uploads:
             dataset_name, ticket = pending_uploads[0]
             name='reload_data' if dataset_name in self.reload_targets else 'load_data'
@@ -471,12 +512,14 @@ class _NativeProductModel:
             self.terminal_requests.add(marker)
             content=(deepcopy(self.terminal_content) if self.terminal_content is not None else
                      [] if self.tool or not self.content else [{'purpose':'knowledge','text':self.content}])
-            selected=public_product_slots(view,self.product_filters)
+            # Required members come from the host. Optional fixture choices
+            # must have an explicit filter; a perfect select-all hides omissions.
+            selected=public_product_slots(view,self.product_filters) if self.product_filters is not None else []
             return Response(tool_calls=[ToolCall('native_terminal','submit_answer',{'content':content,'products':selected})])
         if self.bind_new_business and not self.business_started and not loading and name not in {'load_data','reload_data','load_sql','list_data','ask_user_question'}:
-            names = self.business_datasets or ([args['name']] if isinstance(args.get('name'),str) else
-                     [args['data']] if isinstance(args.get('data'),str) else args.get('inputs',[]))
-            if names:
+            names = [] if self.source_free_operations else self.business_datasets or ([args['name']] if isinstance(args.get('name'),str) else
+                     [args['data']] if isinstance(args.get('data'),str) else args.get('inputs',[])) or ([self.dataset] if self.dataset else [])
+            if names or self.source_free_operations:
                 self.business_started = True
                 if self.batch_actions:
                     self.actions.insert(0,('start_analysis',{'datasets':names}))
@@ -540,6 +583,30 @@ class _NativeProductModel:
                 next_args=scope_arguments(next_name,next_args)
                 self.calls.append(next_name)
                 calls.append(ToolCall('native_call_'+str(self.step)+'_'+str(len(calls)),next_name,next_args))
+        # These are the fixture author's explicit business scopes, independent
+        # of the producer's declarations or returned values. Missing meaning
+        # travels once through current obligations, without restoring targets.
+        for start in calls:
+            if start.name!='start_analysis' or start.arguments.get('obligations') is not None or not self.specs:
+                continue
+            original=self.original_request.partition('\n分析文件: ')[0]
+            proposals=[]
+            for spec in self.specs:
+                scope=deepcopy(spec['scope']);sources=scope.get('datasets',[])
+                dataset=next((n for n in sources if n in start.arguments['datasets']),None)
+                if dataset is None and spec['kind']!='operation':continue
+                proposal={'source_text':original,'kind':spec['kind']}
+                if dataset is not None:proposal['dataset']=dataset
+                if spec['kind']=='operation':
+                    operation=scope.get('operation',{})
+                    from data_agent.tools.registry import registry
+                    indices=[i for i,call in enumerate(calls) if call.name==operation.get('action')
+                        and registry.get(call.name).effective_arguments(call.arguments)==operation.get('arguments')]
+                    if len(indices)!=1:continue
+                    proposal['action_index']=indices[0]
+                else:proposal['scope']=scope
+                if proposal not in proposals:proposals.append(proposal)
+            if proposals:start.arguments=dict(start.arguments,obligations=proposals)
         return Response(tool_calls=calls)
     def stream_chat_structured(self,*args,**kwargs):
         from data_agent.llm.client import StreamTextDelta,StreamComplete
@@ -573,6 +640,7 @@ class NativeRewriteModel(_NativeProductModel):
             return super().chat(messages, system, tools, **kwargs)
         from data_agent.llm.client import Response, ToolCall
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+        self.original_request_source,self.original_request=public_request_original(view)
         if view.get('rewrite_material'):
             return Response(tool_calls=[ToolCall('native_rewrite_submit', 'submit_answer', {'content': deepcopy(self.terminal_content or [])})])
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'

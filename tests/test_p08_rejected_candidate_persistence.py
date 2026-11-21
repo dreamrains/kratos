@@ -9,6 +9,7 @@ RED 素材为 r2 批次 M02 真实轨迹（08c2ac223941）：
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
+from tests.support.publication_runtime import rejected_untyped_terminal
 
 from data_agent.agent.loop import AgentLoop
 from data_agent.config import get_config
@@ -29,6 +30,25 @@ from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
 
 
+def _normal_terminal_author(originals):
+    from tests.support.publication_runtime import _NativeProductModel,is_publication_review
+    from tests.support.execution_authorization import is_authorization_request
+    from data_agent.llm.client import Response
+    class Author(_NativeProductModel):
+        def __init__(self):
+            super().__init__('计算当前记录数','orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]},
+                [{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
+                product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+            self.pending=list(originals);self.invalid=[]
+        def chat(self,messages,system='',tools=None,**kwargs):
+            if (not is_authorization_request(tools) and not is_publication_review(system)
+                    and self.business_started and not self.actions and self.pending):
+                raw=self.pending.pop(0);self.invalid.append(raw)
+                return Response(text=raw)
+            return super().chat(messages,system=system,tools=tools,**kwargs)
+    return Author()
+
+
 def test_second_rejected_candidate_is_persisted_for_audit(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import ContractError
@@ -37,27 +57,21 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
     from data_agent.agent.publication.contracts import digest
     import json
     loop,cfg=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
+    from tests.test_native_business_contracts import seed
+    seed(loop)
     first="第一稿候选：D30 外推 3.6%。"
     second="第二稿候选：D30 外推 5%。"
-    for candidate in (first,second):
-        with pytest.raises(ContractError) as rejected:
-            _publication_owner.publish(loop,candidate)
-        assert rejected.value.code=='request_terminal_draft'
+    author=_normal_terminal_author([first,second])
+    loop.client=loop.auxiliary_llm_client=author
+    events=list(loop.stream_turn('计算当前记录数'))
+    assert author.invalid==[first,second] and any(e.get('code')=='typed_terminal_required' for e in events)
     assert not loop.context.analysis_state.accepted_answers
-    # Invalid raw candidates remain audit records. Recovery uses the current
-    # typed publication contract, without a second model JSON repair call.
-    valid=draft(component_snapshot(loop))
-    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(valid).get('sections', []))
-    assert error is None and "D30 外推" not in body and "12" in body
-    assert persist_component_answer(loop,{"role":"assistant"},body) is None
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])==1
+    assert any('12' in r['result_preview'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset')
     records=[json.loads(p.read_text(encoding="utf-8")) for p in (cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json")]
     assert {r["raw_draft"] for r in records}=={first,second}
     assert all(r["draft_digest"]==digest(r["raw_draft"]) and r["reasons"] for r in records)
-    message=load_session(loop.session_id)["messages"][-1]
-    answer=read_answer(loop.session_id,message["answer_ref"])
-    assert answer["draft_digest"]==digest(valid) and message["content"]==answer["body"]==body
+    assert len(author.authorization_requests)==1 and not author.audit_requests
 
 
 def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
@@ -65,16 +79,48 @@ def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
     from tests.test_trusted_publication_runtime import draft
     import json
     loop,cfg=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
+    from tests.test_native_business_contracts import seed
+    seed(loop)
     candidate="第一稿候选全文。"
-    with pytest.raises(ContractError) as rejected:
-        _publication_owner.publish(loop,candidate)
-    assert rejected.value.code=='request_terminal_draft'
+    author=_normal_terminal_author([candidate])
+    loop.client=loop.auxiliary_llm_client=author
+    events=list(loop.stream_turn('计算当前记录数'))
+    assert not [e for e in events if e['type']=='error'],events
     files=list((cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json"))
     assert len(files)==1 and json.loads(files[0].read_text(encoding="utf-8"))["raw_draft"]==candidate
-    body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []))
-    assert error is None and "12" in body and candidate not in body
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.contracts import digest
+    saved=load_session(loop.session_id)['messages'][-1]
+    answer=read_answer(loop.session_id,saved['answer_ref']);body=answer['body']
+    assert '12' in body and candidate not in body and saved['content']==body
+    assert answer['draft_digest']!=digest(candidate) and author.invalid==[candidate]
+    assert len(author.authorization_requests)==len(author.audit_requests)==1
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+
+
+def test_normal_terminal_first_and_last_shell_failures_keep_exact_originals(engine):
+    import json
+    from data_agent.llm.client import Response,StreamComplete
+    from data_agent.agent.publication.contracts import digest
+    loop,cfg=engine
+    originals=['第一稿候选：D30 外推 3.6%。','第二稿候选：D30 外推 5%。']
+    class InvalidMain:
+        count=0
+        def stream_chat_structured(self,messages,**kwargs):
+            assert self.count<len(originals),'The original one B allowance must stop further generation'
+            raw=originals[self.count];self.count+=1
+            yield StreamComplete(response=Response(text=raw))
+    class NoReview:
+        def chat(self,*args,**kwargs):raise AssertionError('Invalid shells cannot enter semantic review')
+        def chat_once(self,*args,**kwargs):return self.chat(*args,**kwargs)
+    author=InvalidMain();loop.client=author;loop.auxiliary_llm_client=NoReview()
+    events=list(loop.stream_turn('解释留存的观察与外推边界。'))
+    assert author.count==2 and any(e.get('code')=='typed_terminal_required' for e in events)
+    assert not loop.context.analysis_state.accepted_answers and not loop.context.analysis_state.tool_receipts
+    rows=[json.loads(p.read_text('utf-8')) for p in (cfg.sessions_resolved/loop.session_id/'publication_rejected').glob('candidate_*.json')]
+    assert {r['raw_draft'] for r in rows}==set(originals)
+    assert all(r['draft_digest']==digest(r['raw_draft']) and r['reasons'][0]['code']=='typed_terminal_required' for r in rows)
 
 
 def test_index_session_skips_rejected_messages(tmp_path, monkeypatch):

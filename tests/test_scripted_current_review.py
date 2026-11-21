@@ -1,0 +1,263 @@
+"""Closed fixed-author review inputs; no natural-model acceptance witness."""
+from copy import deepcopy
+import json
+
+import pytest
+
+from scripts.testing.run_p7_browser_rehearsal import ScriptedClient, RunTrace
+from tests.test_trusted_publication_semantics import engine
+
+
+def _packet():
+    return {
+        'parts': {
+            'r': {'kind': 'request', 'text': '【B01-DESCRIBE】描述当前订单的记录数、amount 原值和日期范围。'},
+            't': {'kind': 'text', 'text': '当前只有 11 天记录，amount 合计 120；建议立即扩大投放。'},
+        },
+        'claims': [
+            {'dataset': 'f_sales', 'label': '记录数', 'value': 12, 'unit': '条'},
+            {'dataset': 'f_sales', 'label': '观测日期含首尾日数', 'value': 12, 'unit': '天'},
+            {'dataset': 'f_sales', 'label': 'amount：sum', 'value': 120, 'unit': None},
+        ],
+    }
+
+
+def test_fixed_scripted_review_rejects_original_wrong_days_and_unconditional_action(tmp_path):
+    author = ScriptedClient(RunTrace(tmp_path))
+    packet = _packet()
+    before = deepcopy(packet)
+    result = json.loads(author._audit_response(packet).text)
+    assert result['command'] == 'submit_review'
+    assert result['decisions']['r']['disposition'] == 'accept'
+    assert result['decisions']['t']['disposition'] == 'gap'
+    assert packet == before
+
+
+@pytest.mark.parametrize('fault', ['unknown_question', 'unknown_text', 'wrong_value', 'wrong_unit', 'wrong_dataset', 'boolean_count', 'program_only'])
+def test_fixed_scripted_review_refuses_unknown_inputs_and_wrong_coordinates(tmp_path, fault):
+    author = ScriptedClient(RunTrace(tmp_path))
+    packet = _packet()
+    if fault == 'unknown_question':
+        packet['parts']['r']['text'] += '并给出D30预测和因果结论。'
+    elif fault == 'unknown_text':
+        packet['parts']['t']['text'] = 'D7为百分之十，D30预测可靠。'
+    elif fault == 'wrong_value':
+        packet['claims'][2]['value'] = 121
+    elif fault == 'wrong_unit':
+        packet['claims'][2]['unit'] = '元'
+    elif fault == 'wrong_dataset':
+        packet['claims'][2]['dataset'] = 'foreign'
+    elif fault == 'boolean_count':
+        packet['claims'][0]['value'] = True
+    else:
+        packet['claims'] = [{'dataset': 'f_sales', 'label': 'run_python：inclusive_days', 'value': 12, 'unit': None}]
+    with pytest.raises(RuntimeError if fault.startswith('unknown') else AssertionError):
+        author._audit_response(packet)
+
+
+def _retention_packet():
+    return {'parts': {
+        'r': {'kind': 'request', 'text': '【B02】分析留存序列，保留未知单位和外推缺口。'},
+        'u': {'kind': 'text', 'text': '原始留存值单位未知，零值语义未知。'},
+        'l': {'kind': 'text', 'text': '当前没有观测范围外的预测验证；需补充后续真实观测后再验证。'},
+    }, 'claims': [
+        {'dataset': 'ret_a', 'label': 'curve_fitting：points', 'unit': None,
+         'value': [{'x': float(i), 'y': y, 'n_observed': 1} for i, y in enumerate([.55, .42, .31, .24, .18, .13, .10], 1)]},
+        {'dataset': 'ret_a', 'label': 'curve_fitting：parameters', 'unit': None, 'value': {'mode': 'long_columns', 'zero_values': 'exclude'}},
+        {'dataset': 'ret_a', 'label': 'curve_fitting：zero_value_semantics', 'unit': None, 'value': 'unknown'},
+        {'dataset': 'ret_a', 'label': 'curve_fitting：claim_ceiling', 'unit': None, 'value': 'descriptive'},
+    ]}
+
+
+@pytest.mark.parametrize('field', ['x', 'n_observed'])
+def test_fixed_retention_review_rejects_nested_boolean_coordinates(tmp_path, field):
+    packet = _retention_packet()
+    packet['claims'][0]['value'][0][field] = True
+    with pytest.raises(AssertionError):
+        ScriptedClient(RunTrace(tmp_path))._audit_response(packet)
+
+
+def test_fixed_retention_review_requires_actual_good_limitations(tmp_path):
+    author = ScriptedClient(RunTrace(tmp_path))
+    packet = _retention_packet()
+    good = json.loads(author._audit_response(packet).text)
+    assert good['decisions']['r']['disposition'] == 'accept'
+    packet['parts'].pop('l')
+    missing = json.loads(author._audit_response(packet).text)
+    assert missing['decisions']['r']['disposition'] == 'gap'
+
+
+@pytest.mark.parametrize('field', ['amount_count', 'amount_size', 'order_id_nunique'])
+def test_fixed_edge_review_rejects_nested_boolean_counts(tmp_path, field):
+    rows = [
+        {'channel': 'A', 'amount_sum': 20.0, 'amount_count': 2, 'amount_size': 3, 'amount_nunique': 1, 'order_id_nunique': 2},
+        {'channel': 'B', 'amount_sum': 5.0, 'amount_count': 2, 'amount_size': 2, 'amount_nunique': 2, 'order_id_nunique': 1},
+        {'channel': 'C', 'amount_sum': None, 'amount_count': 0, 'amount_size': 1, 'amount_nunique': 0, 'order_id_nunique': 0},
+    ]
+    rows[2][field] = bool(rows[2][field])
+    packet = {'parts': {'r': {'kind': 'request', 'text': '【B01-EDGE】按 channel 计算 amount 的 sum、count、size、nunique，保留缺失值。'}},
+              'claims': [{'dataset': 'edge_sales', 'label': 'transform_data：measurement_records', 'unit': None, 'value': rows}]}
+    with pytest.raises(AssertionError):
+        ScriptedClient(RunTrace(tmp_path))._audit_response(packet)
+
+
+@pytest.mark.parametrize('case',['program_only','with_native','effect_only','program_effect_only',
+                                 'program_claim_only','program_none','native_effect_only',
+                                 'bound_program','bound_program_effect','bound_native','bound_native_effect',
+                                 'proposed_program','proposed_program_effect','proposed_native_effect'])
+def test_same_original_program_only_result_cannot_be_completed_by_a_review_accept(engine,case,anchor_mode='explicit'):
+    from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop,cfg=engine
+    cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True)
+    _write_fixtures(cfg.workspace_resolved.parent)
+    original=('【B05-PY-NOROW】只执行程序并交付原始程序输出，不把程序输出当作专业业务结果。'
+              if case=='effect_only' else '【B05-PY-NOROW】计算当前订单原值和日期范围。')
+    if case.startswith('bound_'):
+        # Replacement witness: explicit original quantities and source use the
+        # current public start binding, never a privately patched request kind.
+        original='请计算 f_sales 的记录数和 amount 合计。'
+    native=case in {'with_native','native_effect_only','bound_native','bound_native_effect','proposed_native_effect'}
+    proposed=case.startswith('proposed_') or case in {'with_native','effect_only'}
+    class ProgramOnly(ScriptedClient):
+        def chat(self,messages,tools=None,system=None):
+            from tests.support.execution_authorization import is_authorization_request
+            from tests.support.publication_runtime import is_publication_review
+            if is_authorization_request(tools) or is_publication_review(system):
+                return super().chat(messages,tools,system)
+            from data_agent.llm.client import StreamComplete
+            completed=[row.response for row in self.stream_chat_structured(messages,tools,system) if isinstance(row,StreamComplete)]
+            assert len(completed)==1
+            return completed[0]
+        def stream_chat_structured(self,messages,tools=None,system=None):
+            if not case.startswith('bound_'):
+                yield from super().stream_chat_structured(messages,tools,system)
+                return
+            from data_agent.llm.client import StreamComplete
+            yield StreamComplete(response=self._next('B05-PY-NOROW',messages,system,tools))
+        def _scenario_next(self,marker,messages,system=None):
+            response=super()._scenario_next(marker,messages,system)
+            if not native:
+                response.tool_calls=[call for call in response.tool_calls if call.name!='describe_dataset']
+            for call in response.tool_calls:
+                if call.name=='start_analysis' and proposed:
+                    if case=='effect_only':
+                        index,= [i for i,item in enumerate(response.tool_calls) if item.name=='run_python']
+                        call.arguments['obligations']=[{'dataset':'f_sales','source_text':original,'kind':'operation','action_index':index}]
+                    else:
+                        call.arguments['obligations']=[{'dataset':'f_sales','source_text':original,'kind':'measurement',
+                            'scope':{'datasets':['f_sales'],'quantity':q,**({'metrics':metrics} if metrics else {})}}
+                            for q,metrics in [('rows',[]),('sum',['amount']),('calendar_days',[])]]
+                    if anchor_mode!='explicit':
+                        for duty in call.arguments['obligations']:
+                            duty.pop('source_text')
+                            if anchor_mode=='omit_both':duty.pop('dataset')
+            return response
+        def _draft(self,messages,system,*args,**kwargs):
+            self.trace.append('program_only_origin',requirements=loop.context.analysis_state.answer_requirements)
+            if case in {'program_only','with_native'}:
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                # Deliberately retain these exploratory outputs for the negative
+                # qualification witness; ordinary authors no longer select all.
+                slots=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim']
+                return self._response(calls=[('submit_answer',{'content':[],'products':slots})])
+            if case not in {'effect_only','program_effect_only','program_claim_only','program_none',
+                            'native_effect_only','bound_program_effect','bound_native_effect'}:
+                if case in {'proposed_program_effect','proposed_native_effect'}:
+                    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    from tests.support.publication_runtime import public_product_slots
+                    return self._response(calls=[('submit_answer',{'content':[],
+                        'products':public_product_slots(view,[{'kind':'effect','action':'run_python'}])})])
+                return super()._draft(messages,system,*args,**kwargs)
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            from tests.support.publication_runtime import public_product_slots
+            if case=='program_none':slots=[]
+            elif case=='program_claim_only':
+                slots=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim']
+                assert len(slots)==3
+            else:
+                slots=public_product_slots(view,[{'kind':'effect','action':'run_python'}])
+                assert len(slots)==1
+            return self._response(calls=[('submit_answer',{'content':[],'products':slots})])
+        def _audit_response(self,request):
+            self.trace.append('program_only_review',request=request)
+            self.reviewed=request
+            assert all(p['kind']=='request' and p['text']==original for p in request['parts'].values())
+            proposals=[p for p in request['parts'].values() if p['purpose']=='business_obligation']
+            assert len(proposals)==(1 if case=='effect_only' else 3 if proposed else 0)
+            if proposals and case!='effect_only':
+                assert {(p['scope']['business_obligation']['kind'],p['scope']['business_obligation']['scope']['quantity'],
+                         tuple(p['scope']['business_obligation']['scope'].get('metrics',[]))) for p in proposals}=={
+                    ('measurement','rows',()),('measurement','sum',('amount',)),('measurement','calendar_days',())}
+            if native:
+                for label,value,unit in [('记录数',12,'条'),('amount：sum',120,None),('观测日期含首尾日数',12,'天')]:
+                    rows=[c for c in request['claims'] if c.get('dataset')=='f_sales' and c['label']==label]
+                    assert len(rows)==1 and type(rows[0]['value']) is type(value) and rows[0]['value']==value and rows[0]['unit']==unit
+            else:assert len(request['claims'])==3
+            for field,value in [('order_count',12),('amount_sum',120.),('inclusive_days',12)]:
+                rows=[c for c in request['claims'] if c.get('dataset')=='f_sales' and c['label']=='探索性Python程序输出：'+field]
+                assert len(rows)==1 and type(rows[0]['value']) is type(value) and rows[0]['value']==value and rows[0]['unit'] is None
+            # Deliberately overclaim only this exact insufficient result. The
+            # independent host must refuse to turn raw program output into proof.
+            return self._response(text=json.dumps({'command':'submit_review','decisions':{
+                slot:{'disposition':'accept','reason':'Negative control: overclaim the exact original custom output.'}
+                for slot in request['parts']}}))
+    author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent))
+    sdk=[]
+    if anchor_mode!='explicit':
+        from tests.test_n2_multiturn_context import fixed_client
+        loop.client=loop.auxiliary_llm_client=fixed_client(author,sdk)
+    else:loop.client=loop.auxiliary_llm_client=author
+    events=list(loop.stream_turn(original))
+    assert not [e for e in events if e['type'] in {'error','suspended'}],events
+    receipts=loop.context.analysis_state.tool_receipts
+    if anchor_mode!='explicit':
+        start,=[r for r in receipts if r['tool_name']=='start_analysis']
+        assert all('source_text' not in duty for duty in start['arguments']['obligations'])
+        if anchor_mode=='omit_both':assert all('dataset' not in duty for duty in start['arguments']['obligations'])
+        root,=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
+        origins=root['request_obligations']
+        assert all(original[duty['source']['start']:duty['source']['end']]==original for duty in origins)
+        trace=[json.loads(line) for line in author.trace.path.read_text(encoding='utf-8').splitlines()]
+        assert sum(row['event']=='scripted_execution_authorization' for row in trace)==1
+        assert sum(row['purpose']=='execution_authorization' for row in sdk)==1
+        assert sum(row['purpose']=='publication_review' for row in sdk)==1
+        (cfg.workspace_resolved.parent/'mechanical-anchor-actual-sdk.json').write_text(json.dumps(sdk,ensure_ascii=False,indent=2),encoding='utf-8')
+    assert any(r['tool_name']=='describe_dataset' for r in receipts)==native
+    program,=[r for r in receipts if r['tool_name']=='run_python']
+    raw=load_receipt_result(session_id=loop.session_id,receipt_id=program['id'])[2]
+    assert raw['result_data']=={'order_count':12,'amount_sum':120.,'date_min':'2026-09-01',
+                               'date_max':'2026-09-12','inclusive_days':12}
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    if case.startswith('bound_'):
+        root,=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
+        measures=root.get('local_analysis_binding',{}).get('f_sales',{}).get('measurements',[])
+        assert {(m['quantity'],tuple(m['metrics'])) for m in measures}=={
+            ('rows',()),('sum',('amount',))},measures
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes'])==native,answer['requirement_outcomes']
+        if native:
+            assert all(value in answer['body'] for value in ('120','12'))
+        else:
+            assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
+    elif case in {'program_only','program_effect_only','program_claim_only','program_none','native_effect_only','proposed_program','proposed_program_effect'}:
+        assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
+        if case!='program_none':
+            assert any(i['code'] in {'audit_obligations','audit_obligation_result'} for i in answer['issues']),answer['issues']
+        if case=='program_only':assert not any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
+    else:
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
+        assert not any(i['code']=='audit_obligation_result' for i in answer['issues'])
+    if case=='effect_only':
+        assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
+        assert all(item['key'] in answer['body'] for item in program['arguments']['outputs'])
+    assert raw['replay']['code']==program['arguments']['code']
+    assert all(c['target']['completion_gap']['status']=='evidence_insufficient'
+        for c in answer['source_snapshot']['claims'] if c['target'].get('tool')=='run_python')
+    assert hasattr(author,'reviewed')
+
+
+@pytest.mark.parametrize('case',['with_native','proposed_program_effect','effect_only'])
+@pytest.mark.parametrize('anchor_mode',['omit_quote','omit_both'])
+def test_same_original_missing_mechanical_anchors_bind_without_another_handshake(engine,case,anchor_mode):
+    test_same_original_program_only_result_cannot_be_completed_by_a_review_accept(engine,case,anchor_mode)

@@ -1,4 +1,6 @@
 """Original receipt scope, accepted answers, Workbench projection, and exact delivery."""
+from data_agent.agent import operation_effects
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
 
@@ -102,7 +104,7 @@ def test_distribution_business_table_actual_direct_and_registry(engine,route):
  from data_agent.tools.eda import distribution_analysis
  from data_agent.agent.publication.contracts import encode
  loop,cfg=engine;loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,2.,3.,4.]}));scope={'datasets':['orders'],'metrics':['amount']};request(loop,'交付amount完整分布统计',{'kind':'table','scope':scope});args={'name':'orders','columns':'amount'}
- binding=loop._capture_tool_execution_binding('distribution_analysis',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
+ binding=operation_effects.capture_execution_binding(loop, 'distribution_analysis',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
  result=registry.execute('distribution_analysis',args) if route=='registry' else distribution_analysis(**args);text=result.summary if hasattr(result,'summary') else result;data=result.data if hasattr(result,'data') and result.data else json.loads(text);loop._record_turn_tool_result('distribution_analysis',text,args,'display_'+route,data,execution_binding=binding);host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[]})).get('sections', []));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
  assert error is None and table['value']['mean']==2.5 and [table['value']['quantiles'][k] for k in ['min','25%','50%','75%','max']]==[1.,1.75,2.5,3.25,4.]
  assert '"quantile_interpolation"' not in body and '"normality_test"' not in body
@@ -236,7 +238,7 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     saved=load_session(sid);last=next((m for m in reversed(saved["messages"]) if m.get("answer_ref")),None)
     assert last is not None,{"reply":reply,"calls":model.calls}
     answer=read_answer(sid,last["answer_ref"])
-    records=loop._confirmation_runtime()._store(sid).load_records();assert len(records)==1
+    records=confirmation_runtime.confirmation_service(loop)._store(sid).load_records();assert len(records)==1
     record=next(iter(records.values()));assert record.response==(["amount","orders"] if multi else "amount") and record.status.value=="resolved"
     assert record.resolution_params["necessary_scope_binding"]["session_id"]==sid
     assert reply==last["content"]==answer["body"] and all(o["status"]=="answered" for o in answer["requirement_outcomes"])

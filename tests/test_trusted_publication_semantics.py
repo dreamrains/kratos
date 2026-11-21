@@ -1,3 +1,4 @@
+from data_agent.agent import operation_effects
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -87,7 +88,7 @@ def execute(loop,tool,args,*,allow_error=False):
         error=loop._current_task_scope_guard(tool,args)
         if error and allow_error:return '',{'error':error,'scope_guard':True}
         assert not error,error
-    binding=loop._capture_tool_execution_binding(tool,args)
+    binding=operation_effects.capture_execution_binding(loop, tool,args)
     if isolated and fixture_plan:
         step=plan["method_plan"][0]
         binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],

@@ -3,6 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
@@ -790,8 +791,8 @@ def _confirm_real_product_scope(loop, scope, observations):
     observations.save('actual-card-before-binding', workspace_scope=vars(loop.context.workspace_scope),
                       requirements=loop.context.analysis_state.answer_requirements,
                       analysis_plan=loop.context.analysis_state.analysis_plan)
-    active = loop._suspend_for_confirmation_request(raised.value, turn_id=frame.turn_id, frame=frame)
-    service = loop._confirmation_runtime()
+    active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id=frame.turn_id, frame=frame)
+    service = confirmation_runtime.confirmation_service(loop)
     record = service.respond(session_id=loop.session_id, confirmation_id=active.confirmation_id,
         expected_version=active.version, idempotency_key='product-view-' + active.confirmation_id,
         answer='confirm_scope')

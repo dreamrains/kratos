@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import published_refs
 from tests.support.publication_runtime import assert_native_failure, assert_native_call_refusal
 from tests.support.publication_runtime import audit_reasons
@@ -549,7 +550,7 @@ def test_normal_user_chain_s3_chart_numeric_axis(engine,monkeypatch,case):
    assert len([v for k,v in first_events if k=='suspended'])==1
    assert not [k for k,v in first_events if k=='error']
    active=refresh['active_confirmation'];assert active and 'axis' in active['question']
-   loop=manager.get(sid);record=loop._confirmation_runtime().get(sid,active['confirmation_id'])
+   loop=manager.get(sid);record=confirmation_runtime.confirmation_service(loop).get(sid,active['confirmation_id'])
    assert record.source=='question_need_detector' and record.resolution_action=='record_confirmation_answer'
    assert record.resolution_params['confirmation_type']=='data_quality_confirmation'
    assert record.resolution_params['host_risk_fields']==['axis']
@@ -576,7 +577,7 @@ def test_normal_user_chain_s3_chart_numeric_axis(engine,monkeypatch,case):
   _s3_numeric_axis_assert_plot(case,metadata[0]['figure'])
   if '_missing_' in case:
    assert len(model.audit_requests)==len(model.authorization_requests)==1
-   loop=manager.get(sid);record=loop._confirmation_runtime().get(sid,active['confirmation_id'])
+   loop=manager.get(sid);record=confirmation_runtime.confirmation_service(loop).get(sid,active['confirmation_id'])
    assert record.status.value=='resolved' and record.response==user_response
    confirmation,=[r for r in answer['source_snapshot']['confirmation_refs'] if r['confirmation_id']==active['confirmation_id']]
    assert confirmation['response']==user_response and confirmation['response_id']==record.response_id

@@ -1,21 +1,17 @@
-"""Durable record-only control restoration; native C14 remains strict.
-
-The native-budget suite and all four control families remain required.
-These current record-only cards grant no state or data action permission.
-"""
+"""Record-only components use the kernel; native continuations keep original C14."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 from dataclasses import asdict
 from types import MappingProxyType
 
 import pytest
-
 from tests.test_confirmation_runtime import _s3_bound_question_fixture
 from tests.test_trusted_publication_semantics import engine
 
 
 class NoModel:
     def chat(self, *args, **kwargs):
-        raise AssertionError('No C14/main/audit call belongs to control restoration')
+        raise AssertionError('No C14/main/audit call belongs to a record-only component')
 
 
 def _cold(loop):
@@ -24,50 +20,54 @@ def _cold(loop):
                         auxiliary_client_factory=lambda: NoModel()).get_or_create(loop.session_id)
 
 
-def _question(loop, *, empty=False, state_action=False):
+def _question(loop, *, empty=False, state_action=False, standalone=True):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.confirmation.models import SuspendedForConfirmation, UserConfirmationRequired
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
     if empty:
-        # A genuine host component with no captured requirements, not a fake record.
         loop.context.turn_requirement_ids = []
         loop.context.analysis_state.answer_requirements = []
         loop.context.analysis_state.save()
     loop.client = loop.auxiliary_llm_client = NoModel()
+    request = UserConfirmationRequired(
+        question='当前orders的计算窗口是什么？',
+        options=[{'label': '10月1日至7日', 'value': 'window7'}],
+        confirmation_type='time_window', state_updates='{"stage":"plan"}' if state_action else '')
     with use_agent_context(loop.context):
-        result = loop._suspend_for_confirmation_request(UserConfirmationRequired(
-            question='当前orders的计算窗口是什么？',
-            options=[{'label': '10月1日至7日', 'value': 'window7'}],
-            confirmation_type='time_window',
-            state_updates='{"stage":"plan"}' if state_action else ''),
-            turn_id=loop._publication_turn_id)
-    assert isinstance(result, SuspendedForConfirmation)
-    loop._auto_save()  # Actual original persistence owner; no calculation/model call.
-    service = loop._confirmation_runtime()
-    record = service.get(loop.session_id, result.confirmation_id)
-    assert isinstance(record.continuation_context, MappingProxyType)
+        if standalone:
+            assert not state_action  # The standalone witness is strictly record-only.
+            candidate = confirmation_runtime.build_direct_question_candidate(
+                session_id=loop.session_id, turn_id=loop._publication_turn_id,
+                message_version=len(loop.messages), request=request)
+            candidate = confirmation_runtime.bind_confirmation_candidate(candidate, context=loop.context,
+                scope=loop._AgentLoop__context_operation('refresh'), request_id=loop._publication_turn_id)
+            assert candidate.resolution_action == 'record_confirmation_answer'
+            result = confirmation_runtime.confirmation_service(loop).request(candidate)
+            record = result.record
+            assert record is not None and not record.continuation_context
+            suspension = confirmation_runtime.confirmation_record_to_loop_result(record, {'messages': loop._serialize_messages()})
+        else:
+            # Deliberate unsupported execution probe, never a positive control path.
+            suspension = confirmation_runtime.suspend_confirmation(loop, request, turn_id=loop._publication_turn_id)
+            record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, suspension.confirmation_id)
+    loop._auto_save()
+    store = confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     assert isinstance(record.resolution_params, MappingProxyType)
-    store = service._store(loop.session_id)
     assert store.read_only().records[record.confirmation_id] == record
-    assert record.continuation_context['execution']['schema'] == 'turn_execution_checkpoint.v1'
-    return result, record, store
+    return suspension, record, store
 
 
 def _append_fault(store, record, label, mutate):
-    """Deliberate hostile durable input; never a positive host provenance oracle."""
     from data_agent.agent.confirmation.models import ConfirmationEvent, ConfirmationRecord
     payload = record.to_dict()
     payload.update(confirmation_id=record.confirmation_id + '_' + label,
                    suspension_id=record.suspension_id + '_' + label, version=1)
     mutate(payload)
     hostile = ConfirmationRecord.from_dict(payload)
-    store.append(ConfirmationEvent(
-        event_id='fault_' + hostile.confirmation_id,
+    store.append(ConfirmationEvent(event_id='fault_' + hostile.confirmation_id,
         confirmation_id=hostile.confirmation_id, session_id=hostile.session_id,
         event_type='qualification_hostile_capture', version=1,
         occurred_at=hostile.updated_at, record=hostile))
-    actual = store.read_only().records[hostile.confirmation_id]
-    assert isinstance(actual.continuation_context, MappingProxyType)
-    return actual
+    return store.read_only().records[hostile.confirmation_id]
 
 
 def _state_fields(state):
@@ -78,133 +78,90 @@ def _state_fields(state):
 
 
 @pytest.mark.parametrize('cold', [False, True])
-def test_real_store_rootless_control_restores_original_budget_without_c14(tmp_path, monkeypatch, cold):
-    import data_agent.agent.loop as module
+def test_record_only_component_uses_real_service_without_restoring_execution(tmp_path, monkeypatch, cold):
     from data_agent.agent.execution_control import TurnExecutionState
     from data_agent.agent.confirmation.models import ConfirmationStatus
-    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id='rootless_budget')
-    susp, record, store = _question(loop)
-    checkpoint = deepcopy(record.continuation_context['execution'])
+    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id='record_only_budget')
+    _, record, store = _question(loop)
     before = loop.context.turn_state
-    started = before.started_at
-    # This original component consumed no counted tool: do not inject a counter.
-    assert checkpoint['state']['tool_calls'] == 0
-    assert record.resolution_params['host_binding']['status'] == 'host_bound'
-    restores, validations = [], []
-    original_restore = TurnExecutionState.from_checkpoint
-    def restore(cls, value):
-        actual = original_restore(value)
-        restores.append((deepcopy(value), actual))
-        return actual
-    monkeypatch.setattr(TurnExecutionState, 'from_checkpoint', classmethod(restore))
-    original_validate = module._validate_execution_budget
-    def validate(*args, **kwargs):
-        validations.append((args, kwargs))
-        return original_validate(*args, **kwargs)
-    monkeypatch.setattr(module, '_validate_execution_budget', validate)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('record-only service must not restore an execution checkpoint')
+    monkeypatch.setattr(TurnExecutionState, 'from_checkpoint', classmethod(forbidden))
     if cold:
         loop = _cold(loop)
         assert loop.context.turn_state is None
-    loop._resolve_runtime_confirmation(susp, 'window7', expected_version=record.version,
-                                       idempotency_key='rootless_original_once')
-    current = loop.context.turn_state
-    assert validations == []  # Only these two new canonical selection lookups are bypassed.
-    if cold:
-        assert len(restores) == 1 and restores[0][0] == checkpoint
-        assert current is restores[0][1]
-    else:
-        assert restores == [] and current is before and current.started_at == started
-    assert _state_fields(current) == checkpoint['state']
-    assert current.elapsed_seconds >= checkpoint['elapsed_seconds']
-    assert not hasattr(current, '_budget_policy_origin')
-    resolved = store.read_only().records[record.confirmation_id]
+        before = None
+    service = confirmation_runtime.confirmation_service(loop)
+    resolved = service.respond(loop.session_id, record.confirmation_id, 'window7', record.version, 'record_only_once')
     assert resolved.status == ConfirmationStatus.RESOLVED and resolved.response == 'window7'
-    assert resolved.continuation_context['execution'] == checkpoint
+    assert not resolved.continuation_context and loop.context.turn_state is before
     raw = store.events_path.read_bytes()
-    loop._resolve_runtime_confirmation(susp, 'window7', expected_version=record.version,
-                                       idempotency_key='rootless_original_once')
-    assert store.events_path.read_bytes() == raw
-    assert _state_fields(loop.context.turn_state) == checkpoint['state']
+    service.respond(loop.session_id, record.confirmation_id, 'window7', record.version, 'record_only_once')
+    assert store.events_path.read_bytes() == raw and loop.context.turn_state is before
 
 
 @pytest.mark.parametrize('state_action', [False, True])
-def test_real_empty_capture_is_record_only_not_an_unbound_state_action(tmp_path, monkeypatch, state_action):
+def test_empty_component_records_only_and_cannot_restore_state_action_execution(tmp_path, monkeypatch, state_action):
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.confirmation.models import ConfirmationStatus
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id='empty_control')
-    susp, record, store = _question(loop, empty=True, state_action=state_action)
-    assert record.continuation_context['requirement_ids'] == []
-    assert record.resolution_params['host_binding'] == {
-        'status': 'request_only', 'session_id': loop.session_id,
-        'request_id': record.continuation_context['turn_id']}
+    susp, record, store = _question(loop, empty=True, state_action=state_action, standalone=not state_action)
     before_stage = loop.context.analysis_state.stage
     loop = _cold(loop)
     raw = store.events_path.read_bytes()
     if state_action:
         with pytest.raises(ContractError) as caught:
-            loop._resolve_runtime_confirmation(susp, 'window7', expected_version=record.version,
-                                               idempotency_key='empty_state_rejected')
+            confirmation_runtime.resolve_confirmation(loop, susp, 'window7', expected_version=record.version,
+                                                       idempotency_key='empty_state_rejected')
         assert caught.value.code == 'execution_authorization_origin'
-        assert loop.context.turn_state is None
-        assert store.events_path.read_bytes() == raw
+        assert store.events_path.read_bytes() == raw and loop.context.turn_state is None
     else:
-        loop._resolve_runtime_confirmation(susp, 'window7', expected_version=record.version,
-                                           idempotency_key='empty_record_once')
-        assert store.read_only().records[record.confirmation_id].status == ConfirmationStatus.RESOLVED
-        assert _state_fields(loop.context.turn_state) == record.continuation_context['execution']['state']
+        resolved = confirmation_runtime.confirmation_service(loop).respond(
+            loop.session_id, record.confirmation_id, 'window7', record.version, 'empty_record_once')
+        assert resolved.status == ConfirmationStatus.RESOLVED and loop.context.turn_state is None
     assert loop.context.analysis_state.stage == before_stage
 
 
-def test_actual_control_capture_missing_requirement_foreign_binding_and_live_origins_stay_strict(tmp_path, monkeypatch):
+@pytest.mark.parametrize('fault', ['missing_captured_requirement', 'foreign_binding', 'foreign_live_origin', 'pending_live_origin'])
+def test_rootless_execution_probe_cannot_restore_budget_or_apply_answer(tmp_path, monkeypatch, fault):
     from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.execution_control import TurnExecutionState
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id='control_provenance')
-    susp, record, store = _question(loop)
-    original_requirements = deepcopy(loop.context.analysis_state.answer_requirements)
-    for fault in ('missing_captured_requirement', 'foreign_binding', 'foreign_live_origin', 'pending_live_origin'):
-        loop.context.analysis_state.answer_requirements = deepcopy(original_requirements)
-        if fault == 'missing_captured_requirement':
-            captured = record.continuation_context['requirement_ids']
-            loop.context.analysis_state.answer_requirements = [r for r in original_requirements if r['id'] not in captured]
+    susp, record, store = _question(loop, standalone=False)
+    if fault == 'missing_captured_requirement':
+        captured = record.continuation_context['requirement_ids']
+        loop.context.analysis_state.answer_requirements = [r for r in loop.context.analysis_state.answer_requirements if r['id'] not in captured]
         loop.context.analysis_state.save()
-        active = _cold(loop)
-        target = record
-        if fault == 'foreign_binding':
-            def foreign(payload):
-                payload['resolution_params']['host_binding']['session_id'] = 'another_session'
-            target = _append_fault(store, record, fault, foreign)
-        if fault in ('foreign_live_origin', 'pending_live_origin'):
-            # Host fault on a genuine live state: this is deliberately NOT a positive grant.
-            from data_agent.agent.execution_control import TurnExecutionState
-            active.context.turn_state = TurnExecutionState.from_checkpoint(record.continuation_context['execution'])
-            setattr(active.context.turn_state,
-                    '_budget_policy_origin' if fault == 'foreign_live_origin' else '_authorization_pending_binding',
-                    {'request_id': 'another_request'})
-        before = active.context.turn_state
-        raw = store.events_path.read_bytes()
-        pending = active._load_confirmation_for_resume(target.confirmation_id)
-        assert pending is not None
-        with pytest.raises(ContractError) as caught:
-            active._resolve_runtime_confirmation(pending, 'window7', expected_version=target.version,
-                                                 idempotency_key=fault)
-        assert caught.value.code == 'execution_authorization_origin'
-        assert active.context.turn_state is before
-        assert store.events_path.read_bytes() == raw
+    target = record
+    if fault == 'foreign_binding':
+        target = _append_fault(store, record, fault, lambda p: p['resolution_params']['host_binding'].update(session_id='another_session'))
+    active = _cold(loop)
+    if fault in ('foreign_live_origin', 'pending_live_origin'):
+        active.context.turn_state = TurnExecutionState.from_checkpoint(record.continuation_context['execution'])
+        setattr(active.context.turn_state, '_budget_policy_origin' if fault == 'foreign_live_origin' else '_authorization_pending_binding',
+                {'request_id': 'another_request'})
+    before = active.context.turn_state
+    raw = store.events_path.read_bytes()
+    pending = confirmation_runtime.load_suspension(active, target.confirmation_id)
+    with pytest.raises(ContractError) as caught:
+        confirmation_runtime.resolve_confirmation(active, pending, 'window7', expected_version=target.version, idempotency_key=fault)
+    assert caught.value.code == 'execution_authorization_origin'
+    assert active.context.turn_state is before and store.events_path.read_bytes() == raw
 
 
 @pytest.mark.parametrize('bad_state', [None, []])
-def test_real_store_corrupt_control_checkpoint_reaches_original_typed_restore_error(tmp_path, monkeypatch, bad_state):
+def test_corrupt_execution_probe_preserves_original_typed_checkpoint_refusal(tmp_path, monkeypatch, bad_state):
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id='control_corrupt')
-    _, record, store = _question(loop)
+    _, record, store = _question(loop, standalone=False)
     def corrupt(payload):
         payload['continuation_context']['execution']['state'] = bad_state
     target = _append_fault(store, record, 'bad_state', corrupt)
     active = _cold(loop)
     raw = store.events_path.read_bytes()
-    pending = active._load_confirmation_for_resume(target.confirmation_id)
-    assert pending is not None
+    pending = confirmation_runtime.load_suspension(active, target.confirmation_id)
     with pytest.raises(ValueError, match='^invalid_execution_checkpoint_state$'):
-        active._resolve_runtime_confirmation(pending, 'window7', expected_version=target.version,
-                                             idempotency_key='corrupt_never_applied')
+        confirmation_runtime.resolve_confirmation(active, pending, 'window7', expected_version=target.version,
+                                                   idempotency_key='corrupt_never_applied')
     assert active.context.turn_state is None and store.events_path.read_bytes() == raw
 
 
@@ -222,8 +179,8 @@ def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legac
     install(loop, author, 'direct')
     first = loop.run_turn_structured(CHOICE_REQUEST)  # One native producer, shared by all three faults.
     assert isinstance(first, SuspendedForConfirmation)
-    record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
-    store = loop._confirmation_runtime()._store(loop.session_id)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)
+    store = confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     originals = deepcopy(loop.context.analysis_state.answer_requirements)
     root = next(r for r in originals if r.get('request_root'))
     assert record.continuation_context['requirement_ids'] == [root['id']]
@@ -259,10 +216,10 @@ def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legac
         active = _cold(loop)
         assert active.context.turn_state is None
         raw = store.events_path.read_bytes()
-        pending = active._load_confirmation_for_resume(target.confirmation_id)
+        pending = confirmation_runtime.load_suspension(active, target.confirmation_id)
         assert pending is not None
         with pytest.raises(ContractError) as caught:
-            active._resolve_runtime_confirmation(pending, 'rows', expected_version=target.version,
+            confirmation_runtime.resolve_confirmation(active, pending, 'rows', expected_version=target.version,
                                                  idempotency_key=fault)
         assert caught.value.code == 'execution_authorization_origin'
         assert active.context.turn_state is None and store.events_path.read_bytes() == raw

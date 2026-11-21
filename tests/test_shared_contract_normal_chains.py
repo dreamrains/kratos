@@ -3,6 +3,7 @@
 These are deterministic contract witnesses, not natural semantic or browser
 acceptance. The original 180/77 and adjacent numerical matrices remain required.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from contextvars import Context
 from copy import deepcopy
@@ -851,7 +852,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
     detail = originals["originals"][0]["detail"]
     amount, = [field for field in detail["field_statistics"] if field["name"] == "amount"]
     assert detail["shape"]["rows"] == 12 and amount["stats"]["sum"] == 180 and amount["stats"]["mean"] == 15
-    assert not loop._confirmation_runtime()._store(sid).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(sid).load_records()
 
     review, = reviewer.wire
     check_public_inputs(review)
@@ -986,7 +987,7 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
         ends = [value for name, value in suspended if name == "turn_end"]
         assert len(ends) == 1 and ends[0]["status"] == "suspended", suspended
         loop = manager.get(sid)
-        record = loop._confirmation_runtime().checkpoint(sid)
+        record = confirmation_runtime.confirmation_service(loop).checkpoint(sid)
         assert record.resolution_params["necessary_scope_binding"]["session_id"] == sid
         assert {option.value for option in record.options} >= {"both", "processing_only"}
         assert not reviewer.audit_requests
@@ -994,9 +995,9 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
         events = _events(http.post("/api/chat/resume", json={"session_id": sid, "confirmation_id": record.confirmation_id,
             "user_response": "both", "expected_version": record.version, "idempotency_key": "frozen_both_costs"}))
         loop, saved, answer = _answer(http, manager, sid, events)
-    resolved = loop._confirmation_runtime().get(sid, record.confirmation_id)
+    resolved = confirmation_runtime.confirmation_service(loop).get(sid, record.confirmation_id)
     assert resolved.response == "both" and resolved.response_id == "frozen_both_costs"
-    assert len(loop._confirmation_runtime()._store(sid).load_records()) == 1
+    assert len(confirmation_runtime.confirmation_service(loop)._store(sid).load_records()) == 1
     statuses = {row["status"] for row in answer["requirement_outcomes"] if row["status"] != "withdrawn"}
     assert statuses == ({"partial"} if missing or omit_net else {"answered"}), answer
     # The original numerical oracle checks the final AA as well as the review.
@@ -1056,7 +1057,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     owner = next(r for r in loop.context.analysis_state.answer_requirements if r["id"] == before_owner["id"])
     assert owner["source_data_identities"]["orders"] != before_owner["source_data_identities"]["orders"]
     assert owner.get("necessary_deliveries") == before_owner.get("necessary_deliveries")
-    assert not loop._confirmation_runtime()._store(sid).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(sid).load_records()
     originals = _receipt_originals(loop, cfg, {"orders": ticket}, actions[1:])
     changed_source = next(row for row in originals["originals"]
                           if row["receipt"]["tool_name"] == "replace_current_analysis_source")
@@ -1087,9 +1088,9 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
         suspended=_events(http.post('/api/chat',json={'session_id':sid,'message':window_prompt}))
         ends=[v for n,v in suspended if n=='turn_end']
         assert len(ends)==1 and ends[0]['status']=='suspended',suspended
-        records=loop._confirmation_runtime()._store(sid).read_only().records
+        records=confirmation_runtime.confirmation_service(loop)._store(sid).read_only().records
         assert len(records)==1,'Initial/source-only turns add no card; current delta has exactly one card'
-        card=loop._confirmation_runtime().checkpoint(sid)
+        card=confirmation_runtime.confirmation_service(loop).checkpoint(sid)
         assert card.source=='host_necessary_scope_amendment.v1'
         assert card.resolution_action=='record_confirmation_answer' and '非历史完整确认' in card.question
         assert card.resolution_params['necessary_scope_amendment']['amendments'][0]['after'][0]['scope']==_AFTER_WINDOW
@@ -1164,7 +1165,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     assert read_answer(sid,source20_saved['answer_ref'])==source20_answer
     assert (cfg.sessions_resolved/sid/old_ref['path']).read_bytes()==old_raw
     assert (cfg.sessions_resolved/sid/source20_saved['answer_ref']['path']).read_bytes()==source20_raw
-    assert len(loop._confirmation_runtime()._store(sid).read_only().records)==1
+    assert len(confirmation_runtime.confirmation_service(loop)._store(sid).read_only().records)==1
     _write(tmp_path,'source-window-replacement',initial=old_answer,source20=source20_answer,current=answer,
         source_events=changed,window_suspended=suspended,window_events=changed_window,
         before_owner=before_owner,owner=owner,calls=[_calls(first,first_review,pre=0),_calls(main,reviewer),

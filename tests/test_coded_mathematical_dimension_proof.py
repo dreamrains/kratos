@@ -3,6 +3,7 @@
 Queue only until the root integrates and freezes; no synthetic model result,
 training receipt, permission decision or original cleaning card is installed.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
@@ -44,7 +45,7 @@ def isolated_original_model_cache(monkeypatch):
 
 
 def _records(loop):
-    return loop._confirmation_runtime()._store(loop.session_id).load_records()
+    return confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
 
 
 def _source(engine, family, frame=None, content=None, *, return_input=False):

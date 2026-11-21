@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from tests.support.rewrite_author import rewrite_response
@@ -169,7 +170,7 @@ def _assert_accounting_originals(loop,cfg,answer,*,dataset,net,costs,confirmatio
     import hashlib
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.facts import load_receipt_result
-    card=loop._confirmation_runtime().get(loop.session_id,confirmation_id)
+    card=confirmation_runtime.confirmation_service(loop).get(loop.session_id,confirmation_id)
     formula={'schema_version':'metric_scope_formula.v1','dataset':dataset,
         'effect_column':'incremental_revenue','cost_columns':costs}
     assert card.status.value=='resolved' and card.response_id==response_id
@@ -295,7 +296,7 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
-    record=loop._confirmation_runtime().checkpoint(loop.session_id)
+    record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert [json.loads(o.value)["cost_columns"] for o in record.options if o.value!="unconfirmed"]==[["coupon_cost"],["coupon_cost","channel_cost"]]
     assert record.resolution_params["measurement_mapping"]["dataset"]=="ic_promo"
     value=record.options[choice].value if choice is not None else "skipped"
@@ -350,7 +351,7 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     loop.client=client;loop.auxiliary_llm_client=client
     observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
-    first=loop._confirmation_runtime().checkpoint(loop.session_id)
+    first=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     observed_events(loop,'resume_turn_streaming',first.confirmation_id,first.options[1].value,expected_version=first.version,idempotency_key="first")
     original_source=first.resolution_params['measurement_mapping']['source_message_ref']
     original_identity=deepcopy(loop.context.workspace._publication_data_identity('ic_promo'))
@@ -371,7 +372,7 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED-CHANGE】"+P4_REQUESTS["M06-TYPED-CHANGE"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
-    current=loop._confirmation_runtime().checkpoint(loop.session_id)
+    current=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert current.data_version!=first.data_version and current.confirmation_id!=first.confirmation_id
     client.actions=[_accounting_actions('ic_promo',continuation=True)[-1]]
     events=observed_events(loop,'resume_turn_streaming',current.confirmation_id,current.options[1].value,expected_version=current.version,idempotency_key="new-version")
@@ -653,10 +654,10 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
     loop.auxiliary_llm_client=loop.client
     if streaming:
         events=observed_events(loop,'stream_turn',content);assert len([e for e in events if e["type"]=="suspended"])==1
-        record=loop._confirmation_runtime().checkpoint(loop.session_id)
+        record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     else:
         result=loop.run_turn_structured(content);assert isinstance(result,SuspendedForConfirmation)
-        record=loop._confirmation_runtime().get(loop.session_id,result.confirmation_id)
+        record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,result.confirmation_id)
     formulas=[json.loads(o.value) for o in record.options if o.value!="unconfirmed"]
     assert formulas[1]["cost_columns"]==["coupon","channel"]
     assert record.data_version==loop.context.workspace.get_data_identity("orders")["version_id"]
@@ -857,7 +858,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
         assert [data['status'] for name, data in resumed if name == 'turn_end'] == ['completed'], resumed
     message = next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'))
     accepted = read_answer(sid, message['answer_ref'])
-    record = loop._confirmation_runtime().get(sid, card['confirmation_id'])
+    record = confirmation_runtime.confirmation_service(loop).get(sid, card['confirmation_id'])
     assert record.response == frozen['response'] and record.response_id == 'm06_first_cost'
     claims = accepted['source_snapshot']['claims']
     published = {row['ref'] for row in accepted['render_trace']
@@ -947,7 +948,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                 events = _events(http.post('/api/chat/resume', json=resume))
                 (tmp_path / f'resume-{number}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
                 assert manager.get(sid) is not warm
-                stored = manager.get(sid)._confirmation_runtime().get(sid, card['confirmation_id'])
+                stored = confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, card['confirmation_id'])
                 assert stored.response_id == resume['idempotency_key'] and stored.response == choice
                 cards[number] = stored
             else:
@@ -1096,7 +1097,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 assert read_answer(loop.session_id, previous_reference) == previous_answer
                 break
             terminal=[d for e,d in suspended if e=="turn_end"];assert len(terminal)==1 and terminal[0]["status"]=="suspended", suspended
-            record=loop._confirmation_runtime().checkpoint(loop.session_id)
+            record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
             if object_choice:
                 assert record.resolution_action=='record_confirmation_answer'
                 assert record.source=='host_upload_object_binding.v1' and record.spec_version=='upload_object_binding.v1'
@@ -1129,14 +1130,14 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 choice=next(o.value for o in record.options if json.loads(o.value)[0]['dataset']=='m06_promo')
                 mapped=events(client.post("/api/chat/resume",json={"session_id":loop.session_id,"confirmation_id":record.confirmation_id,"user_response":choice,"expected_version":record.version,"idempotency_key":"object_choice"}))
                 terminal=[d for e,d in mapped if e=="turn_end"];assert len(terminal)==1 and terminal[0]["status"]=="suspended",mapped
-                resolved=loop._confirmation_runtime().get(loop.session_id,record.confirmation_id)
+                resolved=confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id)
                 assert resolved.response==choice and resolved.response_id=='object_choice'
                 assert model.object_selection==json.loads(choice)
                 if restart:
                     assert model.object_proposal is None
                     assert not models[0].authorization_requests
                     assert len(model.authorization_requests) == 1
-                record=loop._confirmation_runtime().checkpoint(loop.session_id)
+                record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
                 assert record.resolution_action=="record_confirmation_answer"
                 assert record.confirmation_id!=resolved.confirmation_id
             assert record.resolution_params["measurement_mapping"]["dataset"]=="m06_promo"
@@ -1270,7 +1271,7 @@ def test_all_material_mappings_are_confirmed_serially_before_computation(engine,
     loop.client=client;loop.auxiliary_llm_client=client
     first=loop.run_turn_structured(user);assert isinstance(first,SuspendedForConfirmation)
     assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis']
-    record=loop._confirmation_runtime().checkpoint(loop.session_id)
+    record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert record.resolution_params["measurement_mapping"]["column"]=="amount"
     assert "publication_context" not in record.resolution_params
     if restart:
@@ -1282,7 +1283,7 @@ def test_all_material_mappings_are_confirmed_serially_before_computation(engine,
     second=loop.resume_turn(record.confirmation_id,"raw",expected_version=record.version,idempotency_key="first_mapping")
     assert isinstance(second,SuspendedForConfirmation)
     assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis']
-    record=loop._confirmation_runtime().checkpoint(loop.session_id)
+    record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert record.resolution_params["measurement_mapping"]["column"]=="count"
     client.native.actions=[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount','count']})]
     final=loop.resume_turn(record.confirmation_id,"raw",expected_version=record.version,idempotency_key="second_mapping")
@@ -1420,7 +1421,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
         ends=[json.loads(block.split('\ndata: ',1)[1]) for block in response.get_data(as_text=True).split('\n\n')
             if block.startswith('event: turn_end\n')]
         assert len(ends)==1 and ends[0]['status']=='suspended'
-    record=loop._confirmation_runtime().checkpoint(loop.session_id)
+    record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert record.resolution_action=='record_confirmation_answer'
     assert record.source=='host_upload_object_binding.v1' and record.spec_version=='upload_object_binding.v1'
     assert len(record.options)==2
@@ -1428,7 +1429,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     assert not model.audit_requests and not loop.context.analysis_state.tool_receipts
     final=loop.resume_turn(record.confirmation_id,proposal,expected_version=record.version,idempotency_key='objects-only')
     assert not isinstance(final,SuspendedForConfirmation)
-    resolved=loop._confirmation_runtime().get(loop.session_id,record.confirmation_id)
+    resolved=confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id)
     assert resolved.response==proposal and resolved.response_id=='objects-only'
     assert model.object_selection==selected
     answer=read_answer(loop.session_id,load_session(loop.session_id)['messages'][-1]['answer_ref'])

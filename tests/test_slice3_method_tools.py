@@ -1,6 +1,8 @@
 """Real-data tool oracles and F2 curve, sensitivity, and forecast contracts."""
 
 from __future__ import annotations
+
+from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
@@ -191,7 +193,7 @@ def test_f2_unknown_population_or_maturity_never_grants_weighted_observation(eng
     elif route == "registry": result = registry.execute("curve_fitting",args)
     else:
         # This is the actual registry + captured execution-binding/receipt path.
-        binding=loop._capture_tool_execution_binding("curve_fitting",args)
+        binding=operation_effects.capture_execution_binding(loop, "curve_fitting",args)
         result=registry.execute("curve_fitting",args)
         rid=loop._record_turn_tool_result("curve_fitting",result.summary,args,"f2_bad",result.data,execution_binding=binding)
         # An error receipt is retained for audit; it contains no computed product.
@@ -582,7 +584,7 @@ def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engi
         if route=="automatic":rid,result=execute(loop,'curve_fitting',values)
         else:
             # Explicit kernel fixture binding before execution; not a normal-chain proof.
-            binding=loop._capture_tool_execution_binding('curve_fitting',values)
+            binding=operation_effects.capture_execution_binding(loop, 'curve_fitting',values)
             plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0]
             binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
             call=curve_fitting(**values) if route=='direct' else registry.execute('curve_fitting',values)
@@ -932,7 +934,7 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
     if route=="automatic":
         _,curve=execute(loop,"curve_fitting",args)
         cohort_args={"name":"retention","user_col":"user_id","time_col":"event_time"}
-        binding=loop._capture_tool_execution_binding("cohort_analysis",cohort_args)
+        binding=operation_effects.capture_execution_binding(loop, "cohort_analysis",cohort_args)
         rejected=registry.execute("cohort_analysis",cohort_args);cohort=rejected.data or json.loads(rejected.summary)
         # The original two absent columns reach the actual cohort entry, not
         # an earlier frame/permission failure or a generic execution exception.
@@ -944,7 +946,7 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
         assert not loop._record_turn_tool_result("cohort_analysis",rejected.summary,cohort_args,"i10_actual_rejection",cohort,execution_binding=binding)
     else:
         # Keep the same actual interface, with a predispatch formal binding.
-        binding=loop._capture_tool_execution_binding("curve_fitting",args);plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
+        binding=operation_effects.capture_execution_binding(loop, "curve_fitting",args);plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
         binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
         call=curve_fitting(**args) if route=="direct" else registry.execute("curve_fitting",args);curve=call.data
         loop._record_turn_tool_result("curve_fitting",call.summary,args,"i10_curve",curve,execution_binding=binding)

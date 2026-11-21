@@ -14,14 +14,17 @@ from .deliveries import chart_publication_gap
 
 def validate_prior_measurement(root, sources, proposal):
     """Verify the exact operand of a readback on the selected business."""
-    from data_agent.agent.request_requirements import _affirmative_clause_span, _literal_measurement
+    from data_agent.agent.request_requirements import _affirmative_clause_span, _literal_measurement,literal_measurement_anchor
     from data_agent.agent.request_context import _without_upload_footer
 
-    fields(proposal, {'dataset', 'source_text', 'quantity', 'metric'})
-    dataset, quote = proposal['dataset'], proposal['source_text']
+    fields(proposal, {'quantity'}, {'dataset','source_text','metric'})
+    dataset=proposal.get('dataset')
+    if dataset is None and len(sources)==1:dataset=next(iter(sources))
     original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    metrics = [proposal['metric']] if proposal.get('metric') is not None else []
+    quote=(proposal['source_text'] if 'source_text' in proposal else
+           literal_measurement_anchor(original,proposal['quantity'],metrics))
     measure = _literal_measurement(quote) if isinstance(quote, str) and quote else None
-    metrics = [proposal['metric']] if proposal['metric'] is not None else []
     if (dataset not in sources or not measure or not _affirmative_clause_span(original, quote)
             or measure['quantity'] != proposal['quantity'] or measure['metrics'] != metrics
             or ('restriction' in measure and 'day' not in measure)):

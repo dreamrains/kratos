@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from flask import Blueprint, current_app, jsonify, request
+from data_agent.agent.operation_contracts import TASK_HOST_FIELDS
 
 tasks_bp = Blueprint("tasks", __name__)
 
@@ -94,6 +95,8 @@ def get_task(task_id: int):
 @tasks_bp.post("/tasks")
 def create_task():
     data = request.get_json(force=True)
+    if TASK_HOST_FIELDS.intersection(data):
+        return jsonify({"error": "Analysis execution bindings are host-owned"}), 400
     subject = data.get("subject", "").strip()
     if not subject:
         return jsonify({"error": "subject is required"}), 400
@@ -107,12 +110,6 @@ def create_task():
         stage=data.get("stage", ""),
         node_type=data.get("node_type", ""),
         analysis_spec_id=data.get("analysis_spec_id", ""),
-        analysis_plan_id=data.get("analysis_plan_id", ""),
-        step_id=data.get("step_id", ""),
-        dataset_inputs=data.get("dataset_inputs", []),
-        dataset_contract_ids=data.get("dataset_contract_ids", []),
-        combination_mode=data.get("combination_mode", ""),
-        required_evidence_step_ids=data.get("required_evidence_step_ids", []),
         required_data=data.get("required_data", []),
         expected_output=data.get("expected_output", ""),
         evidence_ids=data.get("evidence_ids", []),
@@ -128,6 +125,11 @@ def create_task():
 def update_task(task_id: int):
     data = request.get_json(force=True)
     mgr = _get_manager()
+    current = mgr.get(task_id)
+    if (TASK_HOST_FIELDS.intersection(data) or current
+            and mgr._is_stage3c0b_scoped_task(current)
+            and {'addBlocks', 'addBlockedBy'}.intersection(data)):
+        return jsonify({"error": "Scoped task bindings are owned by the validated analysis plan"}), 400
     task = mgr.update(
         task_id,
         status=data.get("status"),
@@ -136,12 +138,6 @@ def update_task(task_id: int):
         addBlockedBy=data.get("addBlockedBy"),
         stage=data.get("stage"),
         node_type=data.get("node_type"),
-        analysis_plan_id=data.get("analysis_plan_id"),
-        step_id=data.get("step_id"),
-        dataset_inputs=data.get("dataset_inputs"),
-        dataset_contract_ids=data.get("dataset_contract_ids"),
-        combination_mode=data.get("combination_mode"),
-        required_evidence_step_ids=data.get("required_evidence_step_ids"),
         result_summary=data.get("result_summary"),
         evidence_ids=data.get("evidence_ids"),
         confirmation_ids=data.get("confirmation_ids"),

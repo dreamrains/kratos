@@ -3,6 +3,7 @@
 Negative amendment/replacement shapes qualify the veto before historical
 selection; they do not claim successful business amendment semantics.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import io
 import json
@@ -90,7 +91,7 @@ def _run(engine,monkeypatch,form,wire,*,prohibited):
     assert actual==author.emitted and len(actual)==1,events
     field='measurement_mapping' if form=='mapping' else 'necessary_scope'
     assert isinstance(actual[0][field],str if wire=='json' else dict)
-    records=loop._confirmation_runtime()._store(sid).load_records()
+    records=confirmation_runtime.confirmation_service(loop)._store(sid).load_records()
     return events,state,review,constructors,records
 
 

@@ -335,6 +335,9 @@ def continuation_requirement_identity(requirement):
     for key in ('required_delivery_contracts', 'required_delivery_refs'):
         if requirement.get(key):
             identity[key] = deepcopy(requirement[key])
+    if requirement.get('obligation_origins'):
+        identity['obligation_origins']=[{key:deepcopy(value) for key,value in row.items() if key!='products'}
+                                        for row in requirement['obligation_origins']]
     business = requirement.get('business_context')
     if business is not None:
         identity['business_context'] = {key: deepcopy(business[key]) for key in (

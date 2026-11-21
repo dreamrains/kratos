@@ -126,7 +126,7 @@ def test_existing_task_statuses_survive_cold_read_without_synthesizing_plan(tmp_
     assert all(not task["plan_id"] and not task["superseded_by"] for task in tasks.values())
 
 
-def test_llm_batch_plan_supersedes_analysis_spec_candidate_tasks(tmp_path):
+def test_ordinary_batch_preserves_analysis_plan_and_both_task_groups(tmp_path):
     old_task_dir = task_manager._dir
     old_next_id = task_manager._next_id_val
     task_manager._dir = tmp_path / "tasks"
@@ -188,14 +188,18 @@ def test_llm_batch_plan_supersedes_analysis_spec_candidate_tasks(tmp_path):
         active = task_manager.list_active_for_scope(session_id="s1")
 
         assert result["created"] == 2
-        assert result["plan_id"] != candidate_plan["id"]
-        assert [t["subject"] for t in active] == [
-            "Explore retention columns",
-            "Fit retention curve",
-        ]
-        assert {t["source"] for t in active} == {"llm_plan"}
-        assert task_manager.get(candidate["id"])["status"] == "superseded"
-        assert task_manager.get(confirmation["id"])["status"] == "superseded"
+        assert result["plan_id"] == ""
+        assert task_manager.get_active_plan_id("s1") == candidate_plan["id"]
+        assert {t["subject"] for t in active} == {
+            "build cohorts and calculate retention curve", "Confirm analysis method and metric scope",
+            "Explore retention columns", "Fit retention curve",
+        }
+        assert task_manager.get(candidate["id"])["status"] == "pending"
+        assert task_manager.get(confirmation["id"])["status"] == "pending"
+        assert all(not t["plan_id"] and not t["analysis_spec_id"] for t in result["tasks"])
+        assert result["tasks"][0]["source"] == "llm_plan"  # Explicit metadata grants no plan authority.
+        assert result["tasks"][1]["source"] == ""
+        assert all(t["subject"] in task_manager.format_list(session_id="s1") for t in active)
     finally:
         task_manager._dir = old_task_dir
         task_manager._next_id_val = old_next_id

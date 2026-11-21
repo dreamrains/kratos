@@ -292,6 +292,9 @@ class PublicationService:
                 if req.get('business_context'):row['business_task']=deepcopy(req['business_context'])
                 if req.get('necessary_scope'):row['necessary_scope']=deepcopy(req['necessary_scope'])
                 if req.get('execution_boundary'):row['execution_boundary']=deepcopy(req['execution_boundary'])
+                if req.get('unresolved_business_obligations'):row['unresolved_business_obligations']=True
+                if req.get('obligation_origins'):
+                    row.setdefault('bound_obligations',[]).extend(deepcopy(req['obligation_origins']))
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
                     ref for ref in req['claim_ids'] if ref not in prior_refs[rid]]
                 carried = prior_products[rid].get('claim', [])
@@ -403,7 +406,26 @@ class PublicationService:
                         part['uncovered_request_spans'] = spans
             if not (settled or pid in carried_checks) or remainder:
                 review_requests.append(part)
-        audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
+        proposal_parts=[]
+        for original in review_requests:
+            for duty in original.get('bound_obligations',()):
+                delivery=duty.get('proposed_delivery')
+                if delivery is None:continue
+                pid='business_obligation:'+delivery['id']
+                duty['proposal_part_id']=pid
+                scope=deepcopy(delivery['scope'])
+                if delivery['kind']=='operation':
+                    # Full arguments already belong to the canonical action;
+                    # actual products carry them once. This is semantic intent.
+                    action=scope.pop('operation')
+                    scope['operation_action']=action['action']
+                proposal_parts.append({'part_id':pid,'kind':'request','purpose':'business_obligation',
+                    'text':original['text'][duty['source']['start']:duty['source']['end']],
+                    'requirement_ids':list(original['requirement_ids']),
+                    'claim_refs':[ref for ref in duty['products'] if ref in claims],
+                    'support_refs':list(duty['products']),
+                    'business_obligation':{'kind':delivery['kind'],'scope':scope}})
+        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts
         if not audit_parts:
             decisions, audit_status = {}, 'not_applicable'
         elif not self.model_view_issue:

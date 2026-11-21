@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.snapshots import snapshot_for_turn
 from tests.support.rewrite_author import rewrite_response
 from tests.support.review_observation import observe_review, observed_turn
@@ -234,8 +235,8 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
         assert isinstance(active, SuspendedForConfirmation)
         assert len(author.authorization_requests)==1 and not author.audit_requests
     else:
-        active = loop._suspend_for_confirmation_request(raised.value, turn_id='r4_typed', frame=frame)
-    record = loop._confirmation_runtime().get(loop.session_id, active.confirmation_id)
+        active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id='r4_typed', frame=frame)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id)
     assert record.source == ('host_measurement_mapping.v1' if parameter=='measurement_mapping'
                              else 'host_necessary_scope.v1')
     if parameter=='measurement_mapping':
@@ -248,7 +249,7 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
     from tests.test_necessary_scope import answer
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     answer(loop, active, 'raw' if parameter=='measurement_mapping' else 'confirm_scope')
-    resolved = loop._confirmation_runtime().get(loop.session_id, active.confirmation_id)
+    resolved = confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id)
     assert str(resolved.status.value)=='resolved'
     assert confirmation_binding_is_current(resolved, context=loop.context, scope=loop.context.workspace_scope)
 

@@ -1,4 +1,5 @@
 """Explicit user questions, suspension, resumption, and overlapping requests."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import io
 import json
@@ -90,7 +91,7 @@ def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(e
   expected_args=args if case in {'single','one','four'} else corrected
   valid_active=active and content in active['question'] and {o['value'] for o in active['options']}=={'all','revise_scope'}
   if valid_active:
-   record=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+   record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id'])
    assert record.source=='host_necessary_scope.v1' and record.resolution_params['necessary_scope']['choices'][0]['results'][0]['scope']=={'datasets':['experiment'],'quantity':'rows'}
    user_response='all'
    resume_events=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':active['confirmation_id'],'expected_version':active['version'],'idempotency_key':sid+'_answer','user_response':user_response}))

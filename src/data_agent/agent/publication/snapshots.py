@@ -103,7 +103,27 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if len(items) > limit:
             raise ContractError("manifest_size", "宿主清单超过上限。")
     for req in requirements:
-        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans"})
+        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins","unresolved_business_obligations"})
+        if 'unresolved_business_obligations' in req and (req['unresolved_business_obligations'] is not True or not req.get('request_root') or not req.get('gap')):
+            raise ContractError('business_obligations','未决业务语义须保原请求及准确缺口。')
+        origins=req.get('obligation_origins',[])
+        if not isinstance(origins,list) or len(origins)>128:
+            raise ContractError('business_obligations','原业务义务出处须有界。')
+        for origin in origins:
+            fields(origin,{'source','kind'},{'products','proposed_delivery','closed_source'});fields(origin['source'],{'start','end'})
+            if 'closed_source' in origin and (origin['closed_source'] is not True or 'proposed_delivery' in origin):
+                raise ContractError('business_obligations','仅宿主已绑定封闭原量可持机械原文覆盖证明。')
+            refs(origin.get('products',[]),limit=128)
+            if 'proposed_delivery' in origin:
+                from data_agent.agent.analysis_plan_contracts import normalize_delivery
+                delivery=origin['proposed_delivery']
+                fields(delivery,{'id','kind','requirement_id','label','scope'})
+                if delivery.get('requirement_id')!=req['id'] or normalize_delivery(delivery)!=delivery:
+                    raise ContractError('business_obligations','业务提议须保原属主及规范交付身份。')
+            start,end=origin['source']['start'],origin['source']['end']
+            if (origin['kind'] not in {'result','operation','explanation'} or type(start) is not int or type(end) is not int
+                    or not 0<=start<end<=len(req.get('source_request',''))):
+                raise ContractError('business_obligations','原业务义务须绑定真实原文区间及当前交付职责。')
         if 'uncovered_request_spans' in req:
             spans = req['uncovered_request_spans']
             if (not req.get('request_root') or not isinstance(spans, list)
@@ -398,14 +418,14 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 raise ContractError('display_product_ref', '展示产品越出原请求的当前已核事实。')
         if 'display_product_refs' in req:
             display = refs(req['display_product_refs'], limit=2048)
-            available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', []))
+            available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', [])) | set(req.get('product_effect_ids', []))
             if not req.get('request_root') or not set(display).issubset(available):
                 raise ContractError('display_product_ref', '展示范围越出当前已核产品。')
             if not set(req.get('direct_product_refs', [])).issubset(display):
                 raise ContractError('display_product_ref', '直达产品不属于本问展示范围。')
         if 'direct_product_refs' in req:
             direct = refs(req['direct_product_refs'], limit=2048)
-            available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', []))
+            available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', [])) | set(req.get('product_effect_ids', []))
             if not req.get('request_root') or not set(direct).issubset(available):
                 raise ContractError('display_product_ref', '直达交付越出本次已核产品范围。')
         for kind, products in (('artifact',artifacts),('effect',effects)):
@@ -582,7 +602,21 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if effect["session_id"]!=session_id or effect["action"] not in OPERATION_TOOLS or not effect["receipt_id"] or effect["before"].get("session_id")!=session_id:
             raise ContractError("effect_scope","操作效果不属于当前会话和已知操作。")
         if any(data_identities.get(n)!=i for n,i in effect["data_identities"].items()):raise ContractError("effect_identity","操作对象来源身份变化。")
-        if effect["object"].get("kind") not in {"dataset","file","skill","memory","business_task","program_output"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
+        if effect["object"].get("kind") not in {"dataset","file","skill","memory","business_task","program_output","task"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
+        if effect['object']['kind']=='task':
+            import re
+            identity=effect['object']['identity'];fields(identity,{'ids','tasks','sha256'})
+            _require_digest(identity['sha256'],'effect_task','任务原件摘要无效。')
+            if not isinstance(identity['tasks'],list) or not identity['tasks']:
+                raise ContractError('effect_task','任务效果须保实际有界对象。')
+            for task in identity['tasks']:
+                fields(task,{'id','instance_id','subject','status','result_summary'})
+                if (type(task['id']) is not int or task['id']<=0 or not isinstance(task['instance_id'],str)
+                        or re.fullmatch('[0-9a-f]{32}',task['instance_id']) is None
+                        or any(not isinstance(task[k],str) for k in ('subject','status'))):
+                    raise ContractError('effect_task','任务效果没有准确实际身份或状态。')
+            if identity['ids']!=[t['id'] for t in identity['tasks']] or len(set(identity['ids']))!=len(identity['ids']):
+                raise ContractError('effect_task','任务身份与实际成员不一致。')
         if effect["object"]["kind"]=="memory":
             identity=effect["object"].get("identity",{});fields(identity,{"sha256","status"})
             text(identity["sha256"])

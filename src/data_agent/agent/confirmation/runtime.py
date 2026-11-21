@@ -43,7 +43,7 @@ def necessary_scope_pending(loop, root):
     scope = next((req.get('confirmed_necessary_scope') for req in effective if req['id'] == root['id']), None)
     if not scope:
         return True
-    record = loop._confirmation_runtime().get(loop.session_id, scope['confirmation_id'])
+    record = confirmation_service(loop).get(loop.session_id, scope['confirmation_id'])
     return not confirmation_binding_is_current(record, context=loop.context, scope=loop.context.workspace_scope)
 
 
@@ -189,7 +189,7 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
     current=next((r for r in effective if root is not None and r['id']==root['id']),None)
     approved=current.get('confirmed_necessary_scope') if current and frame.request_id==root['source_message_ref'] else None
     if approved:
-        original=loop._confirmation_runtime().get(loop.session_id,approved['confirmation_id'])
+        original=confirmation_service(loop).get(loop.session_id,approved['confirmation_id'])
         if confirmation_binding_is_current(original,context=loop.context,scope=loop.context.workspace_scope):
             # A restatement cannot reopen or redefine this same request's
             # durable choice, including a previously applied named change.
@@ -208,7 +208,7 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
     identity=digest(encode(payload));version=necessary_scope_binding_version(binding)
     confirmation_id='scope_'+digest(encode([identity,version])).removeprefix('sha256:')[:24]
     from data_agent.agent.confirmation.models import ConfirmationStatus
-    existing=loop._confirmation_runtime()._store(loop.session_id).load_records().get(confirmation_id)
+    existing=confirmation_service(loop)._store(loop.session_id).load_records().get(confirmation_id)
     if (existing is not None and existing.source=='host_necessary_scope.v1'
             and existing.status in {ConfirmationStatus.PENDING,ConfirmationStatus.SUSPENDED}
             and existing.spec_version==NECESSARY_SCOPE_SPEC and existing.data_version==version
@@ -1122,7 +1122,7 @@ def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
             fault_scope='call',recoverability='correct_proposal')
     identity=digest(encode(payload));version=necessary_scope_binding_version(binding)
     confirmation_id='amend_'+digest(encode([identity,version])).removeprefix('sha256:')[:24]
-    loaded=loop._confirmation_runtime()._store(loop.session_id).read_only()
+    loaded=confirmation_service(loop)._store(loop.session_id).read_only()
     if loaded.integrity_status!='ok':raise ContractError('scope_amendment_store','原确认记录完整性不可核。')
     existing=loaded.records.get(confirmation_id)
     if (existing is not None and existing.source==AMENDMENT_SOURCE
@@ -1198,3 +1198,476 @@ def scope_amendment_is_current(record,*,context,scope):
         verify_scope_amendment_targets(effective,payload)
         return True
     except (OSError,ValueError,KeyError,TypeError,PermissionError):return False
+
+
+# Confirmation candidate, card and continuation ownership migrated from AgentLoop.
+import copy
+import data_agent.agent.confirmation.models as _owned_models
+from data_agent.config import get_config
+from data_agent.agent.request_context import current_request_message
+from data_agent.agent.execution_control import TurnExecutionState
+from data_agent.utils.logging import get_logger
+logger = get_logger("confirmation.runtime")
+
+def confirmation_service(loop):
+    from data_agent.agent.confirmation.service import ConfirmationService
+
+    sessions_root = get_config().sessions_resolved
+    cached = getattr(loop, "_confirmation_service", None)
+    cached_root = getattr(loop, "_confirmation_service_root", None)
+    if cached is None or cached_root != sessions_root:
+        cached = ConfirmationService(
+            sessions_root,
+            action_registry=build_action_registry(),
+        )
+        loop._confirmation_service = cached
+        loop._confirmation_service_root = sessions_root
+    return cached
+
+
+def suspend_confirmation(
+    loop,
+    request: _owned_models.UserConfirmationRequired,
+    *,
+    turn_id: str,
+    frame=None,
+) -> _owned_models.SuspendedForConfirmation:
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.agent.confirmation.policy import RequestDisposition
+    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
+
+    business_candidate=getattr(request,'business_candidate',None)
+    if business_candidate is not None:
+        from data_agent.agent.confirmation.models import QuestionCandidate
+        from data_agent.agent.publication.answer_source import business_task_binding
+        if (not isinstance(business_candidate,QuestionCandidate) or business_candidate.source!='native_business'
+                or business_candidate.session_id!=loop.session_id):
+            raise ValueError('Business confirmation does not match current original tasks.')
+        binding = business_candidate.resolution_params.get('business_task_binding', {})
+        if binding != business_task_binding(loop.context, unfinished=binding.get('unfinished', False),
+                                            data=binding.get('data')):
+            raise ValueError('Business confirmation does not match current original tasks.')
+        return request_confirmation(loop, business_candidate)
+    service = confirmation_service(loop)
+    if request.upload_object_binding:
+        from data_agent.agent.publication.contracts import ContractError
+        if any((request.question, request.options, request.context, request.multi_select,
+                request.confirmation_type, request.blocking_reason, request.state_updates,
+                request.related_task_id, request.related_spec_id, request.measurement_mapping,
+                request.reuse_decision_id, request.necessary_scope)):
+            raise ContractError('upload_object_binding', '附件对象提议不能混用其他确认或状态动作。')
+        from data_agent.session.uploads import build_upload_object_binding_candidate
+        from data_agent.agent.publication.turns import RequestFrame
+        candidate = build_upload_object_binding_candidate(loop, frame or RequestFrame.capture(loop),
+            request.upload_object_binding, turn_id=turn_id)
+        return request_confirmation(loop, candidate)
+    if request.necessary_scope:
+        from data_agent.agent.publication.turns import RequestFrame
+        candidate=build_necessary_scope_candidate(loop,frame or RequestFrame.capture(loop),
+            request.necessary_scope,turn_id=turn_id)
+        return request_confirmation(loop, candidate)
+    # A top-level model mapping cannot cancel unresolved batch members.
+    # Batch mappings stay unassessed; the existing per-question gate owns them.
+    if request.measurement_mapping and not request.context:
+        from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
+        try:
+            from data_agent.agent.publication.contracts import strict_loads
+            target = (strict_loads(request.measurement_mapping) if isinstance(request.measurement_mapping,str)
+                      else request.measurement_mapping)
+        except (TypeError, ValueError):
+            target = None
+        if not isinstance(target, dict) or (set(target) - {"source_message_ref"}) not in (
+            {"exact_span", "dataset", "column"},
+            {"exact_span", "dataset", "column", "cost_scopes"},
+            {"exact_span", "dataset", "column", "x_column", "x_start", "x_end"},
+        ):
+            return "该指标映射未通过宿主校验；保持单位未评估。"
+        span = target["exact_span"]
+        if not isinstance(span, str):
+            return "该指标映射未通过宿主校验；保持单位未评估。"
+        messages = [dict(message) for message in loop.messages if isinstance(message, dict)]
+        # A confirmation response is not a new canonical request. Keep the
+        # exact original frame across serial questions and cold resumes.
+        source_ref = target.get("source_message_ref") or (
+            frame.request_id if frame is not None else current_request_message(
+                loop.session_id, messages).get("request_id")
+        )
+        if not isinstance(source_ref, str):
+            return "该指标映射未通过宿主校验；保持单位未评估。"
+        history = CanonicalHistorySnapshot(
+            messages, len(messages), _history_sha256(messages), len(messages),
+        )
+        if target.get("cost_scopes"):
+            from data_agent.agent.local_analysis_permission import require_current_formula_source
+            require_current_formula_source(loop, target["dataset"])
+        # Refresh the real task permission before the producer reads a frame.
+        loop._AgentLoop__context_operation("refresh")
+        candidate = build_measurement_mapping_candidate(
+            session_id=loop.session_id, turn_id=turn_id,
+            workspace=loop.context.workspace, canonical_history=history,
+            source_message_ref=source_ref, exact_span=span,
+            dataset=target["dataset"], column=target["column"],
+            x_column=target.get("x_column", ""),
+            x_start=target.get("x_start"), x_end=target.get("x_end"),
+            cost_scopes=target.get("cost_scopes"),
+        )
+        if candidate is None:
+            return "该指标映射未通过宿主校验；保持单位未评估。"
+    else:
+        candidate = build_direct_question_candidate(
+            session_id=loop.session_id,
+            turn_id=turn_id,
+            message_version=len(loop.messages),
+            request=request,
+        )
+    return request_confirmation(loop, candidate)
+
+
+def request_confirmation(loop, candidate):
+    from dataclasses import replace
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.agent.confirmation.policy import RequestDisposition
+    if (candidate.source == 'host_upload_object_binding.v1'
+            or candidate.spec_version == 'upload_object_binding.v1'):
+        from data_agent.session.uploads import validate_upload_object_binding_candidate
+        from data_agent.agent.publication.contracts import ContractError
+        if (candidate.source != 'host_upload_object_binding.v1'
+                or candidate.spec_version != 'upload_object_binding.v1'
+                or not validate_upload_object_binding_candidate(loop, candidate)):
+            raise ContractError('upload_object_binding', '附件对象原问、票据或目标绑定已失效。')
+    scope = loop._AgentLoop__context_operation("refresh")
+    request_id = getattr(loop,"_publication_turn_id",candidate.turn_id)
+    candidate = bind_confirmation_candidate(candidate, context=loop.context,
+        scope=scope, request_id=request_id)
+    service = confirmation_service(loop)
+    expire_stale_bindings(loop, service, scope, request_id=request_id)
+    candidate = bind_referenced_decision(candidate, service=service, context=loop.context,
+        scope=scope, request_id=request_id)
+    candidate = replace(candidate,continuation_context={
+        "turn_id":getattr(loop,"_publication_turn_id",candidate.turn_id),
+        "request_id":current_request_message(loop.session_id, loop.messages).get("request_id"),
+        "requirement_ids":list(loop.context.turn_requirement_ids),
+        "receipt_ids":list(loop.context.turn_receipt_ids),
+        "tracking":loop._continuation_tracking(),
+        "execution":loop.context.turn_state.checkpoint() if loop.context.turn_state is not None else None})
+    request_result = service.request(candidate)
+
+    def log_decision(suspended):
+        binding = candidate.resolution_params.get("host_binding", {})
+        # A grouped policy reason can embed original questions and answers.
+        reason = ("Member decisions: " + request_result.disposition.value
+                  if candidate.resolution_params.get("question_bindings")
+                  else request_result.reason)
+        logger.info("Confirmation decision", extra={"extra_data": {
+            "event": "confirmation_decision", "producer": candidate.source,
+            "disposition": request_result.disposition.value,
+            "reason": reason, "suspended": suspended,
+            "scope_summary": {
+                "requirement_count": len(loop.context.turn_requirement_ids),
+                "object_count": len(binding.get("objects", [])),
+                "bound": binding.get("status") == "host_bound",
+                "data_version": candidate.data_version,
+                "spec_version": candidate.spec_version}}})
+
+    # IC2/设计§5：REUSED 恢复既有答案，不对旧 resolved record 再悬挂；
+    # advisory/rejected 同样以一次正常工具响应继续本轮。
+    if (
+        request_result.disposition == RequestDisposition.REUSED
+        or request_result.record is None
+    ):
+        from data_agent.agent.confirmation.decision import is_method_approval_shaped
+        turn_state = getattr(loop.context, "turn_state", None)
+        if (request_result.disposition != RequestDisposition.REUSED
+                and is_method_approval_shaped(candidate) and turn_state is not None):
+            # Wording cannot buy another allowance for the same irrelevant
+            # permission under the current host-owned goal/plan/scope.
+            host_scope = {"kind": "nonblocking_method_permission",
+                "operation": candidate.operation,
+                "requirement_ids": sorted(loop.context.turn_requirement_ids),
+                "requirement_revision": loop.context.analysis_state.requirement_revision,
+                "plan_id": (loop.context.analysis_state.analysis_plan or {}).get("id", ""),
+                "data_version": candidate.data_version, "spec_version": candidate.spec_version}
+            if turn_state.record_nonblocking_permission(host_scope):
+                from data_agent.agent.execution_control import BudgetExceeded
+                loop._close_tools_on_budget_exhaustion(BudgetExceeded(
+                    "通用方法许可重复询问已耗尽现有无效调用额度；保留已核结果与未决缺口。",
+                    code="repeated_nonblocking_permission"))
+        log_decision(False)
+        return nonblocking_response(loop, request_result)
+
+    record = request_result.record
+    checkpoint = service.checkpoint(loop.session_id, eligible_ids={record.confirmation_id})
+    if checkpoint is not None and checkpoint.confirmation_id == record.confirmation_id:
+        record = checkpoint
+    elif record.status == ConfirmationStatus.PENDING:
+        record = service.get(loop.session_id, record.confirmation_id)
+        if record.status == ConfirmationStatus.PENDING:
+            raise RuntimeError(
+                f"confirmation {record.confirmation_id} was not suspended"
+            )
+
+    result = confirmation_record_to_loop_result(
+        record,
+        {"messages": loop._serialize_messages()},
+    )
+    log_decision(isinstance(result, _owned_models.SuspendedForConfirmation))
+    return result
+
+
+def nonblocking_response(loop, request_result) -> str:
+    """Tool-response text for advisory/reused/rejected confirmation results."""
+    from data_agent.agent.confirmation.policy import RequestDisposition
+
+    if (
+        request_result.disposition == RequestDisposition.REUSED
+        and request_result.reused_confirmation_id
+    ):
+        try:
+            service = confirmation_service(loop)
+            reused = service.get(loop.session_id, request_result.reused_confirmation_id)
+            answer = reused.response if reused is not None else None
+            original_question = reused.question if reused is not None else ""
+            question_id = getattr(request_result, "reused_question_id", "")
+            if question_id and reused is not None:
+                from data_agent.agent.confirmation.decision import resolved_question_records
+                member = next((r for r in resolved_question_records(reused)
+                               if r.resolution_params.get("_question_id") == question_id), None)
+                answer = member.response if member is not None else None
+                original_question = member.question if member is not None else ""
+        except Exception:
+            answer = None
+        if answer not in (None, "", [], {}):
+            return (
+                f"此前的回答仍然适用（原问题：{original_question}）：{json.dumps(answer, ensure_ascii=False, default=str)}。"
+                "如业务口径已变化，请说明新的具体口径。"
+            )
+    return (
+        f"该问题无需用户确认：{request_result.reason}。"
+        "请直接继续当前任务；只有当具体业务口径（分母/时间窗/人群/成本范围等）"
+        "确实缺失且会改变结论时才询问用户。"
+    )
+
+
+def suspend_required_question(
+    loop,
+    payload: dict[str, Any],
+    *,
+    source: str,
+    operation: str,
+    producer_spec_version: str = "",
+) -> _owned_models.SuspendedForConfirmation | None:
+
+    candidate = build_required_question_candidate(
+        session_id=loop.session_id,
+        turn_id=str(payload.get("confirmation_type") or operation or "auto_required_question"),
+        message_version=len(loop.messages),
+        request=payload,
+        source=source,
+        operation=operation or "auto_required_question",
+    )
+    if producer_spec_version:
+        from dataclasses import replace
+        candidate = replace(candidate, spec_version=producer_spec_version)
+    result = request_confirmation(loop, candidate)
+    return result if isinstance(result, _owned_models.SuspendedForConfirmation) else None
+
+
+def expire_stale_bindings(loop, service, scope, request_id=None):
+    from data_agent.agent.request_requirements import confirmation_ids_for_request
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    if request_id is None:
+        request_id = getattr(loop,"_publication_turn_id",None)
+    records = service._store(loop.session_id).load_records()
+    eligible = confirmation_ids_for_request(loop.context.analysis_state, loop.messages, records, include_retired=True)
+    for record in records.values():
+        if ((eligible is None or record.confirmation_id in eligible)
+                and record.status in {ConfirmationStatus.PENDING, ConfirmationStatus.SUSPENDED}
+                and not confirmation_binding_is_current(record, context=loop.context, scope=scope, request_id=request_id)):
+            service.expire(loop.session_id, record.confirmation_id, record.version,
+                "confirmation_host_binding_changed: 本次请求、原需求、相关对象版本或原权限已变化，未应用用户回答。")
+
+
+def confirmation_checkpoint(loop, *, scope=None) -> _owned_models.SuspendedForConfirmation | None:
+    from data_agent.agent.request_requirements import confirmation_ids_for_request
+
+    service = confirmation_service(loop)
+    records = service._store(loop.session_id).load_records()
+    if not records:
+        return None
+    # Tool admission already owns a fresh pre-execution snapshot. A
+    # second refresh here must not consume the guard checkpoint or turn
+    # a transient authoritative error into permission to execute.
+    scope = loop._AgentLoop__context_operation('refresh') if scope is None else scope
+    if scope.phase == 'error':
+        return None  # Preserve both the error and the durable card.
+    expire_stale_bindings(loop, service, scope)
+    records = service._store(loop.session_id).load_records()
+    eligible = confirmation_ids_for_request(loop.context.analysis_state, loop.messages, records)
+    record = service.checkpoint(loop.session_id, eligible_ids=eligible)
+    if record is None:
+        return None
+    return confirmation_record_to_loop_result(
+        record,
+        {"messages": loop._serialize_messages()},
+    )
+
+
+def load_suspension(
+    loop,
+    confirmation_id: str,
+) -> _owned_models.SuspendedForConfirmation | None:
+    from data_agent.agent.confirmation_policy import is_obsolete_confirmation_record
+
+    try:
+        record = confirmation_service(loop).get(loop.session_id, confirmation_id)
+    except KeyError:
+        return None
+    if is_obsolete_confirmation_record(record):
+        return None
+    return confirmation_record_to_loop_result(
+        record,
+        {"messages": loop._serialize_messages()},
+    )
+
+
+def resolve_confirmation(
+    loop,
+    susp: _owned_models.SuspendedForConfirmation,
+    user_response: str,
+    *,
+    expected_version: int | None = None,
+    idempotency_key: str = "",
+) -> _owned_models.SuspendedForConfirmation:
+    from data_agent.agent.execution_authorization import validate_execution_budget
+
+    confirmation_id = susp.confirmation_id or susp.suspension_id
+    service = confirmation_service(loop)
+    record = service.get(loop.session_id, confirmation_id)
+    if any(r.get('request_root') for r in loop.context.analysis_state.answer_requirements):
+        from data_agent.agent.request_requirements import confirmation_ids_for_request
+        from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+        eligible = confirmation_ids_for_request(loop.context.analysis_state, loop.messages,
+            {record.confirmation_id: record})
+        if eligible is None or record.confirmation_id not in eligible:
+            # Check before restoring tracking/budget or applying any answer.
+            # Another business's temporary scope cannot expire this record.
+            raise ConfirmationVersionConflict('确认不属于当前原请求或其实际选定业务；未恢复旧续接或应用回答。')
+    prepared = record.continuation_context
+    if prepared:
+        from data_agent.agent.confirmation.models import ConfirmationStatus
+        from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+        # The original typed terminal failure closes this continuation.
+        # Replaying a completed answer is safe; re-entering failed work is not.
+        if record.status!=ConfirmationStatus.SUSPENDED:
+            from data_agent.session.history import request_message_owners
+            from data_agent.session.public_messages import _expanded_public_history
+            history = _expanded_public_history(loop.messages, loop.session_id, strict=True)
+            source = current_request_message(loop.session_id, loop.messages).get('request_id')
+            same_request = any(r['id'] in prepared['requirement_ids'] and r.get('request_root')
+                and r.get('source_message_ref') == source for r in loop.context.analysis_state.answer_requirements)
+            failed = same_request and any(m.get('execution_error') or
+                (m.get('tool_issue', {}).get('fault_scope') == 'turn' and m['tool_issue'].get('recoverability') == 'stop')
+                for owner, m in request_message_owners(history) if owner == source)
+            if failed:
+                from data_agent.agent.publication.runtime import resumed_answer
+                if resumed_answer(loop,confirmation_id) is None:
+                    raise ConfirmationVersionConflict('原确认续接已失败并关闭；未继续调用或重置原执行额度。')
+        from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+        cold=not hasattr(loop,'_turn_tools_used')
+        if cold:
+            # Initialize before any request frame exists. A first receipt
+            # must never reset the restored canonical request identity.
+            loop._reset_turn_tracking()
+        restore_execution=cold or getattr(loop,'_publication_turn_id',None)!=prepared['turn_id'] or loop.context.turn_state is None
+        if prepared.get('execution') is not None and restore_execution:
+            restored_execution=TurnExecutionState.from_checkpoint(prepared['execution'])
+            validate_execution_budget(loop, state=restored_execution)
+            loop.context.turn_state=restored_execution
+            tracking=prepared.get('tracking',{})
+            if set(tracking)-set(loop._continuation_tracking_fields):
+                raise ConfirmationVersionConflict('原确认执行记录字段不可核，未恢复执行。')
+            for name,value in tracking.items():
+                expected=getattr(loop,name,None)
+                if isinstance(expected,set):value=set(value)
+                elif expected is not None and type(value) is not type(expected):
+                    raise ConfirmationVersionConflict('原确认执行记录类型不可核，未恢复执行。')
+                setattr(loop,name,copy.deepcopy(value))
+        elif loop.context.turn_state is None:
+            from data_agent.agent.publication.runtime import resumed_answer
+            if resumed_answer(loop,confirmation_id) is None:
+                raise ConfirmationVersionConflict('原确认缺少可核执行预算，未重置额度或继续调用。')
+        loop._publication_turn_id = prepared["turn_id"]
+        loop.context.turn_requirement_ids = list(prepared["requirement_ids"])
+        loop.context.turn_receipt_ids = list(prepared["receipt_ids"])
+        validate_execution_budget(loop)
+    version = int(record.version if expected_version is None else expected_version)
+    idempotency_key = str(idempotency_key or "").strip()
+    response_text = str(user_response or "").strip()
+    lowered = response_text.lower()
+
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+    if (lowered not in {"skipped", "cancelled"} and record.status == ConfirmationStatus.SUSPENDED
+            and version == record.version):
+        # CLI resumes after _loop has restored the caller's context. Replay
+        # the original owner before checking its exact metadata/permissions.
+        with loop._AgentLoop__context_operation("use"):
+            binding_current = confirmation_binding_is_current(
+                record, context=loop.context, scope=loop._AgentLoop__context_operation("refresh"),
+                request_id=getattr(loop,"_publication_turn_id",None), explicit_resume=True)
+            from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current
+            if binding_current and record.source == REWRITE_CHOICE:
+                selected = _owned_models.normalize_confirmation_answer(record, response_text)
+                binding_current = selected_rewrite_is_current(loop, record, selected)
+        if not binding_current:
+            service.expire(loop.session_id, confirmation_id, record.version,
+                "confirmation_host_binding_changed: 原需求、相关对象版本或原权限已变化，未应用用户回答。")
+            raise ConfirmationVersionConflict("确认绑定的需求、相关对象版本或原权限已变化；原回答未应用，请按当前范围重新提问。")
+
+    if lowered == "skipped":
+        operation = "skip"
+        answer: Any = "skipped"
+        resolved = service.skip(
+            loop.session_id,
+            confirmation_id,
+            version,
+            idempotency_key,
+        )
+    elif lowered == "cancelled":
+        operation = "cancel"
+        answer = "cancelled"
+        resolved = service.cancel(
+            loop.session_id,
+            confirmation_id,
+            version,
+            idempotency_key,
+        )
+    else:
+        operation = "answer"
+        answer = normalize_runtime_answer(record, user_response)
+        resolved = service.respond(
+            loop.session_id,
+            confirmation_id,
+            answer,
+            version,
+            idempotency_key,
+        )
+
+    return confirmation_record_to_loop_result(
+        resolved,
+        {"messages": loop._serialize_messages()},
+    )
+
+
+def normalize_runtime_answer(record: Any, user_response: Any) -> Any:
+    from data_agent.agent.confirmation.models import AnswerMode
+
+    if record.answer_mode == AnswerMode.MULTI_SELECT:
+        if isinstance(user_response, (list, tuple)):
+            return [str(value).strip() for value in user_response if str(value).strip()]
+        return [
+            part.strip()
+            for part in str(user_response or "").split(",")
+            if part.strip()
+        ]
+    return str(user_response or "").strip()

@@ -1,6 +1,8 @@
 """Regression coverage for deterministic Web upload-to-session binding."""
 
 from __future__ import annotations
+
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
 
 import io
@@ -674,7 +676,7 @@ def test_upload_mapping_failure_cannot_replace_data_or_ticket(isolated_storage,m
             assert result["error_type"]=="data_load_error" and "invalid dataset alias" in result["error"]
         elif fault=="ambiguous_replace":
             candidate=build_upload_object_binding_candidate(loop,frame,proposal,turn_id="unanswered_card")
-            loop._confirmation_runtime().request(candidate)
+            confirmation_runtime.confirmation_service(loop).request(candidate)
             from data_agent.agent.publication.turns import bind_turn_owner
             from data_agent.tools.data_io import reload_data
             with bind_turn_owner(loop,frame):
@@ -839,7 +841,7 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
         if fault:
             assert workspace.get_data_identity(material["object"])==original_id
         else:
-            assert not [r for r in loop._confirmation_runtime()._store(loop.session_id).read_only().records.values()
+            assert not [r for r in confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records.values()
                         if r.source=="host_upload_object_binding.v1"],"Explicit actual relation must not add a card"
 
 

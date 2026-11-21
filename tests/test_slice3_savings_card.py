@@ -1,6 +1,10 @@
 """Original savings-card payment, denominator, time-window, and accounting cases."""
 
 from __future__ import annotations
+
+from data_agent.agent import operation_effects
+
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
 
@@ -101,7 +105,7 @@ def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_int
     if route=='automatic':
         rid,result=execute(loop,'run_python',args)
     else:
-        binding=loop._capture_tool_execution_binding('run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0]
+        binding=operation_effects.capture_execution_binding(loop, 'run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0]
         binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
         call=run_python(**args) if route=='direct' else registry.execute('run_python',args)
         result=json.loads(call) if isinstance(call,str) else call.data or json.loads(call.summary)
@@ -135,11 +139,11 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
     request(loop,'复购分母尚未定义，30天窗口为9月1日至30日；请选择全部购卡用户或窗口付费用户。',specs)
     payload={'question':'复购分母采用全部购卡用户还是窗口付费用户？','confirmation_type':'metric_scope','blocking_reason':'两种真实分母分别为3与4，会改变结果。','options':[{'label':'全部购卡用户','value':'buyers'},{'label':'窗口付费用户','value':'payers'}]}
     def invoke():
-        if route=='automatic':return loop._suspend_for_required_question_payload(payload,source='native_input_fields',operation='metric_scope')
+        if route=='automatic':return confirmation_runtime.suspend_required_question(loop, payload,source='native_input_fields',operation='metric_scope')
         try:ask_user_question(**payload) if route=='direct' else registry.execute('ask_user_question',payload)
-        except UserConfirmationRequired as signal:return loop._suspend_for_confirmation_request(signal,turn_id=loop._publication_turn_id)
+        except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
         raise AssertionError('actual question signal missing')
-    first=invoke();assert isinstance(first,SuspendedForConfirmation);service=loop._confirmation_runtime();active=service.checkpoint(loop.session_id)
+    first=invoke();assert isinstance(first,SuspendedForConfirmation);service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(loop.session_id)
     resolved=service.respond(loop.session_id,active.confirmation_id,'buyers',active.version,'f1_denominator_once');before=resolved.to_dict()
     assert resolved.resolution_params['host_binding']['status']=='host_bound'
     if change=='unrelated':loop.context.workspace.add('unrelated',pd.DataFrame({'id':[999]}))
@@ -356,7 +360,7 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
             assert {option['value'] for option in active['options']}=={'buyers','payers','revise_scope'}
             assert {option['value']:option['label'] for option in active['options'] if option['value']!='revise_scope'}=={
                 'buyers':'全部购卡用户','payers':'窗口付费用户'}
-            pending_record=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+            pending_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id'])
             authored=pending_record.resolution_params['necessary_scope']['choices']
             assert {choice['value']:choice['results'][0]['scope'] for choice in authored}=={
                 value:_f1_original_rate_scope(value,days) for value in ['buyers','payers']}
@@ -375,14 +379,14 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
             assert set(owner['source_data_identities'])=={'f1_cards','f1_payments_v2'}
             assert read_answer(sid,old_message['answer_ref'])==old_answer
         if case=='choose_buyers':
-            original_record=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id']).to_dict()
+            original_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()
             renewal='现在改为到期续购率，30天窗口仍为2026-09-01至2026-09-30；分子仅计到期当日或以后且截至观察日的renewal用户；分母尚未选定，请在窗口内已到期用户与全部购卡用户间提问。'
             model.replacing=True;model.tickets={};model.question={'question':'到期续购分母采用窗口内已到期用户还是全部购卡用户？','confirmation_type':'metric_scope','blocking_reason':'分母2或3会改变到期续购率，旧复购分母不能代替。','options':[{'label':'窗口内已到期用户','value':'expired'},{'label':'全部购卡用户','value':'all_cards'}]};model.asked=False;model.renewal_choice=True;model.delegate.content=renewal;model.delegate.step=0
             model.scope_replacement={'confirmation_id':active['confirmation_id'],'scope':_f1_original_rate_scope('buyers',days)}
             proposed=events(http.post('/api/chat',json={'session_id':sid,'message':renewal}));new_active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
             assert new_active and new_active['confirmation_id']!=active['confirmation_id'] and renewal in new_active['question']
             assert {option['value'] for option in new_active['options']}=={'expired','all_cards','revise_scope'}
-            next_record=manager.get(sid)._confirmation_runtime().get(sid,new_active['confirmation_id'])
+            next_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,new_active['confirmation_id'])
             alternatives=next_record.resolution_params['necessary_scope']['choices']
             assert {choice['value']:choice['results'][0]['scope'] for choice in alternatives}=={
                 value:_f1_original_rate_scope(value,days) for value in ['expired','all_cards']}
@@ -390,7 +394,7 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
                 for choice in alternatives)
             new_final=events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':new_active['confirmation_id'],'expected_version':new_active['version'],'idempotency_key':'f1_due_once','user_response':'expired'}))
             mode='renewal';check(http,new_final,.5,(1,2))
-            assert manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id']).to_dict()==original_record
+            assert confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()==original_record
             assert read_answer(sid,old_message['answer_ref'])==old_answer and 'expired' in model.received_answers
     app.config['agent_manager']=factory()
     with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()
@@ -414,7 +418,7 @@ def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_
     if cost=='wrong_cost':args['business_parameters']={'filters':{'cost_columns':['channel_cost'],'accounting_rule':'payments_plus_card_income_minus_explicit_costs'}}
     if route=='automatic':rid,result=execute(loop,'run_python',args)
     else:
-        binding=loop._capture_tool_execution_binding('run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
+        binding=operation_effects.capture_execution_binding(loop, 'run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
         call=run_python(**args) if route=='direct' else registry.execute('run_python',args);result=json.loads(call) if isinstance(call,str) else call.data;rid=loop._record_turn_tool_result('run_python',call if isinstance(call,str) else call.summary,args,'f1_actual_cost',result,execution_binding=binding)
     if cost=='tampered':result['business_parameters']={'filters':{'cost_columns':[]}};_tamper(loop,cfg,rid,result)
     snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));(tmp_path/'f1-cost-kernel.json').write_text(json.dumps({'route':route,'cost':cost,'arguments':args,'result':result,'snapshot':host,'body':body,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -429,7 +433,7 @@ def _joint_python_receipt(loop, route, code, *, inputs, outputs):
     from data_agent.tools.sandbox import run_python
     args={"code":code,"inputs":inputs,"outputs":outputs}
     if route=="automatic":return execute(loop,"run_python",args,allow_error=True)
-    binding=loop._capture_tool_execution_binding("run_python",args)
+    binding=operation_effects.capture_execution_binding(loop, "run_python",args)
     plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
     binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],
         requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])

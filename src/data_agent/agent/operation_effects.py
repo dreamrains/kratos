@@ -124,6 +124,17 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
     if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         before.update(request_origin, record_kind=_owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS[action][0],
                       permission_scope='current_session_analysis_record')
+    elif action in _owner_data_agent_agent_operation_contracts.TASK_OPERATIONS:
+        from data_agent.session.task_manager import task_manager
+        import json
+        updates=(json.loads(args['updates']) if action=='task_update' and args.get('updates')
+                 else [{'task_id':args.get('task_id')}])
+        ids=[row.get('task_id') for row in updates if isinstance(row,dict) and type(row.get('task_id')) is int and row['task_id']>0]
+        project=context.project_name or ''
+        with task_manager.authority_guard():
+            before.update(permission_scope='current_session_tasks',project_name=project,
+                existing_task_ids=[row['id'] for row in task_manager.list_for_scope(context.session_id,project)],
+                tasks_before=[task_manager.get_for_scope(tid,context.session_id,project) for tid in ids])
     elif action in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
         before.update(code_sha256=digest(args['code']),permission_scope='current_session_python',
             source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
@@ -216,6 +227,118 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
 def resolve_operation_effect(*,session_id,receipt_id):
     return _operation_effect(*load_receipt_result(session_id=session_id, receipt_id=receipt_id, operation=True))
 
+
+def capture_task_result_binding(context,action,result):
+    """Actual post-call source state, stored on the same immutable receipt."""
+    from data_agent.session.task_manager import task_manager
+    if not isinstance(result,dict):raise ContractError('operation_task','任务操作没有结构化实际结果。')
+    rows=result.get('tasks',[result])
+    if not isinstance(rows,list) or not rows or any(not isinstance(row,dict) or type(row.get('id')) is not int for row in rows):
+        raise ContractError('operation_task','任务操作缺少准确int对象。')
+    ids=[row['id'] for row in rows];project=context.project_name or ''
+    with task_manager.authority_guard():
+        own=task_manager.list_for_scope(context.session_id,project)
+        return {'session_id':context.session_id,'project_name':project,'visible_ids':[row['id'] for row in own],
+            'tasks':[task_manager.get_for_scope(tid,context.session_id,project) for tid in ids]}
+
+
+def task_approved_operation(context, receipt):
+    """Read the approved historical operation without comparing to current task state."""
+    proof = receipt.get('task_action_binding')
+    if proof is None:
+        return None
+    from data_agent.agent.publication.facts import read_authorization_record
+    from data_agent.agent.operation_contracts import resolve_task_result_bindings, operation_spec
+    root = next((r for r in context.analysis_state.answer_requirements if r['id'] == receipt.get('request_requirement_id')), None)
+    def reject():
+        raise ContractError('operation_task_origin', '任务效果没有准确原 C14 动作及前序原件。')
+    if root is None or not isinstance(root.get('execution_authorization'), dict):
+        reject()
+    record = read_authorization_record(context.session_id, root, root['execution_authorization']['binding'])
+    if (record is None or record['status'] != 'decided' or proof.get('request_id') != root.get('source_message_ref')
+            or proof.get('authorization_digest') != record['input_digest'] or proof.get('slot') not in record['allowed_contracts']
+            or proof.get('actual_call_id') != receipt.get('tool_call_id')):
+        reject()
+    frozen = record['request_original']['input']['proposed_actions'][proof['slot']]
+    if frozen.get('call_id') != proof.get('approved_call_id') or frozen['name'] != receipt['tool_name']:
+        reject()
+    originals = {}
+    for source in receipt.get('task_result_bindings', []):
+        original = load_receipt_result(session_id=context.session_id, receipt_id=source['producer_receipt_id'], operation=True)
+        producer = original[1]
+        if producer.get('request_requirement_id') != root['id']:
+            reject()
+        _operation_effect(*original)
+        originals.setdefault(producer.get('task_action_binding', {}).get('approved_call_id'), []).append((producer, original[2]))
+    args, restored = resolve_task_result_bindings(record, frozen, originals)
+    if restored != receipt.get('task_result_bindings', []):
+        reject()
+    if {'action': frozen['action']['action'], 'arguments': args} != operation_spec(receipt['tool_name'], receipt['arguments']):
+        reject()
+    return {'operation': deepcopy(frozen['action']), 'call_id': frozen['call_id']}
+
+
+def _task_effect(context,receipt,result,binding,before,args):
+    import json,re
+    action=receipt['tool_name'];session=context.session_id;project=context.project_name or ''
+    if task_approved_operation(context,receipt) is None:
+        raise ContractError('operation_task_origin', '任务效果缺少原准确 C14 动作身份。')
+    def reject():raise ContractError('operation_task','实际任务、命名空间、实例或请求更新与前后原件不一致。')
+    after=receipt.get('task_result_state')
+    if (before.get('permission_scope')!='current_session_tasks' or before.get('project_name')!=project
+            or not isinstance(after,dict) or after.get('session_id')!=session or after.get('project_name')!=project):reject()
+    rows=result.get('tasks',[result]);old=before.get('tasks_before',[])
+    if not isinstance(rows,list) or not rows or len(rows)!=len(after.get('tasks',[])):reject()
+    if action=='task_create':
+        expected=json.loads(args['tasks']) if args.get('tasks') else [args]
+        if not isinstance(expected,list) or len(expected)!=len(rows):reject()
+        if set(after['visible_ids'])-set(before['existing_task_ids'])!={row.get('id') for row in rows}:reject()
+    else:
+        expected=(json.loads(args['updates']) if action=='task_update' and args.get('updates') else [args])
+        if len(expected)!=len(rows) or len(old)!=len(rows):reject()
+    summaries=[];gaps=[]
+    for index,(row,state,proposal) in enumerate(zip(rows,after['tasks'],expected)):
+        tid=row.get('id')
+        if type(tid) is not int or tid<=0:reject()
+        previous=old[index] if action!='task_create' else None
+        if action=='task_create':
+            if tid in before['existing_task_ids'] or row.get('subject')!=proposal.get('subject','') or row.get('status')!='pending':reject()
+            fields = _owner_data_agent_agent_operation_contracts.ordinary_task_creation_fields(
+                args, project, proposal if args.get('tasks') else None)
+            if (row.get('description', '') != proposal.get('description', '')
+                    or any(row.get(key) != value for key, value in fields.items() if value is not None)):
+                gaps.append('实际任务字段未完整实现原创建请求。')
+        elif not isinstance(previous,dict) or proposal.get('task_id')!=tid or previous.get('id')!=tid:reject()
+        deleted=action=='task_update' and proposal.get('status')=='deleted'
+        actual=previous if deleted else row
+        if (actual.get('session_id')!=session or project and actual.get('project_name')!=project
+                or not isinstance(actual.get('instance_id'),str) or re.fullmatch('[0-9a-f]{32}',actual['instance_id']) is None):reject()
+        if deleted:
+            if row!={'id':tid,'status':'deleted'} or state is not None:reject()
+        else:
+            physical={k:v for k,v in row.items() if k!='task'}
+            if physical!=state:reject()
+            if action!='task_create' and previous.get('instance_id')!=row['instance_id']:reject()
+        if action=='task_get' and row!=previous:reject()
+        if action=='task_update' and not deleted:
+            from data_agent.agent.operation_contracts import task_workflow_fields, single_task_update_fields, task_json_value
+            changes=task_workflow_fields(proposal) if args.get('updates') else single_task_update_fields(proposal)
+            changes.update({key:proposal[key] for key in ('status','owner') if proposal.get(key)})
+            for argument,field in [('addBlocks','blocks'),('addBlockedBy','blockedBy')]:
+                requested=task_json_value(proposal.get(argument))
+                if requested is not None:
+                    changes[field]=sorted(set(previous.get(field,[])+requested))
+            if 'blocks' in changes:changes['blocks']=sorted(changes['blocks'])
+            if 'blockedBy' in changes:changes['blockedBy']=sorted(changes['blockedBy'])
+            if any((sorted(row.get(key,[])) if key in {'blocks','blockedBy'} else row.get(key))!=value for key,value in changes.items()):
+                gaps.append('实际任务状态或字段未完整实现请求更新。')
+        summaries.append({'id':tid,'instance_id':actual['instance_id'],'subject':actual.get('subject',''),
+            'status':row['status'],'result_summary':row.get('result_summary','')})
+    identity={'ids':[row['id'] for row in summaries],'tasks':summaries,'sha256':digest(encode(rows))}
+    extra={'details':{'tasks':deepcopy(rows),'boundary':'仅证明本次任务操作及当时状态；后续当前状态须重新读取。'}}
+    if gaps:extra['completion_gap']={'status':'evidence_insufficient','reason':' '.join(dict.fromkeys(gaps))}
+    return {'kind':'task','name':'本会话任务','identity':identity},extra
+
 def _operation_effect(context, receipt, result, binding):
     session_id, receipt_id = context.session_id, receipt["id"]
     action=receipt["tool_name"]
@@ -231,7 +354,9 @@ def _operation_effect(context, receipt, result, binding):
         if before.get("permission_scope")!="current_session_reply_export" or before.get("source_reply") is not None:
             raise ContractError("operation_reply","Deferred current report has an invalid original binding.")
         return None
-    if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
+    if action in _owner_data_agent_agent_operation_contracts.TASK_OPERATIONS:
+        obj,extra=_task_effect(context,receipt,result,binding,before,args)
+    elif action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         import json
         from pathlib import Path
         from data_agent.config import get_config
@@ -461,3 +586,145 @@ def _resolve_conversation_effect(session_id,args,before,result):
         if not isinstance(result.get("reason"),str) or not result["reason"]:reject()
         extra["completion_gap"]={"status":"evidence_insufficient","reason":"PDF未生成；已保存HTML备用件。"+result["reason"]}
     return {"kind":"file","name":main["path"],"identity":{"exists":True,"sha256":main["sha256"],"format":main["format"]}},extra
+
+
+def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None = None, *, capture_operation: bool = True) -> dict:
+    """Capture the host plan and scope before a tool can advance the DAG."""
+    from copy import deepcopy
+    from data_agent.tools.registry import registry
+    scope = loop.context.workspace_scope
+    state = loop.context.analysis_state
+    plan = (getattr(state, "analysis_plan", None) or {})
+    step = next((s for s in plan.get("method_plan", [])
+                 if scope is not None and scope.active and s.get("step_id") == scope.step_id), {})
+    from data_agent.agent.execution_scope import dataset_arguments_for_tool
+    names = (() if tool_name in {"load_data","reload_data","load_sql","read_file","list_files","list_skills","list_mcp_servers"} else loop.context.workspace.list_datasets() if tool_name == "list_data" else scope.allowed_datasets if scope is not None and scope.active
+             else loop.context.workspace.list_datasets() if tool_name in {"run_python","interpret_dataset"}
+             else dataset_arguments_for_tool(registry, tool_name, arguments or {}))
+    catalog = loop.context.workspace._publication_catalog_result() if tool_name == "list_data" else None
+    from data_agent.tools.file_ops import _capture_file_binding
+    file_binding=_capture_file_binding(loop.context,tool_name,arguments or {}) if tool_name in {"read_file","list_files"} else None
+    from data_agent.tools.skill_tools import _capture_skills_binding
+    skills_binding=_capture_skills_binding(loop.context) if tool_name=="list_skills" else None
+    from data_agent.tools.mcp_tools import _capture_mcp_catalog_binding
+    mcp_binding=_capture_mcp_catalog_binding(loop.context) if tool_name=="list_mcp_servers" else None
+    inputs = {name: identity for name in names
+              if (identity := loop.context.workspace.get_data_identity(name))}
+    from data_agent.agent.operation_contracts import RECORD_OPERATIONS, BUSINESS_OPERATIONS
+    capture_options = {'frame': loop._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
+    if capture_operation and tool_name in RECORD_OPERATIONS.keys() | BUSINESS_OPERATIONS:
+        from data_agent.agent.request_context import current_request_message
+        from data_agent.agent.publication.contracts import digest
+        frame = loop._active_request_frame
+        if frame is not None:
+            original = {'request_id': frame.request_id, 'content': frame.source_span()['text']}
+        else:
+            from data_agent.session.history import load_canonical_history
+            original = current_request_message(loop.session_id, load_canonical_history(loop.session_id).messages)
+        capture_options['request_origin'] = {'source_message_ref': original['request_id'],
+                                            'source_request_sha256': digest(original['content'])}
+    operation=capture_operation_binding(loop.context,tool_name,arguments or {},**capture_options) if capture_operation else None
+    if operation is not None and tool_name=='withdraw_current_analysis':
+        from data_agent.tools.analysis_flow import _withdrawal
+        frame=loop._active_request_frame
+        request=next(r for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+        owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
+        operation['withdrawal']=_withdrawal(loop,frame,owner,(arguments or {}).get('scope'))[1]
+    plan_locator = None
+    try:
+        admission = getattr(loop, "_native_admission_state", None)
+        if (type(admission) is tuple and len(admission) == 3
+                and admission[0] is loop._active_request_frame
+                and loop._active_request_frame is not None and type(admission[2]) is dict):
+            metadata = admission[2].get("_formal_plan_artifact")
+            if (type(metadata) is dict and step
+                    and metadata.get("plan_id") == plan.get("id")
+                    and metadata.get("plan_sha256") == plan.get("plan_sha256")
+                    and metadata.get("step_id") == step.get("step_id")
+                    and metadata.get("method") == tool_name
+                    and metadata.get("method_parameters") == (arguments or {})):
+                locator = metadata.get("locator")
+                prefix = "sessions/" + loop.session_id + "/analysis_flow/af_"
+                if (type(locator) is dict and set(locator) == {"id", "path", "type", "sha256"}
+                        and all(type(locator[key]) is str for key in locator)
+                        and locator["type"] == "analysis_plan"
+                        and locator["id"].startswith("artifact_") and len(locator["id"]) == 33
+                        and all(c in "0123456789abcdef" for c in locator["id"][9:])
+                        and locator["path"].startswith(prefix) and locator["path"].endswith(".json")
+                        and len(locator["path"][len(prefix):-5]) == 40
+                        and all(c in "0123456789abcdef" for c in locator["path"][len(prefix):-5])
+                        and locator["sha256"].startswith("sha256:") and len(locator["sha256"]) == 71
+                        and all(c in "0123456789abcdef" for c in locator["sha256"][7:])):
+                    plan_locator = {key: locator[key] for key in ("id", "path", "type", "sha256")}
+    except Exception:
+        # Only optional new in-memory locator metadata; original binding
+        # construction and all original guards above remain outside.
+        plan_locator = None
+    return deepcopy({
+        **({"plan_artifact_locator": plan_locator} if plan_locator is not None else {}),
+        **({"producer_binding":{"session_id":loop.session_id,"tool_name":tool_name,"arguments":deepcopy(arguments or {})}} if tool_name=="create_chart" else {}),
+        **({"operation_binding":operation} if operation is not None else {}),
+        **({"catalog_binding":catalog["binding"]} if catalog is not None else {}),
+        **({"file_binding":file_binding} if file_binding is not None else {}),
+        **({"skills_binding":skills_binding} if skills_binding is not None else {}),
+        **({"mcp_binding":mcp_binding} if mcp_binding is not None else {}),
+        "input_data_identities": catalog["data_identities"] if catalog is not None else inputs,
+        "plan_id": plan.get("id", ""),
+        "plan_sha256": plan.get("plan_sha256", ""),
+        "step_id": step.get("step_id", ""),
+        "task_id": scope.task_id if step else 0,
+        "task_plan_id": scope.plan_id if step else "",
+        "scope_fingerprint": catalog["binding"]["scope_fingerprint"] if catalog is not None else scope.fingerprint if scope is not None else "",
+        "requirement_ids": step.get("requirement_ids", []),
+        "required_delivery_ids": [d["id"] for d in step.get("required_deliveries", [])],
+        "execution_deliveries": step.get("required_deliveries", []),
+    })
+
+
+def receipt_data_provenance(context, tool_name, args, structured_data, input_identities):
+    """Bind actual post-dispatch reads/outputs to the captured input versions.
+
+    Replaces per-tool source interpretation in Loop's receipt writer; no new
+    plan, permission or business membership is acquired from these observations.
+    """
+    from data_agent.agent.operation_contracts import OPERATION_TOOLS, DATASET_OPERATIONS
+    nondata_operation=tool_name in OPERATION_TOOLS-DATASET_OPERATIONS
+    dataset_refs = [
+        str(args[key])
+        for key in ("name", "data", "source", "other_name", "save_as")
+        if not nondata_operation and isinstance(args.get(key), str) and args[key].strip()
+    ]
+    if tool_name == "list_data":
+        dataset_refs.extend(input_identities)
+    if tool_name=="transform_data":
+        from data_agent.tools.data_transform import _transform_sources
+        dataset_refs.extend(_transform_sources(args))
+    if tool_name in {"load_data","reload_data","load_sql"}:
+        dataset_refs.append(args.get("name","main"))
+    if isinstance(args.get("datasets"), str):
+        dataset_refs.extend(name.strip() for name in args["datasets"].split(",") if name.strip())
+    actual_reads = (structured_data or {}).get("dataset_reads") if tool_name in {"run_python","interpret_dataset"} else None
+    if isinstance(actual_reads, list):
+        dataset_refs.extend(name for name in actual_reads if isinstance(name, str) and name)
+    if isinstance(structured_data, dict):
+        for key in ("dataset", "derived_dataset"):
+            if isinstance(structured_data.get(key), str):
+                dataset_refs.append(structured_data[key])
+    dataset_refs = list(dict.fromkeys(dataset_refs))
+    identities = {
+        name: context.workspace.get_data_identity(name) for name in dataset_refs
+        if context.workspace.get_data_identity(name)
+    }
+    for name in dataset_refs:
+        expected = input_identities.get(name)
+        if expected:
+            if context.workspace._receipt_identity_matches(name, expected):
+                identities[name] = expected
+            else:
+                identities.pop(name, None)
+    if isinstance(actual_reads, list):
+        captured = input_identities if tool_name=="interpret_dataset" else structured_data.get("dataset_read_identities") or {}
+        identities = {name: captured[name] for name in actual_reads
+                      if isinstance(name, str) and isinstance(captured.get(name), dict)
+                      and context.workspace._receipt_identity_matches(name, captured[name])}
+    return dataset_refs, identities

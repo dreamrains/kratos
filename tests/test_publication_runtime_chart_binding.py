@@ -1,3 +1,4 @@
+from data_agent.agent import operation_effects
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Chart source bindings, original count receipts, and literal captions."""
 import json as _component_json
@@ -314,7 +315,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
   return save(fig,title,metadata)
  monkeypatch.setattr(v,'_save_chart',original_result)
  from data_agent.tools.registry import _to_tool_result
- binding=loop._capture_tool_execution_binding('create_chart',p);plan=state.analysis_plan;step=plan['method_plan'][0]
+ binding=operation_effects.capture_execution_binding(loop, 'create_chart',p);plan=state.analysis_plan;step=plan['method_plan'][0]
  binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
  call=_to_tool_result(registry.get('create_chart').func(**p)) if route=='direct' else registry.execute('create_chart',p)
  rid=loop._record_turn_tool_result('create_chart',call.summary,p,'count_original',call.data,execution_binding=binding)

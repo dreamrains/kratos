@@ -3,6 +3,7 @@
 These are bounded host-contract tests. They do not certify natural model
 semantics or replace the independent HTTP/SDK acceptance chain.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
 from copy import deepcopy
 import io
@@ -82,7 +83,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
 
 def select_binding(loop, candidate, targets):
     """A genuine original card transition and selected response, without a data action."""
-    service = loop._confirmation_runtime()
+    service = confirmation_runtime.confirmation_service(loop)
     created = service.request(candidate)
     assert created.record is not None and created.record.confirmation_id == candidate.confirmation_id
     card = service.checkpoint(loop.session_id)
@@ -121,7 +122,7 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
     from data_agent.session.uploads import validate_upload_object_binding_candidate, guard_upload_object_replacement
     from data_agent.agent.publication.contracts import ContractError, digest
     loop, _, frame, candidate, tickets = binding_case(engine, tmp_path)
-    service = loop._confirmation_runtime()
+    service = confirmation_runtime.confirmation_service(loop)
     service.request(candidate)
     card = service.checkpoint(loop.session_id)
     if fault == 'ticket_bytes':
@@ -234,7 +235,7 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     assert verify_recorded_source_change(loop.context, current, original, completed)
     assert read_answer(loop.session_id, original_ref) == original_answer
     assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_bytes
-    assert len(loop._confirmation_runtime()._store(loop.session_id).read_only().records) == 1
+    assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records) == 1
 
 
 @pytest.mark.parametrize('boundary', ['pending', 'new_request', 'permission_root', 'denied_action'])
@@ -245,8 +246,8 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     permitted = ('tool_search', 'ask_user_question', 'replace_current_analysis_source') if boundary == 'denied_action' else None
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, permitted=permitted)
     if boundary == 'pending':
-        loop._confirmation_runtime().request(candidate)
-        loop._confirmation_runtime().checkpoint(loop.session_id)
+        confirmation_runtime.confirmation_service(loop).request(candidate)
+        confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     else:
         record = select_binding(loop, candidate, ['other'])
     before = deepcopy(loop.context.workspace._publication_source_identities())
@@ -317,7 +318,7 @@ def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence
         cold = manager.get_or_create(session_id=loop.session_id)
         assert cold is not loop
         with use_agent_context(cold.context):
-            original = cold._confirmation_runtime().get(loop.session_id, record.confirmation_id)
+            original = confirmation_runtime.confirmation_service(cold).get(loop.session_id, record.confirmation_id)
             paths = [cfg.sessions_resolved / loop.session_id / 'confirmations' / name for name in ['events.jsonl', 'snapshot.json']]
             before = [p.read_bytes() for p in paths]
             assert validate_upload_object_binding_candidate(cold.context, original)
@@ -388,7 +389,7 @@ def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine,
     assert original_message['content'] == original
     assert all(old[k] == opened[k] for k in ('confirmation_id', 'version', 'options'))
 
-    store = loop._confirmation_runtime()._store(sid)
+    store = confirmation_runtime.confirmation_service(loop)._store(sid)
     events = store.events_path.read_bytes()
     snapshot = store.snapshot_path.read_bytes()
     own = cfg.sessions_resolved / sid
@@ -438,7 +439,7 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
         assert owner['source_data_identities']['m06_promo'] == before
     assert loop.context.workspace._publication_data_identity('m06_promo') == before
     assert not any(r['tool_name'] == 'reload_data' for r in loop.context.analysis_state.tool_receipts)
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
 
 
 
@@ -490,7 +491,7 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
     assert {name: loop.context.workspace._publication_data_identity(name) for name in originals} == originals
     assert read_answer(loop.session_id, old_answer_ref) == old_answer
     assert old_answer_path.read_bytes()==old_answer_bytes
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
 
 
 @pytest.mark.parametrize('original',[
@@ -522,7 +523,7 @@ def test_unnamed_input_cannot_authorize_an_arbitrary_alias_or_choose_old_object(
     assert state.tool_receipts==receipts
     assert next(r for r in state.answer_requirements if r['id']==owner_id)==owner
     assert all(path.read_bytes()==raw for path,raw in originals.items())
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
 
 
 def _single_business_upload(loop, amount, filename, *, dated=False):
@@ -615,7 +616,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         # proposal can only carry the actions that genuinely need the vote.
         assert {row['name'] for row in model.authorization_requests[0]['proposed_actions'].values()} <= {
             name for name, _ in actions}
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     return reference, answer
 
 
@@ -1061,7 +1062,7 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
                     state.save()
             assert cold.context.workspace._publication_source_identities() == before
             assert all(path.read_bytes() == raw for path, raw in originals.items())
-            assert not cold._confirmation_runtime()._store(cold.session_id).read_only().records
+            assert not confirmation_runtime.confirmation_service(cold)._store(cold.session_id).read_only().records
     Context().run(cold_third)
     assert get_current_context() is parent
     assert measurements and any(m['result'] == 'm06_promo' and m['own_input'] for m in measurements)
@@ -1288,7 +1289,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
             prompt = '让本业务将 m06_promo 来源改用已创建的 b_view，并报告其 amount 原合计。'
             suspended = cold.run_turn_structured(prompt)
             assert isinstance(suspended, SuspendedForConfirmation), suspended
-            service = cold._confirmation_runtime()
+            service = confirmation_runtime.confirmation_service(cold)
             card = service.get(cold.session_id, suspended.confirmation_id)
             assert card.source == 'native_business'
             assert card.resolution_params['business_task_binding']['data'] == 'm06_promo'
@@ -1371,7 +1372,7 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
         assert not changed and result['code'] in {'upload_object_selection','execution_not_authorized'}, result
     assert loop.context.workspace._publication_data_identity('m06_promo') == identity
     assert not any(r['tool_name'] == 'reload_data' for r in loop.context.analysis_state.tool_receipts)
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     assert answer_path.read_bytes() == answer_bytes and read_answer(loop.session_id, ref) == answer
 
 
@@ -1459,4 +1460,4 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     assert not any(r['tool_name'] == 'replace_current_analysis_source' for r in state.tool_receipts)
     assert read_answer(loop.session_id, original_ref) == original_answer
     assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_bytes
-    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records

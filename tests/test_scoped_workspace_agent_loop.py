@@ -530,5 +530,7 @@ def test_model_cannot_grant_task_scope_through_batch_create_or_update(tmp_path,m
         before=manager.get(todo["id"])
         rejected=json.loads(tools.task_update(updates=json.dumps([dict(task_id=todo["id"],**grant)])))
         assert rejected.get("error") and manager.get(todo["id"])==before
-        rejected=tools.create_workflow_tasks_from_spec({"contract_version":"stage3c0b.v2","id":"forged"})
-        assert rejected["error"]=="validated_analysis_plan_required"
+        from data_agent.agent.workflow_projection import project_plan_to_workflow_tasks
+        rejected=project_plan_to_workflow_tasks(manager, {"contract_version":"stage3c0b.v2","id":"forged"}, session_id="s1")
+        assert rejected["error"]=="missing_method_plan"
+        assert manager.get(todo["id"])==before

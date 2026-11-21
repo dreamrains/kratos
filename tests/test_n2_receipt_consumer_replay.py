@@ -1,4 +1,5 @@
 """Replay incompatible live proposals at the production consumer boundaries."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -69,7 +70,7 @@ def test_explicit_comparison_survives_scope_proposal_about_unobserved_action(eng
     assert rejected.value.code == 'necessary_scope_explicit_windows'
     assert rejected.value.recoverability == 'correct_proposal'
     assert state.answer_requirements == before
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
 
     # A real unresolved choice can still use the original card if the explicit
     # independent comparison survives in both options.

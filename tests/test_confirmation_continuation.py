@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
 import json
@@ -165,14 +166,14 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     if streaming:
         first = list(loop.stream_turn(content))
         assert len([e for e in first if e["type"] == "suspended"]) == 1 and not [e for e in first if e["type"] == "error"]
-        active = loop._confirmation_runtime().checkpoint(loop.session_id)
+        active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
         final = list(loop.resume_turn_streaming(active.confirmation_id, "split6", expected_version=active.version, idempotency_key="p3_once"))
         assert not [e for e in final if e["type"] in {"error", "suspended"}]
         body = "".join(e["text"] for e in final if e["type"] == "text_delta")
     else:
         first = loop.run_turn_structured(content)
         assert isinstance(first, SuspendedForConfirmation)
-        active = loop._confirmation_runtime().checkpoint(loop.session_id)
+        active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
         body = loop.resume_turn(active.confirmation_id, "split6", expected_version=active.version, idempotency_key="p3_once").content
     stored = load_session(loop.session_id)
     call_ids = [c["id"] for m in stored["messages"] if m["role"] == "assistant" for c in m.get("tool_calls", [])]
@@ -186,7 +187,7 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     # malformed options still cannot create an actionable record.
     assert len(malformed_ids) == len(malformed_results) == 1
     assert "option values must be unique" in str(malformed_results[0])
-    records = loop._confirmation_runtime()._store(loop.session_id).load_records()
+    records = confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     assert len(records) == 1 and next(iter(records.values())).response == "split6"
     last = next(m for m in reversed(stored["messages"]) if m.get("answer_ref"))
     answer = read_answer(loop.session_id, last["answer_ref"])

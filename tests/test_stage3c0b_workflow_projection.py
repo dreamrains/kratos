@@ -1,3 +1,4 @@
+from tests.support.plan_inputs import annotate_then_reconcile
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from tests.support.review_observation import observe_review
@@ -209,7 +210,7 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     assert len(initial)==2
     first=next(t for t in initial if t['step_id']=='rows')
     second=next(t for t in initial if t['step_id']=='mean')
-    assert manager.complete_matching_tasks_from_evidence(loop.session_id,{'claim':'completed','confidence':'high'})==[]
+    assert annotate_then_reconcile(manager, loop.session_id, {'claim':'completed','confidence':'high'})==[]
     assert manager.update(first['id'],status='completed') is None
     assert manager.update(second['id'],status='in_progress') is None
     actual_execute=registry.execute

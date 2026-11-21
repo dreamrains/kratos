@@ -1,4 +1,8 @@
 from __future__ import annotations
+
+from data_agent.agent import operation_effects
+
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.confirmation.models as _owned_models
 from typing import Any, Optional
 
@@ -20,7 +24,7 @@ from data_agent.agent.execution_authorization import (
     authorization_needed as _authorization_needed,
     require_tool_permission as _require_execution_permission,
     prompt_hint as _execution_permission_hint,
-    validate_execution_budget as _validate_execution_budget,
+    resolve_task_arguments as _resolve_task_arguments,
 )
 from data_agent.agent.request_context import current_request_message
 from data_agent.agent.publication.turns import dispatch_guard_identity as _frame_guard_identity
@@ -457,9 +461,6 @@ _protected_scope_guard, _scope_guard_dispatch = _create_scope_guard_descriptor(
 )
 
 
-def record_is_none(request_result) -> bool:
-    """True when a confirmation request produced no record to suspend on."""
-    return request_result.record is None
 
 
 def _provider_failure_detail(exc: BaseException, limit: int = 300) -> str:
@@ -595,8 +596,6 @@ class AgentLoop:
         # 注入 session_id 到 visualization/report/task_tools
         from data_agent.tools.visualization import set_chart_session
         set_chart_session(self.session_id)
-        from data_agent.tools.task_tools import set_task_session
-        set_task_session(self.session_id)
 
         # CLI pauser: set by repl.py to pause Live rendering during user input
         self.cli_pauser = None
@@ -1425,7 +1424,7 @@ class AgentLoop:
         if not isinstance(args,dict): return ""
         definition = registry.get(tool_name)
         binding = ({} if definition is not None and definition.declare is None else
-                   self._capture_tool_execution_binding(tool_name,args,capture_operation=False))
+                   operation_effects.capture_execution_binding(self, tool_name,args,capture_operation=False))
         from data_agent.agent.execution_scope import dataset_arguments_for_tool
         # This guard precedes native admission. The previous execution cursor
         # cannot describe a new call's inputs or grant its read permission.
@@ -1462,97 +1461,6 @@ class AgentLoop:
             self.messages.append({"role":"system","content":_WRAP_UP_GUARD_MESSAGE})
 
 
-    def _capture_tool_execution_binding(self, tool_name: str = "", arguments: dict | None = None, *, capture_operation: bool = True) -> dict:
-        """Capture the host plan and scope before a tool can advance the DAG."""
-        from copy import deepcopy
-        scope = self.context.workspace_scope
-        state = self.context.analysis_state
-        plan = (getattr(state, "analysis_plan", None) or {})
-        step = next((s for s in plan.get("method_plan", [])
-                     if scope is not None and scope.active and s.get("step_id") == scope.step_id), {})
-        from data_agent.agent.execution_scope import dataset_arguments_for_tool
-        names = (() if tool_name in {"load_data","reload_data","load_sql","read_file","list_files","list_skills","list_mcp_servers"} else self.context.workspace.list_datasets() if tool_name == "list_data" else scope.allowed_datasets if scope is not None and scope.active
-                 else self.context.workspace.list_datasets() if tool_name in {"run_python","interpret_dataset"}
-                 else dataset_arguments_for_tool(registry, tool_name, arguments or {}))
-        catalog = self.context.workspace._publication_catalog_result() if tool_name == "list_data" else None
-        from data_agent.tools.file_ops import _capture_file_binding
-        file_binding=_capture_file_binding(self.context,tool_name,arguments or {}) if tool_name in {"read_file","list_files"} else None
-        from data_agent.tools.skill_tools import _capture_skills_binding
-        skills_binding=_capture_skills_binding(self.context) if tool_name=="list_skills" else None
-        from data_agent.tools.mcp_tools import _capture_mcp_catalog_binding
-        mcp_binding=_capture_mcp_catalog_binding(self.context) if tool_name=="list_mcp_servers" else None
-        inputs = {name: identity for name in names
-                  if (identity := self.context.workspace.get_data_identity(name))}
-        from data_agent.agent.operation_effects import capture_operation_binding
-        from data_agent.agent.operation_contracts import RECORD_OPERATIONS, BUSINESS_OPERATIONS
-        capture_options = {'frame': self._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
-        if capture_operation and tool_name in RECORD_OPERATIONS.keys() | BUSINESS_OPERATIONS:
-            from data_agent.agent.request_context import current_request_message
-            from data_agent.agent.publication.contracts import digest
-            frame = self._active_request_frame
-            if frame is not None:
-                original = {'request_id': frame.request_id, 'content': frame.source_span()['text']}
-            else:
-                from data_agent.session.history import load_canonical_history
-                original = current_request_message(self.session_id, load_canonical_history(self.session_id).messages)
-            capture_options['request_origin'] = {'source_message_ref': original['request_id'],
-                                                'source_request_sha256': digest(original['content'])}
-        operation=capture_operation_binding(self.context,tool_name,arguments or {},**capture_options) if capture_operation else None
-        if operation is not None and tool_name=='withdraw_current_analysis':
-            from data_agent.tools.analysis_flow import _withdrawal
-            frame=self._active_request_frame
-            request=next(r for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
-            owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
-            operation['withdrawal']=_withdrawal(self,frame,owner,(arguments or {}).get('scope'))[1]
-        plan_locator = None
-        try:
-            admission = getattr(self, "_native_admission_state", None)
-            if (type(admission) is tuple and len(admission) == 3
-                    and admission[0] is self._active_request_frame
-                    and self._active_request_frame is not None and type(admission[2]) is dict):
-                metadata = admission[2].get("_formal_plan_artifact")
-                if (type(metadata) is dict and step
-                        and metadata.get("plan_id") == plan.get("id")
-                        and metadata.get("plan_sha256") == plan.get("plan_sha256")
-                        and metadata.get("step_id") == step.get("step_id")
-                        and metadata.get("method") == tool_name
-                        and metadata.get("method_parameters") == (arguments or {})):
-                    locator = metadata.get("locator")
-                    prefix = "sessions/" + self.session_id + "/analysis_flow/af_"
-                    if (type(locator) is dict and set(locator) == {"id", "path", "type", "sha256"}
-                            and all(type(locator[key]) is str for key in locator)
-                            and locator["type"] == "analysis_plan"
-                            and locator["id"].startswith("artifact_") and len(locator["id"]) == 33
-                            and all(c in "0123456789abcdef" for c in locator["id"][9:])
-                            and locator["path"].startswith(prefix) and locator["path"].endswith(".json")
-                            and len(locator["path"][len(prefix):-5]) == 40
-                            and all(c in "0123456789abcdef" for c in locator["path"][len(prefix):-5])
-                            and locator["sha256"].startswith("sha256:") and len(locator["sha256"]) == 71
-                            and all(c in "0123456789abcdef" for c in locator["sha256"][7:])):
-                        plan_locator = {key: locator[key] for key in ("id", "path", "type", "sha256")}
-        except Exception:
-            # Only optional new in-memory locator metadata; original binding
-            # construction and all original guards above remain outside.
-            plan_locator = None
-        return deepcopy({
-            **({"plan_artifact_locator": plan_locator} if plan_locator is not None else {}),
-            **({"producer_binding":{"session_id":self.session_id,"tool_name":tool_name,"arguments":deepcopy(arguments or {})}} if tool_name=="create_chart" else {}),
-            **({"operation_binding":operation} if operation is not None else {}),
-            **({"catalog_binding":catalog["binding"]} if catalog is not None else {}),
-            **({"file_binding":file_binding} if file_binding is not None else {}),
-            **({"skills_binding":skills_binding} if skills_binding is not None else {}),
-            **({"mcp_binding":mcp_binding} if mcp_binding is not None else {}),
-            "input_data_identities": catalog["data_identities"] if catalog is not None else inputs,
-            "plan_id": plan.get("id", ""),
-            "plan_sha256": plan.get("plan_sha256", ""),
-            "step_id": step.get("step_id", ""),
-            "task_id": scope.task_id if step else 0,
-            "task_plan_id": scope.plan_id if step else "",
-            "scope_fingerprint": catalog["binding"]["scope_fingerprint"] if catalog is not None else scope.fingerprint if scope is not None else "",
-            "requirement_ids": step.get("requirement_ids", []),
-            "required_delivery_ids": [d["id"] for d in step.get("required_deliveries", [])],
-            "execution_deliveries": step.get("required_deliveries", []),
-        })
 
     def _record_turn_tool_result(
         self,
@@ -1565,6 +1473,7 @@ class AgentLoop:
         execution_binding: dict | None = None,
     ) -> str:
         from data_agent.tools.registry import ToolResult
+        from data_agent.agent import request_requirements
         failed = ToolResult(summary=tool_msg_content, data=structured_data).is_error
         if not hasattr(self, "_turn_tools_used"):
             self._reset_turn_tracking()
@@ -1576,62 +1485,8 @@ class AgentLoop:
         if tool_name == "load_data" and not failed:
             self._turn_loaded_data = True
         state = getattr(self.context, "analysis_state", None)
-        if state is not None and execution_binding is not None and tool_name in {"load_data", "reload_data", "load_sql"}:
-            # A load attempt makes success evidence mandatory for this pending
-            # replacement even when a failure leaves the old identity intact.
-            # This annotates the existing goal; it is not another receipt ledger.
-            from copy import deepcopy
-            from data_agent.agent.request_requirements import target_datasets
-            before_requirements = deepcopy(state.answer_requirements)
-            for req in state.answer_requirements:
-                pending = req.get("source_binding", {})
-                name = (tool_args or {}).get("name", "main")
-                if req.get("lifecycle_status") == "active" and req["id"] in self.context.turn_requirement_ids and name in target_datasets(req):
-                    # Typed host ingestion failures belong to the existing goal,
-                    # not a fact receipt or a separate failure ledger.
-                    failure = structured_data if tool_name == "load_sql" and isinstance(structured_data, dict) else {}
-                    if failure.get("error_type") in {"sql_read_only_unsupported", "sql_read_only_unverified", "sql_read_only_violation"}:
-                        pending = req.setdefault("source_binding", {})
-                        pending.setdefault("load_failures", {})[name] = {"error_type": failure["error_type"], "reason": failure["error"]}
-                    elif not failed:
-                        pending.get("load_failures", {}).pop(name, None)
-                if req.get("lifecycle_status") == "active" and req["id"] in self.context.turn_requirement_ids and pending.get("status") == "pending" and name in target_datasets(req):
-                    pending["required_load_datasets"] = sorted(set(pending.get("required_load_datasets", [])) | {name})
-                    pending.get("verified_load_receipts", {}).pop(name, None)
-            if state.answer_requirements != before_requirements:
-                try: state.save()
-                except Exception:
-                    state.answer_requirements = before_requirements
-                    raise
-        # A typed, predeclared configuration/export failure belongs to its necessary
-        # delivery. It grants no successful receipt, effect or data claim.
-        from data_agent.agent.operation_contracts import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
-        if state is not None and execution_binding is not None and tool_name in MCP_CONFIG_OPERATIONS | CONVERSATION_OPERATIONS:
-            before_requirements = copy.deepcopy(state.answer_requirements)
-            spec = operation_spec(tool_name, tool_args or {})
-            bound = execution_binding.get("operation_binding", {})
-            exact = (bound.get("session_id") == self.session_id and bound.get("operation") == spec
-                     and bound.get("permission_scope") == ("configured_global_mcp" if tool_name in MCP_CONFIG_OPERATIONS else "current_session_conversation_export"))
-            failure = structured_data if isinstance(structured_data, dict) else {}
-            if exact:
-                for req in state.answer_requirements:
-                    if req.get("lifecycle_status") != "active" or req["id"] not in execution_binding.get("requirement_ids", []):
-                        continue
-                    for delivery in req.get("necessary_deliveries", []):
-                        if (delivery["id"] not in execution_binding.get("required_delivery_ids", [])
-                                or delivery["kind"] != "operation" or delivery["scope"].get("operation") != spec):
-                            continue
-                        failures = req.setdefault("source_binding", {}).setdefault("operation_failures", {})
-                        if failure.get("error_type") in ({"mcp_server_not_found", "mcp_config_write_failed"} if tool_name in MCP_CONFIG_OPERATIONS else {"conversation_export_failed"}):
-                            failures[delivery["id"]] = {"operation": spec, "code": failure["error_type"], "reason": failure["error"]}
-                        elif not failed:
-                            failures.pop(delivery["id"], None)
-            if state.answer_requirements != before_requirements:
-                try:
-                    state.save()
-                except Exception:
-                    state.answer_requirements = before_requirements
-                    raise
+        request_requirements.record_input_attempt(self.context, tool_name, tool_args, structured_data, failed=failed, execution_binding=execution_binding)
+        request_requirements.record_operation_delivery_failure(self.context, tool_name, tool_args, structured_data, failed=failed, execution_binding=execution_binding)
         if state is not None and tool_name=="create_chart" and execution_binding is not None:
             from data_agent.agent.publication.deliveries import record_chart_delivery_failure
             record_chart_delivery_failure(self.context,execution_binding,tool_args or {},structured_data,
@@ -1652,30 +1507,8 @@ class AgentLoop:
                                requirement_ids=[], required_delivery_ids=[])
             input_identities = binding.pop("input_data_identities", {})
             args = dict(tool_args or {})
-            from data_agent.agent.operation_contracts import OPERATION_TOOLS, DATASET_OPERATIONS
-            nondata_operation=tool_name in OPERATION_TOOLS-DATASET_OPERATIONS
-            dataset_refs = [
-                str(args[key])
-                for key in ("name", "data", "source", "other_name", "save_as")
-                if not nondata_operation and isinstance(args.get(key), str) and args[key].strip()
-            ]
-            if tool_name == "list_data":
-                dataset_refs.extend(input_identities)
-            if tool_name=="transform_data":
-                from data_agent.tools.data_transform import _transform_sources
-                dataset_refs.extend(_transform_sources(args))
-            if tool_name in {"load_data","reload_data","load_sql"}:
-                dataset_refs.append(args.get("name","main"))
-            if isinstance(args.get("datasets"), str):
-                dataset_refs.extend(name.strip() for name in args["datasets"].split(",") if name.strip())
-            actual_reads = (structured_data or {}).get("dataset_reads") if tool_name in {"run_python","interpret_dataset"} else None
-            if isinstance(actual_reads, list):
-                dataset_refs.extend(name for name in actual_reads if isinstance(name, str) and name)
-            if isinstance(structured_data, dict):
-                for key in ("dataset", "derived_dataset"):
-                    if isinstance(structured_data.get(key), str):
-                        dataset_refs.append(structured_data[key])
-            dataset_refs = list(dict.fromkeys(dataset_refs))
+            dataset_refs, identities = operation_effects.receipt_data_provenance(
+                self.context, tool_name, args, structured_data, input_identities)
             detail_ref: dict[str, str] = {}
             structured_result_sha256 = ""
             if structured_data is not None:
@@ -1699,22 +1532,6 @@ class AgentLoop:
                         "Structured result detail persistence failed",
                         extra={"extra_data": {"tool": tool_name, "error": str(exc)}},
                     )
-            identities = {
-                name: self.context.workspace.get_data_identity(name) for name in dataset_refs
-                if self.context.workspace.get_data_identity(name)
-            }
-            for name in dataset_refs:
-                expected = input_identities.get(name)
-                if expected:
-                    if self.context.workspace._receipt_identity_matches(name, expected):
-                        identities[name] = expected
-                    else:
-                        identities.pop(name, None)
-            if isinstance(actual_reads, list):
-                captured = input_identities if tool_name=="interpret_dataset" else structured_data.get("dataset_read_identities") or {}
-                identities = {name: captured[name] for name in actual_reads
-                              if isinstance(name, str) and isinstance(captured.get(name), dict)
-                              and self.context.workspace._receipt_identity_matches(name, captured[name])}
             receipt = add_receipt({
                 "tool_name": tool_name,
                 **binding,
@@ -1735,23 +1552,7 @@ class AgentLoop:
                 except Exception as exc:
                     logger.warning("Derived contract unavailable; original operation receipt retained",
                         extra={"extra_data":{"receipt_id":receipt_id,"error":str(exc)}})
-            if receipt_id and execution_binding is not None and tool_name in {"load_data","reload_data","load_sql"}:
-                # Only a successful host load can verify a pending replacement's
-                # new source. Older goals and already frozen plans are untouched.
-                before_requirements=deepcopy(state.answer_requirements)
-                try:
-                    for req in state.answer_requirements:
-                        pending=req.get("source_binding",{})
-                        if req.get("lifecycle_status")!="active" or req["id"] not in self.context.turn_requirement_ids or pending.get("status")!="pending": continue
-                        from data_agent.agent.request_requirements import target_datasets
-                        for name in target_datasets(req):
-                            identity=self.context.workspace._publication_data_identity(name)
-                            if name==args.get("name","main") and identity and self.context.workspace._receipt_identity_matches(name,identities.get(name,{})):
-                                pending.setdefault("verified_load_receipts",{})[name]=receipt_id
-                    if state.answer_requirements!=before_requirements: state.save()
-                except Exception:
-                    state.answer_requirements=before_requirements
-                    raise
+            request_requirements.bind_successful_input_receipt(self.context, tool_name, args, identities, receipt_id, execution_binding=execution_binding)
             if receipt_id:
                 self.context.turn_receipt_ids.append(receipt_id)
             turn_state = getattr(self.context, "turn_state", None)
@@ -1856,310 +1657,12 @@ class AgentLoop:
             return f"{original}\n\n{confirmation}"
         return confirmation
 
-    def _confirmation_runtime(self):
-        from data_agent.agent.confirmation.runtime import build_action_registry
-        from data_agent.agent.confirmation.service import ConfirmationService
 
-        sessions_root = get_config().sessions_resolved
-        cached = getattr(self, "_confirmation_service", None)
-        cached_root = getattr(self, "_confirmation_service_root", None)
-        if cached is None or cached_root != sessions_root:
-            cached = ConfirmationService(
-                sessions_root,
-                action_registry=build_action_registry(),
-            )
-            self._confirmation_service = cached
-            self._confirmation_service_root = sessions_root
-        return cached
 
-    def _suspend_for_confirmation_request(
-        self,
-        request: _owned_models.UserConfirmationRequired,
-        *,
-        turn_id: str,
-        frame=None,
-    ) -> _owned_models.SuspendedForConfirmation:
-        from data_agent.agent.confirmation.models import ConfirmationStatus
-        from data_agent.agent.confirmation.policy import RequestDisposition
-        from data_agent.agent.confirmation.runtime import build_direct_question_candidate, confirmation_record_to_loop_result
-        from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
 
-        business_candidate=getattr(request,'business_candidate',None)
-        if business_candidate is not None:
-            from data_agent.agent.confirmation.models import QuestionCandidate
-            from data_agent.agent.publication.answer_source import business_task_binding
-            if (not isinstance(business_candidate,QuestionCandidate) or business_candidate.source!='native_business'
-                    or business_candidate.session_id!=self.session_id):
-                raise ValueError('Business confirmation does not match current original tasks.')
-            binding = business_candidate.resolution_params.get('business_task_binding', {})
-            if binding != business_task_binding(self.context, unfinished=binding.get('unfinished', False),
-                                                data=binding.get('data')):
-                raise ValueError('Business confirmation does not match current original tasks.')
-            return self._request_confirmation_candidate(business_candidate)
-        service = self._confirmation_runtime()
-        if request.upload_object_binding:
-            from data_agent.agent.publication.contracts import ContractError
-            if any((request.question, request.options, request.context, request.multi_select,
-                    request.confirmation_type, request.blocking_reason, request.state_updates,
-                    request.related_task_id, request.related_spec_id, request.measurement_mapping,
-                    request.reuse_decision_id, request.necessary_scope)):
-                raise ContractError('upload_object_binding', '附件对象提议不能混用其他确认或状态动作。')
-            from data_agent.session.uploads import build_upload_object_binding_candidate
-            from data_agent.agent.publication.turns import RequestFrame
-            candidate = build_upload_object_binding_candidate(self, frame or RequestFrame.capture(self),
-                request.upload_object_binding, turn_id=turn_id)
-            return self._request_confirmation_candidate(candidate)
-        if request.necessary_scope:
-            from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
-            from data_agent.agent.publication.turns import RequestFrame
-            candidate=build_necessary_scope_candidate(self,frame or RequestFrame.capture(self),
-                request.necessary_scope,turn_id=turn_id)
-            return self._request_confirmation_candidate(candidate)
-        # A top-level model mapping cannot cancel unresolved batch members.
-        # Batch mappings stay unassessed; the existing per-question gate owns them.
-        if request.measurement_mapping and not request.context:
-            from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
-            try:
-                from data_agent.agent.publication.contracts import strict_loads
-                target = (strict_loads(request.measurement_mapping) if isinstance(request.measurement_mapping,str)
-                          else request.measurement_mapping)
-            except (TypeError, ValueError):
-                target = None
-            if not isinstance(target, dict) or (set(target) - {"source_message_ref"}) not in (
-                {"exact_span", "dataset", "column"},
-                {"exact_span", "dataset", "column", "cost_scopes"},
-                {"exact_span", "dataset", "column", "x_column", "x_start", "x_end"},
-            ):
-                return "该指标映射未通过宿主校验；保持单位未评估。"
-            span = target["exact_span"]
-            if not isinstance(span, str):
-                return "该指标映射未通过宿主校验；保持单位未评估。"
-            messages = [dict(message) for message in self.messages if isinstance(message, dict)]
-            # A confirmation response is not a new canonical request. Keep the
-            # exact original frame across serial questions and cold resumes.
-            source_ref = target.get("source_message_ref") or (
-                frame.request_id if frame is not None else current_request_message(
-                    self.session_id, messages).get("request_id")
-            )
-            if not isinstance(source_ref, str):
-                return "该指标映射未通过宿主校验；保持单位未评估。"
-            history = CanonicalHistorySnapshot(
-                messages, len(messages), _history_sha256(messages), len(messages),
-            )
-            if target.get("cost_scopes"):
-                from data_agent.agent.local_analysis_permission import require_current_formula_source
-                require_current_formula_source(self, target["dataset"])
-            # Refresh the real task permission before the producer reads a frame.
-            self.__context_operation("refresh")
-            candidate = build_measurement_mapping_candidate(
-                session_id=self.session_id, turn_id=turn_id,
-                workspace=self.context.workspace, canonical_history=history,
-                source_message_ref=source_ref, exact_span=span,
-                dataset=target["dataset"], column=target["column"],
-                x_column=target.get("x_column", ""),
-                x_start=target.get("x_start"), x_end=target.get("x_end"),
-                cost_scopes=target.get("cost_scopes"),
-            )
-            if candidate is None:
-                return "该指标映射未通过宿主校验；保持单位未评估。"
-        else:
-            candidate = build_direct_question_candidate(
-                session_id=self.session_id,
-                turn_id=turn_id,
-                message_version=len(self.messages),
-                request=request,
-            )
-        return self._request_confirmation_candidate(candidate)
 
-    def _request_confirmation_candidate(self, candidate):
-        from dataclasses import replace
-        from data_agent.agent.confirmation.models import ConfirmationStatus
-        from data_agent.agent.confirmation.policy import RequestDisposition
-        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
-        from data_agent.agent.confirmation.runtime import bind_confirmation_candidate
-        if (candidate.source == 'host_upload_object_binding.v1'
-                or candidate.spec_version == 'upload_object_binding.v1'):
-            from data_agent.session.uploads import validate_upload_object_binding_candidate
-            from data_agent.agent.publication.contracts import ContractError
-            if (candidate.source != 'host_upload_object_binding.v1'
-                    or candidate.spec_version != 'upload_object_binding.v1'
-                    or not validate_upload_object_binding_candidate(self, candidate)):
-                raise ContractError('upload_object_binding', '附件对象原问、票据或目标绑定已失效。')
-        scope = self.__context_operation("refresh")
-        request_id = getattr(self,"_publication_turn_id",candidate.turn_id)
-        candidate = bind_confirmation_candidate(candidate, context=self.context,
-            scope=scope, request_id=request_id)
-        service = self._confirmation_runtime()
-        self._expire_stale_confirmation_bindings(service, scope, request_id=request_id)
-        from data_agent.agent.confirmation.runtime import bind_referenced_decision
-        candidate = bind_referenced_decision(candidate, service=service, context=self.context,
-            scope=scope, request_id=request_id)
-        candidate = replace(candidate,continuation_context={
-            "turn_id":getattr(self,"_publication_turn_id",candidate.turn_id),
-            "request_id":current_request_message(self.session_id, self.messages).get("request_id"),
-            "requirement_ids":list(self.context.turn_requirement_ids),
-            "receipt_ids":list(self.context.turn_receipt_ids),
-            "tracking":self._continuation_tracking(),
-            "execution":self.context.turn_state.checkpoint() if self.context.turn_state is not None else None})
-        request_result = service.request(candidate)
 
-        def log_decision(suspended):
-            binding = candidate.resolution_params.get("host_binding", {})
-            # A grouped policy reason can embed original questions and answers.
-            reason = ("Member decisions: " + request_result.disposition.value
-                      if candidate.resolution_params.get("question_bindings")
-                      else request_result.reason)
-            logger.info("Confirmation decision", extra={"extra_data": {
-                "event": "confirmation_decision", "producer": candidate.source,
-                "disposition": request_result.disposition.value,
-                "reason": reason, "suspended": suspended,
-                "scope_summary": {
-                    "requirement_count": len(self.context.turn_requirement_ids),
-                    "object_count": len(binding.get("objects", [])),
-                    "bound": binding.get("status") == "host_bound",
-                    "data_version": candidate.data_version,
-                    "spec_version": candidate.spec_version}}})
 
-        # IC2/设计§5：REUSED 恢复既有答案，不对旧 resolved record 再悬挂；
-        # advisory/rejected 同样以一次正常工具响应继续本轮。
-        if (
-            request_result.disposition == RequestDisposition.REUSED
-            or record_is_none(request_result)
-        ):
-            from data_agent.agent.confirmation.decision import is_method_approval_shaped
-            turn_state = getattr(self.context, "turn_state", None)
-            if (request_result.disposition != RequestDisposition.REUSED
-                    and is_method_approval_shaped(candidate) and turn_state is not None):
-                # Wording cannot buy another allowance for the same irrelevant
-                # permission under the current host-owned goal/plan/scope.
-                host_scope = {"kind": "nonblocking_method_permission",
-                    "operation": candidate.operation,
-                    "requirement_ids": sorted(self.context.turn_requirement_ids),
-                    "requirement_revision": self.context.analysis_state.requirement_revision,
-                    "plan_id": (self.context.analysis_state.analysis_plan or {}).get("id", ""),
-                    "data_version": candidate.data_version, "spec_version": candidate.spec_version}
-                if turn_state.record_nonblocking_permission(host_scope):
-                    from data_agent.agent.execution_control import BudgetExceeded
-                    self._close_tools_on_budget_exhaustion(BudgetExceeded(
-                        "通用方法许可重复询问已耗尽现有无效调用额度；保留已核结果与未决缺口。",
-                        code="repeated_nonblocking_permission"))
-            log_decision(False)
-            return self._nonblocking_confirmation_response(request_result)
-
-        record = request_result.record
-        checkpoint = service.checkpoint(self.session_id, eligible_ids={record.confirmation_id})
-        if checkpoint is not None and checkpoint.confirmation_id == record.confirmation_id:
-            record = checkpoint
-        elif record.status == ConfirmationStatus.PENDING:
-            record = service.get(self.session_id, record.confirmation_id)
-            if record.status == ConfirmationStatus.PENDING:
-                raise RuntimeError(
-                    f"confirmation {record.confirmation_id} was not suspended"
-                )
-
-        result = confirmation_record_to_loop_result(
-            record,
-            {"messages": self._serialize_messages()},
-        )
-        log_decision(isinstance(result, _owned_models.SuspendedForConfirmation))
-        return result
-
-    def _nonblocking_confirmation_response(self, request_result) -> str:
-        """Tool-response text for advisory/reused/rejected confirmation results."""
-        from data_agent.agent.confirmation.policy import RequestDisposition
-
-        if (
-            request_result.disposition == RequestDisposition.REUSED
-            and request_result.reused_confirmation_id
-        ):
-            try:
-                service = self._confirmation_runtime()
-                reused = service.get(self.session_id, request_result.reused_confirmation_id)
-                answer = reused.response if reused is not None else None
-                original_question = reused.question if reused is not None else ""
-                question_id = getattr(request_result, "reused_question_id", "")
-                if question_id and reused is not None:
-                    from data_agent.agent.confirmation.decision import resolved_question_records
-                    member = next((r for r in resolved_question_records(reused)
-                                   if r.resolution_params.get("_question_id") == question_id), None)
-                    answer = member.response if member is not None else None
-                    original_question = member.question if member is not None else ""
-            except Exception:
-                answer = None
-            if answer not in (None, "", [], {}):
-                return (
-                    f"此前的回答仍然适用（原问题：{original_question}）：{json.dumps(answer, ensure_ascii=False, default=str)}。"
-                    "如业务口径已变化，请说明新的具体口径。"
-                )
-        return (
-            f"该问题无需用户确认：{request_result.reason}。"
-            "请直接继续当前任务；只有当具体业务口径（分母/时间窗/人群/成本范围等）"
-            "确实缺失且会改变结论时才询问用户。"
-        )
-
-    def _suspend_for_required_question_payload(
-        self,
-        payload: dict[str, Any],
-        *,
-        source: str,
-        operation: str,
-        producer_spec_version: str = "",
-    ) -> _owned_models.SuspendedForConfirmation | None:
-        from data_agent.agent.confirmation.runtime import build_required_question_candidate
-
-        candidate = build_required_question_candidate(
-            session_id=self.session_id,
-            turn_id=str(payload.get("confirmation_type") or operation or "auto_required_question"),
-            message_version=len(self.messages),
-            request=payload,
-            source=source,
-            operation=operation or "auto_required_question",
-        )
-        if producer_spec_version:
-            from dataclasses import replace
-            candidate = replace(candidate, spec_version=producer_spec_version)
-        result = self._request_confirmation_candidate(candidate)
-        return result if isinstance(result, _owned_models.SuspendedForConfirmation) else None
-
-    def _expire_stale_confirmation_bindings(self, service, scope, request_id=None):
-        from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
-        from data_agent.agent.request_requirements import confirmation_ids_for_request
-        from data_agent.agent.confirmation.models import ConfirmationStatus
-        if request_id is None:
-            request_id = getattr(self,"_publication_turn_id",None)
-        records = service._store(self.session_id).load_records()
-        eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages, records, include_retired=True)
-        for record in records.values():
-            if ((eligible is None or record.confirmation_id in eligible)
-                    and record.status in {ConfirmationStatus.PENDING, ConfirmationStatus.SUSPENDED}
-                    and not confirmation_binding_is_current(record, context=self.context, scope=scope, request_id=request_id)):
-                service.expire(self.session_id, record.confirmation_id, record.version,
-                    "confirmation_host_binding_changed: 本次请求、原需求、相关对象版本或原权限已变化，未应用用户回答。")
-
-    def _runtime_confirmation_checkpoint(self, *, scope=None) -> _owned_models.SuspendedForConfirmation | None:
-        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
-        from data_agent.agent.request_requirements import confirmation_ids_for_request
-
-        service = self._confirmation_runtime()
-        records = service._store(self.session_id).load_records()
-        if not records:
-            return None
-        # Tool admission already owns a fresh pre-execution snapshot. A
-        # second refresh here must not consume the guard checkpoint or turn
-        # a transient authoritative error into permission to execute.
-        scope = self.__context_operation('refresh') if scope is None else scope
-        if scope.phase == 'error':
-            return None  # Preserve both the error and the durable card.
-        self._expire_stale_confirmation_bindings(service, scope)
-        records = service._store(self.session_id).load_records()
-        eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages, records)
-        record = service.checkpoint(self.session_id, eligible_ids=eligible)
-        if record is None:
-            return None
-        return confirmation_record_to_loop_result(
-            record,
-            {"messages": self._serialize_messages()},
-        )
 
     def _suspended_event(self, susp: _owned_models.SuspendedForConfirmation) -> dict[str, Any]:
         confirmation_id = susp.confirmation_id or susp.suspension_id
@@ -2179,265 +1682,10 @@ class AgentLoop:
             "related_spec_id": susp.related_spec_id,
         }
 
-    def _runtime_suspension_for_resume(
-        self,
-        confirmation_id: str,
-    ) -> _owned_models.SuspendedForConfirmation | None:
-        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
-        from data_agent.agent.confirmation_policy import is_obsolete_confirmation_record
 
-        try:
-            record = self._confirmation_runtime().get(self.session_id, confirmation_id)
-        except KeyError:
-            return None
-        if is_obsolete_confirmation_record(record):
-            return None
-        return confirmation_record_to_loop_result(
-            record,
-            {"messages": self._serialize_messages()},
-        )
 
-    def _load_confirmation_for_resume(
-        self,
-        confirmation_id: str,
-    ) -> _owned_models.SuspendedForConfirmation | None:
-        return self._runtime_suspension_for_resume(confirmation_id)
 
-    def _rootless_control_checkpoint(self, record):
-        """Recognize an original durable control capture, never a new budget grant.
 
-        Called only with the record just read by the real confirmation service.
-        Current source/ACL/version/answer checks remain at their original owners.
-        """
-        from collections.abc import Mapping
-        from data_agent.agent.publication.contracts import digest, encode
-        from data_agent.agent.request_context import ORIGIN
-
-        prepared = record.continuation_context
-        # ConfirmationRecord owns an outer MappingProxyType, not the JSON
-        # snapshot's dict. Keep that actual typed-record protocol intact.
-        if (record.session_id != self.session_id or not isinstance(prepared, Mapping)
-                or not isinstance(prepared.get('turn_id'), str) or not prepared['turn_id']):
-            return False
-        state = self.context.analysis_state
-        requirements = getattr(state, 'answer_requirements', None)
-        if (not isinstance(requirements, list) or any(not isinstance(r, dict)
-                or not isinstance(r.get('id'), str) or not r['id'] for r in requirements)):
-            return False
-        # A native root with its flag removed is still a native request. Its
-        # frozen deterministic ID cannot become a component result identity.
-        native = {'request_root', 'execution_authorization', 'budget_selection',
-                  'business_request', 'business_requirement_id', 'confirmed_necessary_scope'}
-        if (getattr(state, 'active_business_requirement_id', None)
-                or any(r.get('semantic_kind') == 'request' or native.intersection(r) for r in requirements)):
-            return False
-        live = self.context.turn_state
-        if live is not None and any(hasattr(live, key) for key in
-                ('_budget_policy_origin', '_authorization_pending_binding')):
-            return False
-        execution = prepared.get('execution')
-        checkpoint_state = execution.get('state') if isinstance(execution, Mapping) else None
-        if (not isinstance(execution, Mapping) or execution.get('schema') != 'turn_execution_checkpoint.v1'
-                or not isinstance(checkpoint_state, Mapping)
-                or not isinstance(checkpoint_state.get('budget'), Mapping)):
-            return False  # Existing from_checkpoint still owns typed corruption.
-        params = record.resolution_params
-        if not isinstance(params, Mapping) or any(key in params for key in ('necessary_scope', 'measurement_mapping', 'business_task_binding')):
-            return False
-        captured = prepared.get('requirement_ids')
-        if (not isinstance(captured, list) or any(not isinstance(rid, str) or not rid for rid in captured)
-                or len(captured) != len(set(captured))):
-            return False
-        binding = params.get('host_binding')
-        if not isinstance(binding, dict) or binding.get('session_id') != self.session_id:
-            return False
-        if not captured:
-            # Original unbound control question: later version/current-request
-            # checks still expire stale occurrences before any state action.
-            return (set(binding) == {'status', 'session_id', 'request_id'}
-                and binding['status'] == 'request_only' and binding['request_id'] == prepared['turn_id']
-                and record.resolution_action == 'record_confirmation_answer'
-                and not params.get('state_updates'))
-        if binding.get('status') != 'host_bound':
-            return False
-        originals = binding.get('requirements')
-        sources = binding.get('requirement_sources')
-        if (not isinstance(originals, list) or not isinstance(sources, list)
-                or any(not isinstance(r, dict) or not isinstance(r.get('id'), str)
-                    or not r['id'] for r in [*originals, *sources])
-                or len(originals) != len(captured) or len(sources) != len(captured)
-                or {r.get('id') for r in originals} != set(captured)
-                or {r.get('id') for r in sources} != set(captured)):
-            return False
-        current = {r.get('id'): r for r in requirements}
-        if len(current) != len(requirements):
-            return False
-        for rid in captured:
-            requirement = current.get(rid)
-            source = next(r for r in sources if r['id'] == rid)
-            original = next(r for r in originals if r['id'] == rid)
-            if (requirement is None or requirement.get('origin') != ORIGIN
-                    or requirement.get('semantic_kind') != 'result'
-                    or set(original) != {'id', 'business_scope'} or not isinstance(original['business_scope'], dict)
-                    or set(source) != {'id', 'source_message_ref', 'source_start', 'source_end', 'original_text'}
-                    or not isinstance(source['source_message_ref'], str) or not source['source_message_ref']
-                    or type(source['source_start']) is not int or type(source['source_end']) is not int
-                    or not isinstance(source['original_text'], str)
-                    or not 0 <= source['source_start'] < source['source_end']
-                    or source['source_end'] - source['source_start'] != len(source['original_text'])):
-                return False
-            native_id = 'rq_' + digest(encode([self.session_id, source['source_message_ref'], 'request'])).removeprefix('sha256:')[:20]
-            if rid == native_id:
-                return False
-        # This establishes original capture provenance only. Do not compare
-        # current source text/scope/ACL here and steal the old binding refusal.
-        return True
-
-    def _resolve_runtime_confirmation(
-        self,
-        susp: _owned_models.SuspendedForConfirmation,
-        user_response: str,
-        *,
-        expected_version: int | None = None,
-        idempotency_key: str = "",
-    ) -> _owned_models.SuspendedForConfirmation:
-        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
-
-        confirmation_id = susp.confirmation_id or susp.suspension_id
-        service = self._confirmation_runtime()
-        record = service.get(self.session_id, confirmation_id)
-        rootless_control = self._rootless_control_checkpoint(record)
-        if any(r.get('request_root') for r in self.context.analysis_state.answer_requirements):
-            from data_agent.agent.request_requirements import confirmation_ids_for_request
-            from data_agent.agent.confirmation.service import ConfirmationVersionConflict
-            eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages,
-                {record.confirmation_id: record})
-            if eligible is None or record.confirmation_id not in eligible:
-                # Check before restoring tracking/budget or applying any answer.
-                # Another business's temporary scope cannot expire this record.
-                raise ConfirmationVersionConflict('确认不属于当前原请求或其实际选定业务；未恢复旧续接或应用回答。')
-        prepared = record.continuation_context
-        if prepared:
-            from data_agent.agent.confirmation.models import ConfirmationStatus
-            from data_agent.agent.confirmation.service import ConfirmationVersionConflict
-            # The original typed terminal failure closes this continuation.
-            # Replaying a completed answer is safe; re-entering failed work is not.
-            if record.status!=ConfirmationStatus.SUSPENDED:
-                from data_agent.session.history import request_message_owners
-                from data_agent.session.public_messages import _expanded_public_history
-                history = _expanded_public_history(self.messages, self.session_id, strict=True)
-                source = current_request_message(self.session_id, self.messages).get('request_id')
-                same_request = any(r['id'] in prepared['requirement_ids'] and r.get('request_root')
-                    and r.get('source_message_ref') == source for r in self.context.analysis_state.answer_requirements)
-                failed = same_request and any(m.get('execution_error') or
-                    (m.get('tool_issue', {}).get('fault_scope') == 'turn' and m['tool_issue'].get('recoverability') == 'stop')
-                    for owner, m in request_message_owners(history) if owner == source)
-                if failed:
-                    from data_agent.agent.publication.runtime import resumed_answer
-                    if resumed_answer(self,confirmation_id) is None:
-                        raise ConfirmationVersionConflict('原确认续接已失败并关闭；未继续调用或重置原执行额度。')
-            from data_agent.agent.confirmation.service import ConfirmationVersionConflict
-            cold=not hasattr(self,'_turn_tools_used')
-            if cold:
-                # Initialize before any request frame exists. A first receipt
-                # must never reset the restored canonical request identity.
-                self._reset_turn_tracking()
-            restore_execution=cold or getattr(self,'_publication_turn_id',None)!=prepared['turn_id'] or self.context.turn_state is None
-            if prepared.get('execution') is not None and restore_execution:
-                restored_execution=TurnExecutionState.from_checkpoint(prepared['execution'])
-                if not rootless_control:
-                    _validate_execution_budget(self, state=restored_execution)
-                self.context.turn_state=restored_execution
-                tracking=prepared.get('tracking',{})
-                if set(tracking)-set(self._continuation_tracking_fields):
-                    raise ConfirmationVersionConflict('原确认执行记录字段不可核，未恢复执行。')
-                for name,value in tracking.items():
-                    expected=getattr(self,name,None)
-                    if isinstance(expected,set):value=set(value)
-                    elif expected is not None and type(value) is not type(expected):
-                        raise ConfirmationVersionConflict('原确认执行记录类型不可核，未恢复执行。')
-                    setattr(self,name,copy.deepcopy(value))
-            elif self.context.turn_state is None:
-                from data_agent.agent.publication.runtime import resumed_answer
-                if resumed_answer(self,confirmation_id) is None:
-                    raise ConfirmationVersionConflict('原确认缺少可核执行预算，未重置额度或继续调用。')
-            self._publication_turn_id = prepared["turn_id"]
-            self.context.turn_requirement_ids = list(prepared["requirement_ids"])
-            self.context.turn_receipt_ids = list(prepared["receipt_ids"])
-            if not rootless_control:
-                _validate_execution_budget(self)
-        version = int(record.version if expected_version is None else expected_version)
-        idempotency_key = str(idempotency_key or "").strip()
-        response_text = str(user_response or "").strip()
-        lowered = response_text.lower()
-
-        from data_agent.agent.confirmation.models import ConfirmationStatus
-        from data_agent.agent.confirmation.service import ConfirmationVersionConflict
-        from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
-        if (lowered not in {"skipped", "cancelled"} and record.status == ConfirmationStatus.SUSPENDED
-                and version == record.version):
-            # CLI resumes after _loop has restored the caller's context. Replay
-            # the original owner before checking its exact metadata/permissions.
-            with self.__context_operation("use"):
-                binding_current = confirmation_binding_is_current(
-                    record, context=self.context, scope=self.__context_operation("refresh"),
-                    request_id=getattr(self,"_publication_turn_id",None), explicit_resume=True)
-                from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current
-                if binding_current and record.source == REWRITE_CHOICE:
-                    selected = _owned_models.normalize_confirmation_answer(record, response_text)
-                    binding_current = selected_rewrite_is_current(self, record, selected)
-            if not binding_current:
-                service.expire(self.session_id, confirmation_id, record.version,
-                    "confirmation_host_binding_changed: 原需求、相关对象版本或原权限已变化，未应用用户回答。")
-                raise ConfirmationVersionConflict("确认绑定的需求、相关对象版本或原权限已变化；原回答未应用，请按当前范围重新提问。")
-
-        if lowered == "skipped":
-            operation = "skip"
-            answer: Any = "skipped"
-            resolved = service.skip(
-                self.session_id,
-                confirmation_id,
-                version,
-                idempotency_key,
-            )
-        elif lowered == "cancelled":
-            operation = "cancel"
-            answer = "cancelled"
-            resolved = service.cancel(
-                self.session_id,
-                confirmation_id,
-                version,
-                idempotency_key,
-            )
-        else:
-            operation = "answer"
-            answer = self._normalise_runtime_answer(record, user_response)
-            resolved = service.respond(
-                self.session_id,
-                confirmation_id,
-                answer,
-                version,
-                idempotency_key,
-            )
-
-        return confirmation_record_to_loop_result(
-            resolved,
-            {"messages": self._serialize_messages()},
-        )
-
-    @staticmethod
-    def _normalise_runtime_answer(record: Any, user_response: Any) -> Any:
-        from data_agent.agent.confirmation.models import AnswerMode
-
-        if record.answer_mode == AnswerMode.MULTI_SELECT:
-            if isinstance(user_response, (list, tuple)):
-                return [str(value).strip() for value in user_response if str(value).strip()]
-            return [
-                part.strip()
-                for part in str(user_response or "").split(",")
-                if part.strip()
-            ]
-        return str(user_response or "").strip()
 
     @staticmethod
     def _confirmation_response_key(
@@ -2610,11 +1858,11 @@ class AgentLoop:
         from data_agent.agent.request_context import bind_confirmation_request, current_request_root
         from data_agent.agent.confirmation.runtime import original_confirmation_request
 
-        record = self._load_confirmation_for_resume(confirmation_id)
+        record = confirmation_runtime.load_suspension(self, confirmation_id)
         if record is None:
             yield
             return
-        stored = self._confirmation_runtime().get(self.session_id, confirmation_id)
+        stored = confirmation_runtime.confirmation_service(self).get(self.session_id, confirmation_id)
         state = self.context.analysis_state
         active = current_request_root(state, self.messages)
         prepared = stored.continuation_context
@@ -2662,15 +1910,15 @@ class AgentLoop:
     def _prepare_confirmation_resume(self, confirmation_id, answer, *, expected_version, idempotency_key):
         from data_agent.agent.publication.runtime import resumed_answer
 
-        susp = self._load_confirmation_for_resume(confirmation_id)
+        susp = confirmation_runtime.load_suspension(self, confirmation_id)
         if susp is None:
             raise ValueError(f"runtime confirmation {confirmation_id} not found")
-        susp = self._resolve_runtime_confirmation(susp, answer,
+        susp = confirmation_runtime.resolve_confirmation(self, susp, answer,
             expected_version=expected_version, idempotency_key=idempotency_key)
         replay = resumed_answer(self, confirmation_id)
         if replay is not None:
             return None, replay
-        record = self._confirmation_runtime().get(self.session_id, confirmation_id)
+        record = confirmation_runtime.confirmation_service(self).get(self.session_id, confirmation_id)
         if record.resolution_params.get("question_bindings"):
             answer = record.response
         self._resolve_confirmation(susp, answer)
@@ -2710,7 +1958,7 @@ class AgentLoop:
         self._resumed_business_confirmation_id = ""
         for step_id in sorted(getattr(self, '_turn_owned_step_ids', ())):
             self._record_owned_step(step_id)
-        record=self._confirmation_runtime().get(self.session_id,susp.confirmation_id or susp.suspension_id)
+        record=confirmation_runtime.confirmation_service(self).get(self.session_id,susp.confirmation_id or susp.suspension_id)
         if record is not None and record.source=='native_business':
             self._resumed_business_confirmation_id=record.confirmation_id
             return
@@ -2811,7 +2059,7 @@ class AgentLoop:
         """Refresh the live projection of the one service-owned resolution."""
         from data_agent.agent.analysis_state import load_analysis_state
         from data_agent.agent.confirmation.models import ConfirmationStatus
-        record = self._confirmation_runtime().get(self.session_id, susp.confirmation_id or susp.suspension_id)
+        record = confirmation_runtime.confirmation_service(self).get(self.session_id, susp.confirmation_id or susp.suspension_id)
         if record.status not in {ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
             raise RuntimeError("confirmation has no durable user resolution")
         live = self.context.analysis_state
@@ -3023,7 +2271,7 @@ class AgentLoop:
         if question is None:
             return None
         from data_agent.agent.publication.contracts import digest
-        return self._suspend_for_required_question_payload(question,
+        return confirmation_runtime.suspend_required_question(self, question,
             source='native_input_fields', operation='data_quality_confirmation',
             producer_spec_version='cleaning_fields.v1:' + digest(question['business_scope']))
 
@@ -3095,7 +2343,8 @@ class AgentLoop:
     def _invoke_tool_prepared(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
                      _require_permission=_require_execution_permission, *, on_input_preparation=None, _admission_error=None,
                      _scope_code=_protected_scope_guard.__code__, _permission_code=_require_execution_permission.__code__,
-                     _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__):
+                     _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__,
+                     _resolve_tasks=_resolve_task_arguments,_resolve_tasks_code=_resolve_task_arguments.__code__):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
@@ -3114,6 +2363,7 @@ class AgentLoop:
         try:
             with self._tool_lock:
                 if (_scope_guard.__code__ is not _scope_code or _require_permission.__code__ is not _permission_code
+                        or _resolve_tasks.__code__ is not _resolve_tasks_code
                         or _frame_guards.__code__ is not _frame_guards_code
                         or _frame_guards(type(frame)) != frame.guards_json):
                     raise ContractError('execution_authorization_owner', '真实派发守卫或许可所有者已变化。')
@@ -3128,6 +2378,7 @@ class AgentLoop:
                 frame.require_offered_tool(self, registry, tc.name)
                 from data_agent.agent.execution_authorization import canonical_action_arguments
                 args = canonical_action_arguments(self, tc.name, args)
+                args,task_binding = _resolve_tasks(self,frame,tc,args)
                 definition = registry.get(tc.name)
                 errors = definition.argument_errors(args)
                 if errors:
@@ -3150,7 +2401,7 @@ class AgentLoop:
                         raise
                     permission_error = exc
                 if tc.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
-                    suspension = self._runtime_confirmation_checkpoint(scope=pre_scope)
+                    suspension = confirmation_runtime.confirmation_checkpoint(self, scope=pre_scope)
                     if suspension is not None:
                         self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
                             'content': 'Suspended for user confirmation. confirmation_id=' + (suspension.confirmation_id or suspension.suspension_id)})
@@ -3201,17 +2452,26 @@ class AgentLoop:
                         'requirement_ids':[root['id']], 'required_delivery_ids':[],
                         'execution_deliveries':[], 'input_data_identities':{}}
                 else:
-                    binding = self._capture_tool_execution_binding(tc.name, args)
+                    binding = operation_effects.capture_execution_binding(self, tc.name, args)
                 if isinstance(admission, dict):
                     binding.update(plan_id='', plan_sha256='', step_id='', task_id=0, task_plan_id='', **admission)
                 request=next(r for r in self.context.analysis_state.answer_requirements
                     if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
                 binding['request_requirement_id']=request['id']
+                binding.update(task_binding)
                 binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
                 if turn_state is not None:
                     turn_state.record_tool_call(tc.name, args, source_version=source_version)
             with self.__context_operation("use"), bind_turn_owner(self, frame):
                 result = registry.execute(tc.name, args)
+                if tc.name in {'task_create','task_get','task_update'} and not result.is_error:
+                    from data_agent.agent.operation_effects import capture_task_result_binding
+                    try:
+                        binding['task_result_state']=capture_task_result_binding(self.context,tc.name,result.data)
+                    except ContractError as exc:
+                        # Keep the real execution and bytes; unavailable source
+                        # proof prevents its promotion to a formal effect.
+                        binding['task_result_state_error']=exc.as_tool_error(phase='execution')
             with self._tool_lock:
                 if (tc.name in {'withdraw_current_analysis','replace_current_analysis_source'} and not result.is_error
                         and isinstance(result.data,dict) and result.data.get('status') in {'withdrawn','source_replaced'}):
@@ -3226,7 +2486,7 @@ class AgentLoop:
         except _owned_models.UserConfirmationRequired as exc:
             with self._tool_lock:
                 try:
-                    suspension = self._suspend_for_confirmation_request(exc, turn_id=tc.id,frame=frame)
+                    suspension = confirmation_runtime.suspend_confirmation(self, exc, turn_id=tc.id,frame=frame)
                 except (ContractError, ConfirmationContractError) as error:
                     if isinstance(error,ConfirmationContractError):
                         error=ContractError('confirmation_contract',str(error),fault_scope='call',recoverability='correct_proposal')
@@ -3385,6 +2645,7 @@ class AgentLoop:
         from contextvars import copy_context
         from concurrent.futures import ThreadPoolExecutor
         from data_agent.tools.registry import get_read_only_tools
+        response.request_frame.bind_proposed_actions(response.tool_calls)
         calls = self._ordered_dispatch_calls(response.tool_calls)
         from data_agent.agent.publication.contracts import ContractError
         # Inspect the whole batch before any proposal can write. Each dispatch
@@ -3430,7 +2691,8 @@ class AgentLoop:
                 if (call.id not in proposal_errors
                         and not registry.get(call.name).argument_errors(call.arguments)):
                     try:
-                        bind_start_obligations(self, response.request_frame, call.arguments)
+                        bind_start_obligations(self, response.request_frame, call.arguments,
+                                               proposed_calls=response.request_frame.proposed_actions)
                         continue
                     except ContractError as exc:
                         proposal_errors[call.id] = exc
@@ -3602,7 +2864,7 @@ class AgentLoop:
             from data_agent.agent.publication.answer_source import provided_outputs
             _microcompact(self.session_id, self.messages, provided=provided_outputs(self))
 
-            blocked_confirmation = self._runtime_confirmation_checkpoint()
+            blocked_confirmation = confirmation_runtime.confirmation_checkpoint(self)
             if blocked_confirmation is not None:
                 yield self._suspended_event(blocked_confirmation)
                 return
@@ -3712,6 +2974,8 @@ class AgentLoop:
                     if final_text is None:
                         continue
                 except ContractError as exc:
+                    from data_agent.agent.publication.turns import record_terminal_failure
+                    record_terminal_failure(self,response,exc)
                     shell_errors = {'typed_terminal_required', 'typed_terminal_envelope', 'invalid_json', 'duplicate_json_key',
                                     'invalid_unicode', 'typed_terminal_schema', 'terminal_parts_repair',
                                     'execution_rewrite_scope'}
@@ -3745,7 +3009,7 @@ class AgentLoop:
                     yield {"type": "error", "message": "本轮已停止。", "code": "cancelled"}
                     return
                 assistant_msg["content"] = final_text
-                blocked_confirmation = self._runtime_confirmation_checkpoint()
+                blocked_confirmation = confirmation_runtime.confirmation_checkpoint(self)
                 if blocked_confirmation is not None:
                     rejected = dict(assistant_msg)
                     rejected["publication_rejected"] = True

@@ -1,4 +1,5 @@
 """Confirmation conflict, stale versions, and recovery through the HTTP entry point."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import hashlib
 import io
@@ -66,7 +67,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"experiment.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket;capture["ticket"]=ticket
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]}));capture["first"]=first
         active=http.get("/api/sessions/"+sid).get_json()["active_confirmation"];assert active,first
-        loop=manager.get(sid);record=loop._confirmation_runtime().get(sid,active["confirmation_id"]);capture["original_record"]=record.to_dict()
+        loop=manager.get(sid);record=confirmation_runtime.confirmation_service(loop).get(sid,active["confirmation_id"]);capture["original_record"]=record.to_dict()
         assert record.source=="host_necessary_scope.v1", "the public question proposes; the original request and real user choice own scope"
         events_path=cfg.sessions_resolved/sid/"confirmations/events.jsonl"
         before=events_path.read_bytes();calls_before=list(model.calls)
@@ -92,7 +93,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
             monkeypatch.setattr(ConfirmationStore,"append",injected);bad=payload(active);action_before=list(action_calls)
         rejected=_askq_events(http.post("/api/chat/resume",json=bad));capture["rejected"]=rejected
         if mode.startswith("write_"):monkeypatch.setattr(ConfirmationStore,"append",append)
-        capture["record_after_rejected"]=manager.get(sid)._confirmation_runtime().get(sid,active["confirmation_id"]).to_dict();capture["before_events_hex"]=before.hex();capture["after_rejected_events_hex"]=events_path.read_bytes().hex();save()
+        capture["record_after_rejected"]=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active["confirmation_id"]).to_dict();capture["before_events_hex"]=before.hex();capture["after_rejected_events_hex"]=events_path.read_bytes().hex();save()
         assert [d["status"] for e,d in rejected if e=="turn_end"]==["failed"], "A stale/conflicting/faulted response cannot report completed."
         assert model.calls==calls_before
         if not mode.startswith("write_"):
@@ -132,10 +133,10 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
             assert [d["status"] for e,d in resumed if e=="turn_end"]==["failed"]
             assert not action_calls and model.calls==calls_before
             assert not manager.get(sid).context.analysis_state.accepted_answers
-            assert manager.get(sid)._confirmation_runtime().get(sid,active["confirmation_id"]).status.value=="response_received"
+            assert confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active["confirmation_id"]).status.value=="response_received"
             capture["recovery_scope"]="fail-closed orphan preserved; automatic completion is not assessed";save();return
         if mode=="write_after_resolved":
-            record=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+            record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id'])
             assert len(fired)==1 and record.status.value=='resolved' and record.response=='last_7_vs_previous_7'
             assert len(action_calls)==1 and model.calls==calls_before and model.calls.count('compare_periods')==0
             assert [d['status'] for e,d in resumed if e=='turn_end']==['failed']
@@ -143,7 +144,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
             replay=_askq_events(http.post('/api/chat/resume',json=payload(active)));capture['replay']=replay
             assert [d['status'] for e,d in replay if e=='turn_end']==['failed']
             assert model.calls==calls_before and len(action_calls)==1 and events_path.read_bytes()==closed_events
-            assert encode(manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id']).to_dict()['continuation_context'])==continuation
+            assert encode(confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()['continuation_context'])==continuation
             assert not manager.get(sid).context.analysis_state.accepted_answers
             assert not any(m.get('answer_ref') for m in load_session(sid)['messages'])
             capture['recovery_scope']='Original action resolved once; failed continuation remains closed without another model/action call.';save();return
@@ -167,7 +168,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
     capture["exported"]=exported;save()
     assert exported.get("status")=="exported",exported
     md=(cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_bytes();assert answer["body"] in md.decode("utf-8").replace("\r\n","\n")
-    capture.update(answer=answer,refreshed=refreshed,view=view,state=loop.context.analysis_state.to_dict(),identity=identity,record=loop._confirmation_runtime().get(sid,active["confirmation_id"]).to_dict(),after_events_hex=events_path.read_bytes().hex());save();(out/(stem+".md")).write_bytes(md)
+    capture.update(answer=answer,refreshed=refreshed,view=view,state=loop.context.analysis_state.to_dict(),identity=identity,record=confirmation_runtime.confirmation_service(loop).get(sid,active["confirmation_id"]).to_dict(),after_events_hex=events_path.read_bytes().hex());save();(out/(stem+".md")).write_bytes(md)
     if mode=="legacy_collision":
         current=load_canonical_history(sid)
         capture["historical_after"]={"messages":current.messages,"sha256":current.sha256}

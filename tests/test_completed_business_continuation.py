@@ -3,6 +3,7 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -48,6 +49,8 @@ class ContentOnlyContinuation(_NativeProductModel):
         self.reject_text = reject_text
         self.deliver_median = deliver_median
         self.pending_original = pending_original
+        self.review_originals.add(PARTIAL_REQUEST if pending_original else '请报告 orders 的 amount 合计，并保留原来源。')
+        self.review_texts.update({content,content.replace(MISSING_MEDIAN,''),MISSING_MEDIAN,UNSUPPORTED_METHOD})
 
     def chat(self, *args, **kwargs):
         system = kwargs.get('system', args[1] if len(args)>1 else '')
@@ -354,6 +357,9 @@ class ExactContinuationRewrite(_NativeProductModel):
             authorization_permissions=('tool_search','read_file'))
         self.answer = answer
         self.paragraph = paragraph
+        self.review_originals.update({'请报告 orders 的 amount 合计，并保留原来源。',
+            '好的，继续。', '继续查看原结果。', '仅将刚才的复述按原口径重新表述，不新增计算。'})
+        self.review_texts.add(paragraph)
 
     def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.execution_authorization import authorization_response, is_authorization_request
@@ -540,7 +546,7 @@ def completed_confirmed_original(engine, monkeypatch):
     suspended = observed_turn(loop,original)
     assert isinstance(suspended, SuspendedForConfirmation), suspended
     assert 'describe_dataset' not in model.calls
-    record = loop._confirmation_runtime().checkpoint(loop.session_id)
+    record = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     result = loop.resume_turn(record.confirmation_id, 'confirm_scope', expected_version=record.version,
         idempotency_key='complete_original_sum_scope')
     state = loop.context.analysis_state

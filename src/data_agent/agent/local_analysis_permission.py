@@ -171,7 +171,7 @@ def _requested_load(root, name, tickets):
 
 
 def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, child_permission=None,
-                                   staged_inputs=(), authorized_sources=None, planned_sources=()):
+                                   staged_inputs=(), authorized_sources=None, planned_sources=(), planned_registration=()):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -303,6 +303,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
     if (name in {'describe_dataset', 'compare_periods', 'create_chart'} and isinstance(dataset, str)
             and dataset in original
             and root.get('business_requirement_id') != root['id']
+            and dataset not in planned_registration
             and not (name == 'describe_dataset' and original[dataset] == replacement.get(dataset)
                      and committed_replacement_effect(loop, root, dataset))):
         raise ContractError('business_binding_required', '该来源须先完成本轮登记，再派发实际计算或制图。',

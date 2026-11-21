@@ -12,6 +12,7 @@
 9. _process_answer 纯逻辑测试（无 IO）
 10. 边界情况：无效编号、空选项、超长文本
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import json
 import pytest
@@ -412,7 +413,7 @@ class TestCliSuspensionHandling:
                 execution=loop.context.turn_state
                 assert execution is not None
                 state=execution.checkpoint()["state"]
-                susp=loop._suspend_for_confirmation_request(UserConfirmationRequired(question="Q1; Q2",options=[],context=json.dumps(questions),confirmation_type="metric_scope"),turn_id=loop._publication_turn_id)
+                susp=confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question="Q1; Q2",options=[],context=json.dumps(questions),confirmation_type="metric_scope"),turn_id=loop._publication_turn_id)
                 assert isinstance(susp,SuspendedForConfirmation)
                 observed.update(susp=susp,execution=execution,state=state)
                 return susp
@@ -430,7 +431,7 @@ class TestCliSuspensionHandling:
         multiple.assert_called_once_with(observed["visible"]);single.assert_not_called()
         assert execute.call_count==2
         susp=observed["susp"]
-        record=loop._confirmation_runtime().get(loop.session_id,susp.confirmation_id)
+        record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,susp.confirmation_id)
         assert record.status.value=="resolved"
         assert [item["answer"] for item in json.loads(record.response)]==["A1","B2"]
         assert record.continuation_context["execution"]["state"]==observed["state"]
@@ -448,7 +449,7 @@ class TestCliSuspensionHandling:
                 execution=loop.context.turn_state
                 assert execution is not None
                 state=execution.checkpoint()["state"]
-                susp=loop._suspend_for_confirmation_request(UserConfirmationRequired(question="Pick many",options=[{"label":"A"},{"label":"B"}],multi_select=True,confirmation_type="metric_scope"),turn_id=loop._publication_turn_id)
+                susp=confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question="Pick many",options=[{"label":"A"},{"label":"B"}],multi_select=True,confirmation_type="metric_scope"),turn_id=loop._publication_turn_id)
                 assert isinstance(susp,SuspendedForConfirmation)
                 observed.update(susp=susp,execution=execution,state=state)
                 return susp
@@ -459,7 +460,7 @@ class TestCliSuspensionHandling:
             result=loop.run_turn("Pick many")
         assert result=="done" and single.call_args.kwargs["multi_select"] is True
         assert execute.call_count==2
-        record=loop._confirmation_runtime().get(loop.session_id,observed["susp"].confirmation_id)
+        record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,observed["susp"].confirmation_id)
         assert record.response==["A","B"]
         assert record.continuation_context["execution"]["state"]==observed["state"]
         assert record.continuation_context["turn_id"]==loop._publication_turn_id

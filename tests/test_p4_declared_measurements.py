@@ -1,3 +1,4 @@
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -120,9 +121,12 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
     payload = json.loads(draft(snapshot))
     from data_agent.agent.publication.contracts import ContractError
     payload['sections'][0]['parts'].append(_d7_percent_part(snapshot,points))
-    with pytest.raises(ContractError) as rejected:
-        compose_component(PublicationService(snapshot, auditor=accept_all),sections=payload['sections'])
-    assert rejected.value.code=='answer_reference_unit'
+    submitted=deepcopy(payload['sections'][0]['parts'][-1])
+    answer=compose_component(PublicationService(snapshot, auditor=accept_all),sections=payload['sections']).as_dict()
+    assert any(issue['code']=='answer_reference_unit' and issue.get('submitted_part')==submitted
+               for issue in answer['issues']),answer['issues']
+    assert 'D7 为 10%，这是已核原观测。' not in answer['body']
+    assert answer['source_snapshot']==snapshot.as_dict()
 
 
 @pytest.mark.parametrize('fault', ['response', 'dataset', 'column', 'version', 'source_sha'])
@@ -144,7 +148,7 @@ def test_forged_declaration_candidate_cannot_create_or_change_an_owner(engine, f
     else:parameters['source_declaration']['source_sha256'] = 'sha256:' + '0' * 64
     files = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'confirmations').iterdir() if p.is_file()}
     with pytest.raises(ConfirmationAnswerError):
-        loop._confirmation_runtime().bind_source_declaration(replace(candidate, resolution_params=parameters))
+        confirmation_runtime.confirmation_service(loop).bind_source_declaration(replace(candidate, resolution_params=parameters))
     assert all(p.read_bytes() == raw for p, raw in files.items())
 
 
@@ -223,7 +227,7 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     model.coalesce_tools={'start_analysis','ask_user_question','curve_fitting'}
     loop.client = loop.auxiliary_llm_client = model
     loop.run_turn_structured('请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
-    active = loop._confirmation_runtime().checkpoint(loop.session_id)
+    active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert active is not None and active.status.value == 'suspended'
     assert len(model.authorization_requests)==1
     assert {p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()}=={'ask_user_question','curve_fitting'}

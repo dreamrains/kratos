@@ -1,4 +1,5 @@
 """Original file and SQL sources, bound delivery, replacement, and restart."""
+from data_agent.agent import operation_effects
 
 import hashlib
 import json
@@ -19,19 +20,26 @@ from tests.support.publication_runtime import (
 from tests.test_trusted_publication_semantics import engine
 
 
-def test_rehearsal_reads_exact_shared_business_and_delivery_scopes_from_public_view():
-    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    scopes=[{"datasets":["original"],"metrics":["amount"]},
-            {"datasets":["original"],"parameters":{"period_a":"2026-09-01~2026-09-02","period_b":"2026-09-03~2026-09-04"},"quantity":"sum"}]
-    view={"snapshot_digest":"frozen","requirements":[],"claims":[],"artifacts":[],
-          "model_view_schema":"publication_model_view.v1","catalog_context":{"scopes":scopes},
-          "execution_targets":[{"id":"original_goal","business_scope_ref":0,"necessary_deliveries":[{"id":"original_delivery","scope_ref":1}]}]}
-    before=deepcopy(view)
-    decoded=ScriptedClient._current_host_snapshot([],"</accepted_answer_contract>\n"+encode(view))
-    target=decoded["execution_targets"][0]
-    assert target["business_scope"]==scopes[0] and target["necessary_deliveries"][0]["scope"]==scopes[1]
-    assert "business_scope_ref" not in target and "scope_ref" not in target["necessary_deliveries"][0]
-    assert decoded["snapshot_digest"]==view["snapshot_digest"] and view==before
+def test_current_model_view_preserves_exact_shared_scope_and_parameters(engine):
+    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import native_tool_receipt, kernel_request_frame
+    loop, _ = engine
+    kernel_request_frame(loop, ['start_analysis','describe_dataset'], '报告当前orders的记录数和amount合计。')
+    native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets':['orders']})
+    native_tool_receipt(loop, 'automatic', 'describe_dataset',
+                        {'name':'orders','record_count':True,'sum_columns':['amount']})
+    view=json.loads(publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
+    assert view['model_view_schema']=='publication_model_view.v3'
+    rows=[dict(zip(view['claim_fields'], values)) for values in view['claims']]
+    sums=[row for row in rows if row['label']=='amount：sum']
+    assert len(sums)==1
+    row=sums[0]
+    scope=view['catalog_context']['scopes'][row['scope_ref']]
+    assert scope['dataset']=='orders'
+    target=view['catalog_context']['targets'][row['target_ref']]
+    assert target['tool']=='describe_dataset' and target['statistic']=='sum' and target['metric']=='amount'
+    if 'parameters_ref' in target:
+        assert view['catalog_context']['parameters'][target['parameters_ref']]['sum_columns']==['amount']
 
 
 @pytest.mark.parametrize("fmt,replace,fault", [(f, r, "") for f in ["csv", "tsv", "excel", "json", "jsonl"] for r in [False, True]] + [("csv", True, f) for f in ["clean", "derive", "persist", "meta", "trust", "state"]])
@@ -396,7 +404,7 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
     req["business_scope"] = {"datasets": ["sql_retry"] + (["second"] if other_failed else [])}
     def run(name, connection, query):
         args = {"name": name, "connection_string": connection, "query": query}
-        binding = loop._capture_tool_execution_binding("load_sql", args)
+        binding = operation_effects.capture_execution_binding(loop, "load_sql", args)
         result = registry.execute("load_sql", args)
         try: structured = result.data or json.loads(result.summary)
         except ValueError: structured = None

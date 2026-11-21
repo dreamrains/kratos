@@ -1,6 +1,8 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -237,10 +239,10 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
     suspended=None
     if case=="high_risk":
         payload={"question":"amount单位仍需原业务确认","confirmation_type":"scope_confirmation","blocking_reason":"原清洗记录指出amount风险，当前交付依赖该字段。","options":[{"label":"元","value":"yuan"},{"label":"暂不确认","value":"unconfirmed"}]}
-        if route=="automatic":suspended=loop._suspend_for_required_question_payload(payload,source="native_input_fields",operation="scope_confirmation")
+        if route=="automatic":suspended=confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="scope_confirmation")
         else:
             try:ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
-            except UserConfirmationRequired as signal:suspended=loop._suspend_for_confirmation_request(signal,turn_id=loop._publication_turn_id)
+            except UserConfirmationRequired as signal:suspended=confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
         assert isinstance(suspended,SuspendedForConfirmation)
         rid,raw,summary="",None,"not dispatched: pending actual confirmation"
     else:
@@ -253,7 +255,7 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
     snap=component_snapshot(loop);host=snap.as_dict();body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     (tmp_path/"i12-cross.json").write_text(json.dumps({"route":route,"case":case,"raw":raw,"summary":summary,"host":host,"body":body,"error":error,"confirmation":vars(suspended) if suspended else None,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert not host["requirements"][0]["claim_ids"] and host["requirements"][0]["pending_deliveries"]
-    if case=="high_risk":assert not loop.context.analysis_state.tool_receipts and loop._confirmation_runtime().checkpoint(loop.session_id)
+    if case=="high_risk":assert not loop.context.analysis_state.tool_receipts and confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
 
 
 @pytest.mark.parametrize("audit",["accept","reject"])
@@ -865,25 +867,25 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     payload=dict(question='本次orders合计采用哪个观测窗口？',confirmation_type='time_window',options=[dict(label='第一周',value='2026-10-01~2026-10-07'),dict(label='前两周',value='2026-10-01~2026-10-14')],blocking_reason='窗口实质影响当前合计。')
     def invoke(args):
         with use_agent_context(loop.context):
-            if route=='automatic':return loop._suspend_for_required_question_payload(args,source='native_input_fields',operation='time_window')
+            if route=='automatic':return confirmation_runtime.suspend_required_question(loop, args,source='native_input_fields',operation='time_window')
             try:ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args)
-            except UserConfirmationRequired as request:return loop._suspend_for_confirmation_request(request,turn_id=loop._publication_turn_id)
+            except UserConfirmationRequired as request:return confirmation_runtime.suspend_confirmation(loop, request,turn_id=loop._publication_turn_id)
             raise AssertionError('Original ask signal missing')
     original=None
     if case in {'reused','stale'}:
-        invoke(payload);service=loop._confirmation_runtime();original=service.checkpoint(loop.session_id);service.respond(loop.session_id,original.confirmation_id,payload['options'][0]['value'],original.version,'answer_once')
+        invoke(payload);service=confirmation_runtime.confirmation_service(loop);original=service.checkpoint(loop.session_id);service.respond(loop.session_id,original.confirmation_id,payload['options'][0]['value'],original.version,'answer_once')
         if case=='stale':
             with use_agent_context(loop.context):loop.context.workspace.add('orders',pd.DataFrame(dict(day=pd.date_range('2026-10-08',periods=7),amount=[20]*7)))
         loop._publication_turn_id='next_occurrence'
     if case=='advisory':
         from data_agent.agent.confirmation.models import ConfirmationContractError
         payload=dict(question='是否同意使用这个内部方法？',confirmation_type='method_confirmation',options=[dict(label='同意',value='yes')])
-        before=loop._confirmation_runtime()._store(loop.session_id).read_only().records
+        before=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
         caplog.clear()
         with pytest.raises(ConfirmationContractError):invoke(payload)
-        assert loop._confirmation_runtime()._store(loop.session_id).read_only().records==before
+        assert confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records==before
         assert not [q for q in caplog.records if q.getMessage()=='Confirmation decision']
-        assert loop._confirmation_runtime().checkpoint(loop.session_id) is None
+        assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
         (tmp_path/'o03-o04.json').write_text(json.dumps(dict(route=route,case=case,
             retired_contract='method_confirmation',decision_events=[],suspended=False,Provider=0),ensure_ascii=False),encoding='utf-8')
         return
@@ -895,8 +897,8 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     event=events[0];assert event['event']=='confirmation_decision' and event['producer']==('native_input_fields' if route=='automatic' else 'ask_user_question')
     assert event['disposition']==expected and event['suspended']==suspended==capture['expected_suspended'] and event['reason']
     assert event['scope_summary']['requirement_count']==1 and 'data_version' in event['scope_summary'] and 'spec_version' in event['scope_summary']
-    if case=='reused':assert loop._confirmation_runtime().checkpoint(loop.session_id) is None
-    if case=='stale':assert result.confirmation_id!=original.confirmation_id and loop._confirmation_runtime().get(loop.session_id,original.confirmation_id).response==payload['options'][0]['value']
+    if case=='reused':assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
+    if case=='stale':assert result.confirmation_id!=original.confirmation_id and confirmation_runtime.confirmation_service(loop).get(loop.session_id,original.confirmation_id).response==payload['options'][0]['value']
 
 
 @pytest.mark.parametrize('size',['small','medium','large'])

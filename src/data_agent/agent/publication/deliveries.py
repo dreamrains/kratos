@@ -369,11 +369,39 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
         scope_owned=set()
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
             scope_owned = current_receipts(req['business_requirement_id'])
-        for delivery in req.get("necessary_deliveries",[]):
+        from data_agent.agent.request_requirements import business_delivery_proposals
+        proposals=business_delivery_proposals(req)
+        for delivery in [*req.get("necessary_deliveries",[]),*proposals]:
             if delivery['kind'] in _owned_analysis_plan_contracts.OPEN_KINDS:
                 continue
             delivery_scope_owned=scope_owned
             need = delivery['id']
+            from data_agent.agent.request_requirements import request_analysis_delivery_bindings
+            proposed_sources,_=request_analysis_delivery_bindings(req)
+            proposed=next((origin for origin in req.get('request_obligations',()) if origin['delivery']['id']==need),None)
+            matching_rows=rows
+            if proposed is not None:
+                continuation=req.get('business_continuation',{})
+                delivery_scope_owned=current_receipts(continuation.get('owner_id',req.get('business_requirement_id',req['id'])))
+                expected={**expected,**proposed_sources}
+                if delivery['kind']=='operation':
+                    # Same canonical proposed action, not a tool-name permit.
+                    # Keep physical receipt IDs unchanged; only this semantic
+                    # proposal's matching view names its exact successful call.
+                    matching_rows=[]
+                    for row in rows:
+                        if row['kind']=='operation' and len(row['receipt_ids'])==1:
+                            receipt=receipts[row['receipt_ids'][0]]
+                            operation=row.get('operation');call_id=receipt.get('tool_call_id')
+                            if receipt.get('task_action_binding'):
+                                from data_agent.agent.operation_effects import task_approved_operation
+                                approved=task_approved_operation(ctx,receipt)
+                                operation=approved['operation'];call_id=approved['call_id']
+                            if (receipt.get('request_requirement_id')==req['id']
+                                    and call_id==proposed.get('action_call_id') and operation==delivery['scope']['operation']
+                                    and receipt['id'] in delivery_scope_owned):
+                                row=dict(row,operation=operation,declared_delivery_ids=[*row['declared_delivery_ids'],need])
+                        matching_rows.append(row)
             if req.get('request_root') and not req.get('confirmed_necessary_scope'):
                 proof=amendment_ownership.get((req['id'],need))
                 if (proof is not None and proof['delivery']==delivery
@@ -382,7 +410,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                         and proof['source_data_identities']=={n:expected.get(n)
                             for n in delivery['scope']['datasets']}):
                     delivery_scope_owned = current_receipts(proof['business_requirement_id'])
-            candidates = [r for r in rows if matches(delivery, r, expected,
+            candidates = [r for r in matching_rows if matches(delivery, r, expected,
                 explicit=bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
                 and (not r.get('source_message_ref') or r['source_message_ref'] == req['source_message_ref'])]
             from data_agent.agent.publication.source_archives import trust_delivery_gap

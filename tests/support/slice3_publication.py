@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent import operation_effects
+
 import json
 
 from data_agent.tools.registry import registry
@@ -86,7 +88,7 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
 
 def _p1_original_call(loop,route,tool,args):
     assert route in {"direct","registry"}, "Receipt kernels use direct/registry;normal AgentLoop is verified separately."
-    binding=loop._capture_tool_execution_binding(tool,args);plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
+    binding=operation_effects.capture_execution_binding(loop, tool,args);plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
     binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
     call=registry.get(tool).func(**args) if route=="direct" else registry.execute(tool,args)
     summary=call if isinstance(call,str) else call.summary

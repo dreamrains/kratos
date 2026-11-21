@@ -320,7 +320,7 @@ def test_host_plan_rejects_missing_dependency_before_writing(bound_goal_plan, mo
     writes = []
     monkeypatch.setattr("data_agent.tools.analysis_flow._current_state", lambda: state)
     monkeypatch.setattr("data_agent.tools.analysis_flow._write_analysis_artifact", lambda *args: writes.append(args))
-    monkeypatch.setattr("data_agent.tools.task_tools.create_workflow_tasks_from_spec", lambda *args: writes.append(args))
+    monkeypatch.setattr("data_agent.agent.workflow_projection.project_plan_to_workflow_tasks", lambda *args, **kwargs: writes.append(args))
     with pytest.raises(ContractError) as caught:
         commit_analysis_plan(plan)
     assert caught.value.code == "unknown_evidence_dependency"

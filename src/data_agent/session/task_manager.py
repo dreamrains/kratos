@@ -10,6 +10,8 @@ from typing import Optional
 import json
 import threading
 import uuid
+import hashlib
+import logging
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -123,16 +125,70 @@ class TaskManager:
         return self.dir / f"task_{tid}.json"
 
     def _load(self, tid: int) -> dict:
-        p = self._path(tid)
-        if not p.exists():
-            raise ValueError(f"Task {tid} not found")
-        return self._normalize(json.loads(p.read_text(encoding="utf-8")))
+        with self._authority_lock:
+            p = self._path(tid)
+            if not p.exists():
+                raise ValueError(f"Task {tid} not found")
+            task = json.loads(p.read_text(encoding="utf-8"))
+            if "instance_id" not in task:
+                self.migrate_task_instances()
+                task = json.loads(p.read_text(encoding="utf-8"))
+            self._require_instance(task)
+            return self._normalize(task)
+
+    @staticmethod
+    def _require_instance(task: dict) -> None:
+        instance = task.get("instance_id")
+        if (not isinstance(instance, str) or len(instance) != 32
+                or any(c not in "0123456789abcdef" for c in instance)):
+            raise ValueError("Existing task instance identity is invalid")
 
     def _save(self, task: dict) -> None:
-        task = self._normalize(task)
-        self._path(task["id"]).write_text(
-            json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        from data_agent.utils.atomic_files import write_text_atomic
+        with self._authority_lock:
+            task = self._normalize(task)
+            path = self._path(task["id"])
+            stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            if stored is not None and 'instance_id' not in stored:
+                self.migrate_task_instances()
+                stored = json.loads(path.read_text(encoding="utf-8"))
+            task.setdefault("instance_id", stored['instance_id'] if stored is not None else uuid.uuid4().hex)
+            self._require_instance(task)
+            if stored is not None and stored['instance_id'] != task['instance_id']:
+                raise ValueError("An existing task instance cannot be replaced")
+            write_text_atomic(path, json.dumps(task, ensure_ascii=False, indent=2))
+
+    def migrate_task_instances(self) -> dict:
+        """Give existing task data stable identities without changing its scope or status."""
+        with self._authority_lock:
+            paths = sorted(self.dir.glob("task_*.json"))
+            before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+            changed = []
+            try:
+                with self.plan_transaction():
+                    for path in paths:
+                        task = json.loads(path.read_text(encoding="utf-8"))
+                        if type(task.get("id")) is not int or path != self._path(task["id"]):
+                            raise ValueError("Existing task object does not match its stored identity")
+                        if "instance_id" not in task:
+                            # Store the original object, with only the new instance field.
+                            from data_agent.utils.atomic_files import write_text_atomic
+                            task["instance_id"] = uuid.uuid4().hex
+                            write_text_atomic(path, json.dumps(task, ensure_ascii=False, indent=2))
+                            changed.append(task["id"])
+                        self._require_instance(task)
+            except Exception:
+                rolled_back = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+                logging.getLogger(__name__).exception("task instance migration failed: %s", {
+                    "objects":len(paths), "attempted_ids":changed, "before_sha256":before,
+                    "rollback_sha256":rolled_back, "rollback_matches":rolled_back==before})
+                raise
+            after = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+            result = {"objects": len(paths), "migrated_ids": changed,
+                      "before_sha256": before, "after_sha256": after}
+            if changed:
+                logging.getLogger(__name__).info("task instance data migration: %s", result)
+            return result
 
     def _normalize(self, task: dict) -> dict:
         for key, value in WORKFLOW_FIELDS.items():
@@ -166,25 +222,27 @@ class TaskManager:
         **workflow_fields,
     ) -> dict:
         """创建新任务。"""
-        task = {
-            "id": self._alloc_id(),
-            "subject": subject,
-            "description": description,
-            "status": "pending",
-            "blockedBy": [],
-            "blocks": [],
-            "owner": "",
-            "session_id": session_id,
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        for key in WORKFLOW_FIELDS:
-            if key in workflow_fields and workflow_fields[key] is not None:
-                task[key] = workflow_fields[key]
-        for key in PLAN_FIELDS:
-            if key in workflow_fields and workflow_fields[key] is not None:
-                task[key] = workflow_fields[key]
-        self._save(task)
-        return task
+        with self._authority_lock:
+            task = {
+                "id": self._alloc_id(),
+                "instance_id": uuid.uuid4().hex,
+                "subject": subject,
+                "description": description,
+                "status": "pending",
+                "blockedBy": [],
+                "blocks": [],
+                "owner": "",
+                "session_id": session_id,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            for key in WORKFLOW_FIELDS:
+                if key in workflow_fields and workflow_fields[key] is not None:
+                    task[key] = workflow_fields[key]
+            for key in PLAN_FIELDS:
+                if key in workflow_fields and workflow_fields[key] is not None:
+                    task[key] = workflow_fields[key]
+            self._save(task)
+            return task
 
     def get(self, tid: int) -> Optional[dict]:
         try:
@@ -215,77 +273,81 @@ class TaskManager:
         **workflow_fields,
     ) -> Optional[dict]:
         """更新任务。status 可选值：pending / in_progress / completed / deleted。"""
-        try:
-            task = self._load(tid)
-        except ValueError:
-            return None
+        with self._authority_lock:
+            try:
+                task = self._load(tid)
+            except ValueError:
+                return None
 
-        if status is not None:
-            allowed = ("pending", "blocked", "in_progress", "completed", "failed", "superseded", "archived", "deleted")
-            if status not in allowed:
-                return None
-            if status == "in_progress" and self._is_stage3c0b_scoped_task(task) and task.get("blockedBy"):
-                return None
-            if status == "completed" and self._is_stage3c0b_scoped_task(task):
-                required=task.get("required_delivery_ids",[])
-                projection=self._task_delivery_projection(task)
-                if not required or any(d not in projection or projection[d]["gap"] is not None for d in required):
+            if status is not None:
+                allowed = ("pending", "blocked", "in_progress", "completed", "failed", "superseded", "archived", "deleted")
+                if status not in allowed:
                     return None
-            task["status"] = status
+                if status == "in_progress" and self._is_stage3c0b_scoped_task(task) and task.get("blockedBy"):
+                    return None
+                if status == "completed" and self._is_stage3c0b_scoped_task(task):
+                    required=task.get("required_delivery_ids",[])
+                    projection=self._task_delivery_projection(task)
+                    if not required or any(d not in projection or projection[d]["gap"] is not None for d in required):
+                        return None
+                task["status"] = status
 
-            if status == "completed":
-                task["completed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                self._clear_dependency(tid)
+                if status == "completed":
+                    task["completed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    self._clear_dependency(tid)
 
-            if status == "failed":
-                task["failed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                if status == "failed":
+                    task["failed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-            if status == "archived":
-                task["archived_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                if status == "archived":
+                    task["archived_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-            if status == "deleted":
-                self._path(tid).unlink(missing_ok=True)
-                return {"id": tid, "status": "deleted"}
+                if status == "deleted":
+                    self._path(tid).unlink(missing_ok=True)
+                    return {"id": tid, "status": "deleted"}
 
-        if owner is not None:
-            task["owner"] = owner
+            if owner is not None:
+                task["owner"] = owner
 
-        if addBlocks is not None:
-            task["blocks"] = list(set(task.get("blocks", []) + addBlocks))
-            for blocked_id in addBlocks:
-                try:
-                    blocked = self._load(blocked_id)
-                    if tid not in blocked["blockedBy"]:
-                        blocked["blockedBy"].append(tid)
-                        self._save(blocked)
-                except ValueError:
-                    pass
+            if addBlocks is not None:
+                task["blocks"] = list(set(task.get("blocks", []) + addBlocks))
+                for blocked_id in addBlocks:
+                    try:
+                        blocked = self._load(blocked_id)
+                        if tid not in blocked["blockedBy"]:
+                            blocked["blockedBy"].append(tid)
+                            self._save(blocked)
+                    except ValueError:
+                        pass
 
-        if addBlockedBy is not None:
-            task["blockedBy"] = list(set(task.get("blockedBy", []) + addBlockedBy))
+            if addBlockedBy is not None:
+                task["blockedBy"] = list(set(task.get("blockedBy", []) + addBlockedBy))
 
-        for key in WORKFLOW_FIELDS:
-            if key in workflow_fields and workflow_fields[key] is not None:
-                task[key] = workflow_fields[key]
-        for key in PLAN_FIELDS:
-            if key in workflow_fields and workflow_fields[key] is not None:
-                task[key] = workflow_fields[key]
+            for key in ('subject', 'description'):
+                if key in workflow_fields and workflow_fields[key] is not None:
+                    task[key] = workflow_fields[key]
+            for key in WORKFLOW_FIELDS:
+                if key in workflow_fields and workflow_fields[key] is not None:
+                    task[key] = workflow_fields[key]
+            for key in PLAN_FIELDS:
+                if key in workflow_fields and workflow_fields[key] is not None:
+                    task[key] = workflow_fields[key]
 
-        self._save(task)
-        if (
-            status in {"completed", "failed"}
-            and self._is_stage3c0b_scoped_task(task)
-            and task.get("plan_id")
-            and task.get("plan_id") == self.get_active_plan_id(
-                str(task.get("session_id") or ""), str(task.get("project_name") or "")
-            )
-        ):
-            self.start_next_ready_stage3c0b_task(
-                session_id=str(task.get("session_id") or ""),
-                project_name=str(task.get("project_name") or ""),
-                plan_id=str(task.get("plan_id") or ""),
-            )
-        return task
+            self._save(task)
+            if (
+                status in {"completed", "failed"}
+                and self._is_stage3c0b_scoped_task(task)
+                and task.get("plan_id")
+                and task.get("plan_id") == self.get_active_plan_id(
+                    str(task.get("session_id") or ""), str(task.get("project_name") or "")
+                )
+            ):
+                self.start_next_ready_stage3c0b_task(
+                    session_id=str(task.get("session_id") or ""),
+                    project_name=str(task.get("project_name") or ""),
+                    plan_id=str(task.get("plan_id") or ""),
+                )
+            return task
 
     def _is_stale(self, task: dict) -> bool:
         """Pending tasks older than 24 hours are considered stale."""
@@ -305,7 +367,7 @@ class TaskManager:
         tasks = []
         for f in sorted(self.dir.glob("task_*.json")):
             try:
-                tasks.append(self._normalize(json.loads(f.read_text(encoding="utf-8"))))
+                tasks.append(self._load(int(f.stem.split("_")[1])))
             except (json.JSONDecodeError, OSError):
                 continue
         if not include_stale:
@@ -735,8 +797,9 @@ class TaskManager:
         if active_plan_ids:
             return [
                 t for t in tasks
-                if t.get("plan_id") in active_plan_ids
-                and t.get("task_kind") in ("plan_task", "confirmation", "evidence_gap")
+                if ((t.get("plan_id") in active_plan_ids
+                     and t.get("task_kind") in ("plan_task", "confirmation", "evidence_gap"))
+                    or (not t.get("plan_id") and not self._is_stale(t)))
                 and t.get("status") not in ("deleted", "archived", "superseded")
             ]
         return [
@@ -892,10 +955,6 @@ class TaskManager:
                     completed.append(task["id"])
             return completed
 
-    def complete_matching_tasks_from_evidence(self, session_id, evidence, analysis_spec_id=""):
-        # EvidenceRecord claims, confidence and labels are research annotations.
-        # They cannot sign off a DAG step, including a legacy unscoped plan.
-        return self.reconcile_deliveries(session_id)
 
     def list_history_for_scope(
         self,

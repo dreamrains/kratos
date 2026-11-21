@@ -108,3 +108,15 @@ def comparison_goal_deliveries(dataset, metrics, period_a, period_b):
         'parameters':{'period_a':period_a,'period_b':period_b},
         **({'metrics':list(metrics)} if quantity in {'sum','difference','relative_change'} else {})}}
         for quantity in ['sum','difference','relative_change','rows','calendar_days']]
+
+
+def annotate_then_reconcile(manager, session_id, evidence):
+    """Component witness: recorded research does not substitute for tool receipts."""
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    context = get_current_context()
+    state = (context.analysis_state if context is not None and context.session_id == session_id and context.analysis_state is not None
+             else AnalysisSessionState(session_id=session_id))
+    recorded = state.add_evidence_record(evidence)
+    assert all(recorded[key] == value for key, value in evidence.items())
+    return manager.reconcile_deliveries(session_id)

@@ -4,6 +4,7 @@ Covers the acceptance-matrix policy layer: Q04/Q05 (real cost-scope gap asks
 and its already-answered reuse), Q12 (model-claimed safe defaults and scopes
 are never trusted), and the reuse semantics R01–R05.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import pytest
 from data_agent.agent.confirmation.models import ConfirmationContractError
@@ -259,8 +260,8 @@ class TestLoopDirectAskIntegration:
         loop=AgentLoop(client=None,session_id='retired_method_ask')
         request=UserConfirmationRequired(question='是否使用留存方法继续分析？',
             options=[{'label':'按此方法继续','value':'confirm_method'}],confirmation_type='method_confirmation')
-        with pytest.raises(ConfirmationContractError):loop._suspend_for_confirmation_request(request,turn_id='original_ask')
-        assert loop._confirmation_runtime().checkpoint(loop.session_id) is None
+        with pytest.raises(ConfirmationContractError):confirmation_runtime.suspend_confirmation(loop, request,turn_id='original_ask')
+        assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
 
     def test_q10_real_semantic_ask_still_suspends(self, tmp_path, monkeypatch):
         import data_agent.agent.loop as loop_module
@@ -286,7 +287,7 @@ class TestLoopDirectAskIntegration:
             },
         )
 
-        result = loop._suspend_for_confirmation_request(ucc, turn_id="ask_2")
+        result = confirmation_runtime.suspend_confirmation(loop, ucc, turn_id="ask_2")
 
         assert isinstance(result, SuspendedForConfirmation)
 
@@ -298,7 +299,7 @@ class TestLoopDirectAskIntegration:
 
         from tests.test_confirmation_runtime import _s3_bound_question_fixture
         loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="ic2_reuse_ask")
-        service = loop._confirmation_runtime()
+        service = confirmation_runtime.confirmation_service(loop)
 
         ask = {
             "question": "净收益的成本是否包含券成本？",
@@ -313,7 +314,7 @@ class TestLoopDirectAskIntegration:
         }
         from data_agent.agent.confirmation.runtime import build_direct_question_candidate
 
-        first = loop._suspend_for_confirmation_request(UserConfirmationRequired(
+        first = confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(
             question=ask["question"], options=ask["options"],
             confirmation_type=ask["confirmation_type"], blocking_reason=ask["blocking_reason"],
             decision_context={"decision_kind":"metric_definition", "missing_value":ask["missing_value"],
@@ -334,7 +335,7 @@ class TestLoopDirectAskIntegration:
                 "affected_operations": ask["affected_operations"],
             },
         )
-        result = loop._suspend_for_confirmation_request(ucc, turn_id="t9")
+        result = confirmation_runtime.suspend_confirmation(loop, ucc, turn_id="t9")
 
         assert isinstance(result, str)
         assert "此前的回答仍然适用" in result

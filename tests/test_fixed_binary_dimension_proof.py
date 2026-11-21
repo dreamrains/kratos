@@ -3,6 +3,7 @@
 Proposed test bytes only until root integrates and freezes the exact candidate.
 No success receipt, confirmation or method result is mocked.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from dataclasses import replace
 import hashlib
 import json
@@ -71,7 +72,7 @@ def _question(loop, definition, raw, *, arguments=ARGS, decisions=None):
 
 
 def _records(loop):
-    return loop._confirmation_runtime()._store(loop.session_id).load_records()
+    return confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])

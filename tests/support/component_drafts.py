@@ -2,7 +2,7 @@
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from copy import deepcopy
 
-from data_agent.agent.publication.contracts import PreparedDraft, SCHEMA, encode
+from data_agent.agent.publication.contracts import ContractError, PreparedDraft, SCHEMA, encode
 
 
 def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_context=None):
@@ -14,16 +14,27 @@ def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_con
     requirements={r['id']:r for r in host['requirements']}
     claims={c['id']:c for c in host['claims']}
     sections=deepcopy(list(sections))
-    for section in sections:
-        for part in section['parts']:
+    issues=deepcopy(list(issues))
+    for section_index,section in enumerate(sections):
+        kept=[]
+        for part_index,part in enumerate(section['parts']):
             if part.get('kind')=='text':
                 part.setdefault('claim_refs',[])
             if part.get('kind')=='text' and 'runs' in part:
-                compiled=compile_runs(part.pop('runs'),build_reference_catalog(
-                    [claims[ref] for ref in part.get('claim_refs',()) if ref in claims],
-                    requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
-                    rule_context=rule_context or {}))
+                original=deepcopy(part)
+                try:
+                    compiled=compile_runs(part.pop('runs'),build_reference_catalog(
+                        [claims[ref] for ref in part.get('claim_refs',()) if ref in claims],
+                        requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
+                        rule_context=rule_context or {}))
+                except ContractError as exc:
+                    issues.append({'code':exc.code,'reason':str(exc),'path':exc.path,
+                        'part_id':f'component:{section_index}:{part_index}',
+                        'requirement_ids':list(section['requirement_ids']),'submitted_part':original})
+                    continue
                 part.update(text=compiled['text'],host_bindings=compiled['host_bindings'])
+            kept.append(part)
+        section['parts']=kept
     admissions=product_admissions(host['requirements'],_product_maps(host['claims'],host['artifacts'],host['effects']))
     return PreparedDraft(encode({'schema':SCHEMA,'sections':sections,'issues':list(issues)}),
         snapshot.digest,snapshot=snapshot,product_admissions=admissions,
@@ -35,7 +46,7 @@ def compose_component(service, *, sections=(), selected=None, issues=()):
         issues=issues,rule_context=service.rule_context))
 
 
-def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, _save=True):
+def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, _save=True):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
@@ -85,7 +96,8 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     return freeze_host_snapshot(session_id=loop.session_id,turn_id=loop._publication_turn_id,
         history_revision=history.revision,requirement_revision=state.requirement_revision,
         mode=mode,requirements=requirements,claims=claims,artifacts=artifacts,effects=effects,
-        hypotheses=hypotheses,data_identities=loop.context.workspace._publication_source_identities(),
+        hypotheses=hypotheses,data_identities=(loop.context.workspace._publication_source_identities()
+            if data_identities is None else data_identities),
         plan_id=(state.analysis_plan or {}).get('id',''),uses_result_context=bool(claims or artifacts or effects),
         confirmation_refs=list(confirmation_refs))
 
@@ -102,7 +114,7 @@ def confirmed_component_snapshot(loop):
 
 
 def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()):
-    from data_agent.agent.publication.runtime import _review_once
+    from data_agent.agent.publication.runtime import _review_once, _record_candidate
     from data_agent.agent.publication.service import PublicationService
     from data_agent.session.history import load_canonical_history
 
@@ -112,11 +124,11 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
             rule_context=getattr(loop,'_publication_rule_context',{}),
             model_view_issue=getattr(loop,'_publication_model_view_issue',None))
-    answer=compose_component(service,sections=sections,selected=selected,issues=issues)
+    prepared=component_draft(snapshot,sections=sections,selected=selected,issues=issues,rule_context=service.rule_context)
+    answer=service.publish(prepared)
     loop._publication_service=service
-    loop._accepted_answer=answer.as_dict()
     loop._component_history=history
-    return loop._accepted_answer['body'],None
+    return _record_candidate(loop,prepared,answer)
 
 
 def persist_component_answer(loop, assistant_message, body):

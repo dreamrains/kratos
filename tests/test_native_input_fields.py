@@ -5,6 +5,7 @@ execution. They are never generated from the callback under test. These kernel
 routes supplement the original Q12 HTTP producer/resume/export scenario; they
 do not sign natural-model semantic or browser acceptance.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json
 
 import pandas as pd
@@ -127,7 +128,7 @@ def test_invalid_explicit_input_does_not_execute_or_poison_next_call(engine, rou
     assert not receipt and error['code'] == error_code, error
     assert error['fault_scope'] == 'call' and error['recoverability'] == 'correct_proposal', error
     assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str) == before
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     receipt, result = native_tool_receipt(loop, route, 'compare_periods',
         {'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS})
     assert receipt and result['metrics']['profit']['exact_aggregates']['diff'] == 36.0, result
@@ -148,7 +149,7 @@ def test_cohort_optional_event_label_is_not_a_value_dependency(engine, route):
     assert result['parameters']['event_col'] == 'group'
     assert result['cohorts'] == [{'cohort': '2026-09', 'size': 12,
         'retention': {'month_0': 100.0}, 'user_counts': {'month_0': 12}}]
-    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
@@ -164,7 +165,7 @@ def test_confirmed_original_field_decision_is_reused_by_a_different_method(engin
     receipt, active = native_tool_receipt(loop, route, 'compare_periods',
         {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS})
     assert not receipt and active['status'] == 'suspended', active
-    service = loop._confirmation_runtime()
+    service = confirmation_runtime.confirmation_service(loop)
     resolved = service.respond(session_id=loop.session_id, confirmation_id=active['confirmation_id'],
         expected_version=active['version'], idempotency_key='original_amount_once', answer='amount按元，保持当前数值')
     receipt, result = native_tool_receipt(loop, route, 'describe_dataset',
@@ -191,7 +192,7 @@ def test_pending_card_does_not_refresh_away_a_pre_admission_scope_error(engine, 
     _begin_business(loop, 'automatic', [('compare_periods', arguments)])
     receipt, active = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
     assert not receipt and active['status'] == 'suspended', active
-    service = loop._confirmation_runtime()
+    service = confirmation_runtime.confirmation_service(loop)
     original_card = service.get(loop.session_id, active['confirmation_id']).to_dict()
     # The controller is intentionally read-only. Inject the fault at the real
     # TaskManager I/O owner used by its captured authoritative resolver.
@@ -268,4 +269,4 @@ def test_original_category_suggestion_applies_to_actual_use_not_every_read(engin
         assert not receipt and result['status'] == 'suspended' and 'group' in result['question'], result
     else:
         assert receipt and result['metrics']['amount']['exact_aggregates'] == {'period_a': 60.0, 'period_b': 120.0, 'diff': 60.0}
-        assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+        assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()

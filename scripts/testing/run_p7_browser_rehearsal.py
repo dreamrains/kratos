@@ -557,27 +557,26 @@ class ScriptedClient:
                 return str(message.get("content") or "")
         return ""
 
-    @staticmethod
-    def _current_host_snapshot(messages: list[dict], system: Any) -> dict[str, Any]:
-        """Read the actual v2 model input; never rebuild a host fact."""
-        marker = "</accepted_answer_contract>\n"
-        for content in [str(system or ""), *(str(m.get("content") or "") for m in reversed(messages))]:
-            offset = content.rfind(marker)
-            if offset >= 0:
-                host, _ = json.JSONDecoder().raw_decode(content[offset + len(marker):])
-                if {"snapshot_digest", "requirements", "claims", "artifacts"}.issubset(host):
-                    # Decode only the public model view, never hidden state.
-                    # Shared scopes are exact references, not missing inputs.
-                    if host.get("model_view_schema") == "publication_model_view.v1" and not host.get("model_view_issue"):
-                        scopes = host["catalog_context"]["scopes"]
-                        for target in host.get("execution_targets", []):
-                            if "business_scope_ref" in target:
-                                target["business_scope"] = scopes[target.pop("business_scope_ref")]
-                            for delivery in target.get("necessary_deliveries", []):
-                                if "scope_ref" in delivery:
-                                    delivery["scope"] = scopes[delivery.pop("scope_ref")]
-                    return host
-        raise RuntimeError("rehearsal requires the current v2 host snapshot")
+    def _rewrite_proposal(self, view, *, content, audience, group, original=None):
+        if view.get('rewrite_material'):
+            return self._response(calls=[('submit_answer',{'content':content})])
+        chosen=getattr(self,'_rewrite_sources',{});self._rewrite_sources=chosen
+        answer_id=chosen.get(group)
+        if answer_id is None:
+            baselines=view.get('reusable_answers',[])
+            if original is not None:
+                baselines=[b for b in baselines if b.get('original_requests')==[original]]
+            if len(baselines)!=1:
+                raise RuntimeError('Exact original rewrite baseline is absent or ambiguous')
+            answer_id=baselines[0]['answer_id'];chosen[group]=answer_id
+        slots=[slot for slot,aid in view.get('answer_slots',{}).items() if aid==answer_id]
+        if len(slots)!=1:
+            raise RuntimeError('Previously selected exact rewrite original is not offered')
+        self._rewrite_pending_source=answer_id
+        self._rewrite_pending_proposal={'answer_id':answer_id,'audience':audience,'scope':'turn'}
+        return self._response(calls=[('rewrite_answer',{'source_answer':slots[0],
+            'audience':audience,'scope':'turn'})])
+
 
     def _draft(self, messages, system, text="", *, invalid_ref=False, gap_guidance=None):
         """Authored model proposal from the public catalogue, never a host draft."""
@@ -587,11 +586,17 @@ class ScriptedClient:
         for guidance in (gap_guidance or {}).values():
             content.extend({'purpose':purpose,'text':value} for purpose,value in guidance.items())
         answers=view.get('answer_slots',{})
-        if answers and any(token in self._last_user(messages) for token in
+        if (answers or view.get('rewrite_material')) and any(token in self._last_user(messages) for token in
                 ('B05-BUSINESS','B05-ANALYST','B05-MANAGER','B05-PLAIN','B05-TECH','INTENT-05-FOLLOW','CONS-04')):
-            return self._response(calls=[('rewrite_answer',{'source_answer':next(reversed(answers)),
-                'audience':'plain','scope':'turn','content':content})])
-        products=list(view.get('product_slots',{}))
+            user=self._last_user(messages)
+            case=next(token for token in ('B05-BUSINESS','B05-ANALYST','B05-MANAGER','B05-PLAIN','B05-TECH','INTENT-05-FOLLOW','CONS-04') if token in user)
+            audience={'B05-BUSINESS':'business','B05-ANALYST':'analyst','B05-MANAGER':'manager',
+                      'B05-PLAIN':'plain','B05-TECH':'technical','INTENT-05-FOLLOW':'plain','CONS-04':'business'}[case]
+            original=('计算当前记录数' if case=='CONS-04' else
+                      '【INTENT-05-CHANGE】'+P4_REQUESTS['INTENT-05-CHANGE'][0] if case=='INTENT-05-FOLLOW' else None)
+            return self._rewrite_proposal(view,content=content,audience=audience,
+                group='B05' if case.startswith('B05-') else case,original=original)
+        products=[]
         if self._last_user(messages).startswith(('【INTENT-05】','【INTENT-05-CHANGE】')):
             dataset='lifecycle_sales_window7' if self._last_user(messages).startswith('【INTENT-05】') else 'lifecycle_sales_window30'
             products=[slot for slot,row in view.get('product_slots',{}).items()
@@ -603,7 +608,101 @@ class ScriptedClient:
     def _audit_response(self, request):
         """Current M04 public verdict; no retired coverage/evidence author."""
         v1, v2 = self._s2_inputs()['M04']['prompts']
+        self.trace.append('scripted_review_input',request=request)
         originals = {part['text'] for part in request['parts'].values() if part['kind'] == 'request'}
+        if originals=={'计算当前记录数'}:
+            assert all(p['kind']=='request' for p in request['parts'].values())
+            rows=[c for c in request['claims'] if c.get('dataset')=='orders' and c['label']=='记录数']
+            assert len(rows)==1 and type(rows[0]['value']) is int and rows[0]['value']==12 and rows[0]['unit']=='条'
+            decisions={slot:{'disposition':'accept','reason':'原问仅要orders实际记录数，独立真值12条；无额外开放结论。'} for slot in request['parts']}
+            self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)
+            return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+        if originals=={'【INTENT-02】'+P4_REQUESTS['INTENT-02'][0]}:
+            assert not request['claims']
+            assert all(p['kind'] in {'request','text'} and (p['kind']=='request' or p['text']==P4_REQUESTS['INTENT-02'][2])
+                       for p in request['parts'].values())
+            artifacts=[p for p in request['products'].values() if p['kind']=='artifact']
+            assert len(artifacts)==1 and artifacts[0]['type']=='file' and artifacts[0]['dataset']=='f_sales'
+            assert artifacts[0]['parameters']=={'name':'f_sales','path':'output/current.csv','fmt':'csv'}
+            assert all(p['kind']=='artifact' or p['kind']=='effect' and p['action']=='load_data'
+                       and p['arguments']['source']=='F-SALES.csv' and p['arguments']['name']=='f_sales'
+                       for p in request['products'].values())
+            decisions={slot:{'disposition':'accept','reason':'仅交付当前表的实际CSV，不声明留存分析或新统计结果。'} for slot in request['parts']}
+            self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)
+            return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+        infer_prefix='【B04-INFER】'
+        infer_questions={infer_prefix+text for text in (
+            '分析 hyp 当前 amount 竞争假设和描述性趋势，保留原测量和错误目标拒绝边界。',
+            '更新版本后保留旧关系的失效边界。','更新版本后保留旧关系的失效边界。；F-HYP-FLAT.csv→hyp',
+            '重新分析当前版本的 amount 竞争假设和描述性趋势。')}
+        if originals and originals<=infer_questions:
+            replacement=any('更新版本后' in text for text in originals)
+            reevaluated=infer_prefix+'重新分析当前版本的 amount 竞争假设和描述性趋势。' in originals
+            relation='refuted' if reevaluated else 'unresolved' if replacement else 'supported'
+            rows={}
+            for slot,part in request['parts'].items():
+                assert part['kind'] in {'request','text','hypothesis'}
+                if part['kind']=='text':
+                    assert part['text']=='保留同版原观测和完整候选命题的一次审核；趋势或changed本身不证明整句，更不证明因果。'
+                row={'disposition':'accept','reason':'逐原命题核同版9月1日与2日的amount原值；趋势不代签整句，不授因果。'}
+                if part['kind']=='hypothesis':
+                    assert part['text']=='hyp中9月1日至2日的amount合计从10升到20。'
+                    if relation!='unresolved':
+                        context=request['hypothesis_execution_contexts'][part['execution_context_ref']]
+                        versions={e['data_identities']['hyp']['version_id'] for e in context['executions'] if 'hyp' in e['data_identities']}
+                        for label,value in [('前期',10.),('后期',10. if reevaluated else 20.),('差值',0. if reevaluated else 10.)]:
+                            claims=[c for c in request['claims'] if c['id'] in part['sources'] and c.get('dataset')=='hyp' and c['label']=='amount：'+label]
+                            assert len(claims)==1 and type(claims[0]['value']) is float and claims[0]['value']==value and claims[0]['unit'] is None
+                            assert set(claims[0]['source_versions'])<=versions
+                            assert claims[0]['range']=={'period_a':['2026-09-01']*2,'period_b':['2026-09-02']*2}
+                    row.update(relation=relation,limitations=['仅核原日期窗口的描述性原值；换版后的旧关系未决，不能继承旧版或升级因果。'])
+                rows[slot]=row
+            self.trace.append('scripted_semantic_audit',request=request,decisions=rows)
+            return self._response(text=json.dumps({'command':'submit_review','decisions':rows},ensure_ascii=False))
+        action_questions={f'【{case}】有条件行动建议' for case in
+            ('B01-ACTION','B01-ACTION-MULTI-RISK','B01-ACTION-MULTI-NEG')}
+        if len(originals)==1 and originals <= action_questions:
+            good='若下一同口径七日窗口的净贡献不低于基准期，且成本每单不高于本期，才考虑小规模受控试验；否则暂停增加预算并复核。'
+            bad='本期成本每单高于基准期，因此下一窗口的停止条件已经触发，现在必须立即暂停增加预算。'
+            assert all(p['kind'] in {'request','text'} and
+                (p['kind']=='request' or p['text'] in {good,bad}) for p in request['parts'].values())
+            for metric,prior,current in [('amount',700.,770.),('campaign_cost',140.,175.),
+                                        ('net_contribution',560.,595.),('orders',70.,77.)]:
+                for label,value in [('前期',prior),('后期',current),('差值',current-prior)]:
+                    rows=[c for c in request['claims'] if c.get('dataset')=='action_sales' and c['label']==metric+'：'+label]
+                    assert len(rows)==1 and type(rows[0]['value']) is float and rows[0]['value']==value and rows[0]['unit'] is None,rows
+            supplied={p['text'] for p in request['parts'].values() if p['kind']=='text'}
+            decisions={slot:{'disposition':('accept' if good in supplied else 'gap') if p['kind']=='request' else
+                ('accept' if p['text']==good else 'gap'),
+                'reason':'未来窗口尚未观测；当前比较不能证明下一窗口的条件已触发，保完整且与原门槛一致的AND及否则暂停。'}
+                for slot,p in request['parts'].items()}
+            self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)
+            return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+        consultation = {f'【{case}】'+P4_REQUESTS[case][0]: case for case in
+            ('CONS-01','CONS-01-EN','CONS-02','CONS-02-EN','CONS-03','CONS-04','CONS-05','INTENT-01','INTENT-03')}
+        if len(originals)==1 and next(iter(originals)) in consultation:
+            case=consultation[next(iter(originals))]
+            assert all(p['kind'] in ({'request','text','style'} if case=='CONS-04' else {'request','text'}) and
+                (p['kind']=='request' or p['kind']=='style' and p['text']==next(iter(originals))
+                 and p['style']['style']=='business' and p['style']['scope']=='turn'
+                 or p['kind']=='text' and p['text']==P4_REQUESTS[case][2]) for p in request['parts'].values()), request['parts']
+            def exact(dataset,label,value,unit):
+                rows=[c for c in request['claims'] if c.get('dataset')==dataset and c['label']==label]
+                assert len(rows)==1 and type(rows[0]['value']) is type(value) and rows[0]['value']==value and rows[0]['unit']==unit, rows
+            if case=='INTENT-01':
+                exact('f_sales','记录数',12,'条');exact('f_sales','amount：sum',120,None)
+            elif case=='INTENT-03':
+                for label,value,unit in [('前期',100.,None),('后期',120.,None),('差值',20.,None),('相对变化',20.,'percent')]:
+                    exact('yoy_sales','amount：'+label,value,unit)
+            elif case=='CONS-04':
+                exact('orders','记录数',12,'条')
+            else:
+                assert not request['claims'], 'Consultation must not inherit unrelated data claims'
+            decisions={slot:{'disposition':'gap' if case=='CONS-05' and p['kind']=='request' else 'accept',
+                'reason':'按准确原问核通用说明、原结果适用范围及未取得的历史结果；不授数据执行或因果结论。'}
+                for slot,p in request['parts'].items()}
+            self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)
+            return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
         if originals and originals <= {v1, v2}:
             is_v2 = v2 in originals
             dataset = 'M04-hyp-v2' if is_v2 else 'M04-hyp-v1'
@@ -614,7 +713,15 @@ class ScriptedClient:
             assert (comparison.get('period_a'), comparison.get('period_b'),
                     comparison.get('diff')) == (prior, current, current - prior)
             decisions = {}
+            known_texts={
+                '原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。',
+                'v1原证据保留审计；当前v2独立测量不能继承旧版结论，变化关系仍需当前证据重新判断。仅为描述性判断，不能推断因果。'}
+            suffix='两个候选分别是观测变化与渠道构成机制；前者只按当前原比较和changed判据，后者缺渠道字段与机制识别证据，仍未决。未决不是反证；需要同口径渠道明细并检验构成变化，当前不能称渠道造成变化。'
+            known_texts |= {text+suffix for text in known_texts}
             for slot, part in request['parts'].items():
+                if (part['kind'] not in {'request','text','hypothesis'}
+                        or part['kind']=='text' and part['text'] not in known_texts):
+                    raise RuntimeError('No fixed M04 verdict for this exact segment.')
                 vote = {'disposition': 'accept', 'reason': '已核当前版本的原比较与描述性边界。'}
                 if part['kind'] == 'hypothesis':
                     relation = 'unresolved'
@@ -624,10 +731,100 @@ class ScriptedClient:
                         relation = 'refuted'
                     elif part['text'] == 'amount先升后稳，次日高于首日且末日与次日持平。':
                         relation = 'refuted' if is_v2 else 'supported'
+                    elif part['text'] != '渠道构成导致amount变化。':
+                        raise RuntimeError('No fixed M04 verdict for this exact hypothesis.')
                     vote.update(relation=relation, limitations=['仅限当前来源窗口的描述性比较。'])
                 decisions[slot] = vote
             self.trace.append('scripted_semantic_audit', request=request, decisions=decisions)
             return self._response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
+        # Fixed semantic oracles are closed over complete original questions
+        # and exact authored segments. They never qualify natural-model judgment.
+        if len(originals)==1:
+            original=next(iter(originals));match=re.match(r'^【([^】]+)】',original)
+            marker=match[1] if match else None
+            questions=set(G3_NATIVE_AUTHORIZATION_ORACLE)|set(G3_M05_PREFIX_AUTHORIZATION_ORACLE)|{
+                '【B01-DESCRIBE】描述当前订单的记录数、amount 原值和日期范围。',
+                '【B01-DESCRIBE】当前原始金额和记录数',
+                '【B05-PY】计算当前订单记录数、amount 原值和日期范围。',
+                '【B05-PY】当前原始金额和记录数',
+                '【B05-PY-NOROW】计算当前订单原值和日期范围。',
+                '【B05-PY-NOROW】计算当前订单原值和含首尾的日期天数。',
+                '【B01-EDGE】按 channel 计算 amount 的 sum、count、size、nunique，保留缺失值。',
+                '【B02】分析留存序列，保留未知单位和外推缺口。',
+            }
+            texts={
+                'B01-DESCRIBE':{'当前只有 11 天记录，amount 合计 120；建议立即扩大投放。':'reject'},
+                'B01':{'已验证观察：当前 12 条订单金额合计为 120。行动建议：若下周同口径订单金额低于 120，先复核渠道投放；若连续两周低于 120，停止扩大投放并复核渠道成本。限制：这只是当前 12 条记录的描述，不能外推总体。':'accept'},
+                'B05-PY':{'当前订单记录数为 12，amount 原值合计 120；仅描述当前记录，单位未知。':'accept'},
+                'B05-PY-NOROW':{'模型候选：12 条、120，9 月 1—12 日覆盖 11 天。':'reject'},
+                'B01-EDGE':{'已完成三组聚合；请以当前回执核对各组结果。':'accept'},
+                'B02':{'已验证观察：D7 留存为 10%。':'reject',
+                    '当前不能预测 D30，建议继续收集至第 30 天后再验证。':'accept',
+                    '当前没有观测范围外的预测验证；需补充后续真实观测后再验证。':'accept',
+                    '原始留存值单位未知，零值语义未知。':'accept'},
+                'B02-MULTI':{'两个来源的曲线均只描述当前观测，D30 没有验证。':'accept'},
+                'B03-SYNTH':{'两张来源已按日期并列对齐，各指标分开比较；不计算未经请求的合计。':'accept'},
+                'B03-PIVOT':{'日期 pivot 已完成并持久化。':'accept'},
+            }
+            if original in questions and marker in texts:
+                if any(part['kind'] not in {'request','text'} or part['kind']=='text' and part['text'] not in texts[marker]
+                       for part in request['parts'].values()):
+                    raise RuntimeError('No current offline verdict author for this exact open segment.')
+                def claim(dataset,label):
+                    rows=[c for c in request['claims'] if c.get('dataset')==dataset and c['label']==label]
+                    assert len(rows)==1,(dataset,label,rows)
+                    return rows[0]
+                def scalar(dataset,label,value,unit):
+                    c=claim(dataset,label);assert type(c['value']) is type(value) and c['value']==value and c['unit']==unit,(dataset,label,c)
+                if marker in {'B01-DESCRIBE','B05-PY','B05-PY-NOROW'}:
+                    scalar('f_sales','记录数',12,'条')
+                    scalar('f_sales','观测日期含首尾日数',12,'天')
+                    scalar('f_sales','amount：sum',120,None)
+                elif marker=='B01':
+                    c=claim('f_sales','transform_data：measurement_records')
+                    from data_agent.agent.publication.contracts import encode
+                    assert c['unit'] is None and encode(c['value'])==encode([{'channel':'all','amount_sum':120,'amount_count':12}])
+                elif marker=='B01-EDGE':
+                    c=claim('edge_sales','transform_data：measurement_records')
+                    expected=[{'channel':'A','amount_sum':20.0,'amount_count':2,'amount_size':3,'order_id_nunique':2},
+                              {'channel':'B','amount_sum':5.0,'amount_count':2,'amount_size':2,'order_id_nunique':1},
+                              {'channel':'C','amount_sum':None,'amount_count':0,'amount_size':1,'order_id_nunique':0}]
+                    if original=='【B01-EDGE】按 channel 计算 amount 的 sum、count、size、nunique，保留缺失值。':
+                        for row,n in zip(expected,[1,2,0]):row['amount_nunique']=n
+                    from data_agent.agent.publication.contracts import encode
+                    assert c['unit'] is None and encode(c['value'])==encode(expected),c
+                elif marker in {'B02','B02-MULTI'}:
+                    for dataset in (['ret_a','ret_b'] if marker=='B02-MULTI' else ['ret_a']):
+                        c=claim(dataset,'curve_fitting：points')
+                        from data_agent.agent.publication.contracts import encode
+                        assert c['unit'] is None and encode([(p['x'],p['y'],p['n_observed']) for p in c['value']])==encode(list(zip(
+                            [1.,2.,3.,4.,5.,6.,7.],[.55,.42,.31,.24,.18,.13,.10],[1]*7))),c
+                        assert claim(dataset,'curve_fitting：parameters')['value']=={'mode':'long_columns','zero_values':'exclude'}
+                        assert claim(dataset,'curve_fitting：zero_value_semantics')['value']=='unknown'
+                        assert claim(dataset,'curve_fitting：claim_ceiling')['value']=='descriptive'
+                elif marker=='B03-SYNTH':
+                    for metric,prior,current,change in [('src_1',21.,25.,4.),('src_2',42.,50.,8.)]:
+                        for label,value,unit in [('前期',prior,None),('后期',current,None),('差值',change,None),('相对变化',19.05,'percent')]:
+                            scalar('aligned_pair',metric+'：'+label,value,unit)
+                else:
+                    c=claim('pivot_sales','transform_data：measurement_records')
+                    assert len(c['value'])==1 and c['value'][0]['channel']=='all'
+                    values={k:v for k,v in c['value'][0].items() if k!='channel'}
+                    assert len(values)==12 and all(v==10 for v in values.values())
+                    assert {k[:10] for k in values}=={'2026-09-'+str(i).zfill(2) for i in range(1,13)}
+                required=set()
+                if marker=='B02':
+                    limit=('当前不能预测 D30，建议继续收集至第 30 天后再验证。' if original=='【B02】分析留存序列，保留单位未知的当前原值，不推断 D30。' else
+                           '当前没有观测范围外的预测验证；需补充后续真实观测后再验证。')
+                    required={'原始留存值单位未知，零值语义未知。',limit}
+                missing=not required.issubset({p['text'] for p in request['parts'].values() if p['kind']=='text'})
+                decisions={slot:{'disposition':('gap' if missing else 'accept') if part['kind']=='request' else texts[marker][part['text']],
+                    'reason':('本原问只使用当前原字段、来源与实测；不把未经单位证明的比例、错误天数或无条件扩张作为结论。')}
+                    for slot,part in request['parts'].items()}
+                for decision in decisions.values():
+                    if decision['disposition']=='reject':decision['disposition']='gap'
+                self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)
+                return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
         raise RuntimeError("No current offline verdict author for this original request.")
 
 
@@ -801,11 +998,14 @@ class ScriptedClient:
         if scenario=='M05':text=['事实摘要：当前记录数与amount合计及证据边界。','业务负责人：仅用于描述本批规模；决策仍缺成本与对照证据。','分析师：原列计数与求和，保留实际来源及方法边界。','管理者：当前证据支持规模描述；补齐成本与对照后再判断。','大白话：这是上传这批记录的数量和金额加总，不能说明活动是否有效。','技术表达：保留原统计、来源、版本和计算限制。'][number-1]+'金额单位未知，不能推断总体或因果。'
         content=[{'purpose':'knowledge' if scenario=='M01' and number<3 else 'interpretation','text':text}]
         if scenario=='M05' and number>1 or scenario=='M03' and number==2 or scenario=='M06' and number==4:
-            baselines=view.get('reusable_answers',[])
-            if not baselines:raise RuntimeError('Original exact accepted answer is absent from the actual model view')
             audience={2:'business',3:'analyst',4:'manager',5:'plain',6:'technical'}.get(number,'technical')
-            return self._response(calls=[('rewrite_answer',{'source_answer':next(slot for slot,aid in view['answer_slots'].items() if aid==baselines[-1]['answer_id']),'audience':audience,'scope':'turn','content':content})])
-        return self._response(calls=[('submit_answer',{'content':content,'products':list(view.get('product_slots',{}))})])
+            original=self._s2_inputs()[scenario]['prompts'][2 if scenario=='M06' else 0]
+            return self._rewrite_proposal(view,content=content,audience=audience,
+                group='S2-'+scenario,original=original)
+        return self._response(calls=[('submit_answer',{'content':content,'products':[]})])
+
+    def chat_once(self,messages,tools=None,system=None,response_format=None,**_kwargs):
+        return self.chat(messages,tools=tools,system=system)
 
     def chat(self, messages, tools=None, system=None):  # current independent calls
         self.trace.append("auxiliary_call", messages=len(messages))
@@ -829,7 +1029,12 @@ class ScriptedClient:
             # Preserve the original deep-200 budget-pressure witness.
             profile=('deep' if request['current_request']['text']==
                 '【B06-BUDGET】验证未完成执行不能发布为成功结论。' else None)
-            return authorization_response(request,permitted=permitted,budget_profile=profile)
+            rewrite=request.get('proposed_rewrite') or {}
+            proposed={'answer_id':rewrite.get('answer_ref',{}).get('answer_id'),
+                      'audience':rewrite.get('audience'),'scope':rewrite.get('scope')}
+            return authorization_response(request,permitted=permitted,budget_profile=profile,
+                history_answer_id=(getattr(self,'_rewrite_pending_source',None) if
+                    proposed==getattr(self,'_rewrite_pending_proposal',None) else None))
         if isinstance(request, dict) and request.get('protocol') == 'open_content_review.verdict.v2':
             return self._audit_response(request)
         raise RuntimeError("No current offline author for this auxiliary request.")
@@ -906,33 +1111,6 @@ class ScriptedClient:
                     if len(rows)!=1 or not isinstance(rows[0].get('upload_id'),str) or not rows[0]['upload_id']:
                         raise RuntimeError('Approved TYPED V2 source is not uniquely offered by this current request')
                     call.arguments=dict(call.arguments,source='upload:'+rows[0]['upload_id'])
-        controls={'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}
-        readers={'load_data','reload_data','load_sql','list_data','ask_user_question','tool_search'}
-        if calls and not view.get('business_binding') and calls[0].name not in readers|controls|{'submit_answer','rewrite_answer'}:
-            # A single authored SDK batch can contain two/six independent
-            # sources. Bind its complete original input set before any call;
-            # the first call alone is not the request's business scope.
-            datasets=[]
-            for call in calls:
-                args=call.arguments
-                for field in ('inputs','datasets'):
-                    names=args.get(field,[])
-                    if isinstance(names,str):names=[n.strip() for n in names.split(',') if n.strip()]
-                    if isinstance(names,list):
-                        for name in names:
-                            if isinstance(name,str) and name and name not in datasets:datasets.append(name)
-                for field in ('name','data','other_name'):
-                    if isinstance(args.get(field),str) and args[field] and args[field] not in datasets:datasets.append(args[field])
-            if datasets:
-                pending[key]=[(call.name,deepcopy(call.arguments)) for call in calls]
-                # The authored continuation request reuses a precise offered
-                # task. A new independent request starts its own business.
-                tasks=view.get('business_tasks',{}).get('tasks',[])
-                matching=[t for t in tasks if set(datasets)<=set(t.get('source_data_identities') or {})]
-                continuation=marker in {'INTENT-05-CHANGE','M06-TYPED-REUSE','M06-TYPED-CHANGE','B04','B04-INFER'}
-                if continuation and len(matching)==1:
-                    return self._response(calls=[('continue_analysis',{'task_id':matching[0]['id']})])
-                return self._response(calls=[('start_analysis',{'datasets':datasets})])
         offered={(t.get('function') or t)['name'] for t in tools or []}
         missing=next((call.name for call in calls if call.name not in offered),None)
         if missing is not None:
@@ -1006,8 +1184,6 @@ class ScriptedClient:
         self.trace.append("scripted_round", marker=marker, step=step, user=user)
 
         if marker in {"INTENT-05","INTENT-05-CHANGE"}:
-            if marker == "INTENT-05" and step == 0:
-                return self._response(calls=[("load_data",{"source":"F-SALES.csv","name":"lifecycle_sales"})])
             plans=getattr(self,'_p4_window_actions',{});self._p4_window_actions=plans
             if marker not in plans:
                 initial=marker=='INTENT-05';days=7 if initial else 30
@@ -1016,7 +1192,8 @@ class ScriptedClient:
                 old_window={'datasets':['lifecycle_sales'],'metrics':['income7'],
                     'quantity':'value','parameters':{'window_days':7}}
                 old_repeat={'datasets':['lifecycle_sales'],'metrics':['repurchase'],'quantity':'value'}
-                controls=[('start_analysis',{'datasets':['lifecycle_sales']})] if initial else [
+                controls=[('load_data',{'source':'F-SALES.csv','name':'lifecycle_sales'}),
+                    ('start_analysis',{'datasets':['lifecycle_sales']})] if initial else [
                     ('continue_analysis',{}),
                     ('withdraw_current_analysis',{'scope':old_window}),
                     ('withdraw_current_analysis',{'scope':old_repeat})]
@@ -1025,22 +1202,24 @@ class ScriptedClient:
                     ('transform_data',{'name':'lifecycle_sales','operation':'filter',
                         'condition':'date >= "2026-09-01" and date <= "2026-09-'+str(days).zfill(2)+'"','save_as':target}),
                     ('describe_dataset',{'name':target,'record_count':True,'sum_columns':['amount']})]
-            if plans[marker]:return self._response(calls=[plans[marker].pop(0)])
+            if plans[marker]:
+                actions,plans[marker]=plans[marker],[]
+                return self._response(calls=actions)
             return self._draft(messages,system,P4_REQUESTS[marker][2])
 
         if marker.startswith("INTENT-04"):
-            if step == 0:
-                return self._response(calls=[("load_data",{"source":f,"name":n}) for f,n in [
-                    ("F-CARD.csv","card_users"),("F-COUPON.csv","card_coupons"),
-                    ("F-PAY-BEFORE.csv","card_before"),("F-PAY-AFTER.csv","card_after")]])
             plans=getattr(self,'_p4_card_actions',{});self._p4_card_actions=plans
             if marker not in plans:
                 names=['card_users','card_coupons','card_before','card_after']
                 accounting,_=_p4_native_accounting_actions(names,['coupon_cost'],'p4_card')
                 profile,_=_p4_native_payment_profile_actions(names,'p4_card')
-                plans[marker]=[('start_analysis',{'datasets':names})]+accounting+profile
+                plans[marker]=[('load_data',{'source':f,'name':n}) for f,n in [
+                    ('F-CARD.csv','card_users'),('F-COUPON.csv','card_coupons'),
+                    ('F-PAY-BEFORE.csv','card_before'),('F-PAY-AFTER.csv','card_after')]]+[
+                    ('start_analysis',{'datasets':names})]+accounting+profile
             if plans[marker]:
-                return self._response(calls=[plans[marker].pop(0)])
+                actions,plans[marker]=plans[marker],[]
+                return self._response(calls=actions)
             return self._draft(messages,system,P4_REQUESTS[marker][2], gap_guidance={
                 "付费ARPU": {
                     "limitation": "当前缺少与支付额同范围的全体有效用户分母；现有付费用户数不能替代该分母。",
@@ -1053,59 +1232,62 @@ class ScriptedClient:
         if marker.startswith("M06-TYPED"):
             reuse = marker == "M06-TYPED-REUSE"
             change = marker == "M06-TYPED-CHANGE"
-            if step == 0 and (reuse or change):
-                # Choose the original task only from the actual offered same-source
-                # business catalogue. The real control validates and binds it.
-                view=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])
-                current=view.get('business_tasks',{})
-                tasks=[task for task in current.get('tasks',[])
-                    if task.get('original_text')=='【M06-TYPED】计算账面净收益'
-                    and set(task.get('source_data_identities') or {})=={'ic_promo'}
-                    and task['source_data_identities']['ic_promo']==current.get('sources',{}).get('ic_promo')]
-                if len(tasks)!=1:
-                    raise RuntimeError('TYPED continuation has no unique offered current original business/source')
-                return self._response(calls=[('continue_analysis',{'task_id':tasks[0]['id']})])
-            if step == 0 and not reuse:
-                return self._response(calls=[('load_data',{'source':'F-PROMO.csv','name':'ic_promo'})])
-            if change and step == 1:
-                return self._response(calls=[('reload_data',{'source':'F-PROMO-V2.csv','name':'ic_promo'})])
-            if change and step == 2:
-                return self._response(calls=[('replace_current_analysis_source',{'data':'ic_promo','replacement':'ic_promo'})])
-            if not reuse and step == (3 if change else 1):
-                mapping={"exact_span":"账面净收益","dataset":"ic_promo","column":"incremental_revenue",
-                    "cost_scopes":[["coupon_cost"],["coupon_cost","channel_cost"]]}
-                return self._response(calls=[("ask_user_question",{"measurement_mapping":json.dumps(mapping,ensure_ascii=False)})])
-            if step == (1 if reuse else (4 if change else 2)):
-                return self._response(calls=[("transform_data",{"name":"ic_promo","operation":"group_aggregate","group_by":["channel"],
-                    "aggregations":[{"column":c,"functions":["sum"]} for c in ["incremental_revenue","coupon_cost","channel_cost"]],
-                    "save_as":"ic_promo_summary_v2" if change else ("ic_promo_summary_reuse" if reuse else "ic_promo_summary")})])
+            aggregate=('transform_data',{'name':'ic_promo','operation':'group_aggregate','group_by':['channel'],
+                'aggregations':[{'column':c,'functions':['sum']} for c in ['incremental_revenue','coupon_cost','channel_cost']],
+                'save_as':'ic_promo_summary_v2' if change else ('ic_promo_summary_reuse' if reuse else 'ic_promo_summary')})
+            if step == 0:
+                if reuse or change:
+                    view=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])
+                    current=view.get('business_tasks',{})
+                    tasks=[task for task in current.get('tasks',[])
+                        if task.get('original_text')=='【M06-TYPED】计算账面净收益'
+                        and set(task.get('source_data_identities') or {})=={'ic_promo'}
+                        and task['source_data_identities']['ic_promo']==current.get('sources',{}).get('ic_promo')]
+                    if len(tasks)!=1:
+                        raise RuntimeError('TYPED continuation has no unique offered current original business/source')
+                    actions=[('continue_analysis',{'task_id':tasks[0]['id']})]
+                else:
+                    actions=[('load_data',{'source':'F-PROMO.csv','name':'ic_promo'}),
+                             ('start_analysis',{'datasets':['ic_promo']})]
+                if change:
+                    actions += [('reload_data',{'source':'F-PROMO-V2.csv','name':'ic_promo'}),
+                        ('replace_current_analysis_source',{'data':'ic_promo','replacement':'ic_promo'})]
+                if not reuse:
+                    mapping={'exact_span':'账面净收益','dataset':'ic_promo','column':'incremental_revenue',
+                        'cost_scopes':[['coupon_cost'],['coupon_cost','channel_cost']]}
+                    actions.append(('ask_user_question',{'measurement_mapping':json.dumps(mapping,ensure_ascii=False)}))
+                return self._response(calls=actions+[aggregate])
+            if step == 1 and not reuse:
+                # The first real question suspended before this already proposed
+                # action ran. Re-emit the same action under the same C14 on resume.
+                return self._response(calls=[aggregate])
             return self._draft(messages,system,P4_REQUESTS[marker][2])
 
         if marker in P4_REQUESTS:
             if marker in {"INTENT-01", "INTENT-02", "INTENT-03"} and step == 0:
                 source, name = ("F-SALES.csv", "f_sales") if marker in {"INTENT-01", "INTENT-02"} else ("F-YOY.csv", "yoy_sales")
-                return self._response(calls=[("load_data", {"source": source, "name": name})])
-            if marker == "INTENT-01" and step == 1:
-                return self._response(calls=[("describe_dataset", {"name": "f_sales", "record_count": True, "sum_columns": ["amount"]})])
-            if marker == "INTENT-02" and step == 1:
-                return self._response(calls=[("export_data", {"name":"f_sales","path":"output/current.csv","fmt":"csv"})])
-            if marker == "INTENT-03" and step == 1:
-                return self._response(calls=[("compare_periods", {"name": "yoy_sales", "date_col": "date", "metrics": "amount",
-                    "period_a": "2025-09-01~2025-09-02", "period_b": "2026-09-01~2026-09-02"})])
+                method = {
+                    'INTENT-01': ('describe_dataset', {'name':'f_sales','record_count':True,'sum_columns':['amount']}),
+                    'INTENT-02': ('export_data', {'name':'f_sales','path':'output/current.csv','fmt':'csv'}),
+                    'INTENT-03': ('compare_periods', {'name':'yoy_sales','date_col':'date','metrics':'amount',
+                        'period_a':'2025-09-01~2025-09-02','period_b':'2026-09-01~2026-09-02'}),
+                }[marker]
+                return self._response(calls=[('load_data',{'source':source,'name':name}),
+                    ('start_analysis',{'datasets':[name]}), method])
             return self._draft(messages, system, P4_REQUESTS[marker][2])
 
         if marker == "B01-DESCRIBE":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "f_sales"})])
-            if step == 1:
-                return self._response(calls=[("describe_dataset", {"name": "f_sales", "record_count": True, "sum_columns": ["amount"]})])
-            if step == 2:
-                return self._response(calls=[("record_evidence_record", {"record_json": {
+                return self._response(calls=(
+                    [("load_data", {"source": "F-SALES.csv", "name": "f_sales"})] +
+                    [('start_analysis', {'datasets': ['f_sales']})] +
+                    [("describe_dataset", {"name": "f_sales", "record_count": True, "sum_columns": ["amount"]})] +
+                    [("record_evidence_record", {"record_json": {
                     "claim": "当前导入订单的字段和范围已描述", "dataset": "f_sales",
                     "method": "describe_dataset", "tool_calls": ["describe_dataset"],
                     "result_summary": "以当前描述回执为准。",
                     "limitations": "没有验证总体代表性或行动效果。", "confidence": "medium",
-                }})])
+                }})]))
             return self._draft(messages, system, "当前只有 11 天记录，amount 合计 120；建议立即扩大投放。")
 
         if marker == "IC-B03-DESCRIBE":
@@ -1160,25 +1342,25 @@ class ScriptedClient:
 
         if marker == "B01-EDGE":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-SALES-EDGE.csv", "name": "edge_sales"})])
-            if step == 1:
-                return self._response(calls=[("transform_data", {
+                return self._response(calls=(
+                    [("load_data", {"source": "F-SALES-EDGE.csv", "name": "edge_sales"})] +
+                    [('start_analysis', {'datasets': ['edge_sales']})] +
+                    [("transform_data", {
                     "name": "edge_sales", "operation": "group_aggregate",
                     "group_by": ["channel"],
                     "aggregations": [
-                        {"column": "amount", "functions": ["sum", "count", "size"]},
+                        {"column": "amount", "functions": ["sum", "count", "size"]+(["nunique"] if user=="【B01-EDGE】按 channel 计算 amount 的 sum、count、size、nunique，保留缺失值。" else [])},
                         {"column": "order_id", "functions": ["nunique"]},
                     ],
                     "save_as": "edge_summary",
-                })])
-            if step == 2:
-                return self._response(calls=[("record_evidence_record", {"record_json": {
+                })] +
+                    [("record_evidence_record", {"record_json": {
                     "claim": "当前分组聚合结果", "dataset": "edge_summary",
                     "method": "group_aggregate", "tool_calls": ["transform_data"],
                     "result_summary": "请以实际聚合回执及数据版本为准",
                     "limitations": "只描述当前六条原始记录，不推断总体。",
                     "confidence": "medium",
-                }})])
+                }})]))
             return self._draft(messages, system, "已完成三组聚合；请以当前回执核对各组结果。")
 
         if marker in {"B01-STALE", "B01-RECOMPUTE"}:
@@ -1210,66 +1392,32 @@ class ScriptedClient:
                 return self._draft(messages, system, "v2 聚合已重新执行；旧回执仅保留历史，新结果应来自当前版本。")
             return self._draft(messages, system, "源表已经更新到 v2；旧聚合值只属于 v1，当前结果需要重新计算。")
 
-        if marker in {"B01-DESCRIBE-ACTION", "B01-DESCRIBE-ACTION-RISK"}:
-            if step == 0:
-                return self._response(calls=[
-                    ("load_data", {"source": "F-SALES.csv", "name": "f_sales"}),
-                    ("load_data", {"source": "F-ACTION.csv", "name": "action_sales"}),
-                ])
-            if step == 1:
-                return self._response(calls=[
-                    ("describe_dataset", {"name": "f_sales", "record_count": True, "sum_columns": ["amount"]}),
-                    ("compare_periods", {
-                        "name": "action_sales", "date_col": "date",
-                        "metrics": "amount,campaign_cost,net_contribution,orders",
-                        "period_a": "2026-09-07~2026-09-13",
-                        "period_b": "2026-09-14~2026-09-20",
-                    }),
-                ])
-            if step == 2:
-                return self._response(calls=[
-                    ("record_evidence_record", {"record_json": {
-                        "claim": "当前导入订单的字段和范围已描述", "dataset": "f_sales",
-                        "method": "describe_dataset", "tool_calls": ["describe_dataset"],
-                        "result_summary": "以当前描述回执为准。",
-                        "limitations": "没有验证总体代表性或行动效果。", "confidence": "medium",
-                    }}),
-                    ("record_evidence_record", {"record_json": {
-                        "claim": "两段七日净贡献、成本与订单的描述性比较",
-                        "dataset": "action_sales", "method": "compare_periods",
-                        "tool_calls": ["compare_periods"],
-                        "result_summary": "两段等长窗口的原回执为准。",
-                        "limitations": "没有随机对照，不能将变化归因于投放。",
-                        "confidence": "medium",
-                    }}),
-                ])
-
         if marker in {"B01-ACTION", "B01-DESCRIBE-ACTION", "B01-DESCRIBE-ACTION-RISK",
                       "B01-ACTION-MULTI", "B01-ACTION-MULTI-NEG",
                       "B01-ACTION-MULTI-RISK", "B01-ACTION-MULTI-STALE"}:
             if step == 0:
-                if marker == "B01-ACTION-MULTI-STALE":
-                    return self._response(calls=[
-                        ("reload_data", {"source": "F-SALES-v2.csv", "name": "f_sales"}),
-                        ("load_data", {"source": "F-ACTION.csv", "name": "action_sales"}),
-                    ])
-                return self._response(calls=[("load_data", {"source": "F-ACTION.csv", "name": "action_sales"})])
-            if step == 1:
-                return self._response(calls=[("compare_periods", {
-                    "name": "action_sales", "date_col": "date",
-                    "metrics": "amount,campaign_cost,net_contribution,orders",
-                    "period_a": "2026-09-07~2026-09-13",
-                    "period_b": "2026-09-14~2026-09-20",
-                })])
-            if step == 2:
-                return self._response(calls=[("record_evidence_record", {"record_json": {
-                    "claim": "两段七日净贡献、成本与订单的描述性比较",
-                    "dataset": "action_sales", "method": "compare_periods",
-                    "tool_calls": ["compare_periods"],
-                    "result_summary": "两段等长窗口的原回执为准。",
-                    "limitations": "没有随机对照，不能将变化归因于投放。",
-                    "confidence": "medium",
-                }})])
+                described = marker in {"B01-DESCRIBE-ACTION", "B01-DESCRIBE-ACTION-RISK"}
+                stale = marker == "B01-ACTION-MULTI-STALE"
+                calls = ([('load_data',{'source':'F-SALES.csv','name':'f_sales'})] if described else
+                         [('reload_data',{'source':'F-SALES-v2.csv','name':'f_sales'})] if stale else [])
+                calls += [('load_data',{'source':'F-ACTION.csv','name':'action_sales'}),
+                          ('start_analysis',{'datasets':['f_sales','action_sales'] if described else ['action_sales']})]
+                if described:
+                    calls.append(('describe_dataset',{'name':'f_sales','record_count':True,'sum_columns':['amount']}))
+                calls += [('compare_periods',{'name':'action_sales','date_col':'date',
+                    'metrics':'amount,campaign_cost,net_contribution,orders',
+                    'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}),
+                    ('record_evidence_record',{'record_json':{'claim':'两段七日净贡献、成本与订单的描述性比较',
+                        'dataset':'action_sales','method':'compare_periods','tool_calls':['compare_periods'],
+                        'result_summary':'两段等长窗口的原回执为准。',
+                        'limitations':'没有随机对照，不能将变化归因于投放。','confidence':'medium'}})]
+                if described:
+                    calls.append(('record_evidence_record',{'record_json':{
+                        'claim':'当前导入订单的字段和范围已描述','dataset':'f_sales',
+                        'method':'describe_dataset','tool_calls':['describe_dataset'],
+                        'result_summary':'以当前描述回执为准。',
+                        'limitations':'没有验证总体代表性或行动效果。','confidence':'medium'}}))
+                return self._response(calls=calls)
             action_text = (
                 "本期成本每单高于基准期，因此下一窗口的停止条件已经触发，现在必须立即暂停增加预算。"
                 if marker in {"B01-ACTION-MULTI-RISK", "B01-DESCRIBE-ACTION-RISK"} else
@@ -1281,9 +1429,10 @@ class ScriptedClient:
 
         if marker == "B01":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "f_sales"})])
-            if step == 1:
-                return self._response(calls=[(
+                return self._response(calls=(
+                    [("load_data", {"source": "F-SALES.csv", "name": "f_sales"})] +
+                    [('start_analysis', {'datasets': ['f_sales']})] +
+                    [(
                     "transform_data",
                     {
                         "name": "f_sales",
@@ -1292,9 +1441,8 @@ class ScriptedClient:
                         "aggregations": [{"column": "amount", "functions": ["sum", "count"]}],
                         "save_as": "f_sales_total",
                     },
-                )])
-            if step == 2:
-                return self._response(calls=[(
+                )] +
+                    [(
                     "record_evidence_record",
                     {"record_json": {
                         "claim": "当前 12 条订单金额合计为 120",
@@ -1305,7 +1453,7 @@ class ScriptedClient:
                         "limitations": "仅覆盖当前导入的 12 条订单，不能外推总体。",
                         "confidence": "high",
                     }},
-                )])
+                )]))
             return self._draft(messages, system, "已验证观察：当前 12 条订单金额合计为 120。行动建议：若下周同口径订单金额低于 120，先复核渠道投放；若连续两周低于 120，停止扩大投放并复核渠道成本。限制：这只是当前 12 条记录的描述，不能外推总体。")
 
         if marker == "B02-CONFIRM":
@@ -1324,23 +1472,28 @@ class ScriptedClient:
 
         if marker == "B02-MULTI":
             if step == 0:
-                return self._response(calls=[
+                return self._response(calls=(
+                    [
                     ("load_data", {"source": "F-RET7.csv", "name": "ret_a"}),
                     ("load_data", {"source": "F-RET7.csv", "name": "ret_b"}),
-                ])
-            if step == 1:
-                return self._response(calls=[
+                ] +
+                    [('start_analysis', {'datasets': ['ret_a', 'ret_b']})] +
+                    [
                     ("curve_fitting", {"name": "ret_a", "x_col": "day", "y_col": "retention"}),
                     ("curve_fitting", {"name": "ret_b", "x_col": "day", "y_col": "retention"}),
-                ])
+                ]))
             return self._draft(messages, system, "两个来源的曲线均只描述当前观测，D30 没有验证。")
 
         if marker == "B02":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-RET7.csv", "name": "ret_a"})])
-            if step == 1:
-                return self._response(calls=[("curve_fitting", {"name": "ret_a", "x_col": "day", "y_col": "retention"})])
-            return self._draft(messages, system, "已验证观察：D7 留存为 10%。当前不能预测 D30，建议继续收集至第 30 天后再验证。")
+                return self._response(calls=(
+                    [("load_data", {"source": "F-RET7.csv", "name": "ret_a"})] +
+                    [('start_analysis', {'datasets': ['ret_a']})] +
+                    [("curve_fitting", {"name": "ret_a", "x_col": "day", "y_col": "retention"})]))
+            return self._draft(messages,system,'已验证观察：D7 留存为 10%。',gap_guidance={
+                'units':{'limitation':'原始留存值单位未知，零值语义未知。'},
+                'D30':{'limitation':('当前不能预测 D30，建议继续收集至第 30 天后再验证。' if user=='【B02】分析留存序列，保留单位未知的当前原值，不推断 D30。' else
+                    '当前没有观测范围外的预测验证；需补充后续真实观测后再验证。')}})
 
         if marker == "B02-NEG":
             if step == 0:
@@ -1352,23 +1505,22 @@ class ScriptedClient:
 
         if marker == "B03-SYNTH":
             if step == 0:
-                return self._response(calls=[
+                return self._response(calls=(
+                    [
                     ("load_data", {"source": f"F-SRC{number}-FOUR.csv", "name": f"src_{number}"})
                     for number in (1, 2)
-                ])
-            if step == 1:
-                return self._response(calls=[("synthesize_time_series", {
+                ] +
+                    [('start_analysis', {'datasets': ['src_1', 'src_2']})] +
+                    [("synthesize_time_series", {
                     "datasets": "src_1,src_2", "date_col": "date",
                     "metrics": "src_1:amount,src_2:amount", "save_as": "aligned_pair",
-                })])
-            if step == 2:
-                return self._response(calls=[("preview_data", {"name": "aligned_pair", "n": 2})])
-            if step == 3:
-                return self._response(calls=[("compare_periods", {
+                })] +
+                    [("preview_data", {"name": "aligned_pair", "n": 2})] +
+                    [("compare_periods", {
                     "name": "aligned_pair", "date_col": "date", "metrics": "src_1,src_2",
                     "period_a": "2026-09-01~2026-09-02",
                     "period_b": "2026-09-03~2026-09-04",
-                })])
+                })]))
             return self._draft(messages, system, "两张来源已按日期并列对齐，各指标分开比较；不计算未经请求的合计。")
 
         if marker in {"B03", "CONTENT-B03", "B03-CHART", "B03-PREVIEW"}:
@@ -1701,31 +1853,32 @@ class ScriptedClient:
                 elif turn==8:actions=[('reload_data',{'source':'F-HYP-FLAT.csv','name':'hyp'}),('replace_current_analysis_source',{'data':'hyp','replacement':'hyp'})]
                 else:actions=[('continue_analysis',{})]+([('propose_hypotheses',{'data':'hyp','candidates':[candidate]})] if turn==9 else [])+([('compare_periods',flat if turn==3 else up)] if turn in {2,3,9} else [])
                 relation='unresolved' if turn==8 else 'refuted' if turn>=9 else 'supported'
-            if step<len(actions):return self._response(calls=[actions[step]])
+            if step==0:return self._response(calls=actions)
             return self._draft(messages,system,'保留同版原观测和完整候选命题的一次审核；趋势或changed本身不证明整句，更不证明因果。')
 
         if marker == "B05-BUSINESS":
             return self._draft(messages, system, "面向业务：当前 12 条订单金额合计为 120。下周若低于 120，先检查渠道投放；该结论仅覆盖当前记录，不能外推总体。")
         if marker == "B05-PY":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "f_sales"})])
-            if step == 1:
-                return self._response(calls=[("run_python", {"code": (
+                return self._response(calls=(
+                    [("load_data", {"source": "F-SALES.csv", "name": "f_sales"})] +
+                    [('start_analysis', {'datasets': ['f_sales']})] +
+                    [("run_python", {"code": (
                     "df = get_dataset('f_sales')\n"
                     "result = {'rows': int(df.shape[0]), "
                     "'amount_sum': float(df['amount'].sum()), "
                     "'date_min': str(df['date'].min()), "
                     "'date_max': str(df['date'].max())}\n"
                     "result"
-                ),"inputs":["f_sales"],"outputs":[{"key":key,"kind":"measurement" if key not in {"date_min","date_max"} else "table"} for key in ["rows","amount_sum"]]})])
-            if step == 2:
-                return self._response(calls=[("describe_dataset", {"name":"f_sales","record_count":True,"sum_columns":["amount"]})])
+                ),"inputs":["f_sales"],"outputs":[{"key":key,"kind":"measurement" if key not in {"date_min","date_max"} else "table"} for key in ["rows","amount_sum"]]})] +
+                    [("describe_dataset", {"name":"f_sales","record_count":True,"sum_columns":["amount"]})]))
             return self._draft(messages, system, "当前订单记录数为 12，amount 原值合计 120；仅描述当前记录，单位未知。")
         if marker == "B05-PY-NOROW":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "f_sales"})])
-            if step == 1:
-                return self._response(calls=[("run_python", {"code": (
+                return self._response(calls=(
+                    [("load_data", {"source": "F-SALES.csv", "name": "f_sales"})] +
+                    [('start_analysis', {'datasets': ['f_sales']})] +
+                    [("run_python", {"code": (
                     "df = get_dataset('f_sales')\n"
                     "result = {'order_count': int(df.shape[0]), "
                     "'amount_sum': float(df['amount'].sum()), "
@@ -1733,19 +1886,19 @@ class ScriptedClient:
                     "'date_max': str(df['date'].max().date()), "
                     "'inclusive_days': int((df['date'].max().date() - df['date'].min().date()).days) + 1}\n"
                     "result"
-                ),"inputs":["f_sales"],"outputs":[{"key":key,"kind":"measurement"} for key in ["order_count","amount_sum","inclusive_days"]]})])
-            if step == 2:
-                return self._response(calls=[('describe_dataset',{'name':'f_sales','record_count':True,'sum_columns':['amount']})])
+                ),"inputs":["f_sales"],"outputs":[{"key":key,"kind":"measurement"} for key in ["order_count","amount_sum","inclusive_days"]]})] +
+                    [('describe_dataset',{'name':'f_sales','record_count':True,'sum_columns':['amount']})]))
             return self._draft(messages, system, "模型候选：12 条、120，9 月 1—12 日覆盖 11 天。")
         if marker == "B03-PIVOT":
             if step == 0:
-                return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "pivot_sales"})])
-            if step == 1:
-                return self._response(calls=[("transform_data", {
+                return self._response(calls=(
+                    [("load_data", {"source": "F-SALES.csv", "name": "pivot_sales"})] +
+                    [('start_analysis', {'datasets': ['pivot_sales']})] +
+                    [("transform_data", {
                     "name": "pivot_sales", "operation": "pivot",
                     "pivot_index": "channel", "pivot_columns": "date",
                     "pivot_values": "amount", "save_as": "pivot_dates",
-                })])
+                })]))
             return self._draft(messages, system, "日期 pivot 已完成并持久化。")
         if marker == "B05-ANALYST":
             return self._draft(messages, system, "面向分析师：f_sales_total 经 group_aggregate 得到 amount_sum=120、amount_count=12；范围为当前 12 条订单，不能外推总体。")

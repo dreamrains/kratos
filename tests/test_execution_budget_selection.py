@@ -1,4 +1,5 @@
 """Existing C14 chooses original host budgets; no extra model or authority."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 from dataclasses import asdict
@@ -231,7 +232,7 @@ def test_actual_confirmation_checkpoint_keeps_selected_profile_counts_elapsed_an
     install(loop, author, 'direct')
     first = loop.run_turn_structured(CHOICE_REQUEST)
     assert isinstance(first, SuspendedForConfirmation)
-    record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)
     checkpoint = deepcopy(record.continuation_context['execution'])
     before = loop.context.turn_state
     assert checkpoint['state']['budget']['profile'] == 'deep'
@@ -271,7 +272,7 @@ def test_cold_checkpoint_budget_drift_reaches_budget_guard_before_restoring_or_a
     author = BudgetAuthor(loop, profile='deep', request=CHOICE_REQUEST, permitted=base.permitted, main=base.main)
     install(loop, author, 'direct')
     first = loop.run_turn_structured(CHOICE_REQUEST)
-    record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, first.confirmation_id)
     raw_checkpoint = deepcopy(record.continuation_context['execution'])
     cold = AgentManager(client_factory=lambda **_: author, auxiliary_client_factory=lambda: author).get_or_create(loop.session_id)
     restore = TurnExecutionState.from_checkpoint
@@ -283,12 +284,12 @@ def test_cold_checkpoint_budget_drift_reaches_budget_guard_before_restoring_or_a
         return actual
     monkeypatch.setattr(TurnExecutionState, 'from_checkpoint', classmethod(changed))
     with use_agent_context(cold.context):
-        suspension = cold._load_confirmation_for_resume(record.confirmation_id)
+        suspension = confirmation_runtime.load_suspension(cold, record.confirmation_id)
         with pytest.raises(ContractError) as rejected:
-            cold._resolve_runtime_confirmation(suspension, 'rows', expected_version=record.version, idempotency_key='bad_budget_restore')
+            confirmation_runtime.resolve_confirmation(cold, suspension, 'rows', expected_version=record.version, idempotency_key='bad_budget_restore')
     assert rejected.value.code == 'execution_authorization_budget_state' and observed == [raw_checkpoint]
     assert cold.context.turn_state is None and len(author.authorizations) == 1
-    assert cold._confirmation_runtime().get(cold.session_id, record.confirmation_id).response is None
+    assert confirmation_runtime.confirmation_service(cold).get(cold.session_id, record.confirmation_id).response is None
 
 
 def test_direct_host_without_turn_budget_uses_exact_v1_and_old_checkpoint_not_new_choice(engine):

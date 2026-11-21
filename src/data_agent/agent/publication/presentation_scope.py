@@ -227,6 +227,16 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
             or requirement.get('gap')
             or requirement.get('pending_deliveries') or requirement.get('answer_style')):
         return [], spans
+    # Confirmation proves the chosen statistical scope, not unmentioned
+    # siblings in a compound original. Only already bound closed source spans
+    # can exempt the whole original; the once review owns every remainder.
+    cursor=0
+    closed=sorted((row['source'] for row in requirement.get('obligation_origins',()) if row.get('closed_source')),
+                  key=lambda source:(source['start'],source['end']))
+    for source in closed:
+        if original[cursor:source['start']].strip():return [],spans
+        cursor=max(cursor,source['end'])
+    if not closed or original[cursor:].strip():return [],spans
     required = {ref for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in requirement.get(key, ())}
     from data_agent.agent.publication.deliveries import chart_publication_gap
     valid = {row['id'] for row in list(claims) + [a for a in artifacts if not chart_publication_gap(a)] + list(effects)

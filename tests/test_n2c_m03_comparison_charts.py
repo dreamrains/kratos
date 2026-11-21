@@ -65,7 +65,8 @@ def charts():
     }) for name in SOURCES]
 
 
-def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None, expected_missing_charts=None):
+def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None, expected_missing_charts=None,
+            audit_unavailable=False):
     actions = actions if actions is not None else [registration(proposal, wording), *comparisons()]
     if with_charts:
         actions += charts()
@@ -81,6 +82,16 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             from data_agent.llm.client import Response
             response = super().chat(messages, system=system, **kwargs)
+            if system==INSTRUCTIONS:
+                if audit_unavailable:raise RuntimeError('Fixed unavailable once review')
+                decisions=json.loads(response.text)
+                for slot,part in self.wire[-1]['parts'].items():
+                    proposed=part.get('scope',{}).get('business_obligation')
+                    if proposed is not None:
+                        assert request==COMPARISON+''.join('\n分析文件: '+name+'.csv' for name in SOURCES)
+                        assert part['purpose']=='business_obligation' and proposed['kind']=='chart' and part['text']==COMPARISON_TEXT
+                        decisions['decisions'][slot]={'disposition':'gap','reason':'原问只要六源金额比较，没有请求额外图；制图提议不能扩大分母。'}
+                response=Response(text=json.dumps(decisions,ensure_ascii=False))
             if not expected_missing_charts or system != INSTRUCTIONS:
                 return response
             # Independent original oracle: these six requested figures have
@@ -247,3 +258,23 @@ def test_erroneous_chart_proposal_cannot_enlarge_a_comparison_only_original(tmp_
     reviewed = [part for wire in reviewer.wire for part in wire['parts'].values() if part['kind']=='request']
     assert reviewed and any(original in part['text'] for part in reviewed)
     assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
+
+
+@pytest.mark.parametrize('unavailable',[False,True])
+def test_unconfirmed_chart_obligation_cannot_expand_original_or_failure_delivery(tmp_path,unavailable):
+    original=COMPARISON+''.join('\n分析文件: '+name+'.csv' for name in SOURCES)
+    start=registration('missing')
+    start[1]['obligations']=[{'dataset':SOURCES[0],'source_text':COMPARISON_TEXT,'kind':'chart',
+        'scope':{'datasets':[SOURCES[0]],'metrics':['amount'],'quantity':'value','parameters':{'chart_type':'line'}}}]
+    _,reviewer,events,loop,answer=run_m03(tmp_path,'typed-extra',actions=[start,*comparisons()],
+        request=original,expected_missing_charts=(),audit_unavailable=unavailable)
+    assert not _issues(events)
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
+    assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
+    roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
+    assert all(not r.get('confirmed_necessary_scope') and not r.get('necessary_deliveries') for r in roots)
+    assert all(not r.get('pending_deliveries') for r in answer['source_snapshot']['requirements'])
+    assert all(name in answer['body'] for name in SOURCES)
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes']) is (not unavailable)
+    assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
+    assert any(p.get('purpose')=='business_obligation' for p in reviewer.wire[0]['parts'].values())

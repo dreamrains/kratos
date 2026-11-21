@@ -184,6 +184,8 @@ CanonicalAnswerOrigins、answer_source 与 continuation_view 按本轮所选业�
 
 原消息和有效业务修订固定分母。request_requirements在现有原请求／业务存储内持规范义务投影，复用已有DELIVERY_KINDS、normalize_delivery和business_scope_schema，不新造通用intent／relation对象、完成账本或理解调用。
 
+2026-11-21 实施中用户明确批准：仅纯操作可用 `start_analysis(datasets=[], obligations=[{kind:"operation", action_index:...}])`。每项必须引用同一完整 SDK 响应中已有、无需数据来源的真实规范动作；不能混入测量／解释或借空来源执行数据操作。归一后的提议统一存入规范原请求 `request_obligations` 投影，数据业务的提议也直迁同一字段；不以虚拟 dataset／空字符串分组、不留第二份绑定。此路径不创建数据分析计划或分析执行任务；原一次 C14、原权限、真实副作用及一次语义审核保持。正常／直接工具、失败、恢复、持久读取、发布、SDK 和作者同步迁移；旧嵌在来源绑定里的提议在本包删除。
+
 | 输入来源 | 归一规则 | 不能授予的权威 |
 | --- | --- | --- |
 | 原问唯一可机械核的来源／原量及既有绑定 | 使用准确原文区间、数据身份、指标／窗口／限制；同义连续区间归同一义务，已核信息不重提 | 不能靠新关键词表猜开放业务或自动许可 |

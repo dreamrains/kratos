@@ -1,6 +1,10 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+
+from data_agent.agent import operation_effects
+
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -344,10 +348,10 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
     from data_agent.agent.confirmation.models import ConfirmationContractError
     from data_agent.agent.confirmation.models import UserConfirmationRequired
     fixture_loop,_=engine
-    before=fixture_loop._confirmation_runtime()._store(fixture_loop.session_id).read_only().records
+    before=confirmation_runtime.confirmation_service(fixture_loop)._store(fixture_loop.session_id).read_only().records
     with pytest.raises(ConfirmationContractError):
-        fixture_loop._suspend_for_confirmation_request(UserConfirmationRequired(**question),turn_id='retired_method')
-    assert fixture_loop._confirmation_runtime()._store(fixture_loop.session_id).read_only().records==before
+        confirmation_runtime.suspend_confirmation(fixture_loop, UserConfirmationRequired(**question),turn_id='retired_method')
+    assert confirmation_runtime.confirmation_service(fixture_loop)._store(fixture_loop.session_id).read_only().records==before
     args={'code':"get_dataset('sales');raise ValueError('expected failed actual calculation')",'inputs':['sales'],
         'outputs':[{'key':'never_computed','kind':'measurement'}]}
     model=_NativeProductModel(content,'sales','run_python',args,[],[
@@ -746,7 +750,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
 
 def _original_chart_receipt_call(loop, route, args):
     from data_agent.tools.registry import _to_tool_result
-    binding = loop._capture_tool_execution_binding("create_chart", args)
+    binding = operation_effects.capture_execution_binding(loop, "create_chart", args)
     plan = loop.context.analysis_state.analysis_plan; step = plan["method_plan"][0]
     binding.update(plan_id=plan["id"], plan_sha256=plan["plan_sha256"], step_id=step["step_id"], requirement_ids=step["requirement_ids"], required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
     result = _to_tool_result(registry.get("create_chart").func(**args)) if route == "direct" else registry.execute("create_chart", args)

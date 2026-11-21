@@ -1,6 +1,67 @@
+from tests.support.plan_inputs import annotate_then_reconcile
 import json
+from copy import deepcopy
+
+import pytest
 
 from data_agent.session.task_manager import TaskManager
+
+
+def test_existing_task_instances_are_persisted_without_changing_scope_or_state(tmp_path):
+    manager = TaskManager(tasks_dir=tmp_path / "tasks")
+    task = manager.create("existing", session_id="s1", project_name="p1", confidence=0)
+    original = deepcopy(task)
+    original.pop("instance_id")
+    manager._path(task["id"]).write_text(json.dumps(original), encoding="utf-8")
+    cold = TaskManager(tasks_dir=tmp_path / "tasks")
+    migration = cold.migrate_task_instances()
+    assert migration["objects"] == 1 and migration["migrated_ids"] == [task["id"]]
+    assert migration["before_sha256"] != migration["after_sha256"]
+    actual = cold.get_for_scope(task["id"], "s1", "p1")
+    identity = actual.pop("instance_id")
+    assert actual == original and len(identity) == 32
+    restarted = TaskManager(tasks_dir=tmp_path / "tasks")
+    assert restarted.get(task["id"])["instance_id"] == identity
+    assert restarted.migrate_task_instances()["migrated_ids"] == []
+    assert restarted.get_for_scope(task["id"], "s2", "p1") is None
+
+
+def test_existing_task_identity_migration_rolls_back_original_bytes_on_write_failure(tmp_path, monkeypatch, caplog):
+    from data_agent.utils import atomic_files
+    manager = TaskManager(tasks_dir=tmp_path / "tasks")
+    for subject in ("first", "second"):
+        task = manager.create(subject, session_id="s1")
+        task.pop("instance_id")
+        manager._path(task["id"]).write_text(json.dumps(task), encoding="utf-8")
+    before = {path: path.read_bytes() for path in manager.dir.glob("task_*.json")}
+    writer = atomic_files.write_text_atomic
+    writes = []
+    def fail_second(path, content):
+        writes.append(path)
+        if len(writes) == 2:
+            raise OSError("independent second-object write fault")
+        writer(path, content)
+    monkeypatch.setattr(atomic_files, "write_text_atomic", fail_second)
+    with pytest.raises(OSError, match="second-object"):
+        manager.migrate_task_instances()
+    assert len(writes) == 2
+    assert {path: path.read_bytes() for path in manager.dir.glob("task_*.json")} == before
+    import hashlib
+    logged,=[record.args[0] for record in caplog.records if record.msg=='task instance migration failed: %s']
+    assert logged['objects']==2 and logged['rollback_matches'] is True
+    assert logged['before_sha256']==logged['rollback_sha256']=={
+        path.name:hashlib.sha256(raw).hexdigest() for path,raw in before.items()}
+
+
+def test_reused_numeric_task_id_cannot_reuse_the_deleted_instance(tmp_path):
+    manager = TaskManager(tasks_dir=tmp_path / "tasks")
+    previous = manager.create("previous", session_id="s1")
+    manager.update(previous["id"], status="deleted")
+    cold = TaskManager(tasks_dir=tmp_path / "tasks")
+    current = cold.create("current", session_id="s1")
+    assert current["id"] == previous["id"]
+    assert current["instance_id"] != previous["instance_id"]
+    assert cold.get(current["id"])["subject"] == "current"
 
 
 def test_list_for_scope_is_strict_by_default(tmp_path):
@@ -278,16 +339,12 @@ def test_complete_matching_task_from_evidence(tmp_path):
         evidence_requirements=["净收益"],
     )
 
-    completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence={
+    completed = annotate_then_reconcile(mgr, "s1", {
             "id": "ev_1",
             "claim": "省钱卡功能直接净收益为-1,752元",
             "result_summary": "净收益=销售收入-代金券成本",
             "confidence": "high",
-        },
-        analysis_spec_id="spec_1",
-    )
+        })
 
     assert completed == []
     updated = mgr.get(task["id"])
@@ -335,17 +392,13 @@ def test_evidence_completes_analysis_spec_plan_when_terms_do_not_match(tmp_path)
         source="system_confirmation",
     )
 
-    completed = mgr.complete_matching_tasks_from_evidence(
-        session_id="s1",
-        evidence={
+    completed = annotate_then_reconcile(mgr, "s1", {
             "id": "ev_1",
             "claim": "游戏B的新用户留存率遵循幂律衰减模型。",
             "result_summary": "幂律模型R²=0.9825，已生成拟合曲线和预测曲线。",
             "tool_calls": ["run_python", "create_chart"],
             "metrics": {"sample_size": 56, "r2": 0.9825},
-        },
-        analysis_spec_id="spec_1",
-    )
+        })
 
     assert completed == []
     assert mgr.get(cohort["id"])["status"] != "completed"

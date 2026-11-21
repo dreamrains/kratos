@@ -1,4 +1,5 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import snapshots as snapshot_owner
 import data_agent.agent.request_context as _owner_data_agent_agent_request_context
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
@@ -225,7 +226,7 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
 
 
 @pytest.mark.parametrize('same_business', [True, False])
-def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business):
+def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business,anchor_mode='explicit'):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
 
@@ -236,7 +237,8 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         return run(loop, ReturnAuthor(original, actions, ('start_analysis', 'continue_analysis', 'describe_dataset'),
                                       [], select=select, statistic=statistic), requests, streaming=True)
 
-    publish(A, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
+    count_answer=publish(A, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
+    count_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
     published = publish(C, [('continue_analysis', {}), SUM], 'sum')
     state = loop.context.analysis_state
     ref = deepcopy(state.accepted_answers[-1])
@@ -248,9 +250,12 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
     assert any(t.get('ref')==old_sum['id'] and t['disposition']=='accepted' and t.get('rendered_text')
                for t in published['render_trace'])
     if same_business:
-        text = '沿用已发布的 amount 合计。'
-        answer = publish(text, [('continue_analysis', {'readback': {
-            'dataset':'orders','source_text':'amount 合计','quantity':'sum','metric':'amount'}}), SUM], 'sum')
+        rows=anchor_mode=='rows_minimal'
+        text = '沿用已发布的记录数。' if rows else '沿用已发布的 amount 合计。'
+        proposal=({'quantity':'rows'} if rows else {'dataset':'orders','source_text':'amount 合计','quantity':'sum','metric':'amount'})
+        if anchor_mode in {'omit_quote','omit_quote_source'}:proposal.pop('source_text')
+        if anchor_mode=='omit_quote_source':proposal.pop('dataset')
+        answer = publish(text, [('continue_analysis', {'readback':proposal}), COUNT if rows else SUM], 'rows' if rows else 'sum')
     else:
         other = '为独立的盘点业务计算 orders 的记录数。'
         publish(other, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
@@ -265,12 +270,35 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         assert any(m.get('tool_issue', {}).get('code')=='prior_measurement_readback_only'
                    for m in loop.messages if m['role']=='tool')
         readback, = [t for t in answer['render_trace'] if t['kind']=='continuation']
-        assert readback['answer_ref']==ref
+        assert readback['answer_ref']==(count_ref if anchor_mode=='rows_minimal' else ref)
+        if anchor_mode!='explicit':
+            receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']=='continue_analysis')
+            assert receipt['arguments']['readback']==proposal
+            current=next(r for r in answer['source_snapshot']['requirements'] if r['source_request']==text)
+            assert current['business_request']['arguments']['readback']==proposal
     else:
         assert len(results)==2 and results[1]['id']!=receipts[1]['id']
         assert any(c['value']==180 and any(b['receipt_id']==results[1]['id'] for b in c['basis_refs'])
                    for c in answer['source_snapshot']['claims'])
     assert read_answer(loop.session_id, ref)==published
+
+
+@pytest.mark.parametrize('anchor_mode',['omit_quote','omit_quote_source','rows_minimal'])
+def test_c06_actual_sdk_readback_omits_unique_anchors_and_irrelevant_null(engine,tmp_path,anchor_mode):
+    test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine,tmp_path,True,anchor_mode)
+
+
+@pytest.mark.parametrize('original,sources,proposal',[
+    ('沿用已发布的 amount 合计。',{'orders':{}},{'quantity':'sum','metric':'amount','source_text':'别的合计'}),
+    ('amount 合计和 amount 合计。',{'orders':{}},{'quantity':'sum','metric':'amount'}),
+    ('沿用已发布的记录数。',{'orders':{},'other':{}},{'quantity':'rows'}),
+])
+def test_c06_readback_never_guesses_an_untrue_quote_or_ambiguous_source(original,sources,proposal):
+    from data_agent.agent.publication.continuation_view import validate_prior_measurement
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as denied:
+        validate_prior_measurement({'original_text':original},sources,proposal)
+    assert denied.value.code=='prior_measurement_origin'
 
 
 def test_late_correction_and_full_tool_bytes_survive_compaction_and_cold_load(engine):
@@ -550,7 +578,7 @@ def test_historical_card_public_projection_checks_original_and_binding(engine, b
     app = create_app()
     manager = AgentManager(client_factory=lambda **kwargs: pytest.fail('read created an AgentLoop'))
     app.config['agent_manager'] = manager
-    store = loop._confirmation_runtime()._store(loop.session_id)
+    store = confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     events = store.events_path.read_bytes()
     snapshot = store.snapshot_path.read_bytes()
     before = len(requests)

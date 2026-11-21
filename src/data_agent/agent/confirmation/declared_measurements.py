@@ -3,6 +3,7 @@
 This is not a value_scale inference. Reads only rebuild the original proof;
 the successful producer receipt is the sole entry that may persist a choice.
 """
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 from typing import Any
 from copy import deepcopy
 import re
@@ -109,7 +110,7 @@ def bind_receipt_declaration(loop, receipt):
     proof = receipt_declaration(loop.context, receipt)
     if proof is None:
         return
-    service = loop._confirmation_runtime()
+    service = confirmation_runtime.confirmation_service(loop)
     loaded = service._store(loop.session_id).read_only()
     if loaded.integrity_status != 'ok':
         return

@@ -1,4 +1,5 @@
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
+from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
@@ -179,7 +180,7 @@ def _v2_confirmed_without_result(engine,content):
     _v2_request(loop,content,{'kind': 'series', 'scope': {'datasets': ['orders']}})
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="confirmed_without_result",workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]["request_id"],exact_span=content,dataset="orders",column="amount")
-    service=loop._confirmation_runtime();service.request(candidate)
+    service=confirmation_runtime.confirmation_service(loop);service.request(candidate)
     record=service.checkpoint(loop.session_id)
     service.respond(loop.session_id,record.confirmation_id,record.options[0].value,expected_version=record.version,idempotency_key="confirmed_no_result")
     host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
