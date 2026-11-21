@@ -208,12 +208,20 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
 def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_continuation_reuses(engine, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel, declare_review_original
-    from tests.support.review_observation import observed_turn
+    from tests.support.review_observation import observed_turn, observe_review
     from tests.test_n2_multiturn_context import fixed_client
-    loop, cfg, manager, _, old, _, inputs = _window_subject(engine, tmp_path)
+    loop, cfg, manager, original_task, old, _, inputs = _window_subject(engine, tmp_path)
     original_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     original_path = cfg.sessions_resolved / loop.session_id / original_ref['path']
     raw = original_path.read_bytes()
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):
+        task = manager.get(original_task['id'])
+        before = manager._task_delivery_projection(task)
+        assert task['status'] == 'completed' and task['required_delivery_ids']
+        assert all(key in before and before[key]['gap'] is None for key in task['required_delivery_ids'])
+        # A real reopening keeps this H in the current plan during new work.
+        assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
     prompt = '继续检验原窗口命题，另计算original全表amount均值；全表均值不得冒充原窗口均值。'
     declaration = dict(kind='measurement', scope=dict(datasets=['original'], metrics=['amount'], quantity='mean'))
     main = _NativeProductModel(prompt, 'original', 'describe_dataset',
@@ -228,22 +236,28 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     def before_review(request):
         state = loop.context.analysis_state
         original_owner = old['source_snapshot']['hypotheses'][0]['business_requirement_id']
-        request_ids = {req['id'] for req in state.answer_requirements
-                       if req.get('business_requirement_id') == original_owner}
-        assert len(request_ids) > 1
+        from data_agent.agent.request_context import current_request_root
+        root = current_request_root(state, loop.messages)
+        assert root['id'] != original_owner and root['business_requirement_id'] == original_owner
         latest = next(row for row in reversed(state.tool_receipts)
                       if row['tool_name'] == 'describe_dataset' and row['arguments']['name'] == 'original')
-        assert set(latest['requirement_ids']) & request_ids
+        assert root['id'] in latest['requirement_ids']
+        producer, = [step for step in state.analysis_plan['method_plan'] if step['step_id'] == latest['step_id']]
+        assert set(producer['requirement_ids']) <= set(latest['requirement_ids'])
         task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
                  if row.get('step_id') == 'formal_hypothesis']
+        assert task['analysis_plan_id'] == state.analysis_plan['id'] == latest['plan_id']
+        assert task['plan_sha256'] == state.analysis_plan['plan_sha256']
+        assert any(step['step_id'] == task['step_id'] for step in state.analysis_plan['method_plan'])
         projection = manager._task_delivery_projection(task)
-        assert all(key not in projection or projection[key]['gap'] is not None
-                   for key in task['required_delivery_ids'])
+        assert task['required_delivery_ids'] and all(key in projection for key in task['required_delivery_ids'])
+        assert all(projection[key]['gap'] is not None for key in task['required_delivery_ids'])
         task_reads.append(deepcopy(projection))
     reviewer.observe_host_review = before_review
     sdk = []
     loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
-    result = observed_turn(loop, prompt)
+    with observe_review(reviewer):
+        result = observed_turn(loop, prompt)
     assert len(task_reads) == 1
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id'], result
@@ -318,17 +332,31 @@ def test_reviewed_hypothesis_plan_applicability_reaches_task_and_normal_continua
     elif change == 'whole_step':
         next(step for step in plan['method_plan'] if step['step_id'] == 'formal_hypothesis')['goal'] = '按当前整步骤重新核原窗口命题'
     else:
-        plan.pop('id')
+        plan['id'] = 'replacement_' + previous['id']
     for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
         plan.pop(key, None)
     plan['requirement_revision'] = state.requirement_revision
     with use_agent_context(loop.context):
+        if change == 'whole_step':
+            from data_agent.agent.publication.contracts import ContractError
+            fields = ('answer_requirements', 'requirement_revision', 'analysis_plan', 'analysis_spec', 'goal', 'stage')
+            prior_state = {key: deepcopy(getattr(state, key)) for key in fields}
+            prior_files = {path.relative_to(manager.dir): path.read_bytes() for path in manager.dir.rglob('*.json')}
+            with pytest.raises(ContractError) as refused:
+                commit_analysis_plan(deepcopy(plan))
+            assert refused.value.code == 'workflow_completion_binding'
+            assert {key: getattr(state, key) for key in fields} == prior_state
+            assert {path.relative_to(manager.dir): path.read_bytes() for path in manager.dir.rglob('*.json')} == prior_files
+            task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
+                     if row.get('step_id') == 'formal_hypothesis']
+            assert task['status'] == 'completed'
+            assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
         current = commit_analysis_plan(plan)['plan']
         task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
                  if row.get('step_id') == 'formal_hypothesis']
         projection = manager._task_delivery_projection(task)
     assert (current['id'] == previous['id']) is (change != 'formal_plan')
-    assert current['plan_sha256'] != previous['plan_sha256']
+    assert (current['plan_sha256'] == previous['plan_sha256']) is (change == 'formal_plan')
     if change == 'append':
         assert current['method_plan'][:-1] == previous['method_plan']
         assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
@@ -358,3 +386,63 @@ def test_reviewed_hypothesis_plan_applicability_reaches_task_and_normal_continua
         assert formal['disposition'] == 'accepted' and formal['semantic_reviewed'] is True
         assert formal['relation'] == 'supported'
     assert read_answer(loop.session_id, reference) == original and original_path.read_bytes() == original_bytes
+
+
+def test_current_hypothesis_task_reads_distinct_same_business_requirement_actual_receipt(engine, tmp_path):
+    """Registered execution/task-reader component, separate from normal SDK replay.
+
+    The original AA really qualifies first. A real R2 plan and method receipt
+    then change the current H inventory without removing its own current step.
+    No receipt, binding, scope guard or review vote is patched.
+    """
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    from tests.test_trusted_publication_semantics import execute
+    loop, cfg, manager, original_task, answer, _, _ = _window_subject(engine, tmp_path)
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    original_bytes = path.read_bytes()
+    owner = answer['source_snapshot']['hypotheses'][0]['business_requirement_id']
+    with use_agent_context(loop.context):
+        task = manager.get(original_task['id'])
+        assert task['status'] == 'completed'
+        assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
+    prompt = '继续原窗口命题的同一业务，另计算original全表amount均值；保留窗口与全表的区别。'
+    r2, _ = _run_filter_actions(loop, prompt, [('continue_analysis', {})])
+    assert r2['id'] != owner and r2['business_requirement_id'] == owner
+    plan = deepcopy(state.analysis_plan)
+    parameters = dict(name='original', record_count=False, sum_columns=['amount'])
+    plan['method_plan'].append(dict(step_id='distinct_r2_mean', combination_mode='independent',
+        goal=prompt, expected_output='original真实全表均值', dataset_inputs=['original'],
+        method='describe_dataset', method_parameters=parameters,
+        required_evidence_step_ids=[], evidence_requirements=['当前原来源与实际测量'],
+        required_deliveries=[dict(requirement_id=r2['id'], kind='measurement', label='R2原全表均值',
+            scope=dict(datasets=['original'], metrics=['amount'], quantity='mean'))]))
+    for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
+        plan.pop(key, None)
+    plan['requirement_revision'] = state.requirement_revision
+    with use_agent_context(loop.context):
+        committed = commit_analysis_plan(plan, dispatch_step_id='distinct_r2_mean')['plan']
+        task = manager.get(original_task['id'])
+        assert task['analysis_plan_id'] == committed['id'] and task['plan_sha256'] == committed['plan_sha256']
+        assert any(step['step_id'] == task['step_id'] for step in committed['method_plan'])
+        producer, = [step for step in committed['method_plan'] if step['step_id'] == 'distinct_r2_mean']
+        assert producer['requirement_ids'] == [r2['id']]
+        assert set(producer['requirement_ids']).isdisjoint(task['requirement_ids'])
+        before = manager._task_delivery_projection(task)
+        assert task['required_delivery_ids'] and all(key in before and before[key]['gap'] is None
+                                                   for key in task['required_delivery_ids'])
+        rid, result = execute(loop, 'describe_dataset', parameters)
+        assert result['shape']['rows'] == 12
+        assert next(field for field in result['field_statistics'] if field['name'] == 'amount')['stats']['mean'] == 20
+        receipt, = [row for row in state.tool_receipts if row['id'] == rid]
+        assert receipt['plan_id'] == committed['id'] and receipt['plan_sha256'] == committed['plan_sha256']
+        assert receipt['step_id'] == producer['step_id'] and r2['id'] in receipt['requirement_ids']
+        current = manager.get(task['id'])
+        assert current['plan_sha256'] == state.analysis_plan['plan_sha256']
+        after = manager._task_delivery_projection(current)
+        assert all(key in after and after[key]['gap'] is not None for key in task['required_delivery_ids'])
+    assert state.accepted_answers[-1] == reference
+    assert read_answer(loop.session_id, reference) == answer and path.read_bytes() == original_bytes

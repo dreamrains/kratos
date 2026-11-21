@@ -194,9 +194,9 @@ S0—S5 是本计划的实施步骤，不另建运行状态机、审批服务或
 
 ### 7.6 下一动作与交接约束
 
-2026-11-22 用户纠正顺序：先核查全部预期规划的实施内容，齐备后才进入独立复核；停止先送审再补缺项的循环。当前按§7.3、核心设计§6.2／6.3／6.8—6.10逐项核落实范围。本节记录实现去向和待用程序，不签正确性或运行完成。S0、S1已具名保存；fbbb0f3b未通过S3，返回S2收束整组职责，不能以该评审当当前内容检查。下表在补齐全部已盘点消费者后重新核对；只有表内预期内容齐备才保存新未验检查点并进入S3，S3报告后仍须停下等待用户明确确认进入S4。
+2026-11-22 用户纠正顺序：先核查全部预期规划的实施内容，齐备后才进入独立复核；停止先送审再补缺项的循环。当前按§7.3、核心设计§6.2／6.3／6.8—6.10逐项核落实范围。本节记录实现去向和待用程序，不签正确性或运行完成。S0、S1已具名保存；dd201b5c已完成全范围S3复核，未发现新的生产路径缺陷，但三项新增程序的前提／断言不成立，返回S2修正同一组程序，不能以该评审签当前候选。下表在补齐全部已盘点消费者后重新核对；只有表内预期内容齐备才保存新未验检查点并进入S3，S3报告后仍须停下等待用户明确确认进入S4。
 
-**当前没有测试、collection、产品导入、HTTP／浏览器或模型执行；没有推送。整包本地出口未达到，N2／N3／N4未签。** 本次599个Python文件AST无语法错误、34个publication／请求模块静态依赖无环，具名修改无新增未解析全局名；180主表预期／历史状态未改、当前导航有效、77能力清单内容未改。这些只记录源码形状，收据为artifacts/n2c-refactor-20261121-s0/s2-content-check-05.json及具名文件清单。新检查点建立前为main的fbbb0f3b加本次具名修改；提交后的冻结身份另写同目录检查点收据。
+**当前没有测试、collection、产品导入、HTTP／浏览器或模型执行；没有推送。整包本地出口未达到，N2／N3／N4未签。** 本次599个Python文件AST无语法错误、34个publication／请求模块静态依赖无环，具名修改无新增未解析全局名；180主表预期／历史状态未改、当前导航有效、77能力清单内容未改。这些只记录源码形状，收据为artifacts/n2c-refactor-20261121-s0/s2-content-check-06.json及具名文件清单。新检查点建立前为main的dd201b5c加本次具名程序／导航／状态修改，生产代码保持dd201b5c原字节；提交后的冻结身份另写同目录检查点收据。
 
 | §7.3职责／预期内容 | 实现、直接消费者与退出内容 | 已写入的独立程序／尚待验证 |
 | --- | --- | --- |
@@ -207,7 +207,7 @@ S0—S5 是本计划的实施步骤，不另建运行状态机、审批服务或
 | 原问归一、纯操作及C06 | request_context持唯一身份；request_requirements归一start／continue、mapping、真实选择及有效换源／撤回；request_obligations为唯一提议投影。纯operation/action_index可datasets=[]，不造AnalysisPlan；C06唯一机械字段可省 | request_obligation_source_changes、source_free_request_obligations、n2c_c06_readback及原作用域／量值程序；只算／未交付、兄弟未完、原问与回复分责，均未运行 |
 | 同C14动态任务与存量身份 | RequestFrame在过滤／排序前封完整原序；authorization_contracts共结构，execution_authorization管唯一许可，operation_contracts共还原，effects核当时原件；TaskManager一次稳定instance_id原子迁移并拒覆盖 | n2c_task_result_references涵盖前后暂停×冷热、单个／批量恰一项、既有整数／多项原模式、重复更新、合法already_executed及坏索引／跨域／原件／ID复用。保实际实例与副作用断言；未运行 |
 | 产品、完整publication及表达 | facts／source_archives核原件，native唯一适配，products资格、deliveries匹配、requirements映射、snapshots域装配、Service实际组成与一次审核、runtime事务提交；全部31个publication文件在范围内 | 原ratio_of_sums 2／25/11／3/11、Python等级、六表／六图、原数量／方法／None／zero、B／审核失败／保存与迟到原独立程序保留；全量正确性待S3／S4 |
-| 新批准正式假设合同 | 同次审核正式H片段＋当前真实测量，候选不造事实。纯hypothesis_delivery_members核scope，accepted_answers.hypothesis_fragment_current共享当前性；normal／failure／history／TaskManager读同片段，原执行适用性共用hypotheses.candidate_execution_scope；任务按同业务全部请求读取当前实际测量而非仅同请求。实际step交付ID与原提议分责，纯synthesis沿硬依赖，parent-window沿真实filter证明，不扩raw许可 | test_slice3_hypotheses保H08两顺序120／130 CNY及正常／审核失败／冷读MD／HTML；新增test_hypothesis_delivery_lifecycle保20／30、六原行、synthesis／图依赖、错窗、回执损坏／换版、冷loop／任务、真实新增测量在新AA前阻止旧任务结算、未变沿用、同整步骤追加计划／原整步骤改变／新正式计划的正常继续，以及提交前独立图丢失保留；缺图程序改为合法create_chart步骤的硬依赖，均未运行 |
+| 新批准正式假设合同 | 同次审核正式H片段＋当前真实测量，候选不造事实。纯hypothesis_delivery_members核scope，accepted_answers.hypothesis_fragment_current共享当前性；normal／failure／history／TaskManager读同片段，原执行适用性共用hypotheses.candidate_execution_scope；任务按同业务全部请求读取当前实际测量而非仅同请求。实际step交付ID与原提议分责，纯synthesis沿硬依赖，parent-window沿真实filter证明，不扩raw许可 | test_slice3_hypotheses保H08两顺序120／130 CNY及正常／审核失败／冷读MD／HTML；新增test_hypothesis_delivery_lifecycle保20／30、六原行、synthesis／图依赖、错窗、回执损坏／换版、冷loop／任务、真实新增测量在当前H重开、同计划／SHA、非空投影的前提下阻止旧片段结算；不同同业务R2的注册执行／任务读取另用真实计划与回执组件见证。保未变沿用、整步骤不变追加计划、已完成整步骤修改拒绝／事务回滚及合法重开后一次审核、新ID同内容SHA与重新审核、提交前独立图丢失保留；缺图沿合法create_chart硬依赖，均未运行 |
 | 准确AA、续问及持久公开 | CanonicalAnswerOrigins／accepted_answers／answer_source／continuation_view取准确原答及当前成员；普通／远距／累计／readback、compact／history／public_messages／RunStates、CLI／Web／下载消费同AA。H历史保持原kind和真实关系；新增相关测量不借旧票，不变片段不再重审 | 原M03短继续、甲乙累计、20+答压缩、M05准确首答／五改写、M06三卡、停止／刷新／冷读／MD／HTML及新H程序具名保留；未运行 |
 | SDK两类迁移与作者／程序 | 共享hypothesis_execution_contexts、原问义务及动态task_id为合同迁移；纯重复说明／序列化另归减量。Native／RemainingReview／N辅助／Scripted／Switch／Browser／暂停任务作者只按测试预声明原问、正文、假设及kind/scope投票；删duties旧执行分支和主请求缓存白名单；纯操作、S05辅助预算、M03错提议拒票、六源解释续交、M06委托、Q06选择、新原问／换源／换窗调用者均显式配置 | fixed_native未知kind／scope负控、双语／详细／简短／公式、旧偏好原件只读／会话隔离／非法scope、第八动作前preview4／晚到sum10均已写入。八驱动各守原角色；measure_sdk_frames五具名入口保留。实际出站配对、字节／usage／时延及自然合法率均未取得 |
 
@@ -249,6 +249,6 @@ S0—S5 是本计划的实施步骤，不另建运行状态机、审批服务或
 
 原180主表预期及历史状态逐字保留，当前owner与具名节点导航已迁；77原条目及28枚举字段／106值保留声明。路径存在或schema集合不代表这些行为已通过；具名程序是否正确及是否还漏消费者归下一S3独立复核，运行证据归S4／S5。
 
-此前933d1db5、b1b1f8a1、7df9c76d、fbbb0f3b四次未验检查点均未通过独立静态评审，只作历史定位，不能指挥下一步。fbbb的两项H当前性实现偏差、一组严格作者正常调用者缺项及一项非法图依赖程序，已按上述整组职责与消费者写入本次S2；没有关守卫、放宽方法合同或增加审核。当前先完成所有内容核对，再以新冻结字节独立复核。标准库静态收据沿artifacts/n2c-refactor-20261121-s0/具名保存；完整职责增删以新收据为准，迁目录计入，不能用Loop变小称整包瘦身。
+此前933d1db5、b1b1f8a1、7df9c76d、fbbb0f3b、dd201b5c五次未验检查点均未通过独立静态评审，只作历史定位，不能指挥下一步。fbbb的两项H当前性实现偏差、一组严格作者正常调用者缺项及一项非法图依赖程序，已按上述整组职责与消费者写入本次S2；没有关守卫、放宽方法合同或增加审核。dd201b5c仅剩三项程序修正：新ID不强制新内容SHA；已完成整步骤先验证现有拒绝／回滚，再合法重开后提交；新测量反控明确当前H／SHA及非空投影，另以真实R2注册步骤和原回执核独有消费者。生产完成复核疑点由现有事务及正常派发链推翻，未增门禁。上述内容先整体核对，再以新冻结字节独立复核。标准库静态收据沿artifacts/n2c-refactor-20261121-s0/具名保存；完整职责增删以新收据为准，迁目录计入，不能用Loop变小称整包瘦身。
 
 本节的“已写入／已接入”仅为实施内容核查。若独立复核发现实现错误则在原职责内处理；若发现规划内容仍缺，先补齐整个职责及消费者再送审；合同／目标／权限／审核如需改变先讨论。S3必须明确静态齐备范围与局限，汇报后停下回顾全部预期并等待用户明确确认，不能自动进入S4。仍不运行模型或推送。
