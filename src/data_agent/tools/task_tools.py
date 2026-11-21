@@ -7,7 +7,6 @@ used by the consulting analysis flow.
 from __future__ import annotations
 
 import json
-import uuid
 from typing import Optional
 
 from data_agent.session.task_manager import task_manager
@@ -136,60 +135,10 @@ def _workflow_fields_from_dict(data: dict) -> dict:
     return fields
 
 
-def _step_subject(step, idx: int) -> str:
-    if isinstance(step, dict):
-        return (
-            step.get("task")
-            or step.get("subject")
-            or step.get("title")
-            or step.get("step")
-            or step.get("name")
-            or f"分析步骤 {idx}"
-        )
-    return str(step)
 
 
-def _step_description(step) -> str:
-    if isinstance(step, dict):
-        return (
-            step.get("description")
-            or step.get("detail")
-            or step.get("method")
-            or json.dumps(step, ensure_ascii=False)
-        )
-    return str(step)
 
 
-def _ensure_active_plan_for_spec(spec: dict) -> dict:
-    workflow_id = spec.get("workflow_id") or f"wf_{uuid.uuid4().hex[:8]}"
-    spec["workflow_id"] = workflow_id
-    spec_id = spec.get("id", "")
-    session_id = _session_id()
-    project_name = _project_name()
-    active_plan_id = task_manager.get_active_plan_id(session_id, project_name)
-    if active_plan_id:
-        active_tasks = task_manager.list_active_for_scope(
-            session_id=session_id,
-            project_name=project_name,
-        )
-        if any(
-            t.get("analysis_spec_id") == spec_id or t.get("workflow_id") == workflow_id
-            for t in active_tasks
-        ):
-            return {
-                "id": active_plan_id,
-                "version": max([int(t.get("plan_version") or 1) for t in active_tasks], default=1),
-                "workflow_id": workflow_id,
-                "analysis_spec_id": spec_id,
-            }
-    return task_manager.create_plan(
-        session_id=session_id,
-        project_name=project_name,
-        goal=spec.get("goal", ""),
-        source="analysis_spec",
-        analysis_spec_id=spec_id,
-        workflow_id=workflow_id,
-    )
 
 
 def _incoming_has_explicit_plan(task_list_data: list) -> bool:

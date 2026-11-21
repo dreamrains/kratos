@@ -3607,22 +3607,8 @@ class AgentLoop:
                 yield self._suspended_event(blocked_confirmation)
                 return
 
-            # A completed final answer must be persisted before any of its
-            # text reaches the browser.  Buffering one LLM round also lets us
-            # discard a premature final response when the quality guard needs
-            # another substantive-tool round.
-            buffer_text_events = True
-            pending_text_events = []
-            separator_event = None
-
-            # Inject paragraph separator between streaming rounds
-            if round_num > 1:
-                separator_event = {"type": "text_delta", "text": "\n\n"}
-                if buffer_text_events:
-                    pending_text_events.append(separator_event)
-                else:
-                    yield separator_event
-
+            # Only the committed AcceptedAnswer is public. Model-round prose
+            # is private input to publication, including repair attempts.
             response = None
             streamed_text = ""
             round_failure = ""
@@ -3639,10 +3625,7 @@ class AgentLoop:
                     round_failure_phase = ev.get("phase")
                     pre_dispatch_capacity = ev.get('pre_dispatch_capacity', False)
                 elif ev["type"] == "text_delta":
-                    if buffer_text_events:
-                        pending_text_events.append(ev)
-                    else:
-                        yield ev
+                    continue
                 else:
                     yield ev
 

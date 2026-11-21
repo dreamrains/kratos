@@ -108,20 +108,22 @@ def test_active_plan_reuse_skips_duplicate_subjects(tmp_path):
     assert duplicate["subject"] == "Prepare data and calculate baseline metrics"
 
 
-def test_migrate_legacy_completed_plan_archives_pending_duplicates(tmp_path):
+def test_existing_task_statuses_survive_cold_read_without_synthesizing_plan(tmp_path):
     mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-    mgr.create("build cohorts and calculate retention curve", session_id="s1", analysis_spec_id="candidate")
-    mgr.create("Analysis step 1", session_id="s1", analysis_spec_id="spec_1")
+    candidate = mgr.create("build cohorts and calculate retention curve", session_id="s1", analysis_spec_id="candidate")
+    pending = mgr.create("Analysis step 1", session_id="s1", analysis_spec_id="spec_1")
     completed = mgr.create("Prepare data and calculate baseline metrics", session_id="s1", analysis_spec_id="spec_1")
     mgr.update(completed["id"], status="completed", result_summary="done")
 
-    result = mgr.migrate_legacy_session_active_plan(session_id="s1")
-
-    active = mgr.list_active_for_scope(session_id="s1")
-    history = mgr.list_history_for_scope(session_id="s1")
-    assert result["active_plan_id"]
-    assert [t["id"] for t in active] == [completed["id"]]
-    assert {t["status"] for t in history} == {"superseded"}
+    cold = TaskManager(tasks_dir=tmp_path / "tasks")
+    assert cold.get_active_plan_id("s1") == ""
+    tasks = {task["id"]: task for task in cold.list_for_scope(session_id="s1", include_stale=True)}
+    assert set(tasks) == {candidate["id"], pending["id"], completed["id"]}
+    assert tasks[candidate["id"]]["status"] == "pending"
+    assert tasks[pending["id"]]["status"] == "pending"
+    assert tasks[completed["id"]]["status"] == "completed"
+    assert tasks[completed["id"]]["result_summary"] == "done"
+    assert all(not task["plan_id"] and not task["superseded_by"] for task in tasks.values())
 
 
 def test_llm_batch_plan_supersedes_analysis_spec_candidate_tasks(tmp_path):
