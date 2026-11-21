@@ -220,8 +220,31 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
         before = manager._task_delivery_projection(task)
         assert task['status'] == 'completed' and task['required_delivery_ids']
         assert all(key in before and before[key]['gap'] is None for key in task['required_delivery_ids'])
-        # A real reopening keeps this H in the current plan during new work.
-        assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
+        # A real unfinished dependent keeps the completed H in the current
+        # plan even when continue's operation receipt reconciles completion.
+        # Its rows output differs from the upcoming record_count=False mean.
+        from data_agent.tools.analysis_flow import commit_analysis_plan
+        plan = deepcopy(loop.context.analysis_state.analysis_plan)
+        owner = old['source_snapshot']['hypotheses'][0]['business_requirement_id']
+        plan['method_plan'].append(dict(step_id='after_hypothesis_count', combination_mode='independent',
+            goal='原假设之后的原表记录数核对', expected_output='单独原表计数回执', dataset_inputs=['original'],
+            method='describe_dataset', method_parameters=dict(name='original', record_count=True, sum_columns=[]),
+            required_evidence_step_ids=[task['step_id']], evidence_requirements=['原正式假设及独立计数回执'],
+            required_deliveries=[dict(requirement_id=owner, kind='measurement', label='后续原表记录数',
+                scope=dict(datasets=['original'], quantity='rows'))]))
+        for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
+            plan.pop(key, None)
+        plan['requirement_revision'] = loop.context.analysis_state.requirement_revision
+        committed = commit_analysis_plan(plan)['plan']
+        task = manager.get(original_task['id'])
+        dependent, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
+                      if row.get('step_id') == 'after_hypothesis_count']
+        assert dependent['status'] in {'pending', 'in_progress'}
+        assert dependent['required_evidence_step_ids'] == [task['step_id']]
+        assert manager._task_delivery_projection(dependent) == {}  # No actual own count receipt.
+        assert task['status'] == 'completed' and task['plan_sha256'] == committed['plan_sha256']
+        before = manager._task_delivery_projection(task)
+        assert all(key in before and before[key]['gap'] is None for key in task['required_delivery_ids'])
     prompt = '继续检验原窗口命题，另计算original全表amount均值；全表均值不得冒充原窗口均值。'
     declaration = dict(kind='measurement', scope=dict(datasets=['original'], metrics=['amount'], quantity='mean'))
     main = _NativeProductModel(prompt, 'original', 'describe_dataset',
@@ -249,6 +272,14 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
         assert task['analysis_plan_id'] == state.analysis_plan['id'] == latest['plan_id']
         assert task['plan_sha256'] == state.analysis_plan['plan_sha256']
         assert any(step['step_id'] == task['step_id'] for step in state.analysis_plan['method_plan'])
+        dependent_step, = [step for step in state.analysis_plan['method_plan']
+                           if step['step_id'] == 'after_hypothesis_count']
+        assert dependent_step['required_evidence_step_ids'] == [task['step_id']]
+        dependent, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
+                      if row.get('step_id') == dependent_step['step_id']]
+        assert dependent['status'] in {'pending', 'in_progress'}
+        assert latest['step_id'] != dependent_step['step_id'] and latest['arguments']['record_count'] is False
+        assert not any(row.get('step_id') == dependent_step['step_id'] for row in state.tool_receipts)
         projection = manager._task_delivery_projection(task)
         assert task['required_delivery_ids'] and all(key in projection for key in task['required_delivery_ids'])
         assert all(projection[key]['gap'] is not None for key in task['required_delivery_ids'])
