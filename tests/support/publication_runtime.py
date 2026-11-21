@@ -224,11 +224,25 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
         # Fixed transport accepts wiring; each test retains its own original
         # numerical, scope, permission and missing-delivery oracle.
         loop.client = _NativeProductModel('', None, None, None, [])
-    declare_review_original(loop,original=content)
+    declare_review_original(loop,original=content,proposals=specs)
 
 
 
-def declare_review_original(owner, *, original):
+def review_proposal_shape(proposal):
+    """Current lean declaration shape from explicit fixture intent only."""
+    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    # Canonicalize the public shape of the explicit test declaration only.
+    # Original business intent and numerical/method oracles remain test input.
+    canonical = normalize_delivery(dict(requirement_id='finite_fixture', label='finite fixture',
+        kind=proposal['kind'], scope=deepcopy(proposal['scope'])))
+    scope = canonical['scope']
+    if proposal['kind']=='operation':
+        action = scope.pop('operation')
+        scope['operation_action'] = action['action']
+    return {'kind': proposal['kind'], 'scope': scope}
+
+
+def declare_review_original(owner, *, original, proposals=()):
     """Register an explicit test input before dispatch; never inspect model frames.
 
     Fixed SDK authors expose only their explicitly configured input whitelist.
@@ -239,9 +253,13 @@ def declare_review_original(owner, *, original):
     authors=(owner.client,owner.auxiliary_llm_client) if isinstance(owner,_NativeScopeLoop) else (owner,)
     for author in authors:
         if isinstance(author,AppClient):author=author.native
-        if isinstance(author,_NativeProductModel):author.review_originals.add(original)
+        if isinstance(author,_NativeProductModel):
+            author.review_originals.add(original)
+            author.review_proposals.update(encode(review_proposal_shape(proposal)) for proposal in proposals)
         elif isinstance(getattr(author,'fixture_review_originals',None),set):
             author.fixture_review_originals.add(original)
+            if isinstance(getattr(author,'fixture_review_proposals',None),set):
+                author.fixture_review_proposals.update(encode(review_proposal_shape(proposal)) for proposal in proposals)
 
 
 def rejected_untyped_terminal(loop, raw):
@@ -359,13 +377,14 @@ class AppClient:
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None,review_proposals=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.review_originals={review_original} if review_original is not None else set()
         # In a data/action fixture, content is the constructor's original
         # input, supplied by the test before any main or review request.
         # Isolated knowledge output remains separately guarded as prose.
         if tool is not None and content: self.review_originals.add(content)
+        self.review_proposals={encode(review_proposal_shape(proposal)) for proposal in [*specs,*review_proposals]}
         self.review_texts=set()
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
@@ -453,7 +472,8 @@ class _NativeProductModel:
                 originals={value.partition('\n分析文件: ')[0] for value in self.review_originals}
                 supplied=part['text'].partition('\n分析文件: ')[0]
                 if part.get('purpose')=='business_obligation':
-                    assert supplied and any(supplied in original for original in originals), 'Unknown business proposal cannot be accepted by a fixed author'
+                    assert supplied and any(supplied in original for original in originals), 'Unknown business proposal origin'
+                    assert encode(part['scope']['business_obligation']) in self.review_proposals, 'Unknown business proposal kind/scope cannot be accepted by a fixed author'
                 else:
                     assert supplied in originals, 'Unknown original cannot be accepted by a fixed author'
             elif part['kind']=='text':

@@ -184,17 +184,40 @@ def _snapshot_current_identities(snapshot, *, claims=None):
             if name not in historical or name in current}
 
 
+def hypothesis_fragment_current(trace, original, candidate, original_claims, current_claims):
+    """Pure applicability of an exact reviewed fragment, never a new vote.
+
+    Historical reads keep original bytes. Reuse requires the same candidate,
+    source, plan and complete related measurement inventory, including newly
+    arrived contrary measurements. Callers own original AA/source validation.
+    """
+    if (original is None or candidate is None or trace.get('kind')!='hypothesis'
+            or trace.get('disposition')!='accepted' or trace.get('semantic_reviewed') is not True
+            or not trace.get('rendered_text') or trace.get('ref')!=original.get('hypothesis_id')
+            or trace.get('relation') not in {'supported','refuted','contested','unresolved'}
+            or trace.get('part_id')!=original.get('part_id')):
+        return False
+    if any(original.get(key)!=candidate.get(key) for key in (
+            'text','hypothesis_id','hypothesis_set_id','business_requirement_id','dataset',
+            'source_data_identity','source_artifact','candidate_plan_id','claim_type','decision_rule','limitations')):
+        return False
+    refs = set(original.get('claim_refs', ()))
+    return bool(refs) and refs==set(candidate.get('claim_refs', ())) and refs==set(trace.get('claim_refs', ())) and all(
+        ref in current_claims and ref in original_claims and current_claims[ref]==original_claims[ref] for ref in refs)
+
+
 def reviewed_hypothesis_deliveries(state, session_id, requirements, claims, gaps, *, rows):
     """Read actual formal relation fragments for an analysis task.
 
     No candidates or task annotations supply a vote. Reuse requires the exact
     registered AA, identical current candidate and original measurement proofs,
-    a reviewed root outcome and the same required delivery. This runs inside
+    its reviewed formal delivery and the same required contract. This runs inside
     collect_products' current source fence and never writes history.
     """
     from .deliveries import hypothesis_delivery_members
     current = {claim['id']: claim for claim in claims}
-    candidates = {gap['semantic_part']['part_id']: gap['semantic_part'] for gap in gaps
+    candidates = {gap['semantic_part']['part_id']: dict(gap['semantic_part'],
+        claim_refs=[ref for ref in gap['semantic_part']['claim_refs'] if ref in current]) for gap in gaps
                   if gap.get('semantic_part') and gap.get('public_context', {}).get('source_current') is True}
     result = {}
     for requirement in requirements:
@@ -210,26 +233,22 @@ def reviewed_hypothesis_deliveries(state, session_id, requirements, claims, gaps
                 try:
                     answer = read_answer(session_id, reference)
                     source = answer['source_snapshot']
-                    owners = [owner for owner in source['requirements']
-                        if owner['id'] == requirement['id'] and delivery in owner.get('required_delivery_contracts', ())]
-                    if not owners:
+                    owners = [owner for owner in source['requirements'] if owner['id']==requirement['id']]
+                    declared = any(delivery in owner.get('required_delivery_contracts', ()) for owner in owners)
+                    step_contract = any(context['current_plan']['id']==(state.analysis_plan or {}).get('id')
+                        and delivery in step.get('required_deliveries', ())
+                        for context in source.get('hypothesis_execution_contexts', {}).values()
+                        for step in context['current_plan']['steps'])
+                    if not owners or not (declared or step_contract):
                         continue
                     previous = {claim['id']: claim for claim in source['claims']}
                     parts = []
                     for trace in answer['render_trace']:
                         part = next((row for row in source.get('hypotheses', ()) if row['part_id'] == trace['part_id']), None)
                         now = candidates.get(trace['part_id'])
-                        if (trace['kind'] != 'hypothesis' or trace['disposition'] != 'accepted'
-                                or trace.get('semantic_reviewed') is not True or not trace.get('rendered_text')
-                                or trace.get('relation') not in {'supported', 'refuted', 'contested', 'unresolved'}
-                                or delivery['id'] not in trace.get('delivery_ids', ())
-                                or requirement['id'] not in trace['requirement_ids'] or part is None or now is None
-                                or part.get('candidate_plan_id') != (state.analysis_plan or {}).get('id')
-                                or any(part.get(key) != now.get(key) for key in (
-                                    'text', 'hypothesis_id', 'hypothesis_set_id', 'business_requirement_id',
-                                    'dataset', 'source_data_identity', 'source_artifact', 'candidate_plan_id'))
-                                or not part['claim_refs'] or any(current.get(ref) != previous.get(ref) or ref not in current
-                                    for ref in part['claim_refs'])):
+                        if (delivery['id'] not in trace.get('delivery_ids', ())
+                                or requirement['id'] not in trace['requirement_ids']
+                                or not hypothesis_fragment_current(trace, part, now, previous, current)):
                             continue
                         parts.append(part)
                     members = hypothesis_delivery_members(delivery, parts, claims, requirement.get('source_data_identities', {}), rows=rows)

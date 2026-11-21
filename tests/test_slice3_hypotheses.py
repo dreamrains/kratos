@@ -324,6 +324,9 @@ class _HOriginalPublicReview:
             else:
                 assert part['kind'] in {'request','style','constraint'}
                 assert part['text'] in originals, ('Unexpected original request', part['text'])
+                if part.get('purpose')=='business_obligation':
+                    proposal = part['scope']['business_obligation']
+                    assert proposal == dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
                 if part['kind']=='request' and part.get('purpose')!='business_obligation' and self.expected_result_available is False:
                     row['disposition']='gap'
             decisions[slot]=row

@@ -261,7 +261,9 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                     for slot,part in view['parts'].items()}
                 return Response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
             return super().chat(messages, system=system, **kwargs)
-    main, reviewer = ReceiptAuthor(actions, choose, content), Review()
+    expected_proposals = [dict(kind=proposal['kind'], scope=deepcopy(proposal['scope']))
+        for proposal in curve_registration(names, prompt)[1]['obligations']] if scenario=='M02' else []
+    main, reviewer = ReceiptAuthor(actions, choose, content), Review(proposals=expected_proposals)
     if scenario == 'M03':
         main.coalesce_tools = {'compare_periods', 'create_chart'}
     app, manager = _app(main, reviewer)

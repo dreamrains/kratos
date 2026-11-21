@@ -104,7 +104,8 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
                     value['decisions'][slot]={'disposition':'gap','reason':'事实与图均已交付，尚缺原问要求的基数解释。'}
             from data_agent.llm.client import Response
             return Response(text=json.dumps(value,ensure_ascii=False))
-    reviewer=MissingExplanation(originals=[original],texts=[note])
+    reviewer=MissingExplanation(originals=[original],texts=[note],
+        proposals=[dict(kind='interpretation', scope=dict(datasets=names))])
     app,manager=_app(first,reviewer);sid='partial_composition_six'
     with app.test_client() as http:
         tickets={name:http.post('/api/upload',data={'file':(io.BytesIO(sealed_file(name+'.csv')),name+'.csv')},

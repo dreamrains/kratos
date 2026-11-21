@@ -369,6 +369,9 @@ class PublicationService:
                     for product in source_gap_products(active[rid])))
         hypothesis_parts = []
         retained_hypotheses = {p['part_id'] for p in self.retained_text if p['kind']=='hypothesis'}
+        retained_hypotheses.update(part['part_id'] for requirement in active.values()
+            for prior in prior_delivery_records(requirement) for part in prior.get('text_parts', ())
+            if part['kind']=='hypothesis')
         for candidate in host.get('hypotheses', []):
             if candidate['part_id'] in retained_hypotheses:
                 continue
@@ -429,6 +432,8 @@ class PublicationService:
                     'support_refs':list(duty.get('products',())),
                     'business_obligation':{'kind':delivery['kind'],'scope':scope}})
         audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts
+        from .deliveries import catalogue
+        hypothesis_catalogue = catalogue(list(claims.values())) if hypothesis_parts and not self.model_view_issue else []
         if not audit_parts:
             decisions, audit_status = {}, 'not_applicable'
         elif not self.model_view_issue:
@@ -465,9 +470,8 @@ class PublicationService:
                         candidate_products[kind].add(node['ref'])
                 add_remaining(candidate, candidate_products, {})
                 add_prior_links(candidate)
-                from .deliveries import catalogue
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
-                           "_hypothesis_catalogue":catalogue(list(claims.values())) if hypothesis_parts else [],
+                           "_hypothesis_catalogue":hypothesis_catalogue,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
                            "hypothesis_execution_contexts":{reference: deepcopy(host['hypothesis_execution_contexts'][reference])
                                for reference in {p['execution_context_ref'] for p in hypothesis_parts
@@ -650,13 +654,19 @@ class PublicationService:
                 if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
                     parent_trace['segment_sources_only'] = True
         from .renderer import hypothesis_text
-        from .deliveries import catalogue, hypothesis_delivery_members
+        from .deliveries import hypothesis_delivery_members
         formal_parts = [part for part in hypothesis_parts
                         if decisions[part['part_id']]['disposition']=='accept']
-        formal_rows = catalogue(list(claims.values())) if formal_parts else []
+        formal_rows = hypothesis_catalogue
         formal_deliveries = {}
         for rid, requirement in active.items():
             contracts = list(requirement.get('required_delivery_contracts', ()))
+            # Execution-step identities are distinct from original proposals.
+            # Qualify their actual formal output without redefining the user
+            # denominator or making plan registration a completion proof.
+            contracts.extend(delivery for context in host.get('hypothesis_execution_contexts', {}).values()
+                for step in context['current_plan']['steps'] for delivery in step.get('required_deliveries', ())
+                if delivery['requirement_id']==rid and delivery['kind']=='hypothesis')
             contracts.extend(origin['proposed_delivery'] for origin in requirement.get('obligation_origins', ())
                 if origin.get('proposed_delivery') and decisions.get('business_obligation:'+origin['proposed_delivery']['id'], {}).get('disposition')=='accept')
             expected = requirement.get('business_context', {}).get('source_data_identities', {})

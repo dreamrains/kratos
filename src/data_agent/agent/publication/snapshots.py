@@ -189,10 +189,16 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 text(check['kind'], limit=128)
                 text(check['reason'], limit=2048)
             for part in parts:
-                if (not isinstance(part, dict) or part.get('kind') != 'text' or part.get('disposition') != 'accepted'
+                if (not isinstance(part, dict) or part.get('kind') not in {'text','hypothesis'} or part.get('disposition') != 'accepted'
                         or part.get('semantic_reviewed') is not True or req['id'] not in part.get('requirement_ids', ())):
                     raise ContractError('prior_delivery', '旧文字不是同一原问的实际已审核交付。')
                 text(part.get('rendered_text'), limit=16000)
+                if part['kind']=='hypothesis':
+                    if (part.get('relation') not in {'supported','refuted','contested','unresolved'}
+                            or not set(refs(part.get('claim_refs', ()))) <= {claim['id'] for claim in claims}
+                            or not part.get('claim_refs') or not isinstance(part.get('limitations'), list)):
+                        raise ContractError('prior_delivery', '旧正式假设须保原关系和当前真实测量。')
+                    text(part.get('ref'), limit=128)
                 if checks:
                     text(part.get('part_id'), limit=128)
         required = req.get('required_delivery_contracts', [])
@@ -837,7 +843,6 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
     support_steps = {row['step']['step_id'] for row in execution.values()}
     current_steps = [deepcopy(step) for step in current.get('method_plan', [])
                      if owned.intersection(step.get('requirement_ids', []))
-                     and hypothesis_set['dataset'] in step.get('dataset_inputs', [])
                      and (step['step_id'] in support_steps or any(
                          delivery.get('kind') == 'hypothesis'
                          and hypothesis_set['dataset'] in delivery.get('scope', {}).get('datasets', [])
@@ -1355,7 +1360,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                                reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
     prior_deliveries = {} if missing_readback else partial_delivery_refs(
         {'requirements': projected, 'claims': claims,
-        'artifacts': artifacts, 'effects': effects}, last_request,
+        'artifacts': artifacts, 'effects': effects, 'hypotheses': hypothesis_parts}, last_request,
         delivery_baselines,
         rule_context=getattr(loop,'_effective_rule_context',{}), requested_measurement=requested_measurement,
         rewrite_origins=rewrite_origins_by_requirement)

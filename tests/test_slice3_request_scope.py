@@ -294,7 +294,7 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
             if is_publication_review(system):
                 self.audit_calls+=1;q=json.loads(messages[-1]['content'])
                 return _n_audit_response(q,{p['text']:audit for p in texts},
-                    coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=[content])
+                    coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=[content],proposals=self.specs)
             return super().chat(messages,system=system,**kw)
     model=Advice(content,"sales","compare_periods",args,[spec],terminal_content=texts);loop,answer=_joint_http_answer(engine,tmp_path,model,["sales"],[frame],"original_i03_"+audit+"_"+wording)
     assert "600" in answer["body"] and "300" in answer["body"] and "-50" in answer["body"]
@@ -976,7 +976,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         assert is_publication_review(kw['messages'][0]['content'])
         calls.append(dict(kind='audit',num_retries=kw['num_retries'],tools=bool(kw.get('tools')),
             prompt_chars=sum(len(str(m.get('content',''))) for m in kw['messages'])))
-        q=json.loads(kw['messages'][-1]['content']);review=_n_audit_response(q,{audit_text:'accept'},coverage_outcome='satisfied',originals=[content])
+        q=json.loads(kw['messages'][-1]['content']);review=_n_audit_response(q,{audit_text:'accept'},coverage_outcome='satisfied',originals=[content],proposals=specs)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=review.text,tool_calls=[],
             reasoning_content=''),finish_reason='stop')],usage=None)
     from tests.support.m05_transport import ExplicitAuthorizationTransport

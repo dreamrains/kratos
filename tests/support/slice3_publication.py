@@ -39,7 +39,7 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
     input_author=model.delegate if hasattr(model,'delegate') else model
     content=input_author.content
     declare_review_original(input_author,original=content)
-    declare_review_original(auxiliary,original=content)
+    declare_review_original(auxiliary,original=content,proposals=getattr(input_author,'specs',()))
     if sdk_requests is not None:
         from tests.test_n2_multiturn_context import fixed_client
         main, auxiliary = fixed_client(main, sdk_requests), fixed_client(auxiliary, sdk_requests)

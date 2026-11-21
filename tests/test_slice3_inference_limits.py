@@ -245,7 +245,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
         def review_live(self,view):
             self.validate_review_input(view)
             self.audits.append(deepcopy(view))
-            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[content])
+            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[content],proposals=self.specs)
     prep=[('start_analysis',{'datasets':names,'obligations':[
         {'dataset':name,'source_text':quote} for name in names]}),*prep]
     model=Model(content,names[0],tool,args,specs,prep,business_datasets=names,

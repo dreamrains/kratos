@@ -198,7 +198,12 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
                         valid_texts.append(part)
                     except ContractError:
                         pass  # A changed rule invalidates only its dependent prose.
-                texts = valid_texts
+                from .accepted_answers import hypothesis_fragment_current
+                prior_hypotheses = {part['part_id']: part for part in baseline.get('hypotheses', ())}
+                current_hypotheses = {part['part_id']: part for part in host.get('hypotheses', ())}
+                texts = [part for part in valid_texts if part['kind']!='hypothesis'
+                    or hypothesis_fragment_current(part, prior_hypotheses.get(part['part_id']),
+                        current_hypotheses.get(part['part_id']), prior_claims, product_maps['claim'])]
                 for kind, identifiers in refs.items():
                     seen[kind].update(identifiers)
                 offered = set().union(*refs.values()) | {part['part_id'] for part in texts}

@@ -84,7 +84,7 @@ class _TextModel(_NativeProductModel):
         if is_publication_review(system):
             q=json.loads(messages[0]['content']);self.audits.append(q)
             return _n_audit_response(q,{text:decision for purpose,text,decision in self.texts},
-                coverage_outcome=self.coverage_outcome,originals=[self.expected_original])
+                coverage_outcome=self.coverage_outcome,originals=[self.expected_original],proposals=self.specs)
         return super().chat(messages,system=system,**kw)
 
 

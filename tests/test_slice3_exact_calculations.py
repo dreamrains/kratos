@@ -299,7 +299,7 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
                 return super().chat(messages,system=system,**kw)
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
-                return _n_audit_response(q,{good:'unassessed' if case=='twelve_groups_protocol' else 'accept',bad:'reject'},coverage_outcome='missing',originals=[content])
+                return _n_audit_response(q,{good:'unassessed' if case=='twelve_groups_protocol' else 'accept',bad:'reject'},coverage_outcome='missing',originals=[content],proposals=self.specs)
             if self.actions or self.ticket and not self.loaded:return super().chat(messages,system=system,**kw)
             if not self.drafts:
                 raw='{"schema":"answer_bindings.v2","schema":"forged"}'
@@ -436,7 +436,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
             if is_publication_review(system):
                 q=json.loads(messages[0]['content']);self.audits.append(q)
                 if mode=='unavailable':raise OSError('fixed unavailable audit')
-                return _n_audit_response(q,dict([(t,'accept') for t in reviewed_goods]+[(t,'reject') for t in bads]),coverage_outcome='missing',originals=[content])
+                return _n_audit_response(q,dict([(t,'accept') for t in reviewed_goods]+[(t,'reject') for t in bads]),coverage_outcome='missing',originals=[content],proposals=self.specs)
             if self.corrected_terminal is not None:
                 # One authored correction of the malformed terminal JSON,
                 # using the new request frame and no second semantic review.

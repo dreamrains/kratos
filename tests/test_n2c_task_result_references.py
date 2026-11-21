@@ -25,6 +25,13 @@ class PausedTaskAuthor(_NativeProductModel):
                 '确认后创建本会话任务、交付所选结果并将任务标为完成。')
         super().__init__(self.original,'experiment','describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]},
             [{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}])
+        from data_agent.agent.operation_contracts import operation_spec
+        from tests.support.publication_runtime import declare_review_original
+        task_ref={'producer_index':0 if producer_before_choice else 2,'result_path':['task','id']}
+        declarations=[dict(kind='operation',scope=dict(operation=operation_spec(name,arguments)))
+            for name,arguments in [('task_create',{'subject':'PAUSED_LOCAL_TASK'}),
+                ('task_update',{'task_id':task_ref,'status':'completed','result_summary':'chosen business result'})]]
+        declare_review_original(self,original=self.original,proposals=declarations if typed_operations else ())
         self.phase=phase;self.missing_update=missing_update;self.task_id=None;self.typed_operations=typed_operations
         self.scope_limit_all=scope_limit_all
         self.producer_before_choice=producer_before_choice;self.replay_producer=replay_producer
@@ -85,6 +92,7 @@ class PausedTaskAuthor(_NativeProductModel):
         return Response(tool_calls=[ToolCall(uuid4().hex,name,deepcopy(args)) for name,args in calls])
 
     def review_live(self,request):
+        self.validate_review_input(request)
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(request))
         rows=[c for c in request['claims'] if c.get('dataset')=='experiment' and c['label']=='记录数']

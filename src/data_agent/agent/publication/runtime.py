@@ -556,12 +556,11 @@ def _independent_reviewed_text(answer, current, owners, rule_context):
             current_part = next((row for row in current.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
             old_claims = {row['id']: row for row in old['claims']}
             current_claims = {row['id']: row for row in current['claims']}
-            if (old_part is None or current_part is None or not part.get('claim_refs')
-                    or any(old_part.get(key)!=current_part.get(key) for key in
-                        ('text','candidate_plan_id','source_data_identity','source_artifact','business_requirement_id'))
-                    or any(ref not in current_claims or old_claims.get(ref)!=current_claims[ref]
-                           or not requirements <= set(owners.get(('claim', ref), ())) for ref in part['claim_refs'])):
+            if not accepted_answers.hypothesis_fragment_current(part, old_part, current_part, old_claims, current_claims):
                 continue
+            # Current proof is required for every semantic dependency. The
+            # existing lost_owners check below covers actual formal products;
+            # context-only measurements need not become extra public duties.
             scope = projected.keys()
 
         if (not requirements <= scope or not refs <= evidence | scope

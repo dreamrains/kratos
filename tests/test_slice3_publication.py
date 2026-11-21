@@ -673,7 +673,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
                 q=json.loads(messages[-1]['content'])
                 decisions={t:'accept' for t in script_text.values()}
                 decisions.update({text:'accept' for text in self.style_sources})
-                return _n_audit_response(q,decisions,coverage_outcome='satisfied',originals=[content,*self.style_sources])
+                return _n_audit_response(q,decisions,coverage_outcome='satisfied',originals=[content,*self.style_sources],proposals=self.specs)
             if self.current is None:return super().chat(messages,system,tools,**kw)
             text,style,scope,expected=self.current
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -949,7 +949,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
                 return _n_audit_response(q,{before:'accept',after:'accept'},
-                    coverage_outcome='satisfied' if case=='references' else 'missing',originals=[content])
+                    coverage_outcome='satisfied' if case=='references' else 'missing',originals=[content],proposals=self.specs)
             response=super().chat(messages,system=system,**kw)
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 self.drafts.append(response.tool_calls[0].arguments)

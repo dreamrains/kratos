@@ -642,7 +642,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                 obligation_origins=origins, published_checks=published_checks,
                 rule_context=answer.get('review_context', {}).get('rule_context', {}),
                 claims=deepcopy(source['claims']),
-                published_text=published_text))
+                published_text=published_text, hypotheses=deepcopy(source.get('hypotheses', ()))))
         except (ValueError, OSError, KeyError, TypeError):
             continue
     return result

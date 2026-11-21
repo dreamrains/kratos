@@ -106,17 +106,21 @@ _N_PARTS={
 }
 
 
-def _n_audit_response(q,dispositions,*,originals,coverage_outcome,coverage_kind='result'):
+def _n_audit_response(q,dispositions,*,originals,coverage_outcome,coverage_kind='result',proposals=()):
     from data_agent.agent.publication.review_contract import PROTOCOL
     from data_agent.llm.client import Response
     assert q.get('protocol')==PROTOCOL, 'Historical review documents are read-only.'
     originals={text.partition('\n分析文件: ')[0] for text in originals}
     assert originals and all(originals)
+    from tests.support.publication_runtime import review_proposal_shape
+    expected_proposals={encode(review_proposal_shape(proposal)) for proposal in proposals}
     decisions={}
     for slot,part in q['parts'].items():
         if part['kind'] in {'request','style','constraint'}:
             text=part['text'].partition('\n分析文件: ')[0]
             assert text and (text in originals or part.get('purpose')=='business_obligation' and any(text in original for original in originals))
+            if part.get('purpose')=='business_obligation':
+                assert encode(part['scope']['business_obligation']) in expected_proposals, 'Unknown finite proposal kind/scope'
             disposition='gap' if coverage_outcome=='missing' else 'accept'
         else:
             assert part['kind']=='text' and part['text'] in dispositions

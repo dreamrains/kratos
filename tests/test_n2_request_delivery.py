@@ -36,8 +36,8 @@ class DirectMain(_NativeProductModel):
 
 
 class RemainingReview(_NativeProductModel):
-    def __init__(self, originals=(), texts=(), hypotheses=()):
-        super().__init__('', None, None, {}, [])
+    def __init__(self, originals=(), texts=(), hypotheses=(), proposals=()):
+        super().__init__('', None, None, {}, [], review_proposals=proposals)
         self.review_originals.update(originals)
         self.review_texts.update(texts)
         self.review_hypotheses.update(hypotheses)

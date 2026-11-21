@@ -1335,11 +1335,18 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
             continue
         if not owned.intersection(receipt.get('requirement_ids', [])):
             continue
-        if hypothesis_set['dataset'] not in receipt.get('data_identities', {}):
-            continue
         try:
-            measured.extend(measurements.get(receipt['id'], ()) if measurements is not None
-                            else resolve_native_products(session_id=session_id, receipt_id=receipt['id'])[0])
+            current = (measurements.get(receipt['id'], ()) if measurements is not None
+                       else resolve_native_products(session_id=session_id, receipt_id=receipt['id'])[0])
+            for claim in current:
+                source = claim.get('target', {}).get('source_scope', {})
+                if (hypothesis_set['dataset'] in receipt.get('data_identities', {})
+                        or source.get('schema')=='native_filter_scope.v1'
+                        and source.get('source_dataset')==hypothesis_set['dataset']
+                        and source.get('source_data_identity')==hypothesis_set.get('source_data_identity')):
+                    # Already verified parent-window ancestry, not a raw-read
+                    # permission or an unbounded parent measurement.
+                    measured.append(claim)
         except (ValueError, OSError, KeyError, TypeError):
             continue
     refs = list(dict.fromkeys(c['id'] for c in measured))

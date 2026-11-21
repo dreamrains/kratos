@@ -261,3 +261,27 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
 @pytest.mark.parametrize('anchor_mode',['omit_quote','omit_both'])
 def test_same_original_missing_mechanical_anchors_bind_without_another_handshake(engine,case,anchor_mode):
     test_same_original_program_only_result_cannot_be_completed_by_a_review_accept(engine,case,anchor_mode)
+
+
+@pytest.mark.parametrize('fault', ['none', 'kind', 'dataset', 'quantity', 'metric', 'parameter', 'undeclared'])
+def test_fixed_native_review_accepts_only_predeclared_business_proposal_shapes(fault):
+    from tests.support.publication_runtime import _NativeProductModel, review_proposal_shape
+    original = '报告orders的amount合计，不报告平均值或其他来源。'
+    declaration = dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum'))
+    author = _NativeProductModel('', None, None, None, [], review_original=original,
+                                 review_proposals=[] if fault=='undeclared' else [declaration])
+    proposal = review_proposal_shape(declaration)
+    if fault=='kind': proposal['kind']='interpretation'
+    elif fault=='dataset': proposal['scope']['datasets']=['other']
+    elif fault=='quantity': proposal['scope']['quantity']='mean'
+    elif fault=='metric': proposal['scope']['metrics']=['cost']
+    elif fault=='parameter': proposal['scope']['parameters']={'start_date':'2026-09-01'}
+    view = {'parts': {'proposal': dict(kind='request', purpose='business_obligation', text=original,
+                                     scope=dict(business_obligation=proposal))}}
+    before = deepcopy(view)
+    if fault=='none':
+        author.validate_review_input(view)
+    else:
+        with pytest.raises(AssertionError, match='Unknown business proposal kind/scope'):
+            author.validate_review_input(view)
+    assert view==before and not author.audit_requests

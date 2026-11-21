@@ -673,9 +673,11 @@ def require_obligation_checks(request, part, decision, parts, decisions):
             if not members or any(not set(refs) <= set(support) | inline_products for _, refs in members):
                 raise ContractError('audit_obligation_result', '必要假设交付缺少同范围的正式片段及实际保留当前测量。')
             hypothesis_results = [member for member, _ in members]
+            formal_measurements = {member['part_id']: set(refs) for member, refs in members}
         for hypothesis in hypothesis_results:
             relation = decisions[hypothesis['part_id']]
-            evidence = set(relation['evidence_refs']) & set(hypothesis['claim_refs'])
+            evidence = set(relation['evidence_refs']) & (formal_measurements[hypothesis['part_id']]
+                if formal_hypothesis else set(hypothesis['claim_refs']))
             measurements = [c for c in request['claims'] if c['id'] in evidence]
             allowed = {'supported', 'refuted', 'contested', 'unresolved'} if formal_hypothesis else {'supported', 'refuted'}
             if (relation.get('relation') not in allowed or not measurements

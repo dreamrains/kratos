@@ -901,6 +901,11 @@ class TaskManager:
             if dependency in allowed: continue
             allowed.add(dependency)
             pending.extend(steps[dependency].get('required_evidence_step_ids', ()))
+        if hypothesis_delivery:
+            # Publication H context consumes already authorized result
+            # metadata from the same original business, not raw-read grants.
+            allowed.update(item['step_id'] for item in plan['method_plan']
+                           if set(item['requirement_ids']) & set(task['requirement_ids']))
         step_identities = {}
         originals = {}
         own_receipts = []
@@ -955,11 +960,18 @@ class TaskManager:
         # Only a pure hypothesis synthesis consumes prior actual evidence
         # without its own measurement. Other modes retain their original
         # physical execution proof. Dependency receipts are never relabeled.
-        if not originals or not own_receipts and not (only_hypothesis and step.get('combination_mode')=='synthesis'):
+        implicit_hypothesis = only_hypothesis and step.get('combination_mode')=='synthesis' and not own_receipts
+        if not originals or not own_receipts and not implicit_hypothesis:
+            return None
+        if implicit_hypothesis and task.get('blockedBy'):
+            return None  # Preserve the existing hard DAG readiness boundary.
+        if hypothesis_delivery and any(name in step_identities and step_identities[name]!=identity
+                for req in active for name, identity in req.get('source_data_identities', {}).items()):
             return None
         requirements = [dict(req, necessary_deliveries=[
                 d for d in step['required_deliveries'] if d['requirement_id'] == req['id']],
-                source_data_identities=step_identities) for req in active]
+                source_data_identities=({**req.get('source_data_identities', {}), **step_identities}
+                    if hypothesis_delivery else step_identities)) for req in active]
         return state, ctx.session_id, requirements, originals
 
     def reconcile_deliveries(self, session_id):

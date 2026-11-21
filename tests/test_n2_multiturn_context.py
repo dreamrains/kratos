@@ -135,6 +135,7 @@ def fixed_client(author, requests, *, model_id='private/context-test'):
     # dispatch. Share only its declared whitelist, never transport internals,
     # host observations or a primary model's outbound-request cache.
     client.fixture_review_originals = getattr(author, 'review_originals', None)
+    client.fixture_review_proposals = getattr(author, 'review_proposals', None)
     return client
 
 

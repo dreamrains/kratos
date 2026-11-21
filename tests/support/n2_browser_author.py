@@ -22,6 +22,12 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.configured=set()
         self.coalesce_tools={'compare_periods','create_chart'}
         self.matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']
+        self.review_originals.update(prompt.partition('\n分析文件: ')[0]
+            for name in ('M01','M02','M03') for prompt in self.matrix[name]['prompts'])
+        from tests.support.publication_runtime import review_proposal_shape
+        from data_agent.agent.publication.contracts import encode
+        self.review_proposals.update(encode(review_proposal_shape(proposal))
+            for proposal in curve_registration(['M02-retention'], self.matrix['M02']['prompts'][0])[1]['obligations'])
 
     def _configure(self, view):
         from data_agent.agent.request_context import answer_request_text
@@ -80,11 +86,11 @@ class N2BrowserAuthor(ReceiptAuthor):
                 'timeout':30,'purpose':'Provider-disabled original-Q4 terminal lifecycle probe'})]
             self.choose=lambda row:False
             self.terminal_content=[]
-        self.review_originals.update({q.partition('\n分析文件: ')[0],answer_request_text(view).partition('\n分析文件: ')[0]})
         self.review_texts.update(row['text'] for row in self.terminal_content)
         self.trace.append('n2_author_configured',request_id=rid,original=q,actions=deepcopy(self.actions))
 
     def review_live(self, view):
+        self.validate_review_input(view)
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(view))
         selected={p['source'] for p in view['products'].values() if p['kind']=='claim'}

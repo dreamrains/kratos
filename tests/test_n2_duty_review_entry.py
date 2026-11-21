@@ -13,12 +13,19 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_native_business_contracts import seed
 
 
+SCALE_DELIVERIES = [
+    dict(kind='measurement', scope=dict(datasets=['orders'], quantity='rows')),
+    dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum')),
+]
+
+
 class DutyReview:
     """Reviews only the host-enumerated duties; delegates authorization."""
 
-    def __init__(self, outcome):
+    def __init__(self, original, outcome):
         from tests.support.publication_runtime import _NativeProductModel
-        self._native = _NativeProductModel('', None, None, {}, [], authorization_permissions='all')
+        self._native = _NativeProductModel('', None, None, {}, [], authorization_permissions='all',
+            review_original=original, review_proposals=SCALE_DELIVERIES)
         self.outcome = outcome
         self.wire = []
 
@@ -28,11 +35,13 @@ class DutyReview:
         if system != INSTRUCTIONS:
             return self._native.chat(messages, system=system, **kwargs)
         view = json.loads(messages[-1]['content'])
+        self._native.validate_review_input(view)
         self.wire.append(view)
         decisions = {}
         for slot, row in view.get('parts', {}).items():
-            if row.get('kind') == 'request' or row.get('duties'):
-                decisions[slot] = {'disposition': 'accept' if self.outcome == 'satisfied' else 'gap',
+            assert row['kind']=='request'
+            if row['kind']=='request':
+                decisions[slot] = {'disposition': 'accept' if row.get('purpose')=='business_obligation' or self.outcome=='satisfied' else 'gap',
                                    'reason': '固定作者核实际交付是否覆盖原义务。'}
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions},
                                          ensure_ascii=False))
@@ -45,7 +54,7 @@ def _products_only_main():
     from tests.support.publication_runtime import _NativeProductModel
     return _NativeProductModel('', 'orders', 'describe_dataset',
                                {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']},
-                               [], terminal_content=[], expected_result_available=True)
+                               SCALE_DELIVERIES, terminal_content=[], expected_result_available=True)
 
 
 @pytest.mark.parametrize('original', ['评估当前订单规模。', '给出记录数和amount合计，保留未知单位与限制。'])
@@ -55,13 +64,13 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
     loop, _ = engine
     seed(loop)
     loop.client = _products_only_main()
-    reviewer = DutyReview(outcome)
+    reviewer = DutyReview(original, outcome)
     loop.auxiliary_llm_client = reviewer
     declare_review_original(loop,original=original)
     result = loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire) == 1, result
-    slot_row, = [row for row in reviewer.wire[0]['parts'].values() if row.get('kind') == 'request']
+    slot_row, = [row for row in reviewer.wire[0]['parts'].values() if row.get('kind') == 'request' and row.get('purpose')!='business_obligation']
     assert slot_row['text'] == original and slot_row['products'] and not slot_row['segments']
     assert answer['audit_status'] == 'reviewed', answer.get('issues')
     assert answer['issues'] == []
@@ -79,7 +88,7 @@ def test_unsupported_original_is_reviewed_once_and_cannot_claim_a_result(engine)
     loop, _ = engine
     seed(loop)
     loop.client = _NativeProductModel('', None, None, {}, [], terminal_content=[])
-    reviewer = DutyReview('satisfied')
+    reviewer = DutyReview('评估当前订单规模。', 'satisfied')
     loop.auxiliary_llm_client = reviewer
     declare_review_original(loop,original='评估当前订单规模。')
     loop.run_turn_structured('评估当前订单规模。')
