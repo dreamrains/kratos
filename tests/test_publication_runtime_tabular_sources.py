@@ -102,6 +102,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
         if replace:
             model.phase = 1; model.step = 0
             model.content = "明确加载replacement新版并替换原目标，报告experiment新版实际记录数。"
+            declare_review_original(model,original=model.content,proposals=model.specs)
             if fault:
                 import data_agent.tools.data_clean as clean
                 from data_agent.session.workspace import Workspace

@@ -597,6 +597,7 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
             ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'sales.csv')},content_type='multipart/form-data').get_json();assert ticket['filename']=='sales.csv' and ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest();model.tickets[name]=ticket
         first=events(http.post('/api/chat',json={'session_id':sid,'message':initial,'uploads':list(model.tickets.values())}));capture['load']=first;save();assert [v['status'] for k,v in first if k=='turn_end']==['completed'],first
         loop=manager.get(sid);model.phase='question';model.content=query;model.step=0;model.calls=[]
+        declare_review_original(model,original=query)
         from data_agent.session.workspace import Workspace
         original=Workspace.get
         def get(self,name):reads.append(name);return original(self,name)
@@ -606,6 +607,7 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
         assert len(active['options'])==2 and len({o['label'] for o in active['options']})==2 and not reads
         chosen=active['options'][1]['value']
         model.phase='selected';model.dataset='sales_b';model.tool='describe_dataset';model.args={'name':'sales_b'};model.specs=[{'kind':'measurement','scope':{'datasets':['sales_b'],'metrics':['amount'],'quantity':'sum'}}];model.preparatory_calls=[]
+        declare_review_original(model,original=query,proposals=model.specs)
         resumed=events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':active['confirmation_id'],'expected_version':active['version'],'idempotency_key':'original_file_choice','user_response':chosen}));refresh=http.get('/api/sessions/'+sid).get_json();capture.update(selected=chosen,resumed=resumed,refresh=refresh);save()
     saved=load_session(sid);owner=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,owner['answer_ref']);capture.update(saved=saved,answer=answer);save()
     assert [v['status'] for k,v in resumed if k=='turn_end']==['completed'] and answer['requirement_outcomes'][-1]['status']=='answered',resumed
@@ -825,7 +827,7 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
         assert part['retained_bindings']=={'b0':'2'}
         assert any(c['value']==2 for c in q['claims'] if c['id'] in part['sources'])
         assert [p['text'] for p in q['parts'].values() if p['kind']=='text']==['当前2条仅描述当前原文件，不代表外部总体。']
-        decision=_n_audit_response(q,{'当前2条仅描述当前原文件，不代表外部总体。':'accept'},coverage_outcome='satisfied',originals=[content])
+        decision=_n_audit_response(q,{'当前2条仅描述当前原文件，不代表外部总体。':'accept'},coverage_outcome='satisfied',originals=[content],proposals=specs)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=decision.text,tool_calls=[],reasoning_content=''),finish_reason='stop')],usage=None)
     from tests.support.m05_transport import ExplicitAuthorizationTransport
     def authorization_permissions(request):

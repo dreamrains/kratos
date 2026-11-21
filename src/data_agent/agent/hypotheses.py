@@ -338,11 +338,11 @@ def receipt_verified_descriptive_directions(
     return {key: value for key, value in verified.items() if value}
 
 
-def _candidate_execution_scope(state, candidate, execution_contexts):
+def candidate_execution_scope(state, candidate, execution_contexts):
     """Identity/currentness of already reviewed scope; never a relation oracle.
 
-    Called only by the existing candidate_evidence_snapshot owner. Original
-    accepted bytes remain readable when a real current owner cannot be proved.
+    Candidate snapshots and exact reviewed-fragment readers share this owner.
+    Original accepted bytes remain readable when current ownership is unproved.
     """
     from copy import deepcopy
     from data_agent.agent.context import get_current_context
@@ -400,7 +400,7 @@ def _candidate_execution_scope(state, candidate, execution_contexts):
                 if trust_delivery_gap(cold.analysis_state,
                         {'kind':'hypothesis','scope':{'datasets':sorted(needed)}},metadata_selection=None):
                     raise ContractError('hypothesis_execution_context','冷读来源原件或权限尚未核定。')
-                return _candidate_execution_scope(state,candidate,execution_contexts)
+                return candidate_execution_scope(state,candidate,execution_contexts)
         except (ValueError,OSError,KeyError,TypeError):
             return {'state':'unassessed','reason':'原会话、计划、来源原件或权限不能完成冷核。'}
     live = context.analysis_state
@@ -492,7 +492,7 @@ def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
             and dataset in r.get('data_identities', {})
             and (not source or all(r['data_identities'][dataset].get(k) == source.get(k) for k in ('version_id', 'fingerprint')))]
     if candidate.get('execution_context_ref') is not None:
-        result.append({'execution_scope': _candidate_execution_scope(state, candidate, execution_contexts)})
+        result.append({'execution_scope': candidate_execution_scope(state, candidate, execution_contexts)})
     elif candidate.get('kind') == 'hypothesis' and candidate.get('part_id'):
         # Historical accepted semantic parts stay readable, but their absent
         # execution applicability is not reconstructed from a latest plan.

@@ -101,12 +101,21 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     assert plan and plan['id']
     measured = next(step for step in plan['method_plan'] if step.get('method') == 'describe_dataset')
     assert measured['dataset_inputs'] == ['native_child']
+    dependencies = [measured['step_id']]
     if missing_chart:
-        measured['required_deliveries'].append(dict(requirement_id=root['id'], kind='chart',
-            label='原窗口必需图', scope=dict(datasets=['native_child'], metrics=['amount'])))
+        # A legal, unexecuted chart producer is the missing hard dependency.
+        # The actual describe step and its original receipt remain unchanged.
+        plan['method_plan'].append(dict(step_id='required_window_chart', combination_mode='independent',
+            goal='交付原窗口必需图', expected_output='原窗口的真实图件', dataset_inputs=['native_child'],
+            method='create_chart', method_parameters=dict(data='native_child', chart_type='line',
+                x_col='day', y_col='amount', purpose='evidence', scale_mode='raw', title='原窗口必需图'),
+            required_evidence_step_ids=[measured['step_id']], evidence_requirements=['原筛选及原测量回执'],
+            required_deliveries=[dict(requirement_id=root['id'], kind='chart', label='原窗口必需图',
+                scope=dict(datasets=['native_child'], metrics=['amount']))]))
+        dependencies.append('required_window_chart')
     plan['method_plan'].append(dict(step_id='formal_hypothesis', combination_mode='synthesis',
         goal='交付原窗口的正式假设关系', expected_output='同次审核的正式假设及真实测量', dataset_inputs=[],
-        required_evidence_step_ids=[measured['step_id']], evidence_requirements=['原筛选及原测量回执'],
+        required_evidence_step_ids=dependencies, evidence_requirements=['原筛选及原测量回执'],
         required_deliveries=[dict(requirement_id=root['id'], label='原窗口假设交付', **declaration)]))
     for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
         plan.pop(key, None)
@@ -201,7 +210,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     from tests.support.publication_runtime import _NativeProductModel, declare_review_original
     from tests.support.review_observation import observed_turn
     from tests.test_n2_multiturn_context import fixed_client
-    loop, cfg, _, _, old, _, inputs = _window_subject(engine, tmp_path)
+    loop, cfg, manager, _, old, _, inputs = _window_subject(engine, tmp_path)
     original_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     original_path = cfg.sessions_resolved / loop.session_id / original_ref['path']
     raw = original_path.read_bytes()
@@ -213,9 +222,29 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     main.bind_new_business = False
     reviewer = WindowReview(inputs['original'], inputs['declaration'], inputs['statement'])
     declare_review_original(reviewer.guard, original=prompt, proposals=[declaration])
+    # This separate host observer asserts the pre-AA task read. It never
+    # supplies a vote or data to the independent fixed SDK author.
+    task_reads = []
+    def before_review(request):
+        state = loop.context.analysis_state
+        original_owner = old['source_snapshot']['hypotheses'][0]['business_requirement_id']
+        request_ids = {req['id'] for req in state.answer_requirements
+                       if req.get('business_requirement_id') == original_owner}
+        assert len(request_ids) > 1
+        latest = next(row for row in reversed(state.tool_receipts)
+                      if row['tool_name'] == 'describe_dataset' and row['arguments']['name'] == 'original')
+        assert set(latest['requirement_ids']) & request_ids
+        task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
+                 if row.get('step_id') == 'formal_hypothesis']
+        projection = manager._task_delivery_projection(task)
+        assert all(key not in projection or projection[key]['gap'] is not None
+                   for key in task['required_delivery_ids'])
+        task_reads.append(deepcopy(projection))
+    reviewer.observe_host_review = before_review
     sdk = []
     loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
     result = observed_turn(loop, prompt)
+    assert len(task_reads) == 1
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id'], result
     assert any(c['value']==20 and c['target'].get('dataset')=='original'
@@ -260,3 +289,72 @@ def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_witho
     reference = loop.context.analysis_state.accepted_answers[-1]
     assert read_answer(loop.session_id, reference)==answer
     assert any(issue['code']=='publication_product_invalidated' for issue in answer['issues'])
+
+
+@pytest.mark.parametrize('change', ['append', 'whole_step', 'formal_plan'])
+def test_reviewed_hypothesis_plan_applicability_reaches_task_and_normal_continuation(engine, tmp_path, change):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    from tests.support.publication_runtime import declare_review_original
+    from tests.support.review_observation import observed_turn
+    from tests.test_n2_current_evidence import ContinueMain
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_n2_request_delivery import RemainingReview
+    loop, cfg, manager, _, original, _, inputs = _window_subject(engine, tmp_path)
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    original_path = cfg.sessions_resolved / loop.session_id / reference['path']
+    original_bytes = original_path.read_bytes()
+    previous = deepcopy(state.analysis_plan)
+    plan = deepcopy(previous)
+    owner = original['source_snapshot']['hypotheses'][0]['business_requirement_id']
+    if change == 'append':
+        plan['method_plan'].append(dict(step_id='independent_scope_limit', combination_mode='independent',
+            goal='保留原描述边界', expected_output='原窗口限制', dataset_inputs=['original'],
+            required_evidence_step_ids=[], evidence_requirements=['原样本边界'],
+            required_deliveries=[dict(requirement_id=owner, kind='limitation', label='独立原限制',
+                scope=dict(datasets=['original'], metrics=['amount']))]))
+    elif change == 'whole_step':
+        next(step for step in plan['method_plan'] if step['step_id'] == 'formal_hypothesis')['goal'] = '按当前整步骤重新核原窗口命题'
+    else:
+        plan.pop('id')
+    for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
+        plan.pop(key, None)
+    plan['requirement_revision'] = state.requirement_revision
+    with use_agent_context(loop.context):
+        current = commit_analysis_plan(plan)['plan']
+        task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
+                 if row.get('step_id') == 'formal_hypothesis']
+        projection = manager._task_delivery_projection(task)
+    assert (current['id'] == previous['id']) is (change != 'formal_plan')
+    assert current['plan_sha256'] != previous['plan_sha256']
+    if change == 'append':
+        assert current['method_plan'][:-1] == previous['method_plan']
+        assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
+    else:
+        assert any(key not in projection or projection[key]['gap'] is not None for key in task['required_delivery_ids'])
+    phrase = '继续按当前正式计划交付原窗口命题，不增加测量。'
+    main = ContinueMain()
+    main.terminal_content = []
+    reviewer = (RemainingReview(originals=[inputs['original'], phrase], proposals=[inputs['declaration']])
+                if change == 'append' else WindowReview(inputs['original'], inputs['declaration'], inputs['statement']))
+    if change != 'append':
+        declare_review_original(reviewer.guard, original=phrase)
+    sdk = []
+    loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
+    receipts = deepcopy(state.tool_receipts)
+    observed_turn(loop, phrase)
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    wires = reviewer.wire if change == 'append' else reviewer.requests
+    assert len(wires) == 1 and sum(row['purpose'] == 'publication_review' for row in sdk) == 1
+    assert sum(part['kind'] == 'hypothesis' for part in wires[0]['parts'].values()) == (0 if change == 'append' else 1)
+    assert [row['tool_name'] for row in state.tool_receipts[len(receipts):]] == ['continue_analysis']
+    if change == 'append':
+        assert any(part['kind'] == 'hypothesis' for req in answer['source_snapshot']['requirements']
+                   for prior in req.get('prior_deliveries', ()) for part in prior.get('text_parts', ()))
+    else:
+        formal, = [part for part in answer['render_trace'] if part['kind'] == 'hypothesis']
+        assert formal['disposition'] == 'accepted' and formal['semantic_reviewed'] is True
+        assert formal['relation'] == 'supported'
+    assert read_answer(loop.session_id, reference) == original and original_path.read_bytes() == original_bytes

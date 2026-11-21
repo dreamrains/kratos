@@ -1,5 +1,6 @@
 """Confirmation reuse, current upload scope, and original follow-up delivery."""
 from data_agent.agent.confirmation import runtime as confirmation_runtime
+from tests.support.publication_runtime import declare_review_original
 
 import hashlib
 import io
@@ -293,6 +294,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
             {'confirmation_id':old['confirmation_id'],'scope':old_scope} if prior_answer else None)
         model.dataset="experiment_v2";model.specs=[{"kind":"table","scope":{"datasets":["experiment_v2"],"metrics":["amount"],"parameters":params}}];model.args=dict(model.args,name="experiment_v2",period_a=params["period_a"],period_b=params["period_b"]);model.product_filters=_comparison_products("experiment_v2")
         new_ticket=http.post("/api/upload",data={"file":(io.BytesIO(newer),"experiment_v2.csv")},content_type="multipart/form-data").get_json();model.ticket=new_ticket;model.loaded=False
+        declare_review_original(model,original=replacement,proposals=model.specs)
         changed=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":replacement,"uploads":[new_ticket]}))
         current=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert current and current["confirmation_id"]!=old["confirmation_id"],changed
@@ -430,6 +432,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
         assert not any(r.get('confirmed_necessary_scope') for r in load_confirmed_scope_requirements(original_loop.context.analysis_state,load_canonical_history(sid)))
         if restart:manager=factory();app.config["agent_manager"]=manager
         model.phase=2;model.content=second_text
+        declare_review_original(model,original=second_text,proposals=model.specs)
         second=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":second_text}));current=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert current and current['confirmation_id']!=old['confirmation_id'] and current['confirmation_type']=='scope_confirmation' and second_text in current['question'],second
         assert {o['value'] for o in current['options']}=={'window7','revise_scope'}

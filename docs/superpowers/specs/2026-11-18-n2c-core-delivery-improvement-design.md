@@ -122,7 +122,7 @@ CanonicalAnswerOrigins、answer_source 与 continuation_view 按本轮所选业�
 | products→runtime 的原件／信任／历史过滤 | 原件验证归 facts／source_archives，产品资格归 products，请求适用性显式输入；删除回读运行层造当前权威 | 正常／直接 products、快照、TaskManager 事实投影、提交／导出、材料重建；同回执同资格 |
 | requirements.bind_requirements ↔ deliveries／presentation_scope | requirements 只映射已归一义务；deliveries 唯一成员匹配，presentation_scope 投影；删除各自再推原问／重建分母 | 快照、默认成员／额外选择、PreparedDraft、一次审核、失败组成、工作台／续问；实际交付与已计算分列 |
 | runtime 快照装配与 HostSnapshot.freeze 域入口 | snapshots.freeze_host_snapshot 统一域装配与事实／义务校验；contracts 只保不可变结构与编码，不回调上层；已删旧入口不恢复 | 正常／直接构造、解析、主模型、B／审核、提交／序列化／冷读；直接入口不能绕过域约束 |
-| 假设逐候选 execution_context | snapshots 共享上下文，纯严格校验消费明确计划／来源／实际回执／claim_bases；删旧嵌入及回填 | hypotheses、快照、主请求、workbench、review_view／live_review、原件／容量／恢复；保逐候选允许集合及证据强度 |
+| 假设逐候选 execution_context | snapshots共享上下文，纯严格校验消费明确计划／来源／实际回执／claim_bases；原审核执行适用性复用hypotheses.candidate_execution_scope，准确原审片段与候选快照同源，不以候选原plan ID代替当前计划／整步骤；删旧嵌入及回填 | hypotheses、快照、主请求、workbench、review_view／live_review、任务、原答／续问及容量／恢复；保逐候选允许集合、原整步骤不变的追加计划沿用及证据强度 |
 | answer_source／continuation_view 与 turns／runtime | 准确AA及逐成员适用性归读取属主，请求定位归 request_context；当前快照由调用者提供，删除反调运行层 | 普通／精确／远距／累计、原卡／主请求／B／审核／失败、压缩／冷读／导出；同原字节、零重算 |
 | audit ↔ live_review、answer_references ↔ audit | review_contract 纯返回／槽／上限，review_sources 引用清单；audit 只编排原一次裁决，live_review 处理片段 | 实际审核帧及返回、B、Service；准确槽／证据、局部坏段及不可用，不二次审核 |
 | answer_references ↔ illustrations／program_arithmetic | 共享纯数值／字面归 numeric_literals；高层表达编译调用底层，底层不回调总入口 | 知识值、示例、封闭算术、零／未知／精度及全部原模式；散文不升级事实 |

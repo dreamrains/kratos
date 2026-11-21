@@ -576,13 +576,20 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
     result = []
     settlement = settlement or _host_settlement_current
     for answer in answers:
-        if reused and answer['answer_id'] in reused:
-            result.append(reused[answer['answer_id']])
-            continue
         try:
             source = answer['source_snapshot']
             ids = [r['id'] for r in source['requirements'] if r['id'] in goals and not r['withdrawn']]
             if not ids:
+                continue
+            accepted = list(accepted_render_rows(answer))
+            from data_agent.agent.hypotheses import candidate_execution_scope
+            reviewed = {part['part_id'] for part in accepted if part['kind'] == 'hypothesis'}
+            execution_scopes = {part['part_id']: candidate_execution_scope(state, part,
+                source.get('hypothesis_execution_contexts', {})) for part in source.get('hypotheses', ())
+                if part['part_id'] in reviewed}
+            # Reuse exact original bytes, never an earlier currentness verdict.
+            if reused and answer['answer_id'] in reused:
+                result.append(dict(reused[answer['answer_id']], hypothesis_execution_scopes=execution_scopes))
                 continue
             baseline = {'answer_id': answer['answer_id'], 'session_id': loop.session_id,
                         'turn_id': answer['turn_id'], 'content_sha256': answer['content_sha256'],
@@ -591,7 +598,6 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
             baseline['requirements'] = [{k: v for k, v in r.items() if k not in {'answer_baseline', 'business_answer_baselines'}}
                                         for r in source['requirements']]
             products = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
-            accepted = list(accepted_render_rows(answer))
             published = []
             published_refs = {rid: set() for rid in ids}
             for trace in accepted:
@@ -642,7 +648,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                 obligation_origins=origins, published_checks=published_checks,
                 rule_context=answer.get('review_context', {}).get('rule_context', {}),
                 claims=deepcopy(source['claims']),
-                published_text=published_text, hypotheses=deepcopy(source.get('hypotheses', ()))))
+                published_text=published_text, hypotheses=deepcopy(source.get('hypotheses', ())),
+                hypothesis_execution_scopes=execution_scopes))
         except (ValueError, OSError, KeyError, TypeError):
             continue
     return result

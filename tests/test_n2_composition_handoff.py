@@ -128,7 +128,8 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
         assert all(row['sha256']=='sha256:'+hashlib.sha256(chart_bytes[row['id']]).hexdigest() for row in old['artifact_refs'])
         before=deepcopy(loop.context.analysis_state.tool_receipts)
         follow=ReceiptAuthor([('continue_analysis',{})],lambda row:False,[{'purpose':'interpretation','text':explanation}])
-        review=RemainingReview(originals=[original,matrix['prompts'][1]],texts=[explanation])
+        review=RemainingReview(originals=[original,matrix['prompts'][1]],texts=[explanation],
+            proposals=[dict(kind='interpretation', scope=dict(datasets=names))])
         review.authorization_permissions=('continue_analysis',)
         loop.client,loop.auxiliary_llm_client=follow,review
         ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][1]}))

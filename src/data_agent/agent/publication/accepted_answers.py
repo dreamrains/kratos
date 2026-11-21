@@ -184,14 +184,15 @@ def _snapshot_current_identities(snapshot, *, claims=None):
             if name not in historical or name in current}
 
 
-def hypothesis_fragment_current(trace, original, candidate, original_claims, current_claims):
+def hypothesis_fragment_current(trace, original, candidate, original_claims, current_claims, *, execution_scope):
     """Pure applicability of an exact reviewed fragment, never a new vote.
 
     Historical reads keep original bytes. Reuse requires the same candidate,
     source, plan and complete related measurement inventory, including newly
     arrived contrary measurements. Callers own original AA/source validation.
     """
-    if (original is None or candidate is None or trace.get('kind')!='hypothesis'
+    if (not execution_scope or execution_scope.get('state') != 'current'
+            or original is None or candidate is None or trace.get('kind')!='hypothesis'
             or trace.get('disposition')!='accepted' or trace.get('semantic_reviewed') is not True
             or not trace.get('rendered_text') or trace.get('ref')!=original.get('hypothesis_id')
             or trace.get('relation') not in {'supported','refuted','contested','unresolved'}
@@ -214,6 +215,7 @@ def reviewed_hypothesis_deliveries(state, session_id, requirements, claims, gaps
     its reviewed formal delivery and the same required contract. This runs inside
     collect_products' current source fence and never writes history.
     """
+    from data_agent.agent.hypotheses import candidate_execution_scope
     from .deliveries import hypothesis_delivery_members
     current = {claim['id']: claim for claim in claims}
     candidates = {gap['semantic_part']['part_id']: dict(gap['semantic_part'],
@@ -248,7 +250,9 @@ def reviewed_hypothesis_deliveries(state, session_id, requirements, claims, gaps
                         now = candidates.get(trace['part_id'])
                         if (delivery['id'] not in trace.get('delivery_ids', ())
                                 or requirement['id'] not in trace['requirement_ids']
-                                or not hypothesis_fragment_current(trace, part, now, previous, current)):
+                                or not hypothesis_fragment_current(trace, part, now, previous, current,
+                                    execution_scope=candidate_execution_scope(state, part,
+                                        source.get('hypothesis_execution_contexts', {})) if part else None)):
                             continue
                         parts.append(part)
                     members = hypothesis_delivery_members(delivery, parts, claims, requirement.get('source_data_identities', {}), rows=rows)

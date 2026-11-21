@@ -104,7 +104,8 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
                     'reason': '原问逐源图尚未交付：' + '、'.join(expected_missing_charts)}
             return Response(text=json.dumps(body, ensure_ascii=False))
 
-    reviewer = OriginalChartReview()
+    reviewer = OriginalChartReview(proposals=[proposal for _, arguments in actions
+        for proposal in arguments.get('obligations', ()) if 'kind' in proposal])
     reviewer.authorization_permissions = 'all'
     app, manager = _app(author, reviewer)
     sid = 'm03_charts_' + wording + '_' + str(proposal) + '_' + tmp_path.name.replace('.', '_')

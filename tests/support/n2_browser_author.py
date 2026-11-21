@@ -219,7 +219,8 @@ class M06MatrixAuthor:
                 missing_orders_action()],
                 expected_result_available=False, authorization_permissions=(),
                 terminal_content=[{'purpose':'limitation',
-                    'text':'当前会话缺少 missing_orders，原分析尚未完成。'}])
+                    'text':'当前会话缺少 missing_orders，原分析尚未完成。'}],
+                review_original=self.spec['prompts'][index])
             source.bind_new_business = False
             return source
         if index == 1:
@@ -229,6 +230,7 @@ class M06MatrixAuthor:
         if index == 3:
             actions = [('tool_search', {'keyword':'transform_data'})] + _accounting_actions('m06_promo', continuation=True)
             model = _AccountingModel('m06_promo', net=86, costs=costs, actions=actions, permitted=_ACCOUNTING_REUSE_PERMIT)
+            model.review_originals.update(self.spec['prompts'])
             task, = [row for row in view['business_tasks']['tasks']
                      if row['original_text'].splitlines()[0] == self.spec['prompts'][2]]
             model.actions[1][1]['task_id'] = task['id']
@@ -237,6 +239,7 @@ class M06MatrixAuthor:
             return model
         model = _AccountingModel('m06_promo', net=86 if index == 2 else 96, costs=costs, actions=[],
             permitted=_ACCOUNTING_INITIAL_PERMIT if index == 2 else _ACCOUNTING_RELOAD_PERMIT)
+        model.review_originals.update(self.spec['prompts'])
         model.bind_new_business = False
         transform = _accounting_actions('m06_promo', continuation=True)[-1]
         if any(m.get('role') == 'user' and m.get('content', '').startswith('<confirmation_response') for m in messages[

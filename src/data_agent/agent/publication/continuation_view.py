@@ -203,7 +203,8 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
                 current_hypotheses = {part['part_id']: part for part in host.get('hypotheses', ())}
                 texts = [part for part in valid_texts if part['kind']!='hypothesis'
                     or hypothesis_fragment_current(part, prior_hypotheses.get(part['part_id']),
-                        current_hypotheses.get(part['part_id']), prior_claims, product_maps['claim'])]
+                        current_hypotheses.get(part['part_id']), prior_claims, product_maps['claim'],
+                        execution_scope=baseline.get('hypothesis_execution_scopes', {}).get(part['part_id']))]
                 for kind, identifiers in refs.items():
                     seen[kind].update(identifiers)
                 offered = set().union(*refs.values()) | {part['part_id'] for part in texts}

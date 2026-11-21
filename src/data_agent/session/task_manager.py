@@ -904,8 +904,12 @@ class TaskManager:
         if hypothesis_delivery:
             # Publication H context consumes already authorized result
             # metadata from the same original business, not raw-read grants.
+            businesses = {req.get('business_requirement_id', req['id']) for req in active}
+            related = {req['id'] for req in state.answer_requirements
+                       if req.get('lifecycle_status') == 'active'
+                       and req.get('business_requirement_id', req['id']) in businesses}
             allowed.update(item['step_id'] for item in plan['method_plan']
-                           if set(item['requirement_ids']) & set(task['requirement_ids']))
+                           if related.intersection(item['requirement_ids']))
         step_identities = {}
         originals = {}
         own_receipts = []

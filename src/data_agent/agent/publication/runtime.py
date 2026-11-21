@@ -526,7 +526,7 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
-def _independent_reviewed_text(answer, current, owners, rule_context):
+def _independent_reviewed_text(answer, current, owners, rule_context, *, state):
     """Keep exact reviewed spans whose full original support remains available."""
     if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
         return []
@@ -556,7 +556,10 @@ def _independent_reviewed_text(answer, current, owners, rule_context):
             current_part = next((row for row in current.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
             old_claims = {row['id']: row for row in old['claims']}
             current_claims = {row['id']: row for row in current['claims']}
-            if not accepted_answers.hypothesis_fragment_current(part, old_part, current_part, old_claims, current_claims):
+            from data_agent.agent.hypotheses import candidate_execution_scope
+            if not accepted_answers.hypothesis_fragment_current(part, old_part, current_part, old_claims, current_claims,
+                    execution_scope=candidate_execution_scope(state, old_part,
+                        old.get('hypothesis_execution_contexts', {})) if old_part else None):
                 continue
             # Current proof is required for every semantic dependency. The
             # existing lost_owners check below covers actual formal products;
@@ -585,7 +588,8 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         product_admissions=prepared.product_admissions if prepared else read.admissions, product_owners=owners,
         literal_evidence=prepared.literal_evidence if prepared else None)
     rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
-    retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context) if retain_from else []
+    retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context,
+        state=loop.context.analysis_state) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text)

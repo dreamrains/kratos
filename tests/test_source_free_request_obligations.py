@@ -6,6 +6,7 @@ import pytest
 
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import _NativeProductModel
+from data_agent.agent.operation_contracts import operation_spec
 
 
 @pytest.mark.parametrize('failed', [False, True])
@@ -23,7 +24,8 @@ def test_source_free_task_effect_is_required_without_terminal_selection(engine, 
             raise OSError('named task write fault')
         monkeypatch.setattr(task_manager, 'create', fail)
     author=_NativeProductModel(original, '', 'task_create', args, [], [('start_analysis',start)],
-        product_filters=[], expected_root_kind='operation')
+        product_filters=[], expected_root_kind='operation', review_proposals=[
+            dict(kind='operation', scope=dict(operation=operation_spec('task_create', args)))])
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
@@ -90,7 +92,9 @@ def test_same_c14_batch_can_reference_one_actual_instance_twice_with_original_de
     start={'datasets':[],'obligations':[{'kind':'operation','action_index':index} for index in (1,2)]}
     author=_NativeProductModel(original,'','task_update',{'updates':raw_updates},[],
         [('start_analysis',start),('task_create',{'subject':'检查材料'})],
-        product_filters=[],expected_root_kind='operation')
+        product_filters=[],expected_root_kind='operation', review_proposals=[
+            dict(kind='operation', scope=dict(operation=operation_spec('task_create', {'subject':'检查材料'}))),
+            dict(kind='operation', scope=dict(operation=operation_spec('task_update', {'updates':raw_updates})))])
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
