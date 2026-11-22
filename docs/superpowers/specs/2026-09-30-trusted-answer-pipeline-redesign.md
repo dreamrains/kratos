@@ -1,5 +1,8 @@
 # 可信交付链现行设计
 
+> 2026-11-22 权威边界：本文保留为前序设计依据，强制普通计算计划／任务图、逐动作封闭 C14、机械登记与重复供料等已由[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)及[用户链设计](2026-11-16-full-user-chain-repair-design.md)替换；只承接未被当前 PRD／两份设计替换的政策，不据此恢复旧实现／授权／阶段下一步。当前状态与实施出口只归[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)。
+
+
 版本：3.0；更新：2026-10-25。依据[产品PRD](../../product/data-agent-product-requirements.md)、[发布PRD](../../product/trusted-answer-publication-requirements.md)及已批准的共享责任、必要范围和具名范围更替。本文定义目标合同与迁移边界；当前实现及验证状态只见[唯一计划](../plans/2026-09-22-analysis-agent-trust-reset-plan.md)。2026-10-25用户已明确从G1/G2开始实施，实际状态与准入仍只归唯一计划。
 
 全部既定能力保留，以当前完整工作候选继续收口；`883297d`只作历史对照，不回退、不另建主线。本文已归并此前散落在诊断记录中的有效设计；历史实施叙述及原文见[改写前原件](../../audit/archive/2026-10-25-contract-unification-r1/manifest.json)，不能据旧“有限出口”启动当前G3/G4。

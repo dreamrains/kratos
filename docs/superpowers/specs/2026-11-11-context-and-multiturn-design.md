@@ -1,5 +1,8 @@
 # 上下文工程与统一多轮会话设计
 
+> 2026-11-22 权威边界：本文保留为前序设计依据，强制普通计算计划／任务图、逐动作封闭 C14、机械登记与重复供料等已由[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)及[用户链设计](2026-11-16-full-user-chain-repair-design.md)替换；只承接未被当前 PRD／两份设计替换的政策，不据此恢复旧实现／授权／阶段下一步。当前状态与实施出口只归[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)。
+
+
 日期：2026-11-11（Asia/Shanghai）；2026-11-17 补充 §7，版本 1.1。用户已认可目标方案；本轮仅落文档，不实施生产/测试/脚本、不运行产品测试或真实 Provider。产品合同见[专题 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)，实施顺序和唯一当前状态见[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)。可信发布合同以 N2 分支的[发布 PRD](../../product/trusted-answer-publication-requirements.md)为准；主树文档待分支合并后更新。
 
 ## 1. 设计裁决与来源
