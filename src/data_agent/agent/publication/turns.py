@@ -793,16 +793,18 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     steps = []
     moved_steps = {}
     declared_by_id = {d['id']: d for d in deliveries}
+    by_id = {r['id']: r for r in state.answer_requirements}
+    business_inputs = _owned_request_requirements.plan_business_inputs(state, plan, loop.context.workspace)
     for original in plan.get('method_plan', []):
         if original['step_id'] in completed and original['step_id'] not in needed:
             continue  # Immutable plan artifacts/receipts retain completed products.
         if original.get('requirement_ids') and not active.intersection(original['requirement_ids']):
             continue
-        by_id = {r['id']: r for r in state.answer_requirements}
         kept = [d for d in original.get('required_deliveries', []) if d['id'] not in ids
             and (not by_id[d['requirement_id']].get('request_root')
                  or not by_id[d['requirement_id']].get('business_scope', {}).get('datasets')
-                 or set(d['scope'].get('datasets', [])).issubset(by_id[d['requirement_id']]['business_scope']['datasets']))]
+                 or set(d['scope'].get('datasets', [])).issubset(business_inputs.get(
+                     d['requirement_id'], set(by_id[d['requirement_id']]['business_scope']['datasets']))))]
         if kept:
             steps.append(dict(deepcopy(original), required_deliveries=kept))
         elif original.get('required_deliveries') and all(

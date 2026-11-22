@@ -173,6 +173,9 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
             artifact, = loop._accepted_answer['artifact_refs']
             target = (cfg.sessions_resolved / loop.session_id / artifact['path']).resolve()
             assert target.is_relative_to((cfg.sessions_resolved / loop.session_id).resolve())
+            (tmp_path / 'chart-before-loss.html').write_bytes(target.read_bytes())
+            (tmp_path / 'chart-before-loss-ref.json').write_text(
+                json.dumps(artifact, ensure_ascii=False, indent=2), encoding='utf-8')
             target.unlink()  # Isolated actual artifact loss immediately before commit.
         assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     answer = loop._accepted_answer
@@ -251,19 +254,23 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
                 # An independent real storage writer changes only this source
                 # version; the complete persisted namespace remains available.
                 assert loop.context.workspace.add('original', _frame().assign(amount=[99] * 12)).startswith('Error:')
-                from contextvars import Context
-                from data_agent.web.agent_manager import AgentManager
-                def replace_input_version():
-                    writer = AgentManager(client_factory=lambda **_: object(),
-                        auxiliary_client_factory=lambda: object()).get_or_create(loop.session_id)
-                    with use_agent_context(writer.context):
-                        before = writer.context.workspace._publication_data_identity('original')
-                        result = writer.context.workspace.add('original', _frame().assign(amount=[99] * 12))
-                        assert not result.startswith('Error:')
-                        assert writer.context.workspace._publication_data_identity('original') != before
-                        assert writer.context.workspace.persist_dataset(loop.session_id, 'original')
-                        writer.context.workspace.save_meta(loop.session_id)
-                Context().run(replace_input_version)
+                from data_agent.session.workspace import Workspace
+                directory = cfg.sessions_resolved / loop.session_id
+                metadata = (directory / 'workspace_meta.json').read_bytes()
+                (tmp_path / 'workspace-before-version.json').write_bytes(metadata)
+                source_file = next(path for path in [directory / 'data/original.parquet', directory / 'data/original.pkl']
+                                   if path.exists())
+                (tmp_path / ('original-before-version' + source_file.suffix)).write_bytes(source_file.read_bytes())
+                writer = Workspace()  # Independent real storage producer, not an Agent scope override.
+                names = set(json.loads(metadata)['datasets'])
+                assert all(writer.restore_persisted_snapshot(loop.session_id, name) for name in names)
+                assert writer.restore_persisted_namespace_metadata(loop.session_id)
+                before = {name: writer.get_data_identity(name) for name in names}
+                writer.add('original', _frame().assign(amount=[99] * 12))
+                assert writer.get_data_identity('original') != before['original']
+                assert all(writer.get_data_identity(name) == before[name] for name in names - {'original'})
+                assert writer.persist_dataset(loop.session_id, 'original')
+                writer.save_meta(loop.session_id)
             with use_agent_context(loop.context):
                 assert manager.update(task['id'], status='completed') is None
             assert manager.get(task['id'])['status'] == 'in_progress'
@@ -368,7 +375,9 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
     with observe_review(reviewer):
         result = observed_turn(loop, prompt)
-    (tmp_path / 'actual-continuation.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+    from dataclasses import asdict
+    (tmp_path / 'actual-continuation.json').write_text(
+        json.dumps(asdict(result), ensure_ascii=False, indent=2, default=str), encoding='utf-8')
     assert len(task_reads) == 1
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id'], result
