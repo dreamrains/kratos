@@ -274,6 +274,8 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     follow.authorization_permissions = ('continue_analysis', 'describe_dataset')
     follow.terminal_content = [{'purpose': 'interpretation',
                                 'text': '旧答已有记录数，继续比较时应固定同一数据来源与统计口径。'}]
+    follow.review_texts.add(follow.terminal_content[0]['text'])
+    declare_review_original(follow, original='只报告orders记录数。解释比较前应固定什么口径。')
     loop.client = loop.auxiliary_llm_client = follow
     declare_review_original(loop,original='好的，继续。')
     result = loop.run_turn_structured('好的，继续。')
@@ -428,6 +430,8 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
 
     model, captured = Rewrite(), []
     model.review_originals.add(prompt)
+    model.review_originals.update({'订单复盘，请报告 orders 的记录数。','订单复盘，请报告 orders 的 amount 合计。'})
+    model.review_texts.add('给业务负责人核对当时快照和原有口径。')
     def app_and_manager():
         client = fixed_client(model, captured)
         return _app(client, client.for_purpose())
@@ -749,6 +753,8 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                         {'text':'，来自原数据全表的描述性求和，不表示因果。'}]}]}
             return response
     model=ReadMain()
+    model.authorization_files=[{'path':path,'sha256':'sha256:'+sha}]
+    declare_review_original(model, original='报告orders记录数和amount合计。')
     model.review_texts.update({'原合计为180，来自原数据全表的描述性求和，不表示因果。',
         '原证据未完整读取，本轮不发布原合计的数值说明。'})
     model.expected_result_available=complete
@@ -848,14 +854,11 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                         if row.get('members') or row['kind']=='artifact']
             self.actions.extend(charts)
             return response
-    permitted = ('start_analysis', 'compare_periods')
-    if chart_purpose == 'exploratory':
-        permitted += ('create_chart',)
+    permitted = ('start_analysis', 'compare_periods', 'create_chart')
     first = SixSourceMain('', None, None, None, [], actions, terminal_content=[],
         product_filters=[], expected_root_kind='result', batch_actions=True,
         authorization_permissions=permitted)
     first.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
-    first.bind_new_business = False
     loop.client = loop.auxiliary_llm_client = first
     original_prepare = loop._prepare_provider_request
     compacted_search = []
@@ -989,6 +992,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             return response
 
     follow = CoveredFollowup()
+    follow.review_originals.update(first.review_originals)
+    follow.review_proposals.update(first.review_proposals)
     # The continuation has no authored prose. The new original still gets
     # one review against the exact selected historical delivery.
     follow.terminal_content = []

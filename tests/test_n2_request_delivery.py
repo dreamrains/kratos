@@ -82,9 +82,9 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     loop,_=engine
     seed(loop)
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
+    main.authorization_permissions=('start_analysis','describe_dataset')
     main.actions.insert(0,('preview_data',{'name':'orders','n':12}))
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
-    main.bind_new_business=False
     loop.client=loop.auxiliary_llm_client=main
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     result=loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -99,7 +99,7 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     preview_error, = [json.JSONDecoder().raw_decode(m['content'])[0]
         for m in loop.messages if m.get('role')=='tool' and m.get('name')=='preview_data']
     assert preview_error['code']=='execution_not_authorized'
-    assert not main.authorization_requests
+    assert len(main.authorization_requests)==1
     assert build_workbench_view(state)['current_results']==[]
     view=build_trust_view(state,session_id=loop.session_id)
     assert not view['workbench']['current_results']
@@ -149,7 +149,6 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
             pytest.fail('The chart proof accepted a result belonging to the prior source version.')
         monkeypatch.setattr(visualization,'_host_comparison_chart_evidence',source_changed_at_producer)
     main=DirectMain('compare_periods',args)
-    main.bind_new_business = False
     main.batch_actions = True
     main.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
     main.actions.insert(0, ('start_analysis', {'datasets':['orders']}))
@@ -253,7 +252,6 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     main.actions.insert(0, (tool, {'path':path.name} if tool=='read_file' else {'pattern':'*.json'}))
     main.actions.insert(0, ('start_analysis', {'datasets':['orders'], 'obligations':[
         {'dataset':'orders','source_text':'报告记录数和amount合计'}]}))
-    main.bind_new_business=False
     loop.client = loop.auxiliary_llm_client = main
     declare_review_original(loop,original='分析orders并报告记录数和amount合计，保留来源。')
     loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
@@ -280,9 +278,8 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     seed(loop)
     from data_agent.agent import workbench_view
     from data_agent.agent.publication import native
-    from data_agent.session.task_manager import task_manager
-    preview_reads, task_reads = [], []
-    render, project, inputs = workbench_view.current_results, native._native_products, task_manager._task_delivery_inputs
+    preview_reads = []
+    render, project = workbench_view.current_results, native._native_products
     in_workbench = False
     def observe_workbench(*args, **kwargs):
         nonlocal in_workbench
@@ -292,15 +289,8 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     def observe_product(context, receipt, *args, **kwargs):
         if in_workbench:preview_reads.append(receipt['id'])
         return project(context,receipt,*args,**kwargs)
-    def observe_inputs(task):
-        value=inputs(task)
-        if value is not None:
-            state,_,_,originals=value
-            task_reads.append((task['id'],set(originals),{r['id'] for r in state.tool_receipts}))
-        return value
     monkeypatch.setattr(workbench_view,'current_results',observe_workbench)
     monkeypatch.setattr(native,'_native_products',observe_product)
-    monkeypatch.setattr(task_manager,'_task_delivery_inputs',observe_inputs)
     main = DirectMain('preview_data', {'name':'orders', 'n':12})
     main.actions.append(('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}))
     main.expected_result_available = False
@@ -332,10 +322,8 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
         'amount','day','requested_rows','returned_rows','source_rows','preview_limit','row_order','first_rows','columns'])
     assert '| 12 |' in body and '| 50 |' in body
     measured, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
-    task_ids={task['id'] for task in task_manager.list_active_for_scope(session_id=loop.session_id)
-              if task['completed_by']=='verified_deliveries'}
-    assert any(tid in task_ids and refs=={measured['id']} and receipt['id'] in catalogue and refs<catalogue
-               for tid,refs,catalogue in task_reads)
+    _,_,count_original,_=load_receipt_result(session_id=loop.session_id,receipt_id=measured['id'])
+    assert count_original['shape']['rows']==12 and measured['id']!=receipt['id']
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     retained=set(published_refs(answer,'claim'))
     assert not any(c['id'] in retained and any(b['receipt_id']==receipt['id'] for b in c['basis_refs'])

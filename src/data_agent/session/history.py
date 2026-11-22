@@ -413,7 +413,7 @@ def load_session(session_id: str) -> Optional[dict]:
         "canonical_message_count": snapshot.message_count,
         "messages": messages,
         "summary": meta.get("summary", ""),
-        "project_name": meta.get("project_name") or meta.get("object_name"),
+        "project_name": meta.get("project_name"),
     }
     try:
         from data_agent.migration import read_session_migration_status
@@ -425,10 +425,10 @@ def load_session(session_id: str) -> Optional[dict]:
     return result
 
 
-def list_sessions(object_name: str = "", project_name: str = "") -> list[dict]:
+def list_sessions(project_name: str = "") -> list[dict]:
     """列出所有会话摘要。支持按项目名过滤，object_name 为兼容别名。"""
     results = []
-    filter_project = project_name or object_name
+    filter_project = project_name
     for d in _sessions_dir().iterdir():
         if not d.is_dir():
             continue
@@ -437,7 +437,7 @@ def list_sessions(object_name: str = "", project_name: str = "") -> list[dict]:
             continue
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            proj_name = meta.get("project_name") or meta.get("object_name")
+            proj_name = meta.get("project_name")
             # 按项目过滤
             if filter_project:
                 if proj_name != filter_project:
@@ -458,7 +458,7 @@ def list_sessions(object_name: str = "", project_name: str = "") -> list[dict]:
 
 
 def update_session_meta(session_id: str, updates: dict) -> bool:
-    """原子更新会话元数据。用于动态绑定/解绑对象。"""
+    """原子更新会话元数据。用于现有会话状态的原子元数据提交。"""
     sdir = _session_dir(session_id)
     meta_path = sdir / "meta.json"
     if not meta_path.exists():
@@ -480,92 +480,6 @@ def update_session_meta(session_id: str, updates: dict) -> bool:
 
 
 # ── 动态绑定/解绑 ────────────────────────────────────────
-
-def bind_session_to_project(session_id: str, project_name: str) -> dict:
-    """Bind a session to a project without promoting or moving knowledge."""
-    from data_agent.project_manager import get_project_manager
-
-    mgr = get_project_manager()
-    if mgr.get(project_name) is None:
-        return {
-            "success": False,
-            "message": f"Project '{project_name}' not found",
-            "from_project": None,
-        }
-
-    sdir = _session_dir(session_id)
-    meta_path = sdir / "meta.json"
-    current_project = None
-    if meta_path.exists():
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        current_project = meta.get("project_name") or meta.get("object_name")
-
-    if current_project == project_name:
-        return {
-            "success": True,
-            "message": f"Session already bound to project '{project_name}'",
-            "from_project": current_project,
-            "project_name": project_name,
-        }
-
-    if current_project:
-        mgr.unbind_session(current_project, session_id)
-
-    mgr.bind_session(project_name, session_id)
-    update_session_meta(session_id, {"project_name": project_name})
-    return {
-        "success": True,
-        "message": f"Session bound to project '{project_name}'" + (f" from '{current_project}'" if current_project else ""),
-        "from_project": current_project,
-        "project_name": project_name,
-    }
-
-
-def unbind_session_from_project(session_id: str) -> dict:
-    """Remove a session's project binding."""
-    from data_agent.project_manager import get_project_manager
-
-    sdir = _sessions_dir() / session_id
-    meta_path = sdir / "meta.json"
-    if not meta_path.exists():
-        return {
-            "success": True,
-            "message": "Session does not exist or has no project binding",
-            "from_project": None,
-        }
-
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    current_project = meta.get("project_name") or meta.get("object_name")
-    if not current_project:
-        return {
-            "success": True,
-            "message": "Session is not bound to a project",
-            "from_project": None,
-        }
-
-    mgr = get_project_manager()
-    mgr.unbind_session(current_project, session_id)
-    update_session_meta(session_id, {"project_name": None})
-
-    return {
-        "success": True,
-        "message": f"Session unbound from project '{current_project}'",
-        "from_project": current_project,
-    }
-
-
-def bind_session_to_object(session_id: str, object_name: str) -> dict:
-    """Compatibility alias for pre-release callers."""
-    result = bind_session_to_project(session_id, object_name)
-    result["from_object"] = result.get("from_project")
-    return result
-
-
-def unbind_session_from_object(session_id: str) -> dict:
-    """Compatibility alias for pre-release callers."""
-    result = unbind_session_from_project(session_id)
-    result["from_object"] = result.get("from_project")
-    return result
 
 def message_request_id(message: dict) -> str | None:
     """Return the original request identity of a user input or typed card response."""
@@ -697,7 +611,7 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
     if parent_data.get("project_name"):
         try:
             from data_agent.project_manager import get_project_manager
-            get_project_manager().bind_session(parent_data["project_name"], new_id)
+            get_project_manager().register_session(parent_data["project_name"], new_id)
         except Exception:
             logger.debug("Branch project binding unavailable", exc_info=True)
     return {"success": True, "session_id": new_id, "parent_id": parent_id, "message_count": len(conv)}
@@ -727,42 +641,6 @@ def list_branches(session_id: str) -> list[dict]:
 
 
 # ── Artifact 清单 ─────────────────────────────────────────
-
-def _registered_analysis_plan_locator(manifest, session_id, path, description, identity):
-    """Optional metadata only, after the ORIGINAL registration succeeded."""
-    try:
-        prefix = "sessions/" + session_id + "/analysis_flow/af_"
-        if (type(manifest) is not list or type(path) is not str
-                or not path.startswith(prefix) or not path.endswith(".json")
-                or len(path[len(prefix):-5]) != 40
-                or any(c not in "0123456789abcdef" for c in path[len(prefix):-5])
-                or type(identity) is not str or not identity.startswith("sha256:")
-                or len(identity) != 71
-                or any(c not in "0123456789abcdef" for c in identity[7:])):
-            return None
-        # Bad NEW metadata observation cannot invalidate an original early hit.
-        if any(type(row) is not dict or type(row.get("id")) is not str
-               or type(row.get("path")) is not str for row in manifest):
-            return None
-        matches = [row for row in manifest if row.get("path") == path
-            and row.get("type") == "analysis_plan"
-            and row.get("description") == description and row.get("sha256") == identity]
-        if len(matches) != 1:
-            return None
-        registered = matches[0]
-        artifact_id = registered["id"]
-        if (not artifact_id.startswith("artifact_") or len(artifact_id) != 33
-                or any(c not in "0123456789abcdef" for c in artifact_id[9:])
-                or sum(row["id"] == artifact_id for row in manifest) != 1
-                or sum(row["path"].replace("\\", "/") == path for row in manifest) != 1):
-            return None
-        return {key: registered[key] for key in ("id", "path", "type", "sha256")}
-    except Exception:
-        # This contains only the newly optional metadata scan. Original manifest
-        # I/O, registration checks, hashing and writes remain OUTSIDE this catch.
-        # BaseException control/system termination is deliberately not caught.
-        return None
-
 
 def register_artifact(session_id: str, path: str, artifact_type: str, description: str = "",
                       *, _return_registered_entry: bool = False) -> str | dict | None:
@@ -801,15 +679,13 @@ def _register_artifact_locked(session_id: str, path: str, artifact_type: str, de
     if any(item.get("path") == path and item.get("type") == artifact_type
            and item.get("description") == description and item.get("sha256") == identity for item in manifest):
         if _return_registered_entry:
-            return (_registered_analysis_plan_locator(manifest, session_id, path, description, identity)
-                    if artifact_type == "analysis_plan" else None)
+            return None
         return path
     manifest.append(entry)
     from data_agent.utils.atomic_files import write_text_atomic
     write_text_atomic(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
     if _return_registered_entry:
-        return (_registered_analysis_plan_locator(manifest, session_id, path, description, identity)
-                if artifact_type == "analysis_plan" else None)
+        return None
     return path
 
 

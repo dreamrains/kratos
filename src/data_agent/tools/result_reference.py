@@ -12,15 +12,17 @@ def load_result_reference(reference, *, expected_receipt_id=None):
     state = getattr(context, "analysis_state", None)
     if state is None or path.parent.name != "tool_outputs":
         raise ValueError("Expected a current-session tool output with a successful receipt")
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    normalized = str(reference).replace("\\", "/")
-    digest = structured_result_digest(payload)
-    matches = [r for r in state.tool_receipts if r.get("structured_result_sha256") == digest
-               and str((r.get("detail_ref") or {}).get("path") or "").replace("\\", "/") == normalized
-               and (expected_receipt_id is None or r.get("id") == expected_receipt_id)]
+    normalized=str(reference).replace("\\","/")
+    matches=[r for r in state.tool_receipts
+        if str((r.get('detail_ref') or {}).get('path') or '').replace("\\","/")==normalized
+        and (expected_receipt_id is None or r.get('id')==expected_receipt_id)]
     if not matches:
         raise ValueError("Result file does not match its successful tool receipt")
-    return payload, verify_result_binding(context, matches[-1], payload, reference, digest)
+    # All normal and recovery consumers use the same sealed dispatch, exact
+    # result bytes and current source verifier as formal publication.
+    from data_agent.agent.publication.facts import load_receipt_result
+    _,receipt,payload,binding=load_receipt_result(session_id=context.session_id,receipt_id=matches[-1]['id'])
+    return payload,binding
 
 
 def structured_result_digest(payload):

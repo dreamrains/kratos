@@ -6,7 +6,10 @@ from tests.support.real_data_manifest import REFERENCE_DATA_AVAILABLE, REFERENCE
 
 import data_agent.config as config_module
 from data_agent.config import AgentConfig
-from data_agent.knowledge.memory import MemoryStore
+from data_agent.knowledge.evidence import EvidenceStore
+import sqlite3
+
+
 from data_agent.session.history import save_session
 
 
@@ -39,56 +42,9 @@ def test_ordinary_real_data_analysis_does_not_create_memory_candidates(tmp_path:
         extra_meta={"project_name": "game-retention-review"},
     )
 
-    candidates = MemoryStore(cfg.knowledge_dir).list(status="candidate")
-
-    assert candidates == []
-
-
-@pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
-def test_explicit_metric_memory_from_real_data_session_has_traceable_source(
-    tmp_path: Path,
-    monkeypatch,
-):
-    cfg = _configure(tmp_path, monkeypatch)
-
-    save_session(
-        [
-            {
-                "role": "user",
-                "content": "请记住：游戏留存分析默认先看次日留存、7日留存，再结合日新增判断投放质量。",
-            }
-        ],
-        "remember_game_retention_flow",
-        extra_meta={"project_name": "game"},
-    )
-
-    candidates = MemoryStore(cfg.knowledge_dir).list(status="candidate")
-
-    assert len(candidates) == 1
-    assert candidates[0].reason
-    assert candidates[0].source_evidence_ids
-    assert candidates[0].domain == "game"
-
-
-@pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
-def test_user_correction_from_order_data_requires_review(tmp_path: Path, monkeypatch):
-    cfg = _configure(tmp_path, monkeypatch)
-
-    save_session(
-        [
-            {
-                "role": "user",
-                "content": "纠正一下：省钱卡订单分析里的支付金额应该按支付时间归属，不按创建时间归属。",
-            }
-        ],
-        "order_metric_correction",
-        extra_meta={"project_name": "savings-card-q2"},
-    )
-
-    candidates = MemoryStore(cfg.knowledge_dir).list(status="candidate")
-
-    assert len(candidates) == 1
-    assert candidates[0].needs_review is True
-    assert candidates[0].type.value == "correction"
-    assert candidates[0].project_id == "savings-card-q2"
-    assert candidates[0].domain == "general"
+    evidence=EvidenceStore(cfg.knowledge_dir,sessions_dir=cfg.sessions_resolved)
+    assert evidence.index_session('ordinary_retention_analysis')==2
+    assert evidence.search('7日留存')
+    with sqlite3.connect(cfg.knowledge_dir/'knowledge.sqlite3') as conn:
+        tables={row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert 'memory_items' not in tables

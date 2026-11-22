@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
 from data_agent.agent import operation_effects
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Chart source bindings, original count receipts, and literal captions."""
@@ -24,7 +25,8 @@ from tests.support.chart_publication import (
     _chart_aggregation_values,
     save_chart_probe,
 )
-from tests.support.publication_runtime import _NativeProductModel, assert_native_failure, request
+from tests.support.publication_runtime import _NativeProductModel, assert_native_failure
+from tests.support.source_units import unit_request as request
 from tests.test_trusted_publication_semantics import engine, execute
 
 
@@ -41,7 +43,7 @@ _save_chart_binding_probe = partial(save_chart_probe, E)
 @pytest.mark.parametrize('case',['funnel_json','line_json','result_data','result_missing','result_json','result_only','result_same','json_only_funnel','json_only_line','dataset_only_funnel','result_tamper','result_ambiguous'])
 def test_chart_selectors_source_binding_s3_chart_binding(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,cfg=engine;w=loop.context.workspace;w.add('orders',pd.DataFrame({'x':[1,2,3,4,5],'y':[100,50,30,20,10],'step':['A','B','C','D','E'],'count':[100,50,30,20,10]}));w.add('alternative',pd.DataFrame({'x':[1,2,3,4],'actual':[999,998,997,996]}));loop._reset_turn_tracking()
+ loop,cfg=engine;w=loop.context.workspace;persist_original_data(loop,'orders',pd.DataFrame({'x':[1,2,3,4,5],'y':[100,50,30,20,10],'step':['A','B','C','D','E'],'count':[100,50,30,20,10]}));persist_original_data(loop,'alternative',pd.DataFrame({'x':[1,2,3,4],'actual':[999,998,997,996]}));loop._reset_turn_tracking()
  p={'chart_type':'line','x_col':'x','y_col':'y','data':'orders','data_json':'[{"x":1,"y":999},{"x":2,"y":888}]'}
  before={n:w.get_data_identity(n) for n in w.list_datasets()};saved=[]
  if case in {'funnel_json','json_only_funnel','dataset_only_funnel'}:p={'chart_type':'funnel','data':'orders','data_json':'[{"step":"A","count":999},{"step":"B","count":1}]'}
@@ -91,6 +93,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
  args={'chart_type':'funnel','data':'experiment','title':'Bound source '+case};raw=b'x,y,step,count\n1,100,A,100\n2,50,B,50\n3,30,C,30\n4,20,D,20\n5,10,E,10\n';prep=[]
  if case in {'funnel_conflict','inline_only'}:args['data_json']='[{"step":"A","count":999},{"step":"B","count":1}]'
  if case=='inline_only':args.pop('data')
+ if case=='dataset_funnel':prep=[('funnel_analysis',{'name':'experiment','mode':'aggregate','step_col':'step','count_col':'count'})]
  if case=='line_conflict':args.update(chart_type='line',x_col='x',y_col='y',data_json='[{"x":1,"y":999},{"x":2,"y":888}]')
  if case.startswith('result_'):
   args.update(chart_type='line',x_col='x',y_col='actual');args.pop('data');prep=[('curve_fitting',{'name':'experiment','x_col':'x','y_col':'y','zero_values':'keep'})]
@@ -98,6 +101,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
   if case=='result_mismatch':args['data']='not_loaded'
   if case=='result_json':args['data_json']='[{"x":1,"actual":999},{"x":2,"actual":888}]'
  class Model(_NativeProductModel):
+  def __init__(self,*args,**kwargs):super().__init__(*args,batch_actions=False,**kwargs)
   def chat(self,messages,system='',**kw):
    from tests.support.fixed_compaction import fixed_compaction_response
    _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
@@ -106,8 +110,15 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
    from tests.support.execution_authorization import is_authorization_request
    if is_authorization_request(kw.get('tools')):
        return super().chat(messages,system=system,**kw)
-   if prep and self.actions and self.actions[0][0]=='create_chart' and not self.args.get('result_ref'):
+   if case.startswith('result_') and self.actions and self.actions[0][0]=='create_chart' and not self.args.get('result_ref'):
     last=next(m['content'] for m in reversed(messages) if m.get('role')=='tool' and m.get('name')=='curve_fitting');match=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',last);assert match,last;self.args['result_ref']=match.group(1)
+   if case in {'dataset_funnel','result_omitted','result_same'} and self.actions and self.actions[0][0]=='create_chart':
+    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+    producer='funnel_analysis' if case=='dataset_funnel' else 'curve_fitting'
+    candidates=[p for p in view.get('product_slots',{}).values() if p['kind']=='claim'
+        and p.get('target',{}).get('tool')==producer and p['target'].get('dataset')=='experiment'
+        and p['target'].get('business_product',{}).get('kind') in {'series','table'}]
+    if candidates:self.args.update(purpose='evidence',evidence_ids=candidates[0]['ref'])
    response=super().chat(messages,system=system,**kw)
    return response
  model=Model(content,'experiment','create_chart',args,[{'kind':'chart','scope':{'datasets':['experiment']}}],prep,expected_result_available=case not in {'result_mismatch','inline_only'})
@@ -126,7 +137,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
    return value
   def observed_execute(name,params):
    if name not in {'curve_fitting','create_chart'}:return original_execute(name,params)
-   context=get_current_context();call={'tool':name,'arguments':deepcopy(params),'preproducer_plan':deepcopy(context.analysis_state.analysis_plan)}
+   context=get_current_context();call={'tool':name,'arguments':deepcopy(params),'predispatch':observed_dispatch_original(context,name,params)}
    value=original_execute(name,params)
    call.update(summary=value.summary,data=deepcopy(value.data));producer_calls.append(call)
    return value
@@ -148,7 +159,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
   assert len(html)==1 and metadata[0]['dataset']=='experiment' and md['status']=='exported'
   figure=metadata[0]['figure'];assert figure['data'][0]['x']==([100,50,30,20,10] if case=='dataset_funnel' else [1.,2.,3.,4.,5.])
   assert metadata[0]['source_kind']==('dataset' if case=='dataset_funnel' else 'result_ref')
-  if prep:assert metadata[0]['result_binding']['result_ref']==model.args['result_ref']
+  if case.startswith('result_'):assert metadata[0]['result_binding']['result_ref']==model.args['result_ref']
   if case=='result_omitted':assert 'data' not in model.args
   if case=='result_same':assert model.args['data']=='experiment'
   assert answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
@@ -190,18 +201,20 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
  if case.startswith('result_'):
   actual_loop=manager.get(sid)
   assert model is not auxiliary and actual_loop.client is model and actual_loop.auxiliary_llm_client is auxiliary
-  from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+  from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
   from data_agent.session.history import list_artifacts
   curve_receipt,=[r for r in actual_loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
   with use_agent_context(actual_loop.context):
    _,loaded,curve,binding=load_receipt_result(session_id=sid,receipt_id=curve_receipt['id'])
-   curve_plan=load_execution_plan(actual_loop.context,curve_receipt)
+   curve_dispatch,curve_proof=verified_dispatch_original(actual_loop,curve_receipt)
    registered=list_artifacts(sid)
   assert loaded==curve_receipt and curve_receipt['arguments']==prep[0][1]
   detail=root/curve_receipt['detail_ref']['path'];detail_raw=detail.read_bytes()
   assert json.loads(detail_raw)==curve and 'sha256:'+hashlib.sha256(detail_raw).hexdigest()==curve_receipt['detail_ref']['sha256']
   assert model.args['result_ref']==curve_receipt['detail_ref']['path']
-  assert curve_plan['id']==curve_receipt['plan_id'] and curve_plan['plan_sha256']==curve_receipt['plan_sha256']
+  assert curve_dispatch['method']=='curve_fitting' and curve_dispatch['method_parameters']==curve_receipt['arguments']
+  before_curve,=[c['predispatch'] for c in producer_calls if c['tool']=='curve_fitting']
+  assert before_curve['binding']==curve_dispatch and before_curve['sha256']==curve_receipt['execution_binding_ref']['sha256']
   assert curve['parameters']['zero_values']==curve_receipt['arguments']['zero_values']=='keep'
   assert curve['zero_value_semantics']=='unknown' and curve['claim_ceiling']=='descriptive'
   assert curve['effective_n']==5 and [p['x'] for p in curve['points']]==[1.,2.,3.,4.,5.]
@@ -216,7 +229,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
   assert ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
   curve_calls=[c for c in producer_calls if c['tool']=='curve_fitting'];chart_calls=[c for c in producer_calls if c['tool']=='create_chart']
   assert len(curve_calls)==1 and curve_calls[0]['arguments']==curve_receipt['arguments'] and curve_calls[0]['data']==curve
-  complete={'case':case,'original_csv_hex':raw.hex(),'ticket':ticket,'events':events,'source_receipt':curve_receipt,'source_result':curve,'source_binding':binding,'source_plan':curve_plan,'source_raw_sha256':hashlib.sha256(detail_raw).hexdigest(),'producer_calls':producer_calls,'result_reads':result_reads,'registered_artifacts':registered,'state':state,'main_calls':model.calls,'main_audit_requests':model.audit_requests,'auxiliary_audit_requests':auxiliary.audit_requests,'saved':saved,'answer':answer,'refresh':refresh,'provider_calls':0,'browser_visual':'unassessed','static_png':'controlled first failure'}
+  complete={'case':case,'original_csv_hex':raw.hex(),'ticket':ticket,'events':events,'source_receipt':curve_receipt,'source_result':curve,'source_binding':binding,'source_dispatch':curve_dispatch,'source_dispatch_proof':curve_proof,'source_raw_sha256':hashlib.sha256(detail_raw).hexdigest(),'producer_calls':producer_calls,'result_reads':result_reads,'registered_artifacts':registered,'state':state,'main_calls':model.calls,'main_audit_requests':model.audit_requests,'auxiliary_audit_requests':auxiliary.audit_requests,'saved':saved,'answer':answer,'refresh':refresh,'provider_calls':0,'browser_visual':'unassessed','static_png':'controlled first failure'}
   if case=='result_omitted':_save_chart_binding_probe('normal_'+case+'_before-observer.json',complete)
   if case=='result_json':_save_chart_binding_probe('normal_'+case+'_before-observer.json',complete)
   if case in {'result_omitted','result_same'}:
@@ -224,7 +237,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
     proposals=[json.loads(call['function']['arguments']) for message in saved['messages'] if message.get('role')=='assistant' for call in message.get('tool_calls',[]) if call['function']['name']=='create_chart']
     assert len(proposals)==1 and proposals[0]==model.args and 'data' not in proposals[0]
     assert len(curve_receipt['data_identities'])==1
-    accepted_arguments=dict(proposals[0],data=next(iter(curve_receipt['data_identities'])))
+    accepted_arguments=deepcopy(proposals[0])
     assert len(chart_calls)==1 and chart_calls[0]['arguments']==accepted_arguments
    else:
     assert len(chart_calls)==1 and chart_calls[0]['arguments']==model.args
@@ -289,14 +302,14 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  import data_agent.tools.visualization as v
  from data_agent.tools.data_io import load_data
  from data_agent.agent.publication.facts import load_receipt_result
- from tests.support.source_units import _ac25_unit_plan
+ from tests.support.source_units import declare_unit_deliveries
  from tests.support.slice3_publication import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')
  if fault=='sum':frame['amount']=[1]*len(frame)
  path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count',purpose='evidence',scale_mode='raw')
  if typ=='stacked_bar':p['color_col']='segment'
  if fault=='sum':p['y_col']='amount'
- request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'count_diagnostic')
+ request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']])
  _,preview,_=_p1_original_call(loop,route,'preview_data',{'name':'sales','n':5})
  assert preview['observation']['returned_rows']==5
  evidence_id='count_source_original'
@@ -314,12 +327,9 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
   if fault=='effective_count':metadata['aggregation_audit']['groups'][0]['valid_counts']['user_id']=9
   return save(fig,title,metadata)
  monkeypatch.setattr(v,'_save_chart',original_result)
- from data_agent.tools.registry import _to_tool_result
- binding=operation_effects.capture_execution_binding(loop, 'create_chart',p);plan=state.analysis_plan;step=plan['method_plan'][0]
- binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
- call=_to_tool_result(registry.get('create_chart').func(**p)) if route=='direct' else registry.execute('create_chart',p)
- rid=loop._record_turn_tool_result('create_chart',call.summary,p,'count_original',call.data,execution_binding=binding)
- assert rid,call.summary
+ from tests.support.publication_runtime import native_tool_receipt
+ rid,result=native_tool_receipt(loop,route,'create_chart',p)
+ assert rid,result
  context,receipt,result,binding=load_receipt_result(session_id=loop.session_id,receipt_id=rid)
  root=cfg.sessions_resolved/loop.session_id;html=root/'charts'/Path(result['artifact_path']).name;meta=html.with_suffix('.json');original_meta=meta.read_bytes();original_html=html.read_bytes()
  _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))

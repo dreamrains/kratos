@@ -3,19 +3,15 @@
 import json
 
 from data_agent.config import get_config
-from data_agent.session.task_manager import task_manager
-
-
 def _use_tmp_state(tmp_path):
     cfg = get_config()
-    old_sessions, old_tasks_dir, old_next_id = cfg.sessions_dir, task_manager._dir, task_manager._next_id_val
-    cfg.sessions_dir, task_manager._dir = tmp_path / "sessions", tmp_path / "tasks"
-    task_manager.reset_for_testing()
-    return cfg, old_sessions, old_tasks_dir, old_next_id
+    old_sessions = cfg.sessions_dir
+    cfg.sessions_dir = tmp_path / "sessions"
+    return cfg, old_sessions
 
 
-def _restore_state(cfg, old_sessions, old_tasks_dir, old_next_id):
-    cfg.sessions_dir, task_manager._dir, task_manager._next_id_val = old_sessions, old_tasks_dir, old_next_id
+def _restore_state(cfg, old_sessions):
+    cfg.sessions_dir = old_sessions
 
 
 def _write_state(tmp_path, session_id, payload):

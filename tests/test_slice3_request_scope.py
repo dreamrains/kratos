@@ -173,7 +173,7 @@ def test_original_i07_i08_normal_upload_producer_joint_dependency_and_independen
     specs=[{"kind":"measurement","scope":{"datasets":datasets,"metrics":[metric],"quantity":"value"}} for datasets,metric in [(["sales"],"销售额"),(names,"合并金额")]]
     code="result={'合并金额':float(get_dataset('sales')['amount'].sum()+get_dataset('other')['amount'].sum())}"
     model=_NativeOriginalModel(content,'','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[],
-        business_datasets=names,expected_result_available=False,
+        expected_result_available=False,
         terminal_content=[{'purpose':'limitation','text':'other来源尚未就绪，合并金额未计算；sales独立原合计保留。'}])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,"original_i07_"+form)
     assert answer["requirement_outcomes"][0]["status"]=="partial"
@@ -429,7 +429,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
         assert {'计算amount合计','只讨论方法'}.issubset({option['label'] for option in active['options']})
         state=manager.get(sid).context.analysis_state
         assert not any(r['tool_name'] in {'describe_dataset','compare_periods','run_python'} for r in state.tool_receipts)
-        assert not state.analysis_plan or not state.analysis_plan.get('method_plan')
+        assert 'analysis_plan' not in state.to_dict() or 'analysis_plan' not in state.to_dict().get('method_plan')
         assert not state.accepted_answers and not state.hypothesis_sets
         final=events(http.post("/api/chat/resume",json={"session_id":sid,"confirmation_id":active["confirmation_id"],"expected_version":active["version"],"idempotency_key":"original_goal_once","user_response":"sum"}));refresh=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid);owner=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));answer=read_answer(sid,owner["answer_ref"])
@@ -545,7 +545,7 @@ def test_original_q08_normal_failed_sandbox_then_legal_result_without_business_c
     from tests.test_trusted_publication_runtime import _NativeProductModel
     content='加载附件将其命名为sales；计算amount合计。工具技术失败沿现有预算改用合法代码，不需要批准是否换工具。'
     spec={'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount合计'],'quantity':'value'}}
-    model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']},[],[('run_python',{'code':"open('forbidden.txt').read()",'inputs':['sales'],'outputs':[{'key':'value','kind':'measurement'}]})],business_datasets=['sales'])
+    model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']},[],[('run_python',{'code':"open('forbidden.txt').read()",'inputs':['sales'],'outputs':[{'key':'value','kind':'measurement'}]})])
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame({'amount':[10.,20.,30.]})],'original_q08_recovery')
     req=answer['source_snapshot']['requirements'][0];owned=[c for c in answer['source_snapshot']['claims'] if c['id'] in req.get('context_claim_ids',req['claim_ids'])]
     assert any(c['value']==60. for c in owned) and answer['requirement_outcomes'][0]['status']=='answered'
@@ -584,11 +584,10 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
                     'options':[{'value':name,'label':name+'：'+position+'份sales.csv'}
                                for name,position in [('sales_a','第一'),('sales_b','第二')]]})])
             if self.phase=='selected' and not self.selected:
-                self.selected=True;self.bind_new_business=False
                 self.actions=[('start_analysis',{'datasets':['sales_b']}),('describe_dataset',{'name':'sales_b','record_count':False,'sum_columns':['amount']})]
             return super().chat(messages,system=system,**kw)
     rows=[{'kind':'measurement','scope':{'datasets':[n],'quantity':'rows'}} for n in ['sales_a','sales_b']]
-    model=Choice(initial,'sales_a','describe_dataset',{'name':'sales_b'},rows,[('describe_dataset',{'name':'sales_a'})],business_datasets=['sales_a','sales_b']);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager;sid='original_q06_same_names'
+    model=Choice(initial,'sales_a','describe_dataset',{'name':'sales_b'},rows,[('describe_dataset',{'name':'sales_a'})]);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager;sid='original_q06_same_names'
     def events(response):return [(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
     capture={};reads=[]
     def save(): (tmp_path/'q06-normal.json').write_text(json.dumps(dict(capture,reads=reads,Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -863,7 +862,7 @@ def test_original_e01_reused_six_questions_normal_current_app(engine,tmp_path,ca
  class Model(_NativeProductModel):
   def __init__(self):
    actions=[('describe_dataset',{'name':f'q{i}','record_count':False,'sum_columns':['amount']}) for i in range(1,7)]
-   super().__init__(content,None,actions[-1][0],actions[-1][1],[],actions[:-1],business_datasets=[f'q{i}' for i in range(1,7)],expected_result_available=case=='six_complete',batch_actions=True)
+   super().__init__(content,None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=case=='six_complete',batch_actions=True)
  model=Model();manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='six_original_'+case
  with app.test_client() as h:
   for i in range(1,7):

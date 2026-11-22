@@ -20,71 +20,7 @@ import threading
 
 import pytest
 
-from data_agent.session.task_manager import task_manager
 from tests.test_trusted_publication_semantics import engine
-
-
-class TestPlanAuthorityMutex:
-    def test_authority_guard_serializes_concurrent_sections(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(task_manager, "_dir", tmp_path / "tasks")
-        monkeypatch.setattr(task_manager, "_next_id_val", 0)
-        counter = {"inside": 0, "max": 0}
-        lock = threading.Lock()
-
-        def worker():
-            with task_manager.authority_guard("s", ""):
-                with lock:
-                    counter["inside"] += 1
-                    counter["max"] = max(counter["max"], counter["inside"])
-                import time
-                time.sleep(0.05)
-                with lock:
-                    counter["inside"] -= 1
-
-        threads = [threading.Thread(target=worker) for _ in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        assert counter["max"] == 1
-
-    def test_concurrent_llm_plan_cannot_supersede_live_stage_plan(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(task_manager, "_dir", tmp_path / "tasks2")
-        monkeypatch.setattr(task_manager, "_next_id_val", 0)
-        # Establish a live stage plan first.
-        stage_plan = task_manager.create_plan(
-            session_id="race", goal="g", source="analysis_plan"
-        )
-        task_manager.create(
-            "S1", session_id="race", plan_id=stage_plan["id"],
-            analysis_plan_id="ap1", step_id="S1",
-        )
-        task_manager.start_next_ready_stage3c0b_task(session_id="race", project_name="")
-
-        violations: list[str] = []
-
-        def try_llm_plan(round_index: int) -> None:
-            try:
-                task_manager.create_plan(
-                    session_id="race", goal=f"llm {round_index}", source="llm_plan"
-                )
-            except RuntimeError:
-                return
-            # If an llm plan was created, the live stage plan must have been
-            # retired first; otherwise the supersede was a silent race.
-            current = task_manager.get_active_plan_id("race", "")
-            if current != stage_plan["id"] and task_manager.get(stage_plan and 1):
-                pass  # active changed; verify below via invariant check
-            violations.append(current)
-
-        threads = [
-            threading.Thread(target=try_llm_plan, args=(i,)) for i in range(8)
-        ]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        assert task_manager.get_active_plan_id("race", "") == stage_plan["id"]
 
 
 class TestUnitPollutionIsReceiptBound:

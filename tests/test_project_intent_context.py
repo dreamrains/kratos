@@ -55,7 +55,7 @@ def test_turn_intent_planner_core_cases(engine,monkeypatch):
             'filter revenue','报告','review dataset structure and suggest useful analysis paths']:
         root=prepare_original_request(loop,original)
         assert root['original_text']==original and not root.get('necessary_deliveries')
-        assert not loop.context.analysis_state.analysis_spec and not loop.context.analysis_state.analysis_plan
+        assert not loop.context.analysis_state.analysis_spec and 'analysis_plan' not in loop.context.analysis_state.to_dict()
     assert not calls and not loop.context.analysis_state.pending_confirmations
 
 def test_build_system_prompt_escapes_literal_json_examples():
@@ -96,7 +96,8 @@ def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools(engin
     content = "The report should explain the evidence and the scope of its conclusions."
     author = _NativeProductModel(content, None, None, None, [])
     loop.client = loop.auxiliary_llm_client = author
-    reply = loop.run_turn("generate a complete analysis report")
+    from tests.support.review_observation import observed_turn
+    reply = observed_turn(loop,"generate a complete analysis report").content
     assert content in reply
     assert len(author.audit_requests) == 1
     assert not author.calls
@@ -215,31 +216,38 @@ def test_unbound_session_state_and_artifacts_use_global_sessions_dir(tmp_path):
         config._config = old_cfg
 
 
-def test_project_binding_does_not_auto_promote_session_knowledge(tmp_path):
+def test_new_session_project_selection_keeps_owner_and_session_rules(tmp_path,monkeypatch):
     from data_agent import config
     from data_agent.config import AgentConfig
-    from data_agent.project_manager import ProjectManager
-    from data_agent.session.history import bind_session_to_project, load_session, save_session, session_knowledge_dir
-
-    old_cfg = config._config
-    config._config = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
-    try:
-        manager = ProjectManager()
-        manager.create("analysis_project")
-        save_session([{"role": "user", "content": "hello"}], "bind_session")
-        knowledge_dir = session_knowledge_dir("bind_session")
-        (knowledge_dir / "project_rules.md").write_text("session only rule", encoding="utf-8")
-
-        result = bind_session_to_project("bind_session", "analysis_project")
-
-        assert result["success"] is True
-        loaded = load_session("bind_session")
-        assert loaded["project_name"] == "analysis_project"
-        project_rules = config.get_config().projects_dir / "analysis_project" / "knowledge" / "project_rules.md"
-        assert not project_rules.exists()
-        assert "bind_session" in manager.get("analysis_project")["sessions"]
-    finally:
-        config._config = old_cfg
+    from data_agent.project_manager import get_project_manager
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from data_agent.session.history import load_session,session_knowledge_dir
+    import pytest
+    cfg=AgentConfig(WORKSPACE_DIR=tmp_path/'workspace',SESSIONS_DIR=tmp_path/'sessions')
+    monkeypatch.setattr(config,'_config',cfg)
+    spaces=get_project_manager();spaces.create('analysis_project');spaces.create('other_project')
+    manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
+    loop=manager.get_or_create(project_name='analysis_project')
+    sid=loop.session_id;local=session_knowledge_dir(sid)/'project_rules.md';local.write_text('session only rule',encoding='utf-8')
+    assert load_session(sid)['project_name']=='analysis_project'
+    assert sid in spaces.get('analysis_project')['sessions']
+    assert not (cfg.projects_dir/'analysis_project/knowledge/project_rules.md').exists()
+    before=(cfg.sessions_resolved/sid/'meta.json').read_bytes()
+    with pytest.raises(ValueError,match='cannot be changed'):
+        manager.get_or_create(sid,project_name='other_project')
+    assert manager.get(sid) is loop and loop.context.project_name=='analysis_project'
+    assert (cfg.sessions_resolved/sid/'meta.json').read_bytes()==before
+    assert local.read_text(encoding='utf-8')=='session only rule'
+    cold=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object()).get_or_create(sid)
+    assert cold is not loop and cold.context.project_name=='analysis_project'
+    app=create_app();app.config['agent_manager']=manager
+    with app.test_client() as http:
+        refused=http.post('/api/chat',json={'session_id':sid,'project_name':'other_project','message':'do not move'})
+        assert refused.status_code==422 and refused.get_json()['code']=='session_project'
+        assert {p['name'] for p in http.get('/api/projects').get_json()}=={'analysis_project','other_project'}
+    assert (cfg.sessions_resolved/sid/'meta.json').read_bytes()==before
+    assert not spaces.get('other_project')['sessions']
 
 
 def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
@@ -258,20 +266,7 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
             calls.append(("rules", object_name, session_id))
             return {"prompt": "session-only rules"}
 
-    class FakeDomain:
-        def get_for_prompt(self, object_name=None, session_id=None):
-            calls.append(("domain", object_name, session_id))
-            return "domain"
-
-    class FakeExperience:
-        def get_for_prompt(self, object_name=None, session_id=None):
-            calls.append(("experience", object_name, session_id))
-            return "experience"
-
-    monkeypatch.setattr(
-        "data_agent.tools.knowledge_tools.get_knowledge_instances",
-        lambda: (FakeRules(), FakeDomain(), FakeExperience()),
-    )
+    monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:FakeRules())
 
     try:
         agent = loop_module.AgentLoop(client=object(), session_id="s1", project_name="project_a")
@@ -290,7 +285,6 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
 
 def test_registry_exposes_tool_capability_metadata():
     from data_agent.tools import analysis_flow as _analysis_flow
-    from data_agent.tools import task_tools as _task_tools
     from data_agent.tools.registry import registry
 
     spec_cap = registry.capability_for("record_analysis_spec")
@@ -306,16 +300,10 @@ def test_registry_exposes_tool_capability_metadata():
 def test_analysis_state_records_requirement_and_spec(tmp_path):
     from data_agent import config
     from data_agent.config import AgentConfig
-    from data_agent.session.task_manager import task_manager
     from data_agent.tools.analysis_flow import record_analysis_spec, record_data_requirement
 
     old_cfg = config._config
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
     config._config = AgentConfig(PROJECT_DIR=tmp_path / "project", SESSIONS_DIR=tmp_path / "sessions")
-    task_manager._dir = tmp_path / "tasks"
-    task_manager._next_id_val = 0
-
     ctx = AgentContext(session_id="analysis_state_test", project_name="savings_card", workspace=Workspace())
     try:
         with use_agent_context(ctx):
@@ -360,37 +348,9 @@ def test_analysis_state_records_requirement_and_spec(tmp_path):
             assert spec_result["type"] == "analysis_spec"
             assert spec_result["analysis_spec_id"]
             assert 'workflow' not in spec_result
-            assert not task_manager.list_all()
-
         state = load_analysis_state("analysis_state_test", "savings_card")
         assert len(state.data_requirements) == 1
         assert state.analysis_spec is not None
         assert state.stage == "plan"
     finally:
         config._config = old_cfg
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
-
-def test_task_workflow_fields_are_backward_compatible(tmp_path):
-    from data_agent.session.task_manager import TaskManager
-
-    tm = TaskManager(tasks_dir=tmp_path)
-    old = tm.create("legacy task", "desc")
-    loaded = tm.get(old["id"])
-    assert loaded["workflow_id"] == ""
-
-    updated = tm.update(
-        old["id"],
-        status="completed",
-        workflow_id="wf_1",
-        node_type="analysis",
-        required_capability="analysis.period_compare",
-        evidence_ids=["ev_1"],
-        result_summary="done",
-    )
-    assert updated["workflow_id"] == "wf_1"
-    assert updated["evidence_ids"] == ["ev_1"]
-    assert updated["required_capability"] == "analysis.period_compare"
-    assert "evidence=1" in tm.format_list()
-    assert "capability=analysis.period_compare" in tm.format_list()

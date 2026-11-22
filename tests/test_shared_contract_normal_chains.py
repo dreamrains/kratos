@@ -106,7 +106,6 @@ class _Main(_NativeProductModel):
     def __init__(self, actions, filters, *, proposal=None):
         super().__init__("", None, None, None, [], actions, terminal_content=[],
                          product_filters=filters, necessary_scope_proposal=proposal)
-        self.bind_new_business = False
         self.public_views = []
         self.action_batches = []
 
@@ -426,7 +425,11 @@ def _receipt_originals(loop, cfg, sources, expected_calls):
         detail = json.loads(raw)
         assert receipt["request_requirement_id"] in receipt["requirement_ids"]
         if name in {"describe_dataset", "compare_periods", "derive_field"}:
-            assert receipt["plan_id"] and receipt["step_id"] and receipt["data_identities"]
+            from data_agent.agent.publication.facts import load_execution_binding
+            dispatch=load_execution_binding(loop.context, receipt)
+            assert dispatch['method']==name and dispatch['arguments']==arguments
+            assert dispatch['execution_authorization_ref']==receipt['execution_authorization_ref']
+            assert dispatch['input_data_identities'] and receipt['data_identities']
         observed = {"receipt": deepcopy(receipt), "detail": detail}
         if name == "replace_current_analysis_source":
             # Business operations bind their actual old/new owner state in
@@ -1025,6 +1028,7 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
         _events(http.post('/api/chat', json={'session_id':session_id, 'message':prompt}))
     assert not any(r['tool_name'] == 'withdraw_current_analysis' for r in state.tool_receipts)
     assert next(r for r in state.answer_requirements if r['id'] == owner_id) == before
-    assert not any(action['name'] == 'withdraw_current_analysis' for request in reviewer.authorization_requests
-                   for action in request.get('proposed_actions', {}).values())
+    assert len(reviewer.authorization_requests)==1
+    assert any(action['name'] == 'withdraw_current_analysis' for request in reviewer.authorization_requests
+               for action in request['proposed_actions'].values())
     assert read_answer(session_id, saved['answer_ref']) == answer

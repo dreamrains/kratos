@@ -5,7 +5,6 @@ from data_agent.agent.confirmation.policy import QuestionPolicy, RequestDisposit
 from data_agent.agent.confirmation_policy import (
     OBSOLETE_CONFIRMATION_TYPES,
     is_actionable_pending_confirmation,
-    pending_confirmation_gate,
 )
 from data_agent.agent.analysis_state import AnalysisSessionState
 
@@ -214,7 +213,8 @@ def test_pending_confirmation_gate_skips_obsolete_records_and_finds_real_gate():
         },
     ]
 
-    gate = pending_confirmation_gate(state)
+    candidates = [item for item in state.pending_confirmations if is_actionable_pending_confirmation(item)]
+    gate, = candidates
 
     assert gate is not None
     assert gate["confirmation_type"] == "metric_scope"
@@ -228,4 +228,4 @@ def test_pending_confirmation_gate_is_clear_when_only_obsolete_records_remain():
         for confirmation_type in OBSOLETE_CONFIRMATION_TYPES
     ]
 
-    assert pending_confirmation_gate(state) is None
+    assert not [item for item in state.pending_confirmations if is_actionable_pending_confirmation(item)]

@@ -22,7 +22,6 @@ from data_agent.agent.execution_control import (
 
 from data_agent.llm.client import Response, ToolCall
 from data_agent.agent.loop import AgentLoop
-from data_agent.session.task_manager import task_manager
 from data_agent.session.workspace import Workspace
 
 
@@ -32,10 +31,6 @@ def isolated_execution_control_storage(tmp_path,monkeypatch):
     cfg=get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    monkeypatch.setattr(task_manager,"_dir",tmp_path/"tasks")
-    monkeypatch.setattr(task_manager,"_next_id_val",0)
-
-
 def _produce_current_execution_metadata(context, state, dataset, metric):
     """Exercise loop integration with the actual producer and current owned data."""
     import pandas as pd
@@ -265,7 +260,6 @@ def _request_window_question(loop):
     }
     author = _NativeProductModel('', None, None, None, [], [('ask_user_question', arguments)],
                                  authorization_permissions=('ask_user_question',))
-    author.bind_new_business = False
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop,original='先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
     result = loop.run_turn_structured('先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
@@ -576,8 +570,6 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     monkeypatch.setenv("WORKSPACE_DIR", str(tmp_path / "ws"))
     monkeypatch.setenv("SESSIONS_DIR", str(tmp_path / "sessions"))
     monkeypatch.setenv("API_BASE", "http://127.0.0.1:9")
-
-    monkeypatch.setenv("false")
 
     from data_agent import config as config_module
     from data_agent.config import AgentConfig

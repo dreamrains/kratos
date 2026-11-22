@@ -86,8 +86,6 @@ MECHANICAL_ORACLES: list[dict] = [
      "principle": "VP-G6(宿主 deadline 生效)", "type": "ledger"},
     {"id": "export_dual_artifacts", "scenario": "*", "dim": "transfer", "blocking": True,
      "principle": "CP-CR06(图文对应、导出一致)/VP-P8-12.1(生命周期一致性)", "type": "export"},
-    {"id": "tasks_terminal", "scenario": "*", "dim": "declaration", "blocking": True,
-     "principle": "VP-G5(假设生命周期闭合)/CP-CR03(覆盖或具体缺口)", "type": "tasks"},
     {"id": "extrapolated_value_receipt_bound", "scenario": "*", "dim": "evidence", "blocking": True,
      "principle": "VP-4.1(允许标注的待验证解释,禁止无依据外推)", "type": "extrapolation"},
     {"id": "yoy_requires_crossyear_receipt", "scenario": "*", "dim": "evidence", "blocking": True,
@@ -561,36 +559,6 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None, *
     o = _oracle_meta("export_dual_artifacts")
     export_ok, detail = _export_content_matches(sdir, actions, reply_exports)
     checks.append(_check(export_ok, o["id"], detail, o["blocking"], o["dim"], o["principle"]))
-
-    # 6. tasks terminal at completed run state (blocking) — declaration dimension
-    o = _oracle_meta("tasks_terminal")
-    if status == "completed":
-        residue: list[str] = []
-        workspace_tasks = sdir.parent.parent / "workspace" / "tasks"
-        if workspace_tasks.exists():
-            for tf in sorted(workspace_tasks.glob("task_*.json")):
-                task = _read_json(tf) or {}
-                if str(task.get("session_id") or "") != str(meta.get("session_id") or sdir.name):
-                    continue
-                if task.get("status") in {"pending", "blocked", "in_progress"}:
-                    residue.append(str(tf.name))
-            active = _read_json(workspace_tasks / "active_plans.json")
-            if isinstance(active, dict):
-                sid = str(meta.get('session_id') or sdir.name)
-                for key, plan_id in active.items():
-                    if key.split('::')[0] != sid:continue
-                    tasks = [(_read_json(p) or {}) for p in workspace_tasks.glob('task_*.json')]
-                    owned = [t for t in tasks if t.get('session_id') == sid and t.get('plan_id') == plan_id]
-                    # A retained terminal plan provides historical read scope;
-                    # it is not an unfinished task. Never infer closure from the pointer.
-                    if not owned or any(t.get('status') != 'completed' for t in owned):
-                        residue.append('active_plan_nonterminal:'+str(plan_id))
-        tasks_ok = not residue
-        detail = f"residue={residue}" if residue else "no non-terminal tasks or active plans"
-    else:
-        tasks_ok = True
-        detail = f"run_state={status!r}; declaration check applies to completed runs"
-    checks.append(_check(tasks_ok, o["id"], detail, o["blocking"], o["dim"], o["principle"]))
 
     # 7. extrapolated % values must be receipt-bound or uncertainty-marked (blocking)
     o = _oracle_meta("extrapolated_value_receipt_bound")

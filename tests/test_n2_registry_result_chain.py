@@ -188,10 +188,6 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
             assert issue['path']==({'original_dataframe':['result_data'],'boolean_measurement':['outputs',1],'read_set':['inputs']}[mode])
             assert not any(r['tool_name']=='run_python' for r in loop.context.analysis_state.tool_receipts)
             if mode=='read_set':
-                from data_agent.session.task_manager import task_manager
-                tasks=task_manager.list_for_scope(session_id=sid,project_name='')
-                assert tasks and not any(t['status'] in {'pending','blocked','in_progress'} for t in tasks)
-                assert any(t.get('execution_terminal_status')=='failed' for t in tasks)
                 assert any(kind=='turn_end' and data['status']=='failed' for kind,data in events)
                 assert not loop.context.analysis_state.accepted_answers
             (tmp_path/'illegal.json').write_text(json.dumps(dict(events=events,messages=messages),ensure_ascii=False),'utf-8')

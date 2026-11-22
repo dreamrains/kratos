@@ -374,10 +374,6 @@ from data_agent.agent.confirmation.models import measurement_mapping_schema
                 "type": "string",
                 "description": "用户回答后要合并到 AnalysisSessionState 的 JSON 对象。",
             },
-            "related_task_id": {
-                "type": "integer",
-                "description": "关联的 task id，可选。",
-            },
             "related_spec_id": {
                 "type": "string",
                 "description": "关联的 AnalysisSpec id，可选。",
@@ -437,7 +433,6 @@ def ask_user_question(
     confirmation_type: str = "",
     blocking_reason: str = "",
     state_updates: str = "",
-    related_task_id: int = 0,
     related_spec_id: str = "",
     measurement_mapping: dict | str = "",
     reuse_decision_id: str = "",
@@ -450,7 +445,7 @@ def ask_user_question(
     from data_agent.agent.publication.contracts import ContractError
 
     if upload_object_binding and any((question, options, multi_select, preview, questions,
-            confirmation_type, blocking_reason, state_updates, related_task_id, related_spec_id,
+            confirmation_type, blocking_reason, state_updates, related_spec_id,
             measurement_mapping, reuse_decision_id, necessary_scope)):
         raise ContractError('upload_object_binding', '附件对象提议须独立提供，由宿主构造原卡与选项。',
             path=['upload_object_binding'], fault_scope='call', recoverability='correct_proposal')
@@ -482,7 +477,6 @@ def ask_user_question(
             confirmation_type=confirmation_type,
             blocking_reason=blocking_reason,
             state_updates=state_updates,
-            related_task_id=related_task_id,
             related_spec_id=related_spec_id,
             measurement_mapping=measurement_mapping,
             reuse_decision_id=reuse_decision_id,
@@ -513,7 +507,6 @@ def ask_user_question(
         confirmation_type=confirmation_type,
         blocking_reason=blocking_reason,
         state_updates=state_updates,
-        related_task_id=related_task_id,
         related_spec_id=related_spec_id,
         measurement_mapping=measurement_mapping,
         reuse_decision_id=reuse_decision_id,

@@ -8,18 +8,8 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 
-def _plan(delivery):
-    return {"contract_version": "stage3c0b.v2", "requirement_revision": 0,
-            "goal": "Original requested delivery", "method_plan": [{
-                "goal": "Measure the original scope", "expected_output": "Owned result",
-                "dataset_inputs": ["orders"], "evidence_requirements": ["receipt"],
-                "required_deliveries": [delivery]}]}
-
-
-
-
 def test_executable_parameters_use_one_native_contract_before_and_after_registration(engine):
-    from tests.test_s5_request_tool_contract import _original_plan
+    from tests.test_s5_request_tool_contract import _original_business
     from data_agent.tools.registry import registry
     from tests.test_s5_method_parameters import _actual_frame
     from pathlib import Path
@@ -30,7 +20,7 @@ def test_executable_parameters_use_one_native_contract_before_and_after_registra
     loop._prepare_analysis_turn(original)
     _actual_frame(loop)  # Explicit independent permission, no business/tool execution.
     initial={d['name']:d for d in loop._tools_for_current_round()}
-    _original_plan(loop)
+    _original_business(loop)
     current={d['name']:d for d in loop._tools_for_current_round()}
     assert 'record_analysis_plan' not in initial and 'record_analysis_plan' not in current
     base=registry.get('describe_dataset').to_llm_schema()
@@ -45,43 +35,6 @@ def test_executable_parameters_use_one_native_contract_before_and_after_registra
     assert 'turn_proposal' not in current['submit_answer']['parameters']['properties']
 
 
-def test_exposed_plan_preserves_host_acceptance_and_rejection_boundaries():
-    from data_agent.agent.analysis_plan_contracts import analysis_plan_schema, analysis_plan_tool_schema, DELIVERY_KINDS
-    host = Draft7Validator(analysis_plan_schema())
-    # These are the ORIGINAL internal plan forms. Their factored validator is
-    # still tested, but no longer mislabeled as the current public main tool.
-    exposed = Draft7Validator(analysis_plan_tool_schema())
-    samples = []
-    for kind in sorted(DELIVERY_KINDS):
-        base = {"requirement_id": "rq_original", "kind": kind, "label": "Original",
-                "scope": {"datasets": ["orders"], "metrics": ["amount"], "quantity": "mean"}}
-        if kind == "operation":
-            base["scope"] = {"operation": {"action": "transform_data", "arguments": {"name": "orders"}}}
-        samples.append(_plan(base))
-        for mutation in ("unknown_parameter", "bad_cv", "missing_scope", "metadata_scope", "file_scope", "unknown_scope"):
-            item = deepcopy(base)
-            if mutation == "missing_scope":
-                item.pop("scope")
-            elif mutation == "unknown_scope":
-                item["scope"]["not_a_business_field"] = True
-            else:
-                item["scope"]["parameters"] = {
-                    "unknown_parameter": {"invented_parameter": "unverified"},
-                    "bad_cv": {"cv_folds": 1},
-                    "metadata_scope": {"catalog_scope": "current_visible", "catalog_output": "datasets"},
-                    "file_scope": {"file_scope": "current_readable", "file_output": "content", "file_path": "a.txt", "file_offset": 0},
-                }[mutation]
-            samples.append(_plan(item))
-    samples += [_plan({"id": "delivery_existing"}), _plan({"id": "delivery_existing", "scope": {}})]
-    accepted = rejected = 0
-    for plan in samples:
-        expected = host.is_valid(plan)
-        assert exposed.is_valid(plan) == expected, plan
-        accepted += expected
-        rejected += not expected
-    assert accepted > 10 and rejected > 30
-
-
 def test_consultation_and_mixed_request_keep_their_actual_public_native_authority(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_native_business_contracts import run,seed
@@ -94,7 +47,7 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
     first=loop.run_turn_structured('Explain the method and required columns')
     original=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert '有效观测值之和' in first.content
-    assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.analysis_plan
+    assert not loop.context.analysis_state.tool_receipts and 'analysis_plan' not in loop.context.analysis_state.to_dict()
     seed(loop)
     model=_NativeProductModel('',None,'distribution_analysis',{'name':'orders','columns':'amount'},[],
         terminal_content=[{'purpose':'interpretation','text':'当前amount均值保留其有效观测数与方法限制。'}],

@@ -18,7 +18,7 @@ def test_fresh_tools_have_complete_contracts_before_loading_native_adapter():
     check = subprocess.run([sys.executable, '-c', '''
 import json,sys
 from copy import deepcopy
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 original=deepcopy(MINIMAL_PRODUCT_CONTRACTS)
 assert 'data_agent.agent.publication.native' not in sys.modules
 assert original['run_python']['kinds']==['table','measurement','series','fit','forecast','scenario']
@@ -96,7 +96,7 @@ class PublicModel(_NativeProductModel):
         return response
 
 
-def run(loop, text, actions, *, partial=False, relations=None, bind_business=True, root_kind=None, batch_actions=True):
+def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=()):
     from data_agent.tools.registry import registry
     for name,args in actions:
         assert registry.get(name) is not None, name
@@ -104,11 +104,15 @@ def run(loop, text, actions, *, partial=False, relations=None, bind_business=Tru
     model = PublicModel(actions, partial=partial, root_kind=root_kind, batch_actions=batch_actions)
     # Author the actual original message; scope references never come from a tool result.
     model.content = text
+    if authorized_files:
+        import hashlib
+        model.authorization_files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}
+            for path in authorized_files]
     model.review_originals.add(text)
-    if not bind_business: model.bind_new_business = False
     model.hypothesis_relations = relations or {}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original=text)
+    for original in review_originals:declare_review_original(loop,original=original)
     result = loop.run_turn_structured(text)
     return model, result
 
@@ -202,10 +206,9 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
         start = {'datasets': ['orders'], 'report_export_text': export_text}
     actions.insert(0, ('start_analysis', start))
     author = PublicModel(actions, partial=True, batch_actions=True)
-    author.bind_new_business = False
     author.content = question
     author.coalesce_tools = {name for name, _ in actions}
-    author.authorization_permissions = ('export_conversation',)
+    author.authorization_permissions = tuple(name for name,_ in actions)
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop,original=question)
     loop.run_turn_structured(question)
@@ -265,7 +268,7 @@ def test_continue_preserves_full_original_request_and_prior_products(engine):
     owner = next(r for r in state.answer_requirements if r.get('request_root'))
     old_receipt = deepcopy(state.tool_receipts[0])
     model, result = run(loop, '继续完成剩余项。', [('continue_analysis', {}),
-        ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})])
+        ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],review_originals=(original,))
     assert 'continue_analysis' in model.calls and 'describe_dataset' in model.calls, result
     owner = next(r for r in state.answer_requirements if r['id']==owner['id'])
     assert owner['original_text']==original and owner.get('continuation_refs')
@@ -299,7 +302,7 @@ def test_current_analysis_source_change_preserves_other_analysis_and_originals(e
         ('continue_analysis',{'task_id':active}),
         ('load_data',{'source':str(source),'name':'orders_v2'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
-        ('describe_dataset',{'name':'orders_v2','record_count':True,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'orders_v2','record_count':True,'sum_columns':['amount']})],authorized_files=(source,),review_originals=('分析A：计算orders记录数和总额。',))
     assert 'replace_current_analysis_source' in model.calls,result
     assert loop.context.workspace._publication_data_identity('orders')==old_identity
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in other)
@@ -435,7 +438,7 @@ def test_ambiguous_continue_uses_the_original_confirmation_store(engine,monkeypa
 def test_failed_original_delivery_is_reused_on_continue_without_rewriting_receipt(engine,monkeypatch):
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop,_=engine
+    loop,cfg=engine
     seed(loop)
     from data_agent.tools import data_understand
     original=data_understand.get_df
@@ -447,13 +450,20 @@ def test_failed_original_delivery_is_reused_on_continue_without_rewriting_receip
     assert not any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
     failed_messages=deepcopy([m for m in loop.messages if m.get('role')=='tool' and 'producer_fixture_failure' in m.get('content','')])
     assert failed_messages,first
-    required=[d['id'] for step in state.analysis_plan['method_plan'] if step.get('method')=='describe_dataset'
-              for d in step['required_deliveries']]
-    assert required
+    owner=state.active_business_requirement_id
+    original_dispatches=[]
+    for path in (cfg.sessions_resolved/loop.session_id/'tool_outputs').glob('dispatch_*_detail.json'):
+        raw=path.read_bytes();dispatch=json.loads(raw)
+        if dispatch.get('method')=='describe_dataset' and dispatch.get('request_requirement_id')==owner:
+            original_dispatches.append((path,raw,dispatch))
+    assert len(original_dispatches)==1
+    required=original_dispatches[0][2]['required_delivery_ids']
+    assert required and owner in original_dispatches[0][2]['requirement_ids']
     monkeypatch.setattr(data_understand,'get_df',original)
     model,result=run(loop,'继续完成原任务。',[('continue_analysis',{}),
-        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
+        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],review_originals=('计算orders记录数。',))
     assert all(message in loop.messages for message in failed_messages)
+    assert all(path.read_bytes()==raw for path,raw,_ in original_dispatches)
     successful=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset' and not r.get('error')]
     assert successful and successful[-1]['required_delivery_ids']==required,(result,successful)
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -475,7 +485,7 @@ def test_source_change_invalidates_transitive_products_only_in_selected_business
         ('continue_analysis',{'task_id':active}),
         ('load_data',{'source':str(source),'name':'orders_new'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_new'}),
-        ('describe_dataset',{'name':'orders_double','sum_columns':['double']})],partial=True)
+        ('describe_dataset',{'name':'orders_double','sum_columns':['double']})],partial=True,authorized_files=(source,))
     state=loop.context.analysis_state
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in other)
     owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
@@ -489,7 +499,11 @@ def test_source_change_invalidates_transitive_products_only_in_selected_business
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'] if o['requirement_id']==owner['id'])
     rejected = [m['tool_issue'] for m in loop.messages if m.get('tool_issue')
                 and m['tool_issue']['tool_name']=='describe_dataset']
-    assert any(row['code']=='execution_not_authorized' and row['phase']=='admission' for row in rejected), rejected
+    assert any(row['code']=='source_replacement_pending' and row['phase']=='admission' for row in rejected), rejected
+    from data_agent.agent.request_context import current_request_root
+    current=current_request_root(state,loop.messages)
+    assert not any(r['tool_name']=='describe_dataset' and r.get('request_requirement_id')==current['id']
+        and r['arguments']['name']=='orders_double' for r in state.tool_receipts), rejected
 
 
 def test_python_without_data_is_a_program_result_not_a_dataset_measurement(engine):
@@ -607,6 +621,7 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
         try:
             restored=manager.get_or_create(session_id=loop.session_id)
             declare_review_original(restored,original='继续原业务任务。')
+            declare_review_original(restored,original=original)
             recovered.append((restored,restored.run_turn_structured('继续原业务任务。')))
         except BaseException as exc:errors.append(exc)
     worker=Thread(target=recover,context=Context());worker.start();worker.join(45)
@@ -671,6 +686,17 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                             ]
                         return response
             response = super().chat(messages, system=system, tools=tools, **kwargs)
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(tools):
+                request=json.loads(messages[-1]['content'])
+                # Independent original M04 scope, including its legal preview
+                # and comparison windows, never the intentionally bad proposals.
+                scope=response.tool_calls[0].arguments['business_scope']
+                scope['datasets']=[n for n in ('M04-hyp-v1','M04-hyp-v2') if n in request['source_identities']]
+                scope['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3},
+                    {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01']},
+                    {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02','2026-09-03~2026-09-03']}]
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             if bad_replacement == 'stale-conflict' and answers and system == INSTRUCTIONS:
                 request = json.loads(messages[-1]['content'])
                 if scenario['prompts'][1] in {p['text'] for p in request['parts'].values() if p['kind'] == 'request'}:
@@ -746,7 +772,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                         _assert_review_wire_matches_answer(answer,damaged,exploratory)
             dataset = f'M04-hyp-v{index}'
             preview, = [r for r in loop.context.analysis_state.tool_receipts
-                        if r['tool_name'] == 'preview_data' and r['arguments']['name'] == dataset]
+                        if r['tool_name'] == 'preview_data' and r['arguments']=={'name':dataset,'n':3}]
             from data_agent.agent.publication.facts import load_receipt_result
             from data_agent.agent.context import use_agent_context
             with use_agent_context(loop.context):
@@ -771,7 +797,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             assert {row['id'] for row in workbench['verified_conclusions']} <= accepted_refs
             assert read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]) == answer
             if index == 1:
-                assert preview['exploration_only'] is True
+                assert preview['execution_authorization_ref']
                 assert all(basis['receipt_id'] != preview['id'] for claim in rendered for basis in claim['basis_refs'])
                 comparisons = {r['id']:r for r in loop.context.analysis_state.tool_receipts
                                if r['tool_name'] == 'compare_periods' and r['arguments']['name'] == dataset}
@@ -789,22 +815,26 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 permission_path = authorization['execution_authorization']['request_ref']['path']
                 original_request = json.loads((engine[1].sessions_resolved / session_id / permission_path)
                                               .read_text('utf-8'))['input']
-                assert [p['name'] for p in original_request['proposed_actions'].values()] == [
-                    'propose_hypotheses', 'compare_periods', 'compare_periods']
+                expected_proposals=(['start_analysis','preview_data'] if bad_replacement!='preview-boundaries' else
+                    ['start_analysis','preview_data','preview_data','preview_data','preview_data'])
+                assert [p['name'] for p in original_request['proposed_actions'].values()]==expected_proposals
+                assert authorization['execution_authorization']['business_scope']['decision']=='allow'
+                assert all(r['execution_authorization_ref']==authorization['execution_authorization']['request_ref']
+                    for r in comparisons.values())
                 assert [v['name'] for e, v in events if e == 'tool_call'].index('preview_data') < [
                     v['name'] for e, v in events if e == 'tool_call'].index('propose_hypotheses')
                 if bad_replacement == 'preview-boundaries':
                     refused = {v['tool_call_id'] for e, v in events
                                if e == 'tool_issue' and v['code'] == 'execution_not_authorized'}
-                    assert refused == {'oversize-preview', 'raw-preview', 'duplicate-preview'}
+                    assert refused == {'oversize-preview', 'raw-preview'}
+                    assert any(r['tool_name']=='preview_data' and r['arguments']=={'name':dataset,'n':2}
+                        for r in loop.context.analysis_state.tool_receipts)
                 if bad_replacement == 'split-study':
-                    # Candidates proposed in round N are carried into the one
-                    # C14 when tests arrive in round N+1; the old same-batch
-                    # restatement contract is retired.  The sealed shape lives
-                    # in tests/test_n2c_m04_split_admission.py.
+                    # Candidate registration can precede the real tests under
+                    # this same business scope; it proves no relation alone.
                     faults = {v['tool_call_id']: v['code'] for e, v in events if e == 'tool_issue'}
-                    assert faults == {'early-candidates': 'study_proposal_pending',
-                                      'unapproved-window': 'execution_not_authorized'}
+                    assert faults == {'unapproved-window': 'execution_not_authorized'}
+                    assert any(r['tool_name']=='propose_hypotheses' for r in loop.context.analysis_state.tool_receipts)
                     assert len(comparisons) == 2
             else:
                 from_preview, = [c for c in rendered if c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'
@@ -852,7 +882,7 @@ def test_same_response_native_chain_uses_real_outputs_and_one_original_owner(eng
         ('derive_field',{'name':'selected','field_name':'scaled','expression':'amount * 2'}),
         ('describe_dataset',{'name':'selected_scaled','record_count':True,'sum_columns':['scaled']})]
     model,result=run(loop,'按当前orders筛出amount大于10的记录，乘2后报告scaled合计；源表保留。',actions,batch_actions=True)
-    assert any([c['function']['name'] for c in m.get('tool_calls',[])]==['start_analysis',*[a[0] for a in actions]] for m in loop.messages),model.calls
+    assert any([c['function']['name'] for c in m.get('tool_calls',[])]==[a[0] for a in actions] for m in loop.messages),model.calls
     state=loop.context.analysis_state
     assert len(state.answer_requirements)==1 and state.answer_requirements[0]['request_root']
     root=state.answer_requirements[0]['id']
@@ -863,7 +893,9 @@ def test_same_response_native_chain_uses_real_outputs_and_one_original_owner(eng
     assert any(c['value']==expected and c['target'].get('metric')=='scaled' and c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
     assert len(model.audit_requests)==1 and loop.context.workspace._publication_data_identity('orders')==identity
     assert loop.context.workspace._receipt_identity_matches('orders',identity)
-    assert loop.context.workspace.get('orders') is None  # Finished-task raw-read protection still applies.
+    from data_agent.agent.execution_authorization import require_tool_permission
+    require_tool_permission(loop,'preview_data',{'name':'orders'})
+    pd.testing.assert_frame_equal(loop.context.workspace.get('orders'),original)
 
 
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
@@ -877,14 +909,15 @@ def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,
     from data_agent.agent.publication.live_review import require_obligation_checks
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,None],'text':['a',None]}));seed(loop)
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[1.,None],'text':['a',None]}));seed(loop)
     kernel_request_frame(loop,['start_analysis'],'分析 orders；先均值填充amount单列，再尝试全列均值清洗，保留源表与两个独立效果。')
-    rid,started=native_tool_receipt(loop,route,'start_analysis',{'datasets':['orders']})
-    assert rid and started['status']=='started'
-    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted=('clean_data',))
+    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted=('start_analysis','clean_data','preview_data'))
     authorize_once(loop,proposed=[
         ToolCall('auxiliary_clean','clean_data',{'name':'orders','columns':'amount','missing_strategy':'fill_mean','fill_value':'0'}),
         ToolCall('incomplete_clean','clean_data',{'name':'orders','missing_strategy':'fill_mean','fill_value':'0'})])
+    rid,started=native_tool_receipt(loop,route,'start_analysis',{'datasets':['orders']})
+    assert rid and started['status']=='started'
     auxiliary_id,auxiliary=native_tool_receipt(loop,route,'clean_data',{'name':'orders','columns':'amount','missing_strategy':'fill_mean','fill_value':'0'})
     assert auxiliary_id
     rid,cleaned=native_tool_receipt(loop,route,'clean_data',{'name':'orders','missing_strategy':'fill_mean','fill_value':'0'})
@@ -893,6 +926,9 @@ def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,
     registration=next(e for e in effects if e['receipt_id']==auxiliary_id)
     cleaning=next(e for e in effects if e['receipt_id']==rid)
     assert not registration.get('completion_gap') and cleaning['completion_gap']['status']=='evidence_insufficient'
+    from data_agent.agent.execution_authorization import require_tool_permission
+    require_tool_permission(loop,'preview_data',{'name':cleaning['object']['name']})
+    assert len(loop.auxiliary_llm_client.requests)==1
     derived=loop.context.workspace.get(cleaning['object']['name'])
     assert derived['amount'].tolist()==[1.,1.] and derived['text'].isna().sum()==1
     original=('按均值策略清洗全部列；amount单列成功不能代替仍未完成的全列清洗效果。'
@@ -952,6 +988,9 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         model.content=text
         if disjoint and text != original_text:
             model.dataset = other_name
+            model.authorization_scope={'decision':'allow','businesses':[],'datasets':[other_name],
+                'operations':['business_change','inspection','description'],'parameter_limits':[],
+                'allow_derived_datasets':False,'files':[]}
         model.necessary_scope_proposal=deepcopy(proposal)
         from data_agent.tools.registry import registry
         for name,arguments in model.actions:assert not registry.get(name).argument_errors(arguments)
@@ -963,7 +1002,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         return isinstance(result,SuspendedForConfirmation) if route=='sync' else any(e['type']=='suspended' for e in result)
     question={'question':'原业务按哪两个窗口比较？','options':[{'label':'前六日与后六日','value':'split6'},{'label':'暂不确定','value':'unknown'}],
         'confirmation_type':'time_window','blocking_reason':'原业务的比较窗口由用户选择。'}
-    _,initial=turn(original_text,[
+    initial_author,initial=turn(original_text,[
         ('start_analysis',{'datasets':['orders']}),('ask_user_question',question)],proposal={'choices':[
             {'value':'split6','label':'前六日与后六日',
              'results':[{'source_ref':'$original_message','meaning':'比较orders的amount前后六日变化',
@@ -1039,13 +1078,17 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         latest, = deepcopy(state.accepted_answers)
         latest_bytes = (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes()
         if disjoint:
-            from data_agent.agent.execution_scope import resolve_workspace_scope
-            from data_agent.session.task_manager import task_manager
-
-            scope = resolve_workspace_scope(task_manager, loop.session_id, loop.context.project_name or '')
-            assert scope.phase == 'synthesis' and 'orders' not in scope.allowed_datasets
+            scope = loop.context.workspace_scope
+            assert scope.phase == 'execution'
+            # The new request's actual C14 scope owns only its selected source.
+            from data_agent.agent.request_context import current_request_root
+            current_root=current_request_root(state,loop.messages)
+            permission=current_root['execution_authorization']
+            assert permission['business_scope']['decision']=='allow'
+            assert permission['business_scope']['datasets']==[other_name]
+            assert 'orders' not in scope.allowed_datasets
             original_root = next(r for r in state.answer_requirements if r['id'] == old_owner)
-            assert not original_root.get('execution_authorization')
+            assert not any(r['tool_name']=='compare_periods' and r.get('request_requirement_id')==old_owner for r in state.tool_receipts)
             frozen = old.resolution_params['necessary_scope_binding']['objects']['orders']
             assert loop.context.workspace._publication_persisted_identity_matches('orders', frozen)
         if selection == 'new_business_source_changed':
@@ -1070,7 +1113,6 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
             'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'})],
             root_kind='result', batch_actions=True)
         resumed.content = original_text
-        resumed.bind_new_business = False
         client = fixed_client(resumed, requests, model_id='openai/glm-5.3')
 
         def cold_resume():
@@ -1118,13 +1160,19 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         assert (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes() == latest_bytes
         final = read_answer(loop.session_id, restored.accepted_answers[-1])
         assert any(r['source_request'] == original_text for r in final['source_snapshot']['requirements'])
-        authorization, = [r for r in requests if r['purpose'] == 'execution_authorization']
-        original = json.loads(authorization['messages'][-1]['content'])
+        authorizations=[r for r in requests if r['purpose'] == 'execution_authorization']
+        assert len(initial_author.authorization_requests)+len(authorizations)==1
+        original = (initial_author.authorization_requests[0] if initial_author.authorization_requests else
+            json.loads(authorizations[0]['messages'][-1]['content']))
         assert original['current_request']['text'] == original_text
         original_root = next(r for r in restored.answer_requirements if r['id'] == old_owner)
         assert original['binding']['request_id'] == original_root['source_message_ref']
-        comparison, = original['proposed_actions'].values()
-        assert comparison['name'] == 'compare_periods' and comparison['action']['arguments']['name'] == 'orders'
+        comparison, = [r for r in restored.tool_receipts if r['tool_name']=='compare_periods']
+        assert comparison['arguments']['name']=='orders'
+        from data_agent.agent.publication.facts import load_execution_binding
+        from data_agent.agent.context import use_agent_context
+        # The resumed physical calculation uses the original once-only scope.
+        assert comparison['execution_authorization_ref']==original_root['execution_authorization']['request_ref']
         main = next(r for r in requests if r['purpose'] == 'main')
         reasoning_row, = [m for m in main['messages'] if m.get('reasoning_content') == reasoning]
         for call in reasoning_row['tool_calls']:
@@ -1142,14 +1190,18 @@ def test_optional_unverifiable_products_do_not_expand_or_misattribute_original_o
     original_path=__import__('pathlib').Path(original['artifact_path']);original_bytes=original_path.read_bytes()
     state.cleaning_logs[-1]['artifact_path']=str(cfg.sessions_resolved/loop.session_id/'tool_outputs'/'unavailable-original.json')
     state.save()
-    actions=[('start_analysis',{'datasets':['orders']}),
+    text=('只交付orders全表记录数；附带比较不能扩大原必要结果。' if goal=='rows' else '当前orders业务只要求保存已有报告；附带比较的来源问题不能代替尚未执行保存操作的原因。')
+    actions=[('start_analysis',{'datasets':['orders'],**({'obligations':[{
+        'kind':'artifact','source_text':text,'scope':{'datasets':['orders']}}]} if goal=='save_report' else {})}),
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
         ('compare_periods',{'name':'orders','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})]
     model=PublicModel(actions,root_kind='result' if goal=='rows' else 'operation')
     model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}] if goal=='rows' else []
     if goal=='save_report':model.expected_result_available=False
+    if goal=='save_report':
+        from data_agent.agent.publication.contracts import encode
+        model.review_proposals.add(encode({'kind':'artifact','scope':{'datasets':['orders']}}))
     loop.client=loop.auxiliary_llm_client=model
-    text=('只交付orders全表记录数；附带比较不能扩大原必要结果。' if goal=='rows' else '当前orders业务只要求保存已有报告；附带比较的来源问题不能代替尚未执行保存操作的原因。')
     declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text) if route=='sync' else list(loop.stream_turn(text))
     assert state.accepted_answers,(result,loop.messages[-4:])

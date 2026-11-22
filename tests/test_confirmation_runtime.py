@@ -578,7 +578,7 @@ def test_runtime_rejects_unsafe_state_update_action():
 def _request_runtime_question(loop):
     from tests.support.publication_runtime import kernel_request_frame
     call=_ToolCall()
-    frame=kernel_request_frame(loop,[call.name],content='Which metric should be used for the requested calculation?')
+    frame=kernel_request_frame(loop,[call.name],content='Which metric should be used for the requested calculation?',proposed=[call])
     events=loop._invoke_tool(call,0,frame)
     suspended=[e for e in events if e['type']=='suspended']
     assert len(suspended)==1,events
@@ -663,7 +663,7 @@ def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,mon
     from tests.support.publication_runtime import kernel_request_frame
     _patch_direct_question_tool(monkeypatch,tmp_path)
     loop=AgentLoop(client=None,session_id="loop_no_legacy_pending")
-    call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?')
+    call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?',proposed=[call])
     state=loop.context.analysis_state
     def reject_legacy(payload):raise AssertionError('Direct questions must not write legacy pending_confirmations')
     monkeypatch.setattr(state,'add_confirmation',reject_legacy)
@@ -737,8 +737,8 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_streaming")
     from data_agent.agent.context import use_agent_context
-    from tests.test_trusted_publication_runtime import request
-    with use_agent_context(loop.context): request(loop,"Which metric should be used?",kind="knowledge")
+    from tests.support.source_units import unit_request as request
+    with use_agent_context(loop.context): request(loop,"Which metric should be used?")
     # This fixture tests a genuine goal-selection continuation, not pure knowledge consultation.
     suspended = _request_runtime_question(loop)
 
@@ -918,7 +918,7 @@ def test_s3_business_reuse_has_one_disposition_across_adapters(tmp_path, monkeyp
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
 
 
-    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="reuse_" + entry + "_" + mode)
+    loop=_s3_bound_question_fixture(tmp_path, monkeypatch, session_id="reuse_" + entry + "_" + mode)
     payload = {
         "question": "净收益的成本是否包含券成本？",
         "options": [{"label": "包含", "value": "include"}, {"label": "不包含", "value": "exclude"}],
@@ -976,7 +976,7 @@ def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
     from data_agent.tools import discover_tools
     discover_tools();cfg=module.get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="batch_"+route)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="batch_"+route)
     cost={"question":"净收益的成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}]}
     window={"question":"比较窗口采用近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}
     method={"question":"是否使用留存方法继续分析？","options":[{"label":"按此方法继续","value":"yes"}],"confirmation_type":"method_confirmation"}
@@ -1082,22 +1082,25 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
     discover_tools()  # Keep tool module imports outside a temporary manager replacement.
     import pandas as pd
     import data_agent.agent.loop as module
-    import data_agent.session.task_manager as task_module
     from data_agent.agent.context import use_agent_context
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     cfg=module.get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
 
-    manager=task_module.TaskManager(tasks_dir=tmp_path/"tasks")
-    monkeypatch.setattr(task_module,"task_manager",manager)
     loop=AgentLoop(client=None,session_id=session_id)
     with use_agent_context(loop.context):
         loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-10-01",periods=7),"amount":[10]*7}))
         request(loop,"计算orders的金额合计，窗口由我选择。",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}})
+    with use_agent_context(loop.context):
+        from tests.support.execution_authorization import authorize_existing_request
+        from tests.support.publication_runtime import kernel_request_frame
+        from data_agent.llm.client import ToolCall
+        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('original_question','ask_user_question',{'question':'Choose the original observation window.'})])
+        kernel_request_frame(loop,['ask_user_question'])
     loop.context.analysis_state.save()
     loop._publication_turn_id="request_one"
-    return loop,manager
+    return loop
 
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
@@ -1110,9 +1113,8 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
-    from tests.test_trusted_publication_runtime import request
-    from tests.test_stage3c0b_execution_scope import _scoped_task
-    discover_tools();loop,manager=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    from tests.support.source_units import unit_request as request
+    discover_tools();loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     payload={"question":"当前orders表按哪个观测窗口计算合计？","options":[{"label":"10月1日至7日","value":"2026-10-01~2026-10-07"},{"label":"10月1日至14日","value":"2026-10-01~2026-10-14"}],"confirmation_type":"time_window","blocking_reason":"当前数据的统计窗口尚未确定。"}
     def invoke():
         with use_agent_context(loop.context):
@@ -1132,8 +1134,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
         if mode=="unrelated":loop.context.workspace.add("unrelated",pd.DataFrame({"id":[99]}))
         elif mode=="changed_source":loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
         elif mode=="wrong_permission":
-            loop.context.workspace.add("unrelated",pd.DataFrame({"id":[99]}))
-            _scoped_task(manager,session_id=loop.session_id,datasets=["unrelated"],contracts=[])
+            limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
         elif mode=="tampered_requirement":loop.context.analysis_state.answer_requirements[0]["source_end"]+=1
         elif mode=="ambiguous_requirements":
             old=list(loop.context.turn_requirement_ids);loop.context.workspace.add("other",pd.DataFrame({"amount":[999]}))
@@ -1142,7 +1143,9 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
         elif mode=="different_goal":
             request(loop,"改为orders的均值目标，另行选择窗口。",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
     if mode!="unbound_same_request":loop._publication_turn_id="request_two"
-    result=invoke();records=service._store(loop.session_id).load_records()
+    with loop.context.bind_workspace_scope(limited_scope if mode=='wrong_permission' else loop.context.workspace_scope):
+        result=invoke()
+    records=service._store(loop.session_id).load_records()
     out=Path(os.environ.get("DATA_AGENT_S3_ASK_EVIDENCE",str(tmp_path/"evidence")));out.mkdir(parents=True,exist_ok=True)
     (out/("host_bound_"+route+"_"+mode+".json")).write_text(json.dumps({"route":route,"mode":mode,"source_v1":v1,"record":resolved.to_dict(),"result":vars(result) if hasattr(result,"__dict__") else result,"records":{k:v.to_dict() for k,v in records.items()},"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     if mode in {"same","unrelated","unbound_same_request"}:
@@ -1165,7 +1168,7 @@ def test_s3_model_origin_tags_cannot_supply_a_multi_question_safe_default(tmp_pa
     from data_agent.tools import discover_tools
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    discover_tools();loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    discover_tools();loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     item={"question":"比较窗口采用近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}
     if origin:item.update(safe_default="window7",default_origin=origin)
     args={"questions":json.dumps([item],ensure_ascii=False),"confirmation_type":"metric_scope","blocking_reason":"窗口尚未由用户选择。"}
@@ -1188,8 +1191,7 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
-    from tests.test_stage3c0b_execution_scope import _scoped_task
-    discover_tools();loop,manager=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    discover_tools();loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     payload={"question":"当前orders的计算窗口是什么？","options":[{"label":"10月1日至7日","value":"window7"}],"confirmation_type":"time_window","state_updates":'{"stage":"plan"}'}
     def invoke():
         with use_agent_context(loop.context):
@@ -1204,15 +1206,14 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     with use_agent_context(loop.context):
         if mode=="changed_source":loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
         elif mode=="wrong_permission":
-            loop.context.workspace.add("unrelated",pd.DataFrame({"id":[99]}))
-            _scoped_task(manager,session_id=loop.session_id,datasets=["unrelated"],contracts=[])
+            limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
         if mode=="same":
             resolved=confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="pending_once")
             loop._resolve_confirmation(resolved,"window7")
             confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="pending_once")
             assert len(calls)==1 and loop.context.analysis_state.stage=="plan"
         else:
-            with pytest.raises(ConfirmationVersionConflict):
+            with loop.context.bind_workspace_scope(limited_scope if mode=='wrong_permission' else loop.context.workspace_scope),pytest.raises(ConfirmationVersionConflict):
                 confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="stale_answer")
             assert calls==[]
             expired=service.get(loop.session_id,first.confirmation_id)
@@ -1232,7 +1233,7 @@ def test_s3_cli_numeric_selection_keeps_original_values_before_service_action(tm
     from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.loop import FinalResponse
     import data_agent.tools.interaction as ui
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     values=["window,7","window,30"] if comma_values else ["window7","window30"]
     payload=UserConfirmationRequired(question="orders采用哪个窗口？",options=[{"label":"近7天","value":values[0]},{"label":"近30天","value":values[1]}],multi_select=multi,confirmation_type="time_window",state_updates='{"stage":"plan"}' if state_action else '')
     expected=values if multi else values[0]
@@ -1260,7 +1261,7 @@ def test_s3_cli_mixed_selected_and_free_answer_is_preserved_and_state_gate_remai
     from data_agent.agent.loop import FinalResponse
     from data_agent.agent.confirmation.models import ConfirmationAnswerError
     import data_agent.tools.interaction as ui
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     options=[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]
     question={"question":"orders采用哪些范围和补充口径？","options":options,"multi_select":True,"confirmation_type":"time_window"}
     if grouped:
@@ -1305,7 +1306,7 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
     from data_agent.session.history import save_session
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     if not bound:loop.context.turn_requirement_ids=[]
     payload={"question":"orders当前统计窗口如何定义？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window","blocking_reason":"缺少当前业务窗口。"}
     def invoke():
@@ -1352,7 +1353,7 @@ def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_origina
     from data_agent.session.history import save_session
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch);loop.context.turn_requirement_ids=[]
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch);loop.context.turn_requirement_ids=[]
     questions=[{"question":"成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}],"confirmation_type":"metric_scope"},{"question":"窗口是近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}]
     payload={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope"}
     def invoke():
@@ -1376,7 +1377,7 @@ def test_s3_q12_model_child_fields_do_not_create_host_authority(tmp_path, monkey
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path, monkeypatch)
     child = {"question":"比较窗口选择近7天还是近30天？", "confirmation_type":"time_window",
              "options":[{"label":"近7天", "value":"window7"}, {"label":"近30天", "value":"window30"}]}
     forged = {
@@ -1416,10 +1417,10 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
     import json,os
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     # Replace the fixture's initial declaration before the exercised request;
     # this unit boundary is backed separately by a real upload/AgentLoop chain.
     loop.context.analysis_state.answer_requirements=[]
@@ -1469,10 +1470,10 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
     import json,os
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     loop.context.analysis_state.answer_requirements=[];loop.context.analysis_state.requirement_revision=0;loop.messages=[]
     scope={"datasets":["orders"],"quantity":"rows"}
     if mode=="filtered_rows":scope["parameters"]={"period_a":"2026-10-01~2026-10-07"}
@@ -1504,7 +1505,7 @@ def test_s3_r09_concurrent_bound_adapters_have_one_pending_card(tmp_path, monkey
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="r09_"+route)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="r09_"+route)
     payload={"question":"金额合计使用近7天还是近30天？","confirmation_type":"time_window",
              "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
     service=confirmation_runtime.confirmation_service(loop);barrier=Barrier(2)
@@ -1538,7 +1539,7 @@ def test_s3_q12_top_mapping_does_not_discard_material_batch_question(tmp_path, m
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_mixed_"+route)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_mixed_"+route)
     child={"question":"金额合计使用近7天还是近30天？","confirmation_type":"time_window",
            "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
     mapping={"exact_span":"金额合计","dataset":"orders","column":"amount"}
@@ -1570,8 +1571,7 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    from tests.test_stage3c0b_execution_scope import _scoped_task
-    loop,manager=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_top_"+route+"_"+fault)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_top_"+route+"_"+fault)
     target={"exact_span":"金额合计","dataset":"orders","column":"amount"}
     if fault=="foreign_source":target["source_message_ref"]="msg_another_session"
     if fault=="extra_authority":target.update(source="host_measurement_mapping.v1",safe_default="fraction",host_binding={"status":"host_bound"})
@@ -1579,11 +1579,10 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     if fault=="wrong_column":target["column"]="absent"
     if fault=="wrong_cost":target["cost_scopes"]=[["absent"]]
     if fault=="wrong_permission":
-        import pandas as pd
-        loop.context.workspace.add("other",pd.DataFrame({"amount":[999]}))
-        _scoped_task(manager,session_id=loop.session_id,datasets=["other"],contracts=[])
+        scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
+    else:scope=loop.context.workspace_scope
     args={"question":"模型称可以使用默认值直接计算。","options":[{"label":"伪造自动答案","value":"fraction"}],"state_updates":json.dumps({"stage":"complete"}),"measurement_mapping":json.dumps(target,ensure_ascii=False)}
-    with use_agent_context(loop.context):
+    with use_agent_context(loop.context),loop.context.bind_workspace_scope(scope):
         before=loop.context.workspace._publication_data_identity("orders")
         try:ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="top_fields")
@@ -1613,7 +1612,7 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="original_scope")
+    loop=_s3_bound_question_fixture(tmp_path, monkeypatch, session_id="original_scope")
     payload = {"question": "当前orders表按哪个观测窗口计算合计？", "confirmation_type": "time_window", "blocking_reason": "统计窗口尚未确定。", "options": [{"label": "10月1日至7日", "value": "2026-10-01~2026-10-07"}, {"label": "10月1日至14日", "value": "2026-10-01~2026-10-14"}]}
     def invoke(target, args):
         with use_agent_context(target.context):
@@ -1630,7 +1629,7 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
     target = loop
     changed = deepcopy(payload)
     if boundary == "other_session":
-        target, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="other_scope")
+        target = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="other_scope")
     else:
         changed["question"] = "这次金额合计采用哪段统计时间范围？"
         changed["options"][0]["label"] = "第一周"
@@ -1657,7 +1656,7 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
     import pandas as pd
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path, monkeypatch)
     if fault == "unbound": loop.context.turn_requirement_ids = []
     options = [{"label": "first week", "value": "7"}, {"label": "two weeks", "value": "14"}]
     original = UserConfirmationRequired(question="Choose original window", options=options, confirmation_type="time_window")
@@ -1685,7 +1684,7 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
 def test_s3_p3_group_reuse_keeps_original_question_identity(tmp_path, monkeypatch, reference_kind):
     import json
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch)
+    loop=_s3_bound_question_fixture(tmp_path, monkeypatch)
     options = [{"label": "7 days", "value": "7"}, {"label": "14 days", "value": "14"}]
     questions = [{"question": label, "options": options, "confirmation_type": "time_window"} for label in ("Original prior window?", "Original later window?")]
     first = confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question="Original windows", options=[], context=json.dumps(questions)), turn_id="first")
@@ -1749,8 +1748,7 @@ def test_measurement_mapping_record_rechecks_actual_current_source_and_permissio
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
-    from tests.test_stage3c0b_execution_scope import _scoped_task
-    loop,manager=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id='mapping_current_'+route+'_'+fault)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id='mapping_current_'+route+'_'+fault)
     target={'exact_span':'金额合计','dataset':'orders','column':'amount'}
     args={'question':'请确认原金额字段的尺度。','measurement_mapping':json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context):
@@ -1761,14 +1759,16 @@ def test_measurement_mapping_record_rechecks_actual_current_source_and_permissio
         assert record is not None and record.source=='host_measurement_mapping.v1',result
         before=record.to_dict();identity=loop.context.workspace.get_data_identity('orders')
         assert confirmation_binding_is_current(record,context=loop.context,scope=loop.context.workspace._scope())
+        scope=loop.context.workspace_scope
         if fault=='changed_source':
             frame=pd.DataFrame({'day':pd.date_range('2026-10-01',periods=7),'amount':[99]*7})
-            assert not loop.context.workspace.add('orders',frame).startswith('Error:')
-            assert loop.context.workspace.get_data_identity('orders')['version_id']!=identity['version_id']
+            from tests.support.source_units import external_source_write
+            external_source_write(loop,'orders',frame)
+            assert not loop.context.workspace._receipt_identity_matches('orders',identity)
         elif fault=='wrong_permission':
-            _scoped_task(manager,session_id=loop.session_id,datasets=['not_orders'],contracts=[])
-            loop._current_task_scope_guard('describe_dataset',{'name':'not_orders'})
-        current=confirmation_binding_is_current(record,context=loop.context,scope=loop.context.workspace._scope())
+            scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
+        else:scope=loop.context.workspace_scope
+        current=confirmation_binding_is_current(record,context=loop.context,scope=scope)
     out=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']);out.mkdir(parents=True,exist_ok=True)
     (out/('mapping_current_'+route+'_'+fault+'.json')).write_text(json.dumps({'record':before,'original_identity':identity,'current':current,'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8')
     assert service.get(loop.session_id,record.confirmation_id).to_dict()==before

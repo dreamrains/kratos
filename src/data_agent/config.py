@@ -120,13 +120,6 @@ class AgentConfig(BaseSettings):
         return p
 
     @property
-    def objects_dir(self) -> Path:
-        """Legacy object storage path kept only for migration and old imports."""
-        p = self.workspace_resolved / "objects"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
-
-    @property
     def projects_dir(self) -> Path:
         p = self.workspace_resolved / "projects"
         p.mkdir(parents=True, exist_ok=True)

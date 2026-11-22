@@ -38,7 +38,7 @@ def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
     assert loop.context.analysis_state.accepted_answers==[message["answer_ref"]]
 
 
-@pytest.mark.parametrize("fault",["history_revision","requirement_revision","data_version","plan_identity","save_failure"])
+@pytest.mark.parametrize("fault",["history_revision","requirement_revision","data_version","dispatch_identity","save_failure"])
 def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,monkeypatch,fault):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.review_observation import observed_turn,observe_commit
@@ -53,7 +53,9 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
         assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         if fault=='history_revision':push_messages(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
         elif fault=='requirement_revision':loop.context.analysis_state.requirement_revision+=1
-        elif fault=='plan_identity':loop.context.analysis_state.analysis_plan={'id':'new-plan'}
+        elif fault=='dispatch_identity':
+            receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset')
+            receipt['execution_binding_ref']['sha256']='sha256:'+'0'*64
         elif fault=='data_version':
             import pandas as pd
             paths=list((cfg.sessions_resolved/loop.session_id/'data').glob('orders.*'))
@@ -85,6 +87,9 @@ def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
     loop,_=engine
     execute(loop,"describe_dataset",{"name":"orders"})
     request(loop,"什么是回归分析？",kind="knowledge")
+    loop.auxiliary_llm_client=_NativeProductModel('什么是回归分析？',None,None,[],[])
+    loop.auxiliary_llm_client.review_originals.add('什么是回归分析？')
+    loop.auxiliary_llm_client.review_texts.add('回归描述变量间的条件关系，不证明因果。')
     snapshot=component_snapshot(loop)
     assert snapshot.as_dict()["claims"]==[]
     rid=snapshot.as_dict()["requirements"][0]["id"]
@@ -103,12 +108,12 @@ def test_requirement_original_source_survives_actual_compaction_and_tamper_is_lo
     fake=SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="已讨论方法，无新结论。"))
     compacted=compact_history(loop.session_id,fake,loop.messages,CompactState())
     save_session(compacted,loop.session_id,merge_protect=False)
-    projected=project_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),{})
+    projected=component_snapshot(loop,_save=False).as_dict()["requirements"]
     assert projected[0]["gap"]["status"]=="not_computed"
     reference=compacted[0]["canonical_transcript"]
     archive=cfg.sessions_resolved/loop.session_id/"transcripts"/reference["filename"]
     archive.write_text("tampered",encoding="utf-8")
-    projected=project_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),{})
+    projected=component_snapshot(loop,_save=False).as_dict()["requirements"]
     assert projected[0]["gap"]["status"]=="evidence_insufficient"
 
 
@@ -139,7 +144,7 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,mo
     accepted=read_answer(loop.session_id,terminal["answer_ref"])
     assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]=="answered"
     expected_audits=1
-    expected_authorizations=1
+    expected_authorizations=int(kind=="result")
     assert len(loop.client.native.audit_requests)==expected_audits
     assert len(loop.client.native.authorization_requests)==expected_authorizations
     assert loop.client.called==len(loop.client.native.calls)+1+expected_audits+len(loop.client.native.authorization_requests)
@@ -200,6 +205,9 @@ def test_group_comparison_preserves_all_groups_including_new_group(engine):
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"day":pd.to_datetime(["2026-09-01"]*4+["2026-09-07"]*5),"group":["A","B","C","D","A","B","C","D","NEW"],"amount":[1,2,3,999,2,4,6,1998,8]}))
+    from tests.support.publication_inputs import persist_original_data
+    assert loop.context.workspace.persist_dataset(loop.session_id,'orders')
+    loop.context.workspace.save_meta(loop.session_id)
     rid,result=execute(loop,"compare_periods",{"name":"orders","date_col":"day","metrics":"amount","dimensions":"group","period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"})
     facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     assert len(result["comparisons"])==5 and len([c for c in facts if c.get("target",{}).get("metric")=="amount"])==20
@@ -244,11 +252,17 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
     request(loop,"确认金额口径并计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     from data_agent.agent.request_context import ensure_request_root
     ensure_request_root(loop)  # The suspended app fixture retains its original canonical request.
+    from tests.support.publication_runtime import kernel_request_frame
+    from data_agent.llm.client import ToolCall
+    kernel_request_frame(loop,['ask_user_question'],proposed=[ToolCall('original_mapping','ask_user_question',{'question':'确认金额口径'})])
     current=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,source_message_ref=current.messages[-1]["request_id"],exact_span="金额口径",dataset="orders",column="amount")
-    service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
-    service.request(candidate);record=service.checkpoint(loop.session_id)
+    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id=loop._publication_turn_id,workspace=loop.context.workspace,canonical_history=current,source_message_ref=current.messages[-1]["request_id"],exact_span="金额口径",dataset="orders",column="amount")
+    from data_agent.agent.confirmation import runtime as confirmation_runtime
+    confirmation_runtime.request_confirmation(loop,candidate)
+    service=confirmation_runtime.confirmation_service(loop);record=service.checkpoint(loop.session_id)
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
+
+    declare_review_original(loop,original="确认金额口径并计算记录数")
 
     def resume(response=answer,key="business_answer"):
         if streaming:
@@ -314,29 +328,23 @@ def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
 
 def test_different_result_goals_cannot_share_one_identical_candidate_mapping(engine):
     from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.requirements import project_requirements
-    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
-    from tests.test_trusted_publication_semantics import history,source_ref,change
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
-    # The blanket original-text conflict rule is retired. Independent goals
-    # must each match their actual delivery, never infer equivalence from text.
-    content="金额均值和最大值"
-    scope={"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}
-    state=loop.context.analysis_state
-    install_requirement_fixtures(state,[requirement_fixture(loop.session_id,history(content),source_ref(content),text,
-        source_start=content.index(text),semantic_kind='result',business_scope=value)
-        for text,value in [('金额均值',scope),('最大值',dict(scope,quantity='max'))]])
-    from tests.support.plan_inputs import declare_goal_deliveries
-    declare_goal_deliveries(loop,[(r["id"],"measurement",r["business_scope"]) for r in state.answer_requirements])
-    rid,_=execute(loop,"describe_dataset",{"name":"orders"})
-    facts=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c.get("target",{}).get("statistic")!="max"]
-    projection=project_deliveries(state.answer_requirements,facts,state=state)[1]
-    projected=project_requirements(state,history(content),{
-        r['id']:{'claim_ids':projection[r['necessary_deliveries'][0]['id']]['claim_ids']}
-        for r in state.answer_requirements})
-    assert projected[0]["claim_ids"] and projected[0]["gap"] is None
-    assert not projected[1]["claim_ids"] and projected[1]["gap"]["status"]=="not_computed"
+    scope={'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}
+    root=request(loop,'金额均值和最大值',[
+        {'kind':'measurement','scope':scope},
+        {'kind':'measurement','scope':dict(scope,quantity='max')}])
+    rid,_=execute(loop,'describe_dataset',{'name':'orders'})
+    # Isolate a lost max product at the projector boundary. The independently
+    # typed max need must not borrow the real mean's candidate or completion.
+    facts=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+        if c.get('target',{}).get('statistic')!='max']
+    projection=project_deliveries(loop.context.analysis_state.answer_requirements,facts,
+        state=loop.context.analysis_state)[1]
+    mean,maximum=root['necessary_deliveries']
+    assert projection[mean['id']]['claim_ids'] and projection[mean['id']]['gap'] is None
+    assert not projection[maximum['id']]['claim_ids']
+    assert projection[maximum['id']]['gap']['status']=='not_computed'
 
 
 def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, monkeypatch):
@@ -421,16 +429,20 @@ def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(e
     # Request under another context is the same no-loop-on-server-restart path.
     from data_agent.agent.context import AgentContext,use_agent_context
     from data_agent.session.workspace import Workspace
-    with use_agent_context(AgentContext(session_id="other",workspace=Workspace())):
-        with app.test_client() as client:
-            response=client.get("/api/sessions/"+loop.session_id+"/trust")
-            assert response.status_code==200,response.json
-            assert {c["id"] for c in response.json["workbench"]["verified_conclusions"]}=={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
-            data=cfg.sessions_resolved/loop.session_id/"data"/"orders.parquet"
-            if not data.exists(): data=data.with_suffix(".pkl")
-            data.unlink()
-            response=client.get("/api/sessions/"+loop.session_id+"/trust")
-            assert response.json["workbench"]["verified_total"]==0
+    def inspect_cold():
+        with use_agent_context(AgentContext(session_id="other",workspace=Workspace())):
+            with app.test_client() as client:
+                response=client.get("/api/sessions/"+loop.session_id+"/trust")
+                assert response.status_code==200,response.json
+                assert {c["id"] for c in response.json["workbench"]["verified_conclusions"]}=={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
+                data=cfg.sessions_resolved/loop.session_id/"data"/"orders.parquet"
+                if not data.exists(): data=data.with_suffix(".pkl")
+                data.unlink()
+                response=client.get("/api/sessions/"+loop.session_id+"/trust")
+                assert response.json["workbench"]["verified_total"]==0
+
+    from contextvars import Context
+    Context().run(inspect_cold)
 
 
 def test_workbench_invalidates_only_claims_using_changed_source(engine):
@@ -555,8 +567,8 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     accepted=read_answer(loop.session_id,ref)
     assert accepted["source_snapshot"]["claims"]==[] and len(accepted["requirement_outcomes"])==1
     assert accepted["requirement_outcomes"][0]["status"]=="answered"
-    assert len(loop.client.native.authorization_requests)==1
-    assert accepted["audit_status"]=="reviewed" and loop.client.called==3
+    assert len(loop.client.native.authorization_requests)==0
+    assert accepted["audit_status"]=="reviewed" and loop.client.called==2
     assert len(loop.client.native.audit_requests)==1 and loop.client.native.calls==[]
     assert [m['content'] for m in loop.client.main_messages if m['role'] == 'user'] == [first, current]
     assert any(m['role'] == 'assistant' and m['content'] == original for m in loop.client.main_messages)
@@ -567,6 +579,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
 def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_old_values(engine,monkeypatch):
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import published_refs
     from tests.test_native_business_contracts import PublicModel
     loop,_=engine
     first='Compute current row count'
@@ -577,7 +590,6 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     previous=read_answer(loop.session_id,state.accepted_answers[0])
     current='Withdraw row count requirement'
     model=PublicModel([('withdraw_current_analysis',{})],root_kind='operation')
-    model.bind_new_business=False
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=current)
     events=list(loop.stream_turn(current))
@@ -585,7 +597,9 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     terminal=load_session(loop.session_id)['messages'][-1]
     accepted=read_answer(loop.session_id,terminal['answer_ref'])
     assert accepted['body'] and accepted['body']==''.join(e['text'] for e in events if e['type']=='text_delta')
-    assert accepted['source_snapshot']['claims']==[]
+    assert not published_refs(accepted,'claim')
+    assert all(not row['claim_ids'] and not row.get('context_claim_ids')
+        for row in accepted['source_snapshot']['requirements'])
     statuses={o['requirement_id']:o['status'] for o in accepted['requirement_outcomes']}
     current_goal=next(r for r in accepted['source_snapshot']['requirements'] if r.get('request_root') and r.get('source_request')==current)
     assert statuses[rid]=='withdrawn' and statuses[current_goal['id']]=='answered'
@@ -635,6 +649,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
         def __init__(self):
             super().__init__([('continue_analysis',{}),
                 ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],root_kind='result')
+            self.review_originals.add('登记这些竞争假设；本轮仅登记候选，不验证成立。')
             self.hypothesis_relations={'amount changes':'supported' if positive else 'unresolved'}
             self.expected_result_available=positive;self.product_filters=[];self.fired=False
             from data_agent.tools.registry import registry
@@ -810,7 +825,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     assert _conversation_source(sid, True, source)[1] == source
     # Progress for an unselected chart must never enter the accepted reply's export.
     tool_progress = {'role':'tool','content':'Chart saved: ' + unselected['path']}
-    grouped, = assistant_replies([{'role':'assistant','tool_calls':[{'id':'chart'}]},
+    grouped, = assistant_replies([{'role':'assistant','reply_id':message['reply_id'],'tool_calls':[{'id':'chart'}]},
                                   tool_progress, message], sid)
     assert grouped['answer_ref'] == message['answer_ref'] and grouped['chart_paths'] == []
 

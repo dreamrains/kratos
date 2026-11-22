@@ -134,7 +134,6 @@ def load_filter_historical_basis(claim, receipt_id):
     if (not path.resolve().is_relative_to((get_config().sessions_resolved / proof['session_id'] / 'tool_outputs').resolve())
             or receipt['detail_ref'] != proof['producer_detail_ref']
             or receipt.get('tool_name') != 'transform_data' or receipt.get('arguments', {}).get('operation') != 'filter'
-            or not receipt.get('plan_id') or not receipt.get('plan_sha256') or not receipt.get('step_id')
             or not isinstance(step, dict) or step.get('method') != 'transform_data'):
         raise ContractError('filter_historical_basis', '历史筛选来源没有精确原计划、回执或本会话原件。')
     payload = json.loads(raw)
@@ -147,10 +146,10 @@ def load_filter_historical_basis(claim, receipt_id):
     source = proof['source_dataset']
     before = receipt.get('operation_binding', {})
     spec = operation_spec('transform_data', receipt['arguments'])
-    declared = [d for d in step.get('required_deliveries', [])
+    declared = [d for d in step.get('execution_deliveries', [])
                 if d.get('id') in receipt.get('required_delivery_ids', []) and d.get('kind') == 'operation'
                 and d.get('scope', {}).get('operation') == spec]
-    if (not declared or before.get('session_id') != context.session_id or before.get('permission_scope') != 'current_task_dataset'
+    if (not declared or before.get('session_id') != context.session_id or before.get('permission_scope') != 'current_request_dataset'
             or before.get('operation') != spec
             or before.get('source_data_identities') != {source: proof['source_data_identity']}
             or identities.get(source) != proof['source_data_identity'] or identities.get(child) != proof['child_data_identity']
@@ -302,7 +301,7 @@ class _CollectTrustReadProof:
             encode(vars(context.analysis_state)),
             encode(context.workspace._publication_source_identities()),
             id(hydrate_refs), id(_hydrate_ref), id(_hydrate_current_trust_ref),
-            id(verified_child_contract_producer), id(_receipt_bound_metadata_current))
+            id(verified_dataset_contract_producer), id(_receipt_bound_metadata_current))
 
     def _manifest_stamp(self):
         from data_agent.config import get_config
@@ -465,8 +464,8 @@ def bind_trust_record(path, *, state, dataset, frame, producer_receipt_id=None):
         return None
     identity = ctx.workspace._publication_data_identity(dataset)
     scope = ctx.workspace_scope
-    derived = verified_child_contract_producer(ctx, dataset, producer_receipt_id) if producer_receipt_id else None
-    if scope.phase in {"synthesis", "error"} or (scope.phase != "legacy" and dataset not in scope.allowed_datasets and derived is None):
+    derived = verified_dataset_contract_producer(ctx, dataset, producer_receipt_id) if producer_receipt_id else None
+    if scope.phase == "error" or (scope.phase != "legacy" and not ctx.workspace.exists(dataset) and derived is None):
         return None
     if producer_receipt_id and derived is None:return None
     if not identity or identity.get("fingerprint") != Workspace._frame_fingerprint(frame):
@@ -477,7 +476,7 @@ def bind_trust_record(path, *, state, dataset, frame, producer_receipt_id=None):
             "artifact_sha256":hashlib.sha256(Path(path).read_bytes()).hexdigest(),
             "permission_scope":{"project_root":str(cfg.project_resolved.resolve()),
                 "sessions_root":str(cfg.sessions_resolved.resolve()), "phase":scope.phase,
-                "allowed_datasets":sorted(scope.allowed_datasets)}}
+                "allowed_datasets":sorted(scope.allowed_datasets | {dataset})}}
 
 def _receipt_bound_metadata_current(ctx, dataset, identity, *, metadata_selection):
     """Verify metadata of an already-read source of the selected business.
@@ -506,7 +505,7 @@ def _receipt_bound_metadata_current(ctx, dataset, identity, *, metadata_selectio
         members = {owner['id']} | {r['id'] for r in state.answer_requirements
                    if r.get('business_requirement_id') == owner['id']}
         for receipt in state.tool_receipts:
-            if (not receipt.get('plan_id') or not receipt.get('step_id')
+            if (not receipt.get('execution_binding_ref')
                     or receipt.get('exploration_only')
                     or not members.intersection(receipt.get('requirement_ids', []))
                     or receipt.get('data_identities', {}).get(dataset) != identity
@@ -543,7 +542,7 @@ def _hydrate_current_trust_ref(item, *, metadata_selection=None):
     expected = binding.get("data_identity")
     if binding.get("dataset") != dataset or not isinstance(expected, dict) or not expected.get("version_id"):
         return unavailable("Original dataset identity is missing.")
-    derived = verified_child_contract_producer(ctx, dataset, binding.get("producer_receipt_id")) if binding.get("producer_receipt_id") else None
+    derived = verified_dataset_contract_producer(ctx, dataset, binding.get("producer_receipt_id")) if binding.get("producer_receipt_id") else None
     if binding.get("producer_receipt_id") and derived is None:
         return unavailable("Original supported child producer/parent/child receipt cannot be verified.")
     if permission.get("phase") != "legacy" and dataset not in permission.get("allowed_datasets", []) and derived is None:
@@ -565,7 +564,7 @@ def _hydrate_current_trust_ref(item, *, metadata_selection=None):
         if current_identity != expected and not historical_route:
             return unavailable("Current object/version or read permission no longer matches.")
         scope = ctx.workspace_scope
-        if scope.phase == "error" or (scope.phase not in {"legacy", "synthesis"}
+        if scope.phase == "error" or (scope.phase not in {"legacy"}
                 and current not in scope.allowed_datasets
                 and not _receipt_bound_metadata_current(ctx, current, current_identity,metadata_selection=metadata_selection)):
             return unavailable("Current scope cannot read this original.")
@@ -648,17 +647,29 @@ def _trust_record_concerns(record, names):
     associated = {name for name in [record.get("dataset"), binding.get("dataset"), *aliases] if isinstance(name, str)}
     return bool(names.intersection(associated))
 
-def verified_child_contract_producer(context, dataset, receipt_id):
-    """Original operation proof for a new child; no tool scope or unit grant."""
+def verified_dataset_contract_producer(context, dataset, receipt_id):
+    """Actual persisted child or interpretation producer; no scope or unit grant."""
     if context is None or not isinstance(receipt_id,str) or not receipt_id:return None
     try:
-        from data_agent.agent.publication.facts import resolve_source_operation
+        from data_agent.agent.publication.facts import resolve_source_operation, load_receipt_result
+        receipt = next((r for r in context.analysis_state.tool_receipts if r.get('id') == receipt_id), None)
+        if receipt and receipt.get('tool_name') == 'interpret_dataset':
+            _, actual, payload, binding = load_receipt_result(session_id=context.session_id, receipt_id=receipt_id)
+            target = actual['arguments']['name']
+            identity = actual['data_identities'].get(target)
+            if (dataset not in (None, target) or payload.get('dataset') != target
+                    or not isinstance(payload.get('columns_classified'), dict)
+                    or identity != context.workspace._publication_data_identity(target)
+                    or not context.workspace._publication_persisted_identity_matches(target, identity)):
+                return None
+            return {'action':'interpret_dataset', 'receipt_id':receipt_id,
+                    'object':{'kind':'dataset_metadata','name':target,'identity':identity}}
         effect=resolve_source_operation(session_id=context.session_id,receipt_id=receipt_id)
         supported=bool(effect and (effect['action'] in {'top_n','derive_field','synthesize_time_series'} or effect['action']=='transform_data' and effect['arguments'].get('operation') in {'filter','select','rename','sort','group_aggregate','resample','pivot','merge'}))
         target=effect['object'].get('name') if supported else None
         if (not supported or not target or dataset is not None and dataset!=target
                 or effect['object'].get('kind')!='dataset'
-                or effect['permission_scope']!='current_task_dataset'
+                or effect['permission_scope']!='current_request_dataset'
                 or effect['object'].get('identity')!=context.workspace._publication_data_identity(target)):
             return None
         originals={**effect['before']['source_data_identities'],target:effect['object']['identity']}
@@ -694,7 +705,7 @@ def verified_filter_scope(context, dataset, requirement_ids, *, request_requirem
     if not filtered or len(candidates) != 1:
         return filtered, None
     producer = candidates[0]
-    effect = verified_child_contract_producer(context, dataset, producer['id'])
+    effect = verified_dataset_contract_producer(context, dataset, producer['id'])
     if effect is None or effect['action'] != 'transform_data' or effect['arguments'].get('operation') != 'filter':
         return True, None
     from data_agent.agent.request_requirements import selected_business_owners, business_receipt_current
@@ -706,7 +717,7 @@ def verified_filter_scope(context, dataset, requirement_ids, *, request_requirem
         return True, None
     sources = effect['before'].get('source_data_identities', {})
     source = effect['arguments'].get('name')
-    if set(sources) != {source} or effect['permission_scope'] != 'current_task_dataset':
+    if set(sources) != {source} or effect['permission_scope'] != 'current_request_dataset':
         return True, None
     proof = context.workspace._publication_filter_scope(
         source, dataset, effect['arguments'], sources[source], identity)
@@ -748,39 +759,11 @@ from data_agent.agent.publication.contracts import digest
 from data_agent.agent.request_requirements import upload_input_requested
 from data_agent.agent.request_requirements import _upload_origins
 
-def recorded_local_input_allowed(loop, root, receipt):
-    """Recheck an existing local load grant at its actual pre-write boundary."""
-    if receipt.get('tool_name') != 'load_data':
-        return False
-    from data_agent.agent.context import use_agent_context
-    from data_agent.tools.data_io import _resolve_source
-    from data_agent.tools.registry import registry
-    arguments = receipt.get('arguments') or {}
-    try:
-        with use_agent_context(loop.context):
-            path = _resolve_source(arguments.get('source')).resolve()
-        alias = registry.get('load_data').effective_arguments(arguments)['name']
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
-    dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
-    binding = receipt.get('operation_binding') or {}
-    origins = [origin for origin in root.get('request_upload_sources', {}).get(dataset, {}).get('identity', {}).get('source_origins', ())
-               if origin.get('source_id') == digest(str(path))]
-    return bool(dataset and isinstance(alias, str)
-                and len(origins) == 1
-                and binding.get('input_file') == {'source_id': origins[0]['source_id'],
-                                                 'sha256': origins[0]['file_sha256']}
-                and upload_input_requested(root, dataset, 'load_data', alias)
-                and (alias == dataset or not binding.get('target_before')))
-
-
 def _create_recorded_source_reader():
     # Historical proof uses the same original reader as current permission,
     # captured once; public module replacement cannot substitute a verdict.
     from data_agent.agent.publication.facts import read_authorization_record
     from data_agent.agent.publication.contracts import ContractError
-    local_input_allowed = recorded_local_input_allowed
-
     def verify_recorded_source_change(context, root, original, receipts):
         """Verify authorization provenance of completed same-request effects."""
         from types import SimpleNamespace
@@ -795,7 +778,6 @@ def _create_recorded_source_reader():
         if root.get('original_text') != original:
             return False
         operations = []
-        local = []
         for receipt in receipts:
             name = receipt.get('tool_name')
             if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
@@ -807,11 +789,8 @@ def _create_recorded_source_reader():
             if before.get('session_id') != context.session_id or before.get('operation') != action:
                 return False
             operations.append({'name': name, 'action': action})
-            local.append(local_input_allowed(SimpleNamespace(context=context),root,receipt))
         if not operations:
             return False
-        if authorization is None:
-            return all(local)  # Only the original exact local load; never reload/replace.
         if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
             return False
         cfg = get_config()
@@ -822,15 +801,36 @@ def _create_recorded_source_reader():
         record = read_authorization_record(context.session_id, root, binding)
         if record is None or record['status'] != 'decided':
             return False
-        allowed = record['allowed_contracts']
-        request = record['request_original']['input']
-        proposed = request['proposed_actions']
-        # Provenance is attribution for the permission set, not part of the
-        # approved action. Compare the canonical name and exact action only.
-        return all(locally_allowed or any(operation['name'] == proposed[slot].get('name')
-                       and operation['action'] == proposed[slot].get('action')
-                       for slot in allowed) for operation,locally_allowed in zip(operations,local))
-    proof_reader_codes = tuple((fn, fn.__code__) for fn in (read_authorization_record, local_input_allowed))
+        from data_agent.agent.publication.facts import load_execution_binding
+        from data_agent.tools.data_io import _resolve_source
+        scope=record['business_scope']
+        if scope['decision']!='allow':return False
+        if root.get('business_requirement_id') not in (None,root['id']) and root['business_requirement_id'] not in scope['businesses']:
+            return False
+        catalog=record['request_original']['tool_catalog_original']
+        for receipt in receipts:
+            dispatch=load_execution_binding(context,receipt)
+            if dispatch.get('execution_authorization_ref')!=record['request_ref']:return False
+            rows=[r for r in catalog.values() if r['name']==receipt['tool_name']]
+            if len(rows)!=1:return False
+            contract=rows[0]['contract'];domain=contract['execution_domain']
+            if domain not in scope['operations'] or any(limit['operation']==domain and receipt['tool_name'] not in limit['methods'] for limit in scope.get('method_limits',[])):return False
+            args={**contract['defaults'],**dispatch['method_parameters']}
+            if args.get('task_id') not in (None,root['id']) and args['task_id'] not in scope['businesses']:
+                return False
+            for limit in scope['parameter_limits']:
+                if limit['tool']!=receipt['tool_name']:continue
+                value=args.get(limit['parameter'])
+                if ('values' in limit and not any(encode(value)==encode(v) for v in limit['values'])
+                        or 'minimum' in limit and (type(value) not in {int,float} or value<limit['minimum'])
+                        or 'maximum' in limit and (type(value) not in {int,float} or value>limit['maximum'])):return False
+            if receipt['tool_name'] in {'load_data','reload_data'}:
+                before=dispatch['operation_binding']['input_file']
+                matches=[file for file in scope['files'] if file['sha256']==before['sha256']
+                    and digest(str(_resolve_source(file['path']).resolve()))==before['source_id']]
+                if len(matches)!=1:return False
+        return True
+    proof_reader_codes=tuple((fn,fn.__code__) for fn in (read_authorization_record,))
     return verify_recorded_source_change
 
 verify_recorded_source_change = _create_recorded_source_reader()

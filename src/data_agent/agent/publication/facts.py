@@ -31,80 +31,27 @@ def read_chart_metadata(session_id, ref, expected_sha256):
     return json.loads(raw.decode("utf-8")), full
 
 
-def load_execution_plan(context,receipt):
-    """Read the original plan through its existing registered immutable artifact."""
-    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-    from data_agent.session.history import list_artifacts
+def load_execution_binding(context, receipt):
+    """Verify the immutable original of this receipt's actual dispatch."""
     import json
-    def validate(plan,requirements=None):
-        if not isinstance(plan,dict):return None
-        from data_agent.agent.request_requirements import plan_business_inputs
-        check=validate_analysis_plan_contract(deepcopy(plan),answer_requirements=requirements,
-            requirement_revision=plan.get('requirement_revision'),
-            business_inputs=plan_business_inputs(context.analysis_state, plan, context.workspace)
-                if requirements is not None else None)
-        return check.plan if check.ok and check.plan.get('id')==receipt.get('plan_id') and check.plan.get('plan_sha256')==receipt.get('plan_sha256') else None
-    current=context.analysis_state.analysis_plan or {}
-    if current.get('id')==receipt.get('plan_id') and current.get('plan_sha256')==receipt.get('plan_sha256'):
-        checked = validate(current, context.analysis_state.answer_requirements)
-        if checked:
-            return checked
-        # A real business operation can retire its owner. The registered exact
-        # pre-operation artifact remains the execution authority, not live goals.
-    import re
-    prefix = f'sessions/{context.session_id}/'
-    seen_plan = (receipt.get('plan_id'), receipt.get('plan_sha256'))
+    ref=receipt.get('execution_binding_ref')
+    if not isinstance(ref,dict) or set(ref)!={'path','sha256'}:
+        raise ContractError('execution_dispatch_binding','原回执缺少实际派发原件。')
+    path=_safe_path(ref['path'])
+    if path.parent.name!='tool_outputs' or path.stat().st_size>MAX_RESULT_BYTES:
+        raise ContractError('execution_dispatch_binding','实际派发原件位置或大小无效。')
+    raw=path.read_bytes()
+    if 'sha256:'+hashlib.sha256(raw).hexdigest()!=ref['sha256']:
+        raise ContractError('execution_dispatch_binding','实际派发原件已变化。')
+    original=json.loads(raw)
+    if (not isinstance(original,dict) or original.get('session_id')!=context.session_id
+            or original.get('method')!=receipt.get('tool_name')
+            or original.get('method_parameters')!=receipt.get('arguments')
+            or any(encode(receipt.get(key))!=encode(value) for key,value in original.items())):
+        raise ContractError('execution_parameter_binding','原回执与实际派发方法、参数、来源或权限不一致。')
+    return original
 
-    def registered_candidate(entry):
-        reference = str(entry.get('path', '')).replace('\\', '/')
-        if entry.get('type') != 'analysis_plan' or not reference.startswith(prefix+'analysis_flow/') or not entry.get('sha256'):
-            return None
-        path = reference[len(prefix):]
-        resolve_artifact(session_id=context.session_id, artifact_id=entry['id'], path=path,
-            kind='analysis_plan', description=entry.get('description', 'Original execution plan'),
-            expected_sha256=entry['sha256'])
-        return json.loads(read_artifact_bytes(context.session_id, path, entry['sha256']))
 
-    artifacts = list_artifacts(context.session_id)
-    locator = receipt.get('plan_artifact_locator')
-    if (type(artifacts) is list and type(locator) is dict and set(locator) == {'id','path','type','sha256'}
-            and all(type(value) is str for value in locator.values()) and locator['type'] == 'analysis_plan'
-            and re.fullmatch(r'artifact_[0-9a-f]{24}', locator['id'])
-            and re.fullmatch(re.escape(prefix) + r'analysis_flow/af_[0-9a-f]{40}\.json', locator['path'])
-            and re.fullmatch(r'sha256:[0-9a-f]{64}', locator['sha256'])
-            and all(type(row) is dict and type(row.get('id')) is str and type(row.get('path')) is str
-                    for row in artifacts)):
-        matching = [row for row in artifacts
-                    if row['id'] == locator['id'] or row['path'].replace('\\','/') == locator['path']]
-        if len(matching) == 1 and all(matching[0].get(k) == v for k, v in locator.items()):
-            try:
-                if plan := validate(registered_candidate(matching[0])):
-                    return plan
-            except (ValueError, OSError, KeyError, TypeError):
-                pass
-
-    deferred = []
-    for entry in artifacts:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            candidate = registered_candidate(entry)
-            if not isinstance(candidate, dict):
-                continue
-            if (candidate.get('id'), candidate.get('plan_sha256')) == seen_plan:
-                if plan := validate(candidate):
-                    return plan
-            else:
-                deferred.append(entry)
-        except (ValueError, OSError, KeyError, TypeError):
-            continue
-    for entry in deferred:
-        try:
-            if plan := validate(registered_candidate(entry)):
-                return plan
-        except (ValueError, OSError, KeyError, TypeError):
-            continue
-    return {}
 
 
 def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
@@ -117,18 +64,7 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
     if len(matches)!=1:
         raise ContractError("result_receipt", "必须定位唯一成功工具回执。")
     receipt = matches[0]
-    plan=load_execution_plan(context,receipt) if receipt.get('plan_id') and receipt.get('plan_sha256') else state.analysis_plan or {}
-    if receipt.get('plan_id') and receipt.get('plan_sha256') and not plan:
-        raise ContractError('execution_plan_binding','原执行计划及回执归属不能核定。')
-    step=next((s for s in plan.get('method_plan',[])
-               if s.get('step_id')==receipt.get('step_id')),None)
-    if step is not None and 'method_parameters' in step:
-        # The actual selected function parameters are owned by the original
-        # pre-dispatch step. Rehashing a result cannot change that operation.
-        if step.get('method')!=receipt.get('tool_name') or any(
-                key not in receipt.get('arguments',{}) or encode(receipt['arguments'][key])!=encode(value)
-                for key,value in step['method_parameters'].items()):
-            raise ContractError('execution_parameter_binding','原回执参数与执行前所选原生方法不一致。')
+    dispatch=load_execution_binding(context,receipt)
     detail = receipt.get("detail_ref")
     if not isinstance(detail,dict) or not detail.get("path") or not detail.get("sha256"):
         raise ContractError("result_detail", "回执缺少精确结果文件及内容摘要。")
@@ -157,7 +93,7 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
     byte_digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     if byte_digest != detail["sha256"]:
         raise ContractError("result_file_digest", "结果文件内容与回执摘要不一致。")
-    return context, receipt, path, raw, step
+    return context, receipt, path, raw, dispatch
 
 
 def load_receipt_result(*, session_id, receipt_id, operation=False):
@@ -469,19 +405,14 @@ def _operation_origin(context, receipt, spec):
     action=receipt["tool_name"]
     before=receipt.get("operation_binding")
     domain_only=_owner_data_agent_agent_operation_contracts.direct_operation(action,receipt['arguments'])
-    plan = load_execution_plan(context, receipt)
-    declared=[d for step in plan.get('method_plan', []) if step['step_id']==receipt.get('step_id')
-        for d in step.get('required_deliveries', [])
-        if d['id'] in receipt.get('required_delivery_ids', []) and d['kind']=='operation' and d['scope'].get('operation')==spec]
-    if not plan and domain_only:
-        from data_agent.agent.analysis_plan_contracts import normalize_delivery
-        outputs = receipt.get('execution_deliveries', [])
-        if (outputs and [d['id'] for d in outputs] == receipt.get('required_delivery_ids')
-                and all(normalize_delivery(d) == d and d['requirement_id'] in receipt.get('requirement_ids', []) for d in outputs)):
-            declared = [d for d in outputs if d['kind'] == 'operation' and d['scope'].get('operation') == spec]
-    if (not isinstance(before,dict) or before.get("session_id")!=session_id or before.get("operation")!=spec
-            or not receipt.get("required_delivery_ids") or (not declared if domain_only else not receipt.get('plan_id'))):
-        raise ContractError("operation_predispatch","操作效果缺少执行前的计划、对象、参数和权限绑定。")
+    dispatch=load_execution_binding(context,receipt)
+    from data_agent.agent.delivery_contracts import normalize_delivery
+    outputs=dispatch['execution_deliveries']
+    declared=[d for d in outputs if d['kind']=='operation' and d['scope'].get('operation')==spec]
+    if (not isinstance(before,dict) or before.get('session_id')!=session_id or before.get('operation')!=spec
+            or not declared or [d['id'] for d in outputs]!=receipt.get('required_delivery_ids')
+            or any(normalize_delivery(d)!=d or d['requirement_id'] not in receipt.get('requirement_ids',[]) for d in outputs)):
+        raise ContractError('operation_predispatch','操作效果缺少实际派发的对象、参数和权限绑定。')
     return before
 
 def historical_source_operation(context, receipt, raw):

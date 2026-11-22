@@ -31,7 +31,6 @@ class _AccountingModel(_NativeProductModel):
         super().__init__('', dataset, None, None, [], actions,
             expected_root_kind='result', authorization_permissions=permitted, terminal_content=[{'purpose':'limitation',
                 'text':'仅按当前已确认原列计算账面差额；单位未知，增量收入列不能证明促销因果。'}])
-        self.bind_new_business = False
         self.batch_actions = True
         self.coalesce_tools = {name for name, _ in actions}
 
@@ -75,8 +74,6 @@ class _UploadObjectChoice:
         self.object_selection = None
         # A later real selection continues the original replacement business.
         # The replacement request's C14 permission does not include start_analysis.
-        self.bind_new_business = False
-
     def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.fixed_compaction import fixed_compaction_response
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
@@ -229,7 +226,7 @@ def test_original_nine_card_outputs_keep_eight_measurements_one_missing_denomina
     from tests.support.native_publication_cases import card_method_part
     client=_NativeProductModel(original,None,'run_python',{'code':P4_CARD_CODE,'inputs':names,
         'outputs':[{'key':metric,'kind':'table' if metric in {'购买偏好','付费频次','金额区间分布'} else 'measurement'}
-            for metric in P4_CARD_METRICS if metric!='付费ARPU']},[],business_datasets=names,
+            for metric in P4_CARD_METRICS if metric!='付费ARPU']},[],
         terminal_content=[card_method_part(P4_REQUESTS[marker][2])],
         expected_result_available=False,authorization_permissions=('tool_search','start_analysis','run_python'))
     # Original four input files are real fixture preparation. The normal
@@ -1603,20 +1600,13 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
     assert '[日期金额原值]' in answer['body'] and '渠道金额对比' not in answer['body']
 
 
-@pytest.mark.parametrize("new_target",[False,True])
-def test_knowledge_with_registered_data_example_uses_audit_but_cannot_acquire_new_target(engine,new_target):
+def test_knowledge_with_registered_data_example_uses_audit_for_actual_data(engine):
     from data_agent.agent.publication.snapshots import current_request_uses_data, snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
     request(loop,"解释记录数的方法",kind="knowledge")
     state=loop.context.analysis_state;before=deepcopy(state.answer_requirements)
-    if new_target:
-        from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-        raw={"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":"Attempt data execution from knowledge","method_plan":[{"step_id":"invalid","goal":"Compute","expected_output":"Rows","dataset_inputs":["orders"],"evidence_requirements":["receipt"],"required_deliveries":[{"requirement_id":before[0]["id"],"kind":"measurement","label":"rows","scope":{"datasets":["orders"],"quantity":"rows"}}]}]}
-        result=validate_analysis_plan_contract(raw,answer_requirements=state.answer_requirements,requirement_revision=state.requirement_revision)
-        assert result.error_type=="consultation_delivery_change" and state.answer_requirements==before
-        return
     author=_NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':[]},[],
         terminal_content=[{'purpose':'knowledge','text':'当前记录数仅作方法示例，不代表其他样本或总体。'}],
@@ -1652,16 +1642,11 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     declare_goal_deliveries(loop,[(ids[0],"series",{"datasets":["M02-retention"],"metrics":["retention"]}),(ids[1],"scenario",{"datasets":["M02-retention"],"metrics":["retention"]})])
     execute(loop,"preview_data",{"name":"M02-retention","n":10})
     execute(loop,"curve_fitting",{"name":"M02-retention","x_col":"day","y_col":"retention","scenario_points":[10,14,21,30]})
-    from tests.support.workspace_scope import _stage3c0b_task
-    from data_agent.session.task_manager import task_manager
-    _stage3c0b_task(task_manager,session_id=loop.session_id,datasets=["M02-retention"],mode="synthesis")
-    assert loop.context.refresh_workspace_scope().phase=="synthesis"
-    assert loop.context.workspace.list_datasets()=={}
-    assert loop.context.workspace.get("M02-retention") is None
-    assert not loop.context.workspace.exists("M02-retention")
+    scope_before=loop.context.refresh_workspace_scope()
+    assert scope_before.phase=='execution'
     snapshot=component_snapshot(loop).as_dict()
     assert snapshot["claims"] and "M02-retention" in snapshot["data_identities"]
     assert snapshot["requirements"][0]["gap"] is None
     assert loop.context.workspace._publication_dataset_exists("M02-retention") is True
     assert loop.context.workspace._publication_dataset_exists("missing") is False
-    assert loop.context.workspace.list_datasets()=={}
+    assert loop.context.workspace_scope==scope_before

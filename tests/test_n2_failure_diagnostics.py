@@ -190,7 +190,7 @@ def test_real_upload_continuation_reaches_hypothesis_guard_after_current_request
             assert decisions[candidate['part_id']]['issue']['code']=='audit_hypothesis_evidence'
         else:assert status=='reviewed' and decisions[candidate['part_id']]['relation']=='unresolved'
         record(tmp_path,'current-hypothesis-'+relation,dict(request=q,raw=raw,decisions=decisions,status=status))
-    assert loop.context.analysis_state.analysis_plan is None and not loop.context.analysis_state.accepted_answers
+    assert 'analysis_plan' not in loop.context.analysis_state.to_dict() and not loop.context.analysis_state.accepted_answers
 
 
 def test_captured_real_q1_rules_examples_and_denials_keep_bytes_with_explicit_original_vote(tmp_path,monkeypatch):

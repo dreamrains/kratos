@@ -28,7 +28,6 @@ from data_agent.session.history import (
     branch_session,
     list_branches,
 )
-from data_agent.session.task_manager import task_manager
 from data_agent.tools.registry import ToolResult
 
 console = Console()
@@ -205,17 +204,6 @@ def _print_help() -> None:
 - `/branch [name]` - 从当前会话创建分支
 - `/branches` - 列出当前会话的所有分支
 - `/data <path>` - 预加载数据文件
-- `/bind <object>` - 绑定当前会话到对象（支持换绑）
-- `/unbind` - 解除当前会话的对象绑定
-- `/project create <name>` - 创建分析项目（`/object` 仍兼容）
-- `/project list` - 列出所有项目
-- `/project switch <name>` - 切换到项目（同 /bind）
-- `/project info` - 显示当前项目信息
-- `/project rename <old> <new>` - 重命名项目
-- `/project archive <name>` - 归档项目
-- `/inbox` - 切换到无归属模式（同 /unbind）
-- `/migrate <filename>` - 将 inbox 文件迁移到当前对象
-- `/tasks` - 列出项目任务（跨会话）
 - `/skill` - 列出可用技能
 - `/save [tag]` - 保存当前会话
 - `/sessions` - 列出已保存的会话
@@ -250,7 +238,7 @@ def _print_sessions() -> None:
             s["session_id"],
             s["saved_at"],
             summary,
-            s.get("object_name") or "-",
+            s.get("project_name") or "-",
             s.get("data_file", ""),
             s.get("tag", ""),
             str(s["message_count"]),
@@ -405,7 +393,7 @@ def _format_recent_sessions(sessions: list[dict], max_show: int = 5) -> str:
     lines = []
     for i, s in enumerate(sessions[:max_show]):
         summary = s.get("summary", "")[:40] or "(无摘要)"
-        obj = f" → {s['object_name']}" if s.get("object_name") else ""
+        obj = f" → {s['project_name']}" if s.get("project_name") else ""
         msgs = s.get("message_count", 0)
         saved = s.get("saved_at", "")[5:16]  # MM-DD HH:MM
         lines.append(f"  {i + 1}. [{saved}] {summary}{obj} ({msgs} msgs)")
@@ -458,10 +446,10 @@ def run_repl() -> None:
                     loop.messages = data["messages"]
                     loop._last_jsonl_idx = len(data["messages"])
                     loop._last_data_file = data.get("data_file", "")
-                    loop.restore_object_context()
+                    loop.restore_project_context()
                     from data_agent.tools.visualization import set_chart_session
                     set_chart_session(data["session_id"])
-                    obj_info = f" → 对象: {data.get('object_name')}" if data.get("object_name") else ""
+                    obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
                     console.print(f"[green]已恢复会话: {session_id} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
                     _print_resumed_conversation(data["messages"])
                     first_input = None  # 已处理，不作为首次输入
@@ -563,11 +551,6 @@ def run_repl() -> None:
         loop._last_data_file = parsed.data_file
         return _format_data_command_prompt(parsed)
 
-    def cmd_tasks(args: str):
-        from data_agent.session.workspace import workspace
-        console.print(task_manager.format_list(session_id=loop.session_id, project_name=workspace.active_project or ""))
-        return None
-
     def cmd_analysis(args: str):
         from data_agent.agent.analysis_state import (
             analysis_state_summary,
@@ -646,14 +629,14 @@ def run_repl() -> None:
             new_loop.messages = data["messages"]
             new_loop._last_jsonl_idx = len(data["messages"])
             new_loop._last_data_file = data.get("data_file", "")
-            new_loop.restore_object_context()
+            new_loop.restore_project_context()
             from data_agent.tools.visualization import set_chart_session
             set_chart_session(data["session_id"])
             loop = new_loop
             # Ensure session directory exists
             from data_agent.session.history import _session_dir
             _session_dir(data["session_id"])
-            obj_info = f" → 对象: {data.get('object_name')}" if data.get("object_name") else ""
+            obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
             console.print(f"[green]已切换到会话: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
         return None
 
@@ -670,8 +653,8 @@ def run_repl() -> None:
             loop._last_data_file = data.get("data_file", "")
             from data_agent.tools.visualization import set_chart_session
             set_chart_session(data["session_id"])
-            loop.restore_object_context()
-            obj_info = f" → 对象: {data.get('object_name')}" if data.get("object_name") else ""
+            loop.restore_project_context()
+            obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
             console.print(f"[green]Session resumed: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
             _print_resumed_conversation(data["messages"])
             return None
@@ -693,7 +676,7 @@ def run_repl() -> None:
         for i, s in enumerate(sessions[:20]):
             table.add_row(
                 str(i + 1), s["session_id"], s["saved_at"],
-                s.get("summary", "")[:45], s.get("object_name") or "-",
+                s.get("summary", "")[:45], s.get("project_name") or "-",
                 s.get("data_file", ""),
                 s.get("tag", ""), str(s["message_count"]),
             )
@@ -725,8 +708,8 @@ def run_repl() -> None:
         loop._last_data_file = data.get("data_file", "")
         from data_agent.tools.visualization import set_chart_session
         set_chart_session(data["session_id"])
-        loop.restore_object_context()
-        obj_info = f" → 对象: {data.get('object_name')}" if data.get("object_name") else ""
+        loop.restore_project_context()
+        obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
         console.print(f"[green]Session resumed: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
         _print_resumed_conversation(data["messages"])
         return None
@@ -774,180 +757,31 @@ def run_repl() -> None:
         console.print(list_skills())
 
 
-    def cmd_object(args: str):
-        from data_agent.object_manager import get_object_manager
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.knowledge_tools import set_active_object
-        from data_agent.session.history import bind_session_to_object, unbind_session_from_object
-
-        parts = args.split(maxsplit=1) if args else []
-        if not parts:
-            console.print("[yellow]Usage: /object create|list|switch|info|archive <name>[/yellow]")
-            return None
-
-        action = parts[0]
-        name = parts[1] if len(parts) > 1 else ""
-        mgr = get_object_manager()
-
-        if action == "create":
-            if not name:
-                console.print("[yellow]Usage: /object create <name>[/yellow]")
-                return None
+    def cmd_project(args:str):
+        nonlocal loop
+        from data_agent.project_manager import get_project_manager
+        mgr=get_project_manager();parts=args.split(maxsplit=1)
+        action=parts[0] if parts else 'list';name=parts[1].strip() if len(parts)>1 else ''
+        if action=='list':
+            table=Table(title="Projects");table.add_column("Name");table.add_column("Sessions")
+            for item in mgr.list_projects():table.add_row(item['name'],str(len(item.get('sessions',[]))))
+            console.print(table)
+        elif action=='create':
+            try:mgr.create(name);console.print(f"[green]项目已创建: {name}[/green]")
+            except (ValueError,FileExistsError) as exc:console.print(str(exc))
+        elif action=='select':
             try:
-                mgr.create(name)
-                mgr.bind_session(name, loop.session_id)
-                workspace.set_object(name)
-                set_active_object(name)
-                console.print(f"[green]对象 '{name}' 已创建并激活[/green]")
-            except FileExistsError as e:
-                console.print(f"[red]{e}[/red]")
-        elif action == "list":
-            objects = mgr.list_objects()
-            if not objects:
-                console.print("[dim]没有分析对象。使用 /object create <name> 创建。[/dim]")
-            else:
-                table = Table(title="Analysis Objects")
-                table.add_column("Name", style="cyan", width=20)
-                table.add_column("Status", width=10)
-                table.add_column("Created", width=12)
-                table.add_column("Sessions", width=5)
-                table.add_column("Description", width=30)
-                for obj in objects:
-                    active_marker = " *" if obj["name"] == workspace.active_object else ""
-                    table.add_row(obj["name"] + active_marker, obj.get("status", ""), obj.get("created", ""), str(len(obj.get("sessions", []))), obj.get("description", ""))
-                console.print(table)
-        elif action == "switch":
-            # 使用统一的绑定接口
-            result = bind_session_to_object(loop.session_id, name)
-            if result["success"]:
-                workspace.set_object(name)
-                set_active_object(name)
-                loop.invalidate_prompt_cache()
-                console.print(f"[green]{result['message']}[/green]")
-            else:
-                console.print(f"[red]{result['message']}[/red]")
-        elif action == "info":
-            obj_name = workspace.active_object
-            if not obj_name:
-                console.print("[dim]当前处于 inbox 模式（无归属对象）[/dim]")
-                return None
-            meta = mgr.get(obj_name)
-            if meta:
-                # 显示该会话在对象中的知识贡献
-                knowledge_info = mgr.extract_session_knowledge(obj_name, loop.session_id)
-                knowledge_summary = (
-                    f"本会话贡献: {knowledge_info['experience_entries']} 条经验"
-                    + (" + 领域知识" if knowledge_info["has_domain"] else "")
-                    + (" + 项目规则" if knowledge_info["has_rules"] else "")
-                )
-                console.print(Panel(
-                    f"名称: {meta['name']}\n描述: {meta.get('description', '')}\n状态: {meta.get('status', '')}\n创建: {meta.get('created', '')}\n关联会话: {', '.join(meta.get('sessions', []))}\n标签: {', '.join(meta.get('tags', []))}\n{knowledge_summary}",
-                    title=f"Object: {obj_name}", border_style="cyan",
-                ))
-        elif action == "archive":
-            if not name:
-                console.print("[yellow]Usage: /object archive <name>[/yellow]")
-                return None
-            result = mgr.archive(name)
-            if result:
-                if workspace.active_object == name:
-                    unbind_session_from_object(loop.session_id)
-                    workspace.clear_object()
-                    set_active_object(None)
-                    loop.invalidate_prompt_cache()
-                console.print(f"[green]对象 '{name}' 已归档[/green]")
-            else:
-                console.print(f"[red]对象 '{name}' 不存在[/red]")
-        elif action == "rename":
-            parts2 = name.split(maxsplit=1) if name else []
-            if len(parts2) < 2:
-                console.print("[yellow]Usage: /object rename <old_name> <new_name>[/yellow]")
-                return None
-            old_n, new_n = parts2[0], parts2[1]
-            result = mgr.rename(old_n, new_n)
-            if result is None:
-                console.print(f"[red]对象 '{old_n}' 不存在[/red]")
-            elif isinstance(result, str):
-                console.print(f"[red]{result}[/red]")
-            else:
-                if workspace.active_object == old_n:
-                    from data_agent.session.history import bind_session_to_object
-                    workspace.set_object(new_n)
-                    set_active_object(new_n)
-                    loop.invalidate_prompt_cache()
-                console.print(f"[green]对象 '{old_n}' 已重命名为 '{new_n}'[/green]")
-        else:
-            console.print("[yellow]Unknown action. Use: create|list|switch|info|archive|rename[/yellow]")
+                if mgr.get(name) is None:raise ValueError("Project not found")
+                loop._auto_save()
+                _sessions_cache[loop.session_id]=loop
+                loop=AgentLoop(project_name=name)
+                loop._auto_save();mgr.register_session(name,loop.session_id)
+                console.print(f"[green]已在项目 {name} 新建会话 {loop.session_id}[/green]")
+            except ValueError as exc:console.print(str(exc))
+        else:console.print("Usage: /project create|list|select <name>")
         return None
 
-    def cmd_bind(args: str):
-        """绑定当前会话到对象。支持换绑（自动处理知识迁移）。"""
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.knowledge_tools import set_active_object
-        from data_agent.session.history import bind_session_to_object
-
-        name = args.strip()
-        if not name:
-            console.print("[yellow]Usage: /bind <object_name>[/yellow]")
-            return None
-
-        result = bind_session_to_object(loop.session_id, name)
-        if result["success"]:
-            workspace.set_object(name)
-            set_active_object(name)
-            loop.invalidate_prompt_cache()
-            console.print(f"[green]{result['message']}[/green]")
-            if result.get("from_object"):
-                console.print(f"[dim]知识已从 '{result['from_object']}' 迁移到 '{name}'[/dim]")
-        else:
-            console.print(f"[red]{result['message']}[/red]")
-        return None
-
-    def cmd_unbind(args: str):
-        """解除当前会话的对象绑定。"""
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.knowledge_tools import set_active_object
-        from data_agent.session.history import unbind_session_from_object
-
-        result = unbind_session_from_object(loop.session_id)
-        if result["success"]:
-            workspace.clear_object()
-            set_active_object(None)
-            loop.invalidate_prompt_cache()
-            console.print(f"[green]{result['message']}[/green]")
-        else:
-            console.print(f"[red]{result['message']}[/red]")
-        return None
-
-    def cmd_inbox(args: str):
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.knowledge_tools import set_active_object
-        from data_agent.session.history import unbind_session_from_object
-
-        result = unbind_session_from_object(loop.session_id)
-        workspace.clear_object()
-        set_active_object(None)
-        loop.invalidate_prompt_cache()
-        console.print("[green]已切回到 inbox 模式[/green]")
-        return None
-
-    def cmd_migrate(args: str):
-        from data_agent.object_manager import get_object_manager
-        from data_agent.session.workspace import workspace
-        if not args:
-            console.print("[yellow]Usage: /migrate <filename>[/yellow]")
-            return None
-        filename = args.strip("\"'")
-        if not workspace.active_object:
-            console.print("[yellow]请先切换到一个对象（/object switch <name>）再迁移文件[/yellow]")
-            return None
-        mgr = get_object_manager()
-        try:
-            mgr.migrate_from_inbox(workspace.active_object, filename)
-            console.print(f"[green]文件 '{filename}' 已迁移到对象 '{workspace.active_object}'[/green]")
-        except FileNotFoundError as e:
-            console.print(f"[red]{e}[/red]")
-        return None
+    CMD.register("project",cmd_project,"空间新建、列表；select 在所选空间新建会话")
 
     def cmd_rewind(args: str):
         if args.strip() == "undo":
@@ -1073,9 +907,6 @@ def run_repl() -> None:
     CMD.register("compact", cmd_compact, "手动压缩上下文")
     CMD.register("clear", cmd_clear, "清空对话历史")
     CMD.register("data", cmd_data, "预加载数据文件")
-    CMD.register("bind", cmd_bind, "绑定当前会话到对象")
-    CMD.register("unbind", cmd_unbind, "解除会话的对象绑定")
-    CMD.register("tasks", cmd_tasks, "列出项目任务")
     CMD.register("analysis", cmd_analysis, "分析状态管理 (status/requirements/spec/evidence/reset)")
     CMD.register("save", cmd_save, "保存当前会话")
     CMD.register("sessions", cmd_sessions, "列出已保存的会话")
@@ -1083,11 +914,7 @@ def run_repl() -> None:
     CMD.register("resume", cmd_resume, "恢复会话")
     CMD.register("history", cmd_history, "查看历史分析记录")
     CMD.register("artifacts", cmd_artifacts, "列出或删除会话输出物")
-    CMD.register("skill", cmd_skill, "技能管理 (load/unload/install/uninstall)")
-    CMD.register("object", cmd_object, "对象管理 (create/list/switch/info/archive)，兼容旧命令")
-    CMD.register("project", cmd_object, "项目管理 (create/list/switch/info/archive)")
-    CMD.register("inbox", cmd_inbox, "切回到 inbox 模式")
-    CMD.register("migrate", cmd_migrate, "将 inbox 文件迁移到当前对象")
+    CMD.register("skill", cmd_skill, "查看静态方法材料")
     CMD.register("rewind", cmd_rewind, "回退对话到之前的状态")
 
     def cmd_branch(args: str):
@@ -1152,11 +979,8 @@ def run_repl() -> None:
             else:
                 return
 
-        # ── Normal conversation (with ESC interrupt support + diff task display) ──
+        # ── Normal conversation with ESC interrupt support ──
 
-        from data_agent.session.task_display import TaskDisplay
-
-        task_display = TaskDisplay(session_id=loop.session_id)
         done_event = threading.Event()
         result_holder: dict = {"result": None, "error": None}
 
@@ -1174,26 +998,15 @@ def run_repl() -> None:
         worker = threading.Thread(target=_run, daemon=True)
         worker.start()
 
-        # Diff-based task display: show spinner, print changes as they happen
         console.print(f"[dim]分析中... (按 ESC 中断)[/dim]")
-        last_diff_len = 0
         while not done_event.is_set():
             pauser.check_plain()
-            # Check for task status changes and print diffs
-            diff = task_display.diff_lines()
-            for line in diff:
-                console.print(f"[dim]{line}[/dim]")
             if _check_esc_key():
                 loop.request_interrupt()
                 console.print("\n[yellow]正在中断...[/yellow]")
                 break
             done_event.wait(0.3)
-        # Final diff
         pauser.check_plain()
-        diff = task_display.diff_lines()
-        for line in diff:
-            console.print(f"[dim]{line}[/dim]")
-
         loop.cli_pauser = None
 
         worker.join(timeout=10)

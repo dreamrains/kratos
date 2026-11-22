@@ -10,7 +10,6 @@ from tests.test_trusted_publication_semantics import engine
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.confirmation_policy import (
     is_actionable_pending_confirmation,
-    pending_confirmation_gate,
 )
 
 
@@ -50,15 +49,12 @@ class TestP08NoDataRecovery:
         from data_agent.agent.context import use_agent_context
         from data_agent.agent.loop import AgentLoop
         from data_agent.llm.client import ToolCall
-        from data_agent.session.task_manager import task_manager
         from tests.support.publication_runtime import prepare_original_request
         from tests.support.execution_authorization import authorize_existing_request
 
         cfg = get_config()
         monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
         monkeypatch.setattr(cfg, 'workspace_dir', tmp_path / 'workspace')
-        monkeypatch.setattr(task_manager, '_dir', cfg.workspace_resolved / 'tasks')
-        monkeypatch.setattr(task_manager, '_next_id_val', 0)
         loop = AgentLoop(client=object(), session_id="p08_with_data")
         with use_agent_context(loop.context):
             loop.context.workspace.add('sales', pd.DataFrame({'amount': [1, 2, 3, 4, 5], 'orders': [1, 1, 1, 1, 1]}))

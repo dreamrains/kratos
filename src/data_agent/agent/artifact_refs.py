@@ -148,8 +148,7 @@ def _literal_binary_binding(context, arguments, dataset, columns, partition, pro
     if not records:
         return None
     permission = asdict(scope)
-    for key in ('allowed_datasets', 'dataset_contract_ids'):
-        permission[key] = sorted(permission[key])
+    permission['allowed_datasets'] = sorted(permission['allowed_datasets'])
     method_use = ({'schema': 'literal_binary_dimension.v1', 'literal_values': [0, 1],
                    'meaning': 'fixed_literal_partition_only'} if purpose is None else
                   {'schema': 'coded_mathematical_dimension.v1', 'purpose': purpose,

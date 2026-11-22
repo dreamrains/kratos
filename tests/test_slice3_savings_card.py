@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from data_agent.agent import operation_effects
 
+from tests.support.source_units import unit_request as request
+from tests.support.publication_runtime import native_tool_receipt
+from tests.support.publication_inputs import persist_original_data
+
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
@@ -93,23 +97,16 @@ def _f1_specs(mode='buyers',days=30):
 @pytest.mark.parametrize('case',['buyers30','buyers7','payers30','renewal30','wrong_window','wrong_denominator','tampered_parameter'])
 def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_interfaces(engine,tmp_path,route,case):
     from data_agent.tools.sandbox import run_python
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from tests.test_r3_comparison_host_claims import _tamper
-    loop,cfg=engine;cards,payments=_f1_frames();loop.context.workspace.add('f1_cards',cards);loop.context.workspace.add('f1_payments',payments)
+    loop,cfg=engine;cards,payments=_f1_frames();persist_original_data(loop,'f1_cards',cards);persist_original_data(loop,'f1_payments',payments)
     mode='renewal' if case=='renewal30' else 'payers' if case=='payers30' else 'buyers';days=7 if case=='buyers7' else 30
     request(loop,'仅按明确分母和2026-09-01开始的含首尾窗口计算描述性复购；到期续购按窗口内已到期用户且到期当日以后续费定义，不推断因果。',_f1_specs(mode,days))
     args={'code':_f1_rate_code(mode,days),'inputs':['f1_cards','f1_payments'],
         'outputs':_declared_program_outputs(_f1_specs(mode,days)),'business_parameters':_f1_parameters(mode,days)}
     if case=='wrong_window':args['business_parameters']=_f1_parameters(mode,7)
     if case=='wrong_denominator':args['business_parameters']=_f1_parameters('payers',days)
-    if route=='automatic':
-        rid,result=execute(loop,'run_python',args)
-    else:
-        binding=operation_effects.capture_execution_binding(loop, 'run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0]
-        binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
-        call=run_python(**args) if route=='direct' else registry.execute('run_python',args)
-        result=json.loads(call) if isinstance(call,str) else call.data or json.loads(call.summary)
-        rid=loop._record_turn_tool_result('run_python',call if isinstance(call,str) else call.summary,args,'f1_actual',result,execution_binding=binding)
+    rid,result=native_tool_receipt(loop,route,'run_python',args)
     if case=='tampered_parameter':result['business_parameters']=_f1_parameters('payers',7);_tamper(loop,cfg,rid,result)
     snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/'f1-cross-interface.json').write_text(json.dumps({'route':route,'case':case,'arguments':args,'result':result,'host':host,'body':body,'error':error,'Provider':0,'remote_MCP':0,'level':'kernel;not normal AgentLoop'},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -132,8 +129,7 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.tools.interaction import ask_user_question
-    from tests.test_trusted_publication_runtime import request
-    loop,_=engine;cards,payments=_f1_frames();loop.context.workspace.add('f1_cards',cards);loop.context.workspace.add('f1_payments',payments)
+    loop,_=engine;cards,payments=_f1_frames();persist_original_data(loop,'f1_cards',cards);persist_original_data(loop,'f1_payments',payments)
     specs=_f1_specs()
     for item in specs:item['scope']['parameters'].pop('filters',None)
     request(loop,'复购分母尚未定义，30天窗口为9月1日至30日；请选择全部购卡用户或窗口付费用户。',specs)
@@ -146,8 +142,8 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
     first=invoke();assert isinstance(first,SuspendedForConfirmation);service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(loop.session_id)
     resolved=service.respond(loop.session_id,active.confirmation_id,'buyers',active.version,'f1_denominator_once');before=resolved.to_dict()
     assert resolved.resolution_params['host_binding']['status']=='host_bound'
-    if change=='unrelated':loop.context.workspace.add('unrelated',pd.DataFrame({'id':[999]}))
-    elif change=='related':loop.context.workspace.add('f1_payments',payments.iloc[:-1].copy())
+    if change=='unrelated':persist_original_data(loop,'unrelated',pd.DataFrame({'id':[999]}))
+    elif change=='related':persist_original_data(loop,'f1_payments',payments.iloc[:-1].copy())
     elif change in {'renewal','window7'}:request(loop,'改为到期续购，新分母尚未定义。' if change=='renewal' else '改为7天窗口，复购分母仍待选择。',_f1_specs('renewal' if change=='renewal' else 'buyers',7 if change=='window7' else 30))
     loop._publication_turn_id='f1_next_request';result=invoke()
     records=service._store(loop.session_id).load_records()
@@ -198,47 +194,18 @@ def _f1_native_rate_actions(mode, days, prefix, payment_source='f1_payments', al
     return actions,final
 
 
-def _f1_original_rate_scope(selection, days=30):
-    """Test-author business intent, independent of the chosen tool products."""
-    end='2026-09-'+('30' if days==30 else '07')
-    renewal=selection in {'expired','all_cards'}
-    denominator={
-        'buyers':'all_card_users', 'payers':'window_paying_users',
-        'expired':'card_users_expiring_in_window', 'all_cards':'all_card_users',
-    }[selection]
-    return {'datasets':['f1_cards','f1_payments'],
-        'metrics':['到期续购率','续购人数','分母人数'] if renewal else ['复购率','复购人数','分母人数'],
-        'parameters':{'start_date':'2026-09-01','end_date':end,'window_days':days,
-            'filters':{'denominator':denominator,'user_col':'user_id','event_date_col':'date',
-                'event_kind':'renewal' if renewal else 'purchase',
-                'numerator':'renewal_at_or_after_expiry_and_before_observation_end' if renewal
-                    else 'users_with_at_least_two_purchase_records_in_window',
-                'expiry_col':'expires_at' if renewal else 'not_used',
-                'scope_limit':'descriptive_observation_only_not_causal'}}}
-
-
 class _F1NativeRateModel:
     """Normal F1 uses real native effects and measurements, with one public review."""
     def __init__(self,content,mode,days,question=None):
-        self.delegate=_NativeOriginalModel(content,'','describe_dataset',{},[],business_datasets=['f1_cards','f1_payments'])
+        self.delegate=_NativeOriginalModel(content,'','describe_dataset',{},[])
         self.mode,self.days,self.question=mode,days,question
         self.tickets={};self.asked=False;self.replacing=False;self.relations={};self.received_answers=[];self.renewal_choice=False
         self.marker=None;self.phase=0;self.response_seen=set();self.payment_source='f1_payments';self.all_cards=False
-        self.scope_replacement=None
     @property
     def calls(self):return self.delegate.calls
-    def _scope_proposal(self):
-        choices=[]
-        options=(('expired','窗口内已到期用户'),('all_cards','全部购卡用户')) if self.renewal_choice else (
-            ('buyers','全部购卡用户'),('payers','窗口付费用户'))
-        for value,label in options:
-            result={'source_ref':'$original_message',
-                'meaning':('到期续购率' if self.renewal_choice else '描述性复购率')+'及其分子分母；分母采用'+label,
-                'scope':_f1_original_rate_scope(value,self.days)}
-            if self.scope_replacement is not None:result['replaces']=self.scope_replacement
-            choices.append({'value':value,'label':label,'results':[result],
-                'explicit_limit_refs':['$original_message']})
-        return {'choices':choices}
+    def chat_once(self,messages,system='',response_format=None,**kw):
+        assert response_format=={'type':'json_object'}
+        return self.chat(messages,system=system,**kw)
     def _actions(self, *, include_business_transaction=True):
         actions,final=_f1_native_rate_actions(self.mode,self.days,'f1_native_'+str(self.phase),self.payment_source,self.all_cards)
         transactions=[]
@@ -249,18 +216,13 @@ class _F1NativeRateModel:
                 ('replace_current_analysis_source',{'data':'f1_payments','replacement':self.payment_source})]
             actions,final=_f1_native_rate_actions(self.mode,self.days,'f1_native_'+str(self.phase),self.payment_source,self.all_cards)
         elif include_business_transaction:
-            transactions=[('continue_analysis',{})] if self.replacing else [
-                ('start_analysis',{'datasets':['f1_cards','f1_payments']})]
+            transactions=[('continue_analysis',{})] if self.replacing else []
         if self.question and not self.asked:
-            # Load and select the original business before the original card.
-            # Only the author's full business alternatives receive public refs;
-            # no scope is inferred from the question, tool list or result table.
-            transactions.append(('ask_user_question',{
-                'question':self.question['question'],
-                'necessary_scope':json.dumps(self._scope_proposal(),ensure_ascii=False)}))
+            # Ask the real unresolved denominator once. A business choice is
+            # not a compulsory product-registration or calculation plan.
+            transactions.append(('ask_user_question',dict(self.question)))
         self.delegate.args={'name':final,'record_count':True,'sum_columns':['repeat_flag']}
         self.delegate.actions=transactions+actions
-        self.delegate.bind_new_business=False
         self.delegate.business_started=False
     def chat(self,messages,system='',**kw):
         from tests.support.fixed_compaction import fixed_compaction_response
@@ -353,17 +315,13 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
         first=timed_events('initial',lambda:http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':list(model.tickets.values())}));(tmp_path/'f1-normal-initial.json').write_text(json.dumps({'case':case,'events':first,'saved':load_session(sid)},ensure_ascii=False,indent=2),encoding='utf-8');final=first
         if question:
             active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
-            # The original choice is now the complete necessary-range card,
-            # rather than an unbound bare metric question. Its real original
-            # request, both business alternatives and exact values stay visible.
-            assert active and content in active['question']
-            assert {option['value'] for option in active['options']}=={'buyers','payers','revise_scope'}
-            assert {option['value']:option['label'] for option in active['options'] if option['value']!='revise_scope'}=={
+            assert active and active['question']==question['question']
+            assert {option['value']:option['label'] for option in active['options']}=={
                 'buyers':'全部购卡用户','payers':'窗口付费用户'}
             pending_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id'])
-            authored=pending_record.resolution_params['necessary_scope']['choices']
-            assert {choice['value']:choice['results'][0]['scope'] for choice in authored}=={
-                value:_f1_original_rate_scope(value,days) for value in ['buyers','payers']}
+            assert pending_record.resolution_action=='record_confirmation_answer'
+            assert pending_record.resolution_params['host_binding']['status']=='host_bound'
+            assert set(pending_record.resolution_params['host_binding']['objects'])=={'f1_cards','f1_payments'}
             choice='payers' if case=='choose_payers' else 'buyers';payload={'session_id':sid,'confirmation_id':active['confirmation_id'],'expected_version':active['version'],'idempotency_key':'f1_once','user_response':choice}
             final=events(http.post('/api/chat/resume',json=payload));calls=list(model.calls);replay=events(http.post('/api/chat/resume',json=payload));assert model.calls==calls and [v['status'] for k,v in replay if k=='turn_end']==['completed'];assert choice in model.received_answers
         else:assert not any(k=='confirmation_required' for k,v in first)
@@ -372,6 +330,8 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
             replacement='载入本次附件命名为f1_payments_v2，仅当前业务用该版本替换f1_payments，保留原件；继续仅计算2026-09-01至2026-09-30这30天的复购率，分母仍为全部购卡用户，不因换版重复问已明确口径。'
             newer=payments[payments['order_id']!='p2'].copy();raw=newer.to_csv(index=False).encode('utf-8');ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'payments_v2.csv')},content_type='multipart/form-data').get_json()
             model.replacing=True;model.relations={'f1_payments':'replace'};model.tickets={'f1_payments':ticket};model.delegate.content=replacement;model.delegate.step=0
+            from tests.support.publication_runtime import declare_review_original
+            declare_review_original(model.delegate,original=replacement)
             changed=timed_events('source_replacement',lambda:http.post('/api/chat',json={'session_id':sid,'message':replacement,'uploads':[ticket]}));new_message,new_answer,new_value=check(http,changed,0.,(0,3))
             assert old_value['basis_refs'][0]['data_identities']!=new_value['basis_refs'][0]['data_identities']
             state=manager.get(sid).context.analysis_state
@@ -382,16 +342,15 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
             original_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()
             renewal='现在改为到期续购率，30天窗口仍为2026-09-01至2026-09-30；分子仅计到期当日或以后且截至观察日的renewal用户；分母尚未选定，请在窗口内已到期用户与全部购卡用户间提问。'
             model.replacing=True;model.tickets={};model.question={'question':'到期续购分母采用窗口内已到期用户还是全部购卡用户？','confirmation_type':'metric_scope','blocking_reason':'分母2或3会改变到期续购率，旧复购分母不能代替。','options':[{'label':'窗口内已到期用户','value':'expired'},{'label':'全部购卡用户','value':'all_cards'}]};model.asked=False;model.renewal_choice=True;model.delegate.content=renewal;model.delegate.step=0
-            model.scope_replacement={'confirmation_id':active['confirmation_id'],'scope':_f1_original_rate_scope('buyers',days)}
+            from tests.support.publication_runtime import declare_review_original
+            declare_review_original(model.delegate,original=renewal)
             proposed=events(http.post('/api/chat',json={'session_id':sid,'message':renewal}));new_active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
-            assert new_active and new_active['confirmation_id']!=active['confirmation_id'] and renewal in new_active['question']
-            assert {option['value'] for option in new_active['options']}=={'expired','all_cards','revise_scope'}
+            assert new_active and new_active['confirmation_id']!=active['confirmation_id'] and new_active['question']==model.question['question']
+            assert {option['value']:option['label'] for option in new_active['options']}=={
+                'expired':'窗口内已到期用户','all_cards':'全部购卡用户'}
             next_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,new_active['confirmation_id'])
-            alternatives=next_record.resolution_params['necessary_scope']['choices']
-            assert {choice['value']:choice['results'][0]['scope'] for choice in alternatives}=={
-                value:_f1_original_rate_scope(value,days) for value in ['expired','all_cards']}
-            assert all(choice['results'][0]['replaces']['scope']==_f1_original_rate_scope('buyers',days)
-                for choice in alternatives)
+            assert next_record.resolution_action=='record_confirmation_answer'
+            assert next_record.resolution_params['host_binding']['status']=='host_bound'
             new_final=events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':new_active['confirmation_id'],'expected_version':new_active['version'],'idempotency_key':'f1_due_once','user_response':'expired'}))
             mode='renewal';check(http,new_final,.5,(1,2))
             assert confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()==original_record
@@ -406,20 +365,19 @@ def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save
 @pytest.mark.parametrize('cost',['coupon','both','missing','wrong_cost','tampered'])
 def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_interfaces(engine,tmp_path,route,cost):
     from data_agent.tools.sandbox import run_python
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;content,names,frames,code,specs=_f1_card_case(cfg,cost)
     for name,frame in zip(names,frames):
         frame.to_csv(cfg.workspace_resolved/'inbox'/(name+'.csv'),index=False)
-        execute(loop,'load_data',{'source':name+'.csv','name':name})
+        from data_agent.tools.data_io import load_data
+        loaded=json.loads(load_data(str(cfg.workspace_resolved/'inbox'/(name+'.csv')),name))
+        assert loaded['status']=='loaded',loaded
     request(loop,content,specs);args={'code':code,'inputs':list(names),
         'outputs':_declared_program_outputs(specs,omit={'付费ARPU'}|({'最终收益'} if cost=='missing' else set())),
         'business_parameters':specs[0]['scope']['parameters']}
     if cost=='wrong_cost':args['business_parameters']={'filters':{'cost_columns':['channel_cost'],'accounting_rule':'payments_plus_card_income_minus_explicit_costs'}}
-    if route=='automatic':rid,result=execute(loop,'run_python',args)
-    else:
-        binding=operation_effects.capture_execution_binding(loop, 'run_python',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
-        call=run_python(**args) if route=='direct' else registry.execute('run_python',args);result=json.loads(call) if isinstance(call,str) else call.data;rid=loop._record_turn_tool_result('run_python',call if isinstance(call,str) else call.summary,args,'f1_actual_cost',result,execution_binding=binding)
+    rid,result=native_tool_receipt(loop,route,'run_python',args)
     if cost=='tampered':result['business_parameters']={'filters':{'cost_columns':[]}};_tamper(loop,cfg,rid,result)
     snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));(tmp_path/'f1-cost-kernel.json').write_text(json.dumps({'route':route,'cost':cost,'arguments':args,'result':result,'snapshot':host,'body':body,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     if cost=='tampered':assert not host['requirements'][0]['claim_ids'] and host['requirements'][0]['gap'];return
@@ -429,29 +387,20 @@ def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_
     else:assert data['最终收益']==(114 if cost=='both' else 124) and data['成本核查']['缺失成本列']==[]
 
 
-def _joint_python_receipt(loop, route, code, *, inputs, outputs):
-    from data_agent.tools.sandbox import run_python
-    args={"code":code,"inputs":inputs,"outputs":outputs}
-    if route=="automatic":return execute(loop,"run_python",args,allow_error=True)
-    binding=operation_effects.capture_execution_binding(loop, "run_python",args)
-    plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
-    binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],
-        requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
-    call=run_python(**args) if route=="direct" else registry.execute("run_python",args)
-    result=json.loads(call) if isinstance(call,str) else call.data or json.loads(call.summary)
-    rid=loop._record_turn_tool_result("run_python",call if isinstance(call,str) else call.summary,args,
-        "joint_actual_"+str(len(loop.context.analysis_state.tool_receipts)),result,execution_binding=binding)
-    return rid,result
+def _joint_python_receipt(loop,route,code,*,inputs,outputs):
+    return native_tool_receipt(loop,route,'run_python',{'code':code,'inputs':inputs,'outputs':outputs})
 
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,tmp_path,monkeypatch,route):
 
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
 
     loop,cfg=engine;_,names,frames,code,specs=_f1_card_case(cfg,"coupon")
     for name,frame in zip(names,frames):
-        frame.to_csv(cfg.workspace_resolved/"inbox"/(name+".csv"),index=False);execute(loop,"load_data",{"source":name+".csv","name":name})
+        frame.to_csv(cfg.workspace_resolved/"inbox"/(name+".csv"),index=False)
+        from data_agent.tools.data_io import load_data
+        assert json.loads(load_data(str(cfg.workspace_resolved/"inbox"/(name+".csv")),name))["status"]=="loaded"
     content="不要分析留存，只分析省钱卡的收益构成；支付金额加购卡收入减coupon_cost，不推断因果。"
     specs=[d for d in specs if d["scope"]["metrics"] in [["最终收益"],["成本核查"]]]
     for d in specs:d["scope"].pop("parameters",None)
@@ -459,7 +408,8 @@ def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,t
     rid,raw=_joint_python_receipt(loop,route,code,inputs=names,outputs=[{'key':'最终收益','kind':'measurement'},{'key':'成本核查','kind':'table'}]);snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/"m03-cross.json").write_text(json.dumps({"route":route,"receipt":rid,"raw":raw,"host":host,"body":body,"error":error,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert raw["result_data"]["最终收益"]==124. and any(r['gap'] is not None for r in host['requirements'] if not r['withdrawn'])
-    assert all(d["scope"]["metrics"] in [["最终收益"],["成本核查"]] for d in loop.context.analysis_state.analysis_plan["method_plan"][0]["required_deliveries"])
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
+    assert {output["key"] for output in receipt["arguments"]["outputs"]}=={"最终收益","成本核查"}
     assert not any(r["tool_name"] in {"curve_fitting","cohort_analysis"} for r in loop.context.analysis_state.tool_receipts)
 
 
@@ -469,7 +419,7 @@ def test_original_m03_normal_negated_retention_original_revenue_only(engine,tmp_
     specs=[d for d in specs if d["scope"]["metrics"] in [["最终收益"],["成本核查"]]]
     code+="\nresult={'最终收益':result['最终收益'],'成本核查':result['成本核查']}\nresult\n"
     actions,summary=_native_accounting_actions(names,['coupon_cost'],'native_revenue')
-    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],business_datasets=names,batch_actions=True)
+    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True)
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,"original_m03_revenue")
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     tables=[c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('dataset')==summary and c['basis_refs'][0]['result_path']==['data']]

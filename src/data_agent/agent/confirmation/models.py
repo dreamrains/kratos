@@ -411,7 +411,6 @@ class SuspendedForConfirmation:
     confirmation_type: str = ""
     blocking_reason: str = ""
     state_updates: str = ""
-    related_task_id: int = 0
     related_spec_id: str = ""
 
 class UserConfirmationRequired(Exception):
@@ -425,7 +424,6 @@ class UserConfirmationRequired(Exception):
         confirmation_type: str = "",
         blocking_reason: str = "",
         state_updates: str = "",
-        related_task_id: int = 0,
         related_spec_id: str = "",
         decision_context: dict | None = None,
         measurement_mapping: dict | str = "",
@@ -441,7 +439,6 @@ class UserConfirmationRequired(Exception):
         self.confirmation_type = confirmation_type
         self.blocking_reason = blocking_reason
         self.state_updates = state_updates
-        self.related_task_id = related_task_id
         self.related_spec_id = related_spec_id
         # IC1：直接询问携带结构化决策上下文（decision_kind/missing_value/
         # affected_operations/scope_data_version），模型自报字段仍经宿主校验。

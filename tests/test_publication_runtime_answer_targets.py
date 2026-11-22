@@ -156,7 +156,7 @@ def test_normal_target_selects_original_artifact_or_effect_save_refresh_export(e
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
     assert export['status']=='exported' and answer['body'] in (cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
     assert bool(answer['artifact_refs'])==chart and bool(answer['source_snapshot'].get('effects'))!=chart
-    assert not manager.get(sid).context.analysis_state.analysis_plan and 'start_analysis' not in model.calls
+    assert 'analysis_plan' not in manager.get(sid).context.analysis_state.to_dict() and 'start_analysis' not in model.calls
 
 
 @pytest.mark.parametrize('case',['comparison_window','correlation_method'])

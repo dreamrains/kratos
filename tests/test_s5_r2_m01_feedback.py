@@ -202,7 +202,7 @@ def test_real_empty_workspace_keeps_missing_data_recovery(engine):
     assert '当前没有可分析的数据' in response.content and '上传数据文件' in response.content
     assert answer['body']==response.content
     assert not answer['source_snapshot']['claims'] and not loop.context.analysis_state.tool_receipts
-    assert not loop.context.analysis_state.analysis_plan and not model.authorization_requests
+    assert 'analysis_plan' not in loop.context.analysis_state.to_dict() and not model.authorization_requests
     assert len(model.audit_requests)==1
     assert [p['text'] for p in model.audit_requests[0]['parts'].values() if p['kind']=='request']==[original]
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])

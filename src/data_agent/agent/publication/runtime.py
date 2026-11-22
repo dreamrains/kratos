@@ -27,8 +27,8 @@ def publication_prompt(loop, *, base_prompt=""):
 def _publication_prompt(loop, snapshot, baselines, base_prompt):
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
-完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。改写用rewrite_answer选择本次answer_slots中的准确原答、受众和范围。选择或终稿各自独立提交。
-product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案。submit_answer.products可选额外展示产品。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。已核改写沿同一终稿通道保留原答案实际交付的适用产品。
+完成计算后调用submit_answer提交终稿，解释、限制及建议放入content的原purpose/text项；下一步分析与条件性业务行动均用conditional_action，保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行；直接散文不会进入审核、保存或正式答案。改写用rewrite_answer选择本次answer_slots中的准确原答、受众和范围。选择或终稿各自独立提交。
+product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案。submit_answer.products可聚焦本轮已提供的产品；原问必需产品仍由宿主保留，未显式选择时按默认集合交付。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。已核改写沿同一终稿通道保留原答案实际交付的适用产品。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -202,7 +202,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['product_slots'] = _share_slot_claim_metadata(context)
     if context['product_slots'] != full_product_slots:
         context['model_view_instruction'] += (
-            ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target仍供直接识别方法和指标。')
+            ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target仍供直接识别方法和指标，parameters_ref同样引用catalog_context.parameters。')
     from data_agent.agent.request_context import compact_request_context
     compact_reference_roles(context)
     compact_reference_tables(context)
@@ -212,8 +212,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         'answer_request.source_ref及原问字段中的{source_ref:...}均指该完整原问，不缩小回答分母。'
         'answer_references的role_ref为reference_roles零基索引，精确代替producer_role；路径、原值、单位和方法能力未删。')
     if context.get('answer_reference_tables'):
-        context['model_view_instruction'] += ('answer_reference_tables按claim_id共享claims原值；columns列出键及共同引用属性，'
-            'row_slots的行号与原表行号相同、列按columns排列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
+        context['model_view_instruction'] += ('answer_reference_tables按claim_id和path共享claims原值；path为该claim.value内的精确数组路径，columns列出键及共同引用属性，key=null表示原数组元素；'
+            'row_slots的行号与原表行号相同、列按columns排列；coordinate_from_row=true时coordinate为原产品整行，kind=coordinate的值取该行x，path仍指原列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if measure(context) > policy.input_allowance:
@@ -247,12 +247,18 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
 
 def _share_slot_claim_metadata(context):
     """A presentation slot points to the same offered claim and its metadata."""
-    claims = {row[0] for row in context['claims']}
-    return {
-        key: (dict({k: v for k, v in slot.items() if k not in {'scope','limitations'}},
-                   claim_metadata=True) if slot['kind'] == 'claim' and slot['ref'] in claims else slot)
-        for key, slot in context['product_slots'].items()
-    }
+    fields=context['claim_fields']
+    targets=context['catalog_context']['targets']
+    claims={row[fields.index('id')]:row[fields.index('target_ref')] for row in context['claims']}
+    result={}
+    for key,slot in context['product_slots'].items():
+        if slot['kind']=='claim' and slot['ref'] in claims:
+            shared={k:v for k,v in slot.items() if k not in {'scope','limitations'}}
+            target=claims[slot['ref']]
+            if target is not None:shared['target']=deepcopy(targets[target])
+            result[key]=dict(shared,claim_metadata=True)
+        else:result[key]=slot
+    return result
 
 
 def model_publication_context(host, state, owner, *, rows, projection, completed_detail,
@@ -272,14 +278,6 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
     if business:
         context['business_task'] = deepcopy(business)
     context["catalogue_fields"]=["id","kind","metrics","quantity","parameters","declared_delivery_ids"]
-    context["execution_steps"]=[{"step_id":step["step_id"],"dataset_inputs":step.get("dataset_inputs",[]),
-        "delivery_ids":[d["id"] for d in step.get("required_deliveries",[])]}
-        for step in (state.analysis_plan or {}).get("method_plan",[])
-        if step.get("step_id") and step.get("required_deliveries")]
-    from data_agent.agent.context import get_current_context
-    active_context=get_current_context()
-    active_scope=getattr(active_context,"workspace_scope",None)
-    context["current_step_id"]=active_scope.step_id if active_scope is not None and active_scope.active else None
     catalogue_ids = {row['id'] for row in rows}
     context["delivery_projection"]={did:{"catalogue_ids":[ref for ref in r["catalogue_ids"] if ref in catalogue_ids],
         "gap":r["gap"],"has_alternatives":r['has_alternatives']} for did,r in projection.items() if 'catalogue_ids' in r}
@@ -334,7 +332,7 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
     context["deferred_details"] = list(deferred_details.values())
     # The soft target never truncates a required value or excludes a source.
     # Expand to the actual whole-request allowance; split only at its hard bound.
-    context["model_view_instruction"] += " 开放计算须执行前声明业务参数并符合current_step_id范围，不可事后补写。execution_steps列出原步骤及允许交付参数；仅在当前工具无法完成原请求所需计算时搜索其他工具。工具参数使用当前实际提供的合同，selected_method_contracts描述产出。未请求且非解释所需的结果仅列于deferred_details；原件可用read_file及expected_sha256=file_sha256读取，不得把未读详情编成结论。预算按完整请求token核算，软目标不改变必答分母。"
+    context["model_view_instruction"] += " 实际计算按本请求原一次业务范围授权派发；工具的实际参数、来源版本和产物由宿主绑定回执。仅在当前工具无法完成原请求所需计算时搜索其他工具。工具参数使用当前实际提供的合同，selected_method_contracts描述产出。未请求且非解释所需的结果仅列于deferred_details；原件可用read_file及expected_sha256=file_sha256读取，不得把未读详情编成结论。预算按完整请求token核算，软目标不改变必答分母。"
     from data_agent.agent.publication.contracts import public_effect, EFFECT_VALUE_GUIDANCE
     context['effects'] = [public_effect(effect, [c for c in host['claims'] if c['id'] in visible])
                           for effect in context.get('effects', [])]
@@ -458,7 +456,6 @@ def _commit_retained_repair(loop, code, pending):
     goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
     if (loop.session_id != frozen['session_id'] or source.get('request_id') != frozen['request_id']
             or loop._publication_turn_id != frozen['turn_id']
-            or encode(loop.context.analysis_state.analysis_plan or {}) != frozen['plan_state_json']
             or encode(loop.context.workspace._publication_source_identities()) != frozen['sources_json']
             or encode(goals) != frozen['goals_json']
             or encode(getattr(loop, '_effective_rule_context', {})) != frozen['rules_json']):
@@ -506,7 +503,7 @@ def commit(loop,assistant_msg,final_text):
 def _retain_unchanged_deliveries(loop, previous, fresh, answer):
     """On product invalidation, keep only independently verified old products."""
     old, current = previous.as_dict(), fresh.as_dict()
-    fence = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'plan_id', 'confirmation_refs')
+    fence = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'confirmation_refs')
     if any(old[key] != current[key] for key in fence) or [
             continuation_requirement_identity(req) for req in old['requirements']] != [
             continuation_requirement_identity(req) for req in current['requirements']]:
@@ -712,13 +709,6 @@ def _commit(loop,assistant_msg,final_text):
         committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata)
         loop.messages[:]=committed
         loop._last_jsonl_idx=len(loop.messages)
-        from data_agent.session.task_manager import task_manager
-        try:
-            from data_agent.agent.context import use_agent_context
-            with use_agent_context(loop.context):
-                task_manager.reconcile_deliveries(loop.session_id)
-        except (ValueError, OSError, KeyError, TypeError):
-            logging.getLogger(__name__).exception('Saved answer retained; analysis task projection remains pending')
         return None
     except Exception as exc:
         if 'read' in locals():
@@ -804,12 +794,12 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
         before_receipts=deepcopy(state.tool_receipts)
         before_requirements=deepcopy(state.answer_requirements)
         before_turn_receipts=list(loop.context.turn_receipt_ids)
-        binding=operation_effects.capture_execution_binding(loop, "export_conversation",args)
-        binding.pop("plan_artifact_locator", None)
-        for key in ('plan_id','plan_sha256','step_id','task_id','task_plan_id','execution_deliveries','method','method_parameters','input_data_identities'):
+        binding=operation_effects.capture_execution_binding(loop, "export_conversation",args,admission=accepted)
+        for key in ('execution_deliveries','method','method_parameters','input_data_identities'):
             if key in accepted:binding[key]=deepcopy(accepted[key])
         binding.update(request_requirement_id=req['id'],requirement_ids=[req["id"]],required_delivery_ids=[delivery["id"]])
         binding["operation_binding"]["source_reply"]=deepcopy(source)
+        binding=operation_effects.seal_execution_binding(loop,binding)
         turn_state=getattr(loop.context,"turn_state",None)
         try:
             _require_permission(loop, "export_conversation", args)

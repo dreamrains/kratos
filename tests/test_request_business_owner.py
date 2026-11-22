@@ -282,7 +282,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     loop.run_turn_structured(text)
     state = loop.context.analysis_state
     assert not state.active_business_requirement_id and not state.tool_receipts
-    assert not state.evidence_records and not state.analysis_plan
+    assert not state.evidence_records and 'analysis_plan' not in state.to_dict()
     issues = [m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
     assert {i['code'] for i in issues} == {'business_source_missing'}
     assert all(i['fault_scope']=='call' and i['recoverability']=='correct_proposal' for i in issues)
@@ -347,11 +347,11 @@ def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    run(loop, '先查看orders结构，尚未选择业务。', [('preview_data', {'name':'orders','n':2})], bind_business=False)
+    run(loop, '先查看orders结构，尚未选择业务。', [('preview_data', {'name':'orders','n':2})])
     state = loop.context.analysis_state
     assert not state.active_business_requirement_id
     assert not any(r.get('business_requirement_id') for r in state.answer_requirements)
-    assert not state.analysis_plan
+    assert 'analysis_plan' not in state.to_dict()
     assert not state.tool_receipts
     assert any('execution_not_authorized' in str(message.get('content',''))
                for message in loop.messages if message.get('role')=='tool')
@@ -693,7 +693,7 @@ def test_reading_new_source_cannot_replace_or_create_the_existing_business(engin
     old_answer=read_answer(loop.session_id,state.accepted_answers[-1])
     source=cfg.workspace_resolved/'new-version.csv';source.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[3,4]}).to_csv(source,index=False)
-    run(loop,'将同一业务换成v2，保留原审计。',[('load_data',{'source':str(source),'name':'v2'}),(method,args)],partial=True,bind_business=False)
+    run(loop,'将同一业务换成v2，保留原审计。',[('load_data',{'source':str(source),'name':'v2'}),(method,args)],partial=True)
     assert state.active_business_requirement_id==owner
     assert all(next(r for r in state.answer_requirements if r['id']==old['id'])==old for old in original)
     current=state.answer_requirements[-1]
@@ -1102,7 +1102,7 @@ def test_original_uncomputed_business_scope_does_not_require_a_producer_plan(eng
         [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True)
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
-    assert not any(d['scope']==scope for step in state.analysis_plan['method_plan'] for d in step['required_deliveries'])
+    assert not any(d['scope']==scope for receipt in state.tool_receipts for d in receipt.get('execution_deliveries',()))
     _,result=run(loop,'撤回尚未计算的amount总额，保留原记录数。',[('withdraw_current_analysis',{'scope':scope})])
     owner=next(r for r in state.answer_requirements if r['id']==business)
     assert owner['lifecycle_status']=='active' and owner['business_changes'][-1]['scope']==scope,result

@@ -183,7 +183,6 @@ def test_python_unknown_dependencies_are_not_a_closed_empty_field_proof(engine):
 
 
 def test_pending_card_does_not_refresh_away_a_pre_admission_scope_error(engine, monkeypatch):
-    from data_agent.session.task_manager import task_manager
     loop, _ = engine
     frame = _source(loop)
     kernel_request_frame(loop, ['start_analysis', 'compare_periods'], '比较amount两期合计，沿原字段确认。')
@@ -194,23 +193,20 @@ def test_pending_card_does_not_refresh_away_a_pre_admission_scope_error(engine, 
     assert not receipt and active['status'] == 'suspended', active
     service = confirmation_runtime.confirmation_service(loop)
     original_card = service.get(loop.session_id, active['confirmation_id']).to_dict()
-    # The controller is intentionally read-only. Inject the fault at the real
-    # TaskManager I/O owner used by its captured authoritative resolver.
-    original = task_manager._read_active_plans
-    refreshes = []
-    def fail_first_read():
-        refreshes.append('active_plan_read')
-        if len(refreshes) == 1:
-            raise RuntimeError('sensitive resolver I/O detail must not escape 9876')
-        return original()
-    monkeypatch.setattr(task_manager, '_read_active_plans', fail_first_read)
-    receipt, error = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
-    assert not receipt and error['error_type'] == 'workspace_scope_guard_error', error
-    assert len(refreshes) == 1 and loop.context.workspace_scope.phase == 'error'
+    from data_agent.tools.registry import registry
+    original=registry.get
+    refreshes=[]
+    def failed_lookup(name):
+        refreshes.append(name)
+        raise RuntimeError('sensitive registry I/O detail must not escape 9876')
+    monkeypatch.setattr(registry,'get',failed_lookup)
+    error=json.loads(loop._current_execution_scope_guard('compare_periods',arguments))
+    assert error['error_type']=='workspace_scope_guard_error'
+    assert refreshes and loop.context.workspace_scope.allowed_datasets==frozenset({'orders','field_source'})
     assert '9876' not in json.dumps(error)
-    assert service.get(loop.session_id, active['confirmation_id']).to_dict() == original_card
-    assert not any(r['tool_name'] == 'compare_periods' for r in loop.context.analysis_state.tool_receipts)
-    monkeypatch.setattr(task_manager, '_read_active_plans', original)
+    assert service.get(loop.session_id,active['confirmation_id']).to_dict()==original_card
+    assert not any(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)
+    monkeypatch.setattr(registry,'get',original)
     receipt, still_pending = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
     assert not receipt and still_pending['confirmation_id'] == active['confirmation_id'], still_pending
 
@@ -218,7 +214,6 @@ def test_pending_card_does_not_refresh_away_a_pre_admission_scope_error(engine, 
 def test_field_selection_uses_protected_guard_before_callback_under_class_shadow(engine, monkeypatch):
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.session.task_manager import task_manager
     from data_agent.tools.registry import registry
     loop, _ = engine
     frame = _source(loop)
@@ -232,23 +227,20 @@ def test_field_selection_uses_protected_guard_before_callback_under_class_shadow
     definition = registry.get('compare_periods')
     arguments = {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}
     declarations = definition.declare(loop.context, arguments)
-    task = task_manager.get(loop.context.workspace_scope.task_id)
-    assert task and task['dataset_inputs'] == ['field_source']
-    # Real authority now narrows the task to evidence-only synthesis. Its
-    # source names remain visible as metadata, but callbacks may not read raw.
-    task.update(combination_mode='synthesis', status='in_progress')
-    task_manager._save(task)
+    def failed_lookup(name):
+        raise RuntimeError('original registry unavailable')
+    monkeypatch.setattr(registry,'get',failed_lookup)
     callbacks, shadows = [], []
     original_fields = definition.input_fields
     def field_reader(context, args):
         callbacks.append('field_source')
         return original_fields(context, args)
     monkeypatch.setattr(definition, 'input_fields', field_reader)
-    monkeypatch.setattr(AgentLoop, '_current_task_scope_guard', lambda *args: shadows.append('public_shadow') or '')
+    monkeypatch.setattr(AgentLoop, '_current_execution_scope_guard', lambda *args: shadows.append('public_shadow') or '')
     before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str)
     with pytest.raises(ContractError) as rejected:
         loop._confirm_native_input_fields(definition, arguments, declarations)
-    assert rejected.value.code == 'synthesis_cannot_read_raw_dataset'
+    assert rejected.value.code == 'workspace_scope_guard_error'
     assert callbacks == [] and shadows == []
     assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str) == before
 

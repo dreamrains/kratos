@@ -185,7 +185,6 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
     model=PagedAuthor('',None,'read_file',actions[-1][1],[_file_spec(tool,**args) for tool,args in actions],
         actions[:-1],authorization_permissions=('read_file','tool_search'))
     model.batch_page_counts=[];sdk=[]
-    model.bind_new_business=False
     loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
     result=observed_turn(loop,'读取large.txt全部原文，保留完整原文及来源。')
     assert max(model.batch_page_counts)==27, model.batch_page_counts

@@ -704,81 +704,6 @@ class TestWorkspaceDataLoss:
 # 六、僵尸 Task 过滤（P2-2）
 # ============================================================
 
-class TestStaleTaskFiltering:
-    """测试超过 24 小时的 pending task 被过滤。"""
-
-    @pytest.fixture
-    def task_env(self, tmp_path):
-        from data_agent import config
-        from data_agent.config import AgentConfig
-        from data_agent.session.task_manager import TaskManager
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-        mgr.reset_for_testing()
-        yield mgr
-
-        config._config = old_cfg
-
-    def test_stale_pending_task_filtered(self, task_env):
-        """超过 24 小时的 pending task 不应出现在 list_all。"""
-        mgr = task_env
-
-        # 创建一个旧 task
-        task = mgr.create(subject="旧任务", description="测试过期")
-        # 手动修改创建时间为 25 小时前
-        from datetime import datetime, timedelta
-        old_time = (datetime.now() - timedelta(hours=25)).strftime("%Y-%m-%d %H:%M:%S")
-        task["created_at"] = old_time
-        mgr._save(task)
-
-        # list_all 应过滤掉
-        visible = mgr.list_all()
-        stale_ids = [t["id"] for t in visible if t["id"] == task["id"]]
-        assert len(stale_ids) == 0, "超过24小时的 pending task 应被过滤"
-
-    def test_recent_pending_task_visible(self, task_env):
-        """新创建的 pending task 应正常显示。"""
-        mgr = task_env
-        task = mgr.create(subject="新任务", description="测试可见")
-
-        visible = mgr.list_all()
-        assert any(t["id"] == task["id"] for t in visible)
-
-    def test_stale_completed_task_still_visible(self, task_env):
-        """超过 24 小时的 completed task 不应被过滤。"""
-        mgr = task_env
-        task = mgr.create(subject="已完成旧任务")
-        mgr.update(task["id"], status="completed")
-
-        # 修改时间为过期
-        from datetime import datetime, timedelta
-        task_data = mgr.get(task["id"])
-        task_data["created_at"] = (datetime.now() - timedelta(hours=25)).strftime("%Y-%m-%d %H:%M:%S")
-        mgr._save(task_data)
-
-        visible = mgr.list_all()
-        assert any(t["id"] == task["id"] for t in visible), "已完成的 task 不应被过滤"
-
-    def test_list_all_raw_includes_stale(self, task_env):
-        """list_all_raw 应包含所有 task（含过期的）。"""
-        mgr = task_env
-        task = mgr.create(subject="旧任务")
-
-        from datetime import datetime, timedelta
-        task_data = mgr.get(task["id"])
-        task_data["created_at"] = (datetime.now() - timedelta(hours=25)).strftime("%Y-%m-%d %H:%M:%S")
-        mgr._save(task_data)
-
-        raw = mgr.list_all_raw()
-        assert any(t["id"] == task["id"] for t in raw)
-
-
 # ============================================================
 # 七、旧会话问题复现与验证
 # ============================================================
@@ -931,27 +856,17 @@ class TestFullPipelineComparison:
         from data_agent.config import AgentConfig
         from data_agent.session.workspace import Workspace
         from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-        from data_agent.session.task_manager import task_manager
-
         old_cfg = config._config
-        old_task_dir = task_manager._dir
-        old_next_id = task_manager._next_id_val
         config._config = AgentConfig(
             PROJECT_DIR=tmp_path / "project",
             SESSIONS_DIR=tmp_path / "sessions",
         )
-        task_manager._dir = tmp_path / "tasks"
-        task_manager.reset_for_testing()
-
         ctx = AgentContext(session_id="pipeline_test", workspace=Workspace())
         token = set_current_context(ctx)
         yield ctx, tmp_path
 
         reset_current_context(token)
         config._config = old_cfg
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
     def test_full_4_dataset_load(self, pipeline_env):
         """加载4个真实数据文件，测量完整指标。"""
         if not HAS_REAL_DATA:
@@ -1109,19 +1024,6 @@ class TestAnalysisQualityTools:
             "saved" in parsed  # 至少不崩溃
         )
         assert has_calibration, "小样本+高置信应触发校准"
-
-    def test_analysis_plan_validation(self, quality_env):
-        """分析计划缺少字段时应报错。"""
-        from data_agent.tools.analysis_flow import commit_analysis_plan
-
-        # 缺少 method_plan
-        incomplete = json.dumps({
-            "goal": "省钱卡效果分析",
-            "question_type": "evaluation",
-            "metrics": ["收益", "复购率"],
-        })
-
-        with pytest.raises(ValueError):commit_analysis_plan(json.loads(incomplete))
 
     def test_evidence_must_have_limitations(self, quality_env):
         """证据记录必须包含 limitations。"""

@@ -11,8 +11,8 @@ import pandas as pd
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df
 from data_agent.tools.registry import registry, field_uses
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
-from data_agent.agent.analysis_plan_contracts import CV_FOLDS_SCHEMA
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import CV_FOLDS_SCHEMA
 
 
 # 存储trained models
@@ -101,10 +101,12 @@ def forecast_deliveries(context, arguments):
 def supervised_deliveries(context, arguments, tool):
     parameters={'classification_method' if tool=='classification' else 'regression_method':arguments.get('method','auto'),
         'cv_folds':arguments.get('cv_folds',0)}
-    return [{'kind':'fit' if output=='metrics' else 'measurement',
+    outputs=['metrics','train_size','test_size']
+    if arguments.get('cv_folds',0)>=2:outputs.append('cv')
+    return [{'kind':'fit' if output in {'metrics','cv'} else 'measurement',
         'scope':{'datasets':[arguments['name']],'metrics':[arguments['target_col']],
-            **({'quantity':'count'} if output!='metrics' else {}),
-            'parameters':dict(parameters,model_output=output)}} for output in ('metrics','train_size','test_size')]
+            **({'quantity':'count'} if output not in {'metrics','cv'} else {}),
+            'parameters':dict(parameters,model_output=output)}} for output in outputs]
 
 
 def attribution_deliveries(context, arguments):

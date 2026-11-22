@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_s5_request_tool_contract import _original_plan
+from tests.test_s5_request_tool_contract import _original_business
 from tests.test_s5_method_parameters import _actual_frame
 
 
@@ -21,7 +21,7 @@ def test_diag05_unedited_terminal_content_cannot_reenter_a_text_fallback(engine,
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
     loop, _ = engine
-    _original_plan(loop)
+    _original_business(loop)
     original = Path(f'tests/fixtures/s5-refactor-diag05/original-final-{index:02}.txt').read_text('utf-8')
     def transport(**kwargs):
         if not kwargs.get('stream'):
@@ -51,7 +51,7 @@ def _submission(frame, payload=None, *, extra=None, text=''):
 
 def _computed(loop):
     from data_agent.llm.client import ToolCall
-    _original_plan(loop)
+    _original_business(loop)
     frame=_actual_frame(loop)
     events=loop._invoke_tool(ToolCall('describe','describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}),1,frame)
     assert not any(e['type']=='error' for e in events),events
@@ -153,7 +153,7 @@ def test_display_slots_reject_unoffered_or_malformed_choices_atomically(engine,p
     assert loop.context.analysis_state.__dict__==before
 
 
-@pytest.mark.parametrize('fault',['mixed_batch','unoffered','changed_contract','source','plan','product_original'])
+@pytest.mark.parametrize('fault',['mixed_batch','unoffered','changed_contract','source','dispatch','product_original'])
 def test_terminal_rejects_bad_identity_or_envelope_before_publication(engine, monkeypatch, fault):
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
@@ -182,7 +182,9 @@ def test_terminal_rejects_bad_identity_or_envelope_before_publication(engine, mo
             if name=='M01-sales':expected['version_id']='external_replacement'
             return actual(session_id,name,expected,**kwargs)
         monkeypatch.setattr(source_module,'persisted_receipt_identity_matches',changed)
-    elif fault=='plan': loop.context.analysis_state.analysis_plan['plan_sha256']='changed'
+    elif fault=='dispatch':
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r.get('product_ref'))
+        receipt['execution_binding_ref']['sha256']='sha256:'+'0'*64
     else:
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r.get('product_ref'))
         original=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
@@ -198,7 +200,7 @@ def test_terminal_json_duplicate_keys_are_rejected_in_actual_sdk_adapter(engine,
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    _original_plan(loop)
+    _original_business(loop)
     raw='{"content":[],"content":[]}'
     def transport(**kwargs):
         call=NS(id='terminal',function=NS(name='submit_answer',arguments=raw))
@@ -221,7 +223,7 @@ def test_terminal_json_duplicate_keys_are_rejected_in_actual_sdk_adapter(engine,
 
 @pytest.mark.parametrize('select', [False, True])
 def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_binding(engine, select):
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from tests.test_trusted_publication_semantics import execute
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.turns import prepare_terminal_draft

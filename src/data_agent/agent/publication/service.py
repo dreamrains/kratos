@@ -292,7 +292,6 @@ class PublicationService:
                 if req.get('business_context'):row['business_task']=deepcopy(req['business_context'])
                 if req.get('necessary_scope'):row['necessary_scope']=deepcopy(req['necessary_scope'])
                 if req.get('execution_boundary'):row['execution_boundary']=deepcopy(req['execution_boundary'])
-                if req.get('unresolved_business_obligations'):row['unresolved_business_obligations']=True
                 if req.get('obligation_origins'):
                     row.setdefault('bound_obligations',[]).extend(deepcopy(req['obligation_origins']))
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
@@ -397,6 +396,10 @@ class PublicationService:
                 for prior in prior_delivery_records(owners[0]):
                     text_ids = {part.get('part_id') for part in prior.get('text_parts', ())}
                     for check in prior.get('obligation_checks', ()):
+                        # A prior missing result is not a settlement of new
+                        # actual evidence produced while continuing the work.
+                        if check['outcome']=='missing' or not check['support_refs']:
+                            continue
                         # Stored segment IDs belong to the old answer. The
                         # current trace names its exact retained reply link.
                         support = list(dict.fromkeys('prior_delivery:' + prior['answer_id'] if ref in text_ids else ref
@@ -551,9 +554,28 @@ class PublicationService:
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              and (part in review_requests or part['part_id'] in carried_checks)
                              for rid in part['requirement_ids']}
+        reviewed_products={rid:set() for rid in active}
+        for part in request_parts:
+            # One accepted meaning binds only the host-matched products of
+            # that original duty. A missing sibling keeps its gap; an actual
+            # delivered member still counts toward partial fulfilment.
+            for duty in part.get('bound_obligations',()):
+                proposal=duty.get('proposal_part_id')
+                if proposal and decisions[proposal]['disposition']=='accept':
+                    for rid in part['requirement_ids']:
+                        reviewed_products[rid].update(duty.get('products',()))
+            for check in decisions[part['part_id']].get('obligation_checks',()):
+                if check['outcome']=='satisfied':
+                    for rid in part['requirement_ids']:
+                        reviewed_products[rid].update(check['support_refs'])
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition']=='reject' and not decision.get('issue'):
+                # Quote the host-owned uncovered original, never the model's
+                # rejection prose. A reviewed gap must remain visible.
+                for rid in part['requirement_ids']:
+                    if active[rid].get('request_root'):
+                        reviewed_missing_spans[rid].extend(part.get('uncovered_request_spans', ()))
                 for check in decision.get('obligation_checks',[]):
                     span=check['source']
                     if check['outcome']!='missing' or not 0<=span['start']<span['end']<=len(part['text']):
@@ -661,12 +683,6 @@ class PublicationService:
         formal_deliveries = {}
         for rid, requirement in active.items():
             contracts = list(requirement.get('required_delivery_contracts', ()))
-            # Execution-step identities are distinct from original proposals.
-            # Qualify their actual formal output without redefining the user
-            # denominator or making plan registration a completion proof.
-            contracts.extend(delivery for context in host.get('hypothesis_execution_contexts', {}).values()
-                for step in context['current_plan']['steps'] for delivery in step.get('required_deliveries', ())
-                if delivery['requirement_id']==rid and delivery['kind']=='hypothesis')
             contracts.extend(origin['proposed_delivery'] for origin in requirement.get('obligation_origins', ())
                 if origin.get('proposed_delivery') and decisions.get('business_obligation:'+origin['proposed_delivery']['id'], {}).get('disposition')=='accept')
             expected = requirement.get('business_context', {}).get('source_data_identities', {})
@@ -758,7 +774,13 @@ class PublicationService:
                 optional={'claim':set(req.get('context_claim_ids',[])+req.get('product_claim_ids',[])),
                           'artifact':set(req.get('product_artifact_ids',[])),
                           'effect':set(req.get('product_effect_ids',[]))}
-                own_context = any(refs & optional[kind] for kind, refs in own.items())
+                # Retained native facts/effects remain a partial delivery of
+                # this real request without a second registration handshake.
+                # Whole-request acceptance and every pending duty still gate completion.
+                own_context = (req.get('request_root') or rid in semantic_coverage or any(
+                    own[kind] & reviewed_products[rid] for kind in ('claim','artifact','effect'))) and (
+                    any(claims[cid]['value'] is not None for cid in own['claim'] & optional['claim'])
+                    or any(own[kind] & optional[kind] for kind in ('artifact','effect')))
                 own_hypothesis=any(t['kind']=='hypothesis' and t['disposition']=='accepted'
                     and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
                     for t in renderer.trace)

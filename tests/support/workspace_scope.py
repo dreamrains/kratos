@@ -1,68 +1,41 @@
-"""Shared fixtures for authoritative workspace scope and tool isolation."""
-
-from __future__ import annotations
-
-import pytest
-
-from data_agent.session.task_manager import TaskManager
-from data_agent.session.workspace import Workspace, workspace
-from data_agent.tools.registry import ToolCapability, ToolDefinition, registry
+"""Explicit native scope probes; actual C14 and body reachability are required."""
+from functools import wraps
+from data_agent.session.workspace import Workspace,workspace
+from data_agent.tools.registry import ToolCapability,ToolDefinition,registry,EXECUTION_DOMAINS
+from tests.support.scoped_context import _isolate_workspace_storage
 
 
-def _stage3c0b_task(
-    manager: TaskManager,
-    *,
-    session_id: str = "s1",
-    project_name: str = "",
-    datasets: list[str] | None = None,
-    mode: str = "single",
-    status: str = "in_progress",
-) -> dict:
-    plan = manager.create_plan(session_id=session_id, project_name=project_name, source="analysis_plan")
-    task = manager.create(
-        "analyze",
-        session_id=session_id,
-        project_name=project_name,
-        plan_id=plan["id"],
-        analysis_plan_id="analysis_plan_1",
-        step_id="step_1",
-        dataset_inputs=datasets or ["bound"],
-        dataset_contract_ids=["contract_1"],
-        combination_mode=mode,
-    )
-    if status=="completed":_terminal_fixture(manager,task["id"])
-    else:manager.update(task["id"],status=status)
-    return task
+def observe_probe(monkeypatch,name):
+    original=registry.get(name)
+    if not hasattr(monkeypatch,'scope_probe_calls'):monkeypatch.scope_probe_calls=[]
+    function=original.func
+    @wraps(function)
+    def invoke(*args,**kwargs):
+        monkeypatch.scope_probe_calls.append(name)
+        return function(*args,**kwargs)
+    monkeypatch.setattr(original,'func',invoke)
+    monkeypatch.setitem(EXECUTION_DOMAINS,name,'inspection')
 
 
-def _terminal_fixture(manager,tid):
-    """Seed persisted terminal scope for reader-only unit tests, not completion authority."""
-    task=manager.get(tid);task["status"]="completed";manager._save(task)
+def assert_probe_reached(monkeypatch):
+    assert getattr(monkeypatch,'scope_probe_calls',[]), 'Actual attack body was not reached'
 
 
-def _bind_manager(monkeypatch, manager: TaskManager) -> None:
-    # Load tool modules before replacing a test-only global owner. Otherwise
-    # task_tools' first import can retain this temporary manager after teardown
-    # and contaminate later normal-App tests in the same process.
-    from data_agent.tools import discover_tools
-    discover_tools()
-    import data_agent.session.task_manager as task_manager_module
-    from data_agent.tools import task_tools
-
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
-    monkeypatch.setattr(task_tools, "task_manager", manager)
-
-
-@pytest.fixture(autouse=True)
-def _isolate_global_task_manager(tmp_path, monkeypatch):
-    from data_agent.config import get_config
-
-    # Reused session names belong to this case, including their immutable
-    # authorization originals and the workspace identity bound to them.
-    cfg = get_config()
-    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
-    monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
-    _bind_manager(monkeypatch, TaskManager(tasks_dir=tmp_path / "default_tasks"))
+def authorize_scope(loop,datasets=('bound',)):
+    from tests.support.publication_runtime import kernel_request_frame
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
+    from data_agent.llm.client import ToolCall
+    kernel_request_frame(loop,['preview_data','ask_user_question'],'仅允许明确来源 '+', '.join(datasets)+' 及受控原生操作，不授其他来源。')
+    scope={'decision':'allow','businesses':[],'datasets':list(datasets),
+        'operations':sorted(set(EXECUTION_DOMAINS.values())),'parameter_limits':[],
+        'allow_derived_datasets':False,'files':[]}
+    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted='all',business_scope=scope)
+    name='preview_data' if datasets else 'ask_user_question'
+    args={'name':datasets[0],'n':1} if datasets else {'question':'确认当前范围。'}
+    authorize_once(loop,proposed=[ToolCall('scope-original',name,args)])
+    require_tool_permission(loop,name,args)
+    assert len(loop.auxiliary_llm_client.requests)==1
 
 
 def _install_unclassified_reader(monkeypatch, name: str) -> None:
@@ -77,6 +50,10 @@ def _install_unclassified_reader(monkeypatch, name: str) -> None:
             capability=None,
         ),
     )
+
+
+    observe_probe(monkeypatch,name)
+
 
 
 def _install_unsafe_classified_reader(
@@ -100,3 +77,4 @@ def _install_unsafe_classified_reader(
             capability=ToolCapability(capability_id="data.read"),
         ),
     )
+    observe_probe(monkeypatch,name)

@@ -8,7 +8,7 @@ from tests.test_trusted_publication_semantics import engine
 
 @pytest.mark.parametrize('replacement', ['orders','replacement'])
 def test_actual_source_change_rebinds_result_duty_but_never_reauthors_old_task_action(replacement):
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    from data_agent.agent.delivery_contracts import normalize_delivery
     from data_agent.agent.request_requirements import _project_request_obligations
     origin={'source':{'start':0,'end':10},'kind':'result','delivery':normalize_delivery({
         'requirement_id':'root','kind':'measurement','label':'amount sum',
@@ -35,7 +35,7 @@ def test_actual_source_change_rebinds_result_duty_but_never_reauthors_old_task_a
 
 
 def test_effective_withdrawal_keeps_the_uncovered_metric_sibling_and_new_independent_request():
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    from data_agent.agent.delivery_contracts import normalize_delivery
     from data_agent.agent.request_requirements import _project_request_obligations
     delivery=normalize_delivery({'requirement_id':'root','kind':'measurement','label':'two original sums',
         'scope':{'datasets':['orders'],'metrics':['amount','cost'],'quantity':'sum'}})

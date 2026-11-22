@@ -49,6 +49,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
         def __init__(self):
             self.phase = 'initial'
             self.content = content
+            self.authored_originals={content}
             self.tickets = {}
             self.step = 0
             self.calls = []
@@ -147,6 +148,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
                     raise AssertionError('Invalid public proof was accepted: ' + fault)
 
         def chat(self, messages, system='', **kw):
+            self.authored_originals.add(self.content)
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
@@ -161,6 +163,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
             if self.phase == 'followup':
                 if is_publication_review(system):
                     self.delegate.expected_root_kind = 'presentation'
+                    self.delegate.review_originals.update(self.authored_originals)
                     before = len(self.delegate.audit_requests)
                     response = self.delegate.chat(messages, system=system, **kw)
                     return response
@@ -194,7 +197,9 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
                     source=_NativeProductModel.current_upload_source(current_view,self.tickets[replace_name])
                     actions = [('reload_data',{'source':source,'name':replace_name}),
                         ('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
-                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], business_datasets=names, expected_result_available=False, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
+                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1],  expected_result_available=False, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
+                self.delegate.review_texts.add(method_text)
+                self.delegate.review_originals.update(self.authored_originals)
                 self.delegate.tickets = {} if self.phase=='changed' else dict(self.tickets)
                 self.delegate_phase = self.phase
                 self.proposals.append({'phase': self.phase, 'actions': deepcopy(actions), 'original_request': self.content})
@@ -228,6 +233,16 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
     copy_observations = []
     copy_inputs = {}
     from data_agent.agent.loop import AgentLoop
+    import data_agent.agent.loop as loop_module
+    original_detail=loop_module._provider_failure_detail
+    def observed_exception(exc,limit=300):
+        import traceback
+        detail=original_detail(exc,limit)
+        trace=[{'file':f.filename,'function':f.name,'line':f.lineno} for f in traceback.extract_tb(exc.__traceback__)]
+        with (tmp_path/'actual-admission-exceptions.jsonl').open('a',encoding='utf-8') as output:
+            output.write(json.dumps({'sanitized_detail':detail,'frames':trace},ensure_ascii=False)+'\n')
+        return detail
+    monkeypatch.setattr(loop_module,'_provider_failure_detail',observed_exception)
     from data_agent.agent.context import get_current_context
     original_execute = registry.execute
 
@@ -239,7 +254,9 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
             source = params['name']
             target = params['save_as']
             parent = context.workspace.get(source)
-            child = context.workspace.get(target)
+            assert context.workspace.get(target) is None  # No successful receipt grants this new child yet.
+            from tests.support.publication_inputs import read_original_frame
+            child = read_original_frame(context,target)
             assert parent is not None and child is not None
             assert parent.equals(child) and list(parent.columns) == list(child.columns)
             assert [str(d) for d in parent.dtypes] == [str(d) for d in child.dtypes]
@@ -249,7 +266,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
             assert child_id['source_fingerprint'] == parent_id['fingerprint']
             assert child_id['source_origins'] == parent_id['source_origins']
             assert target not in copy_inputs
-            copy_inputs[target] = dict(arguments=deepcopy(params), parent_identity=deepcopy(parent_id), child_identity=deepcopy(child_id), parent=json.loads(parent.to_json(orient='split', date_format='iso', double_precision=15)), child=json.loads(child.to_json(orient='split', date_format='iso', double_precision=15)), dtypes=[str(d) for d in parent.dtypes], phase=context.workspace_scope.phase, allowed_datasets=sorted(context.workspace_scope.allowed_datasets), real_facade_parent_and_child_read=True)
+            copy_inputs[target] = dict(arguments=deepcopy(params), parent_identity=deepcopy(parent_id), child_identity=deepcopy(child_id), parent=json.loads(parent.to_json(orient='split', date_format='iso', double_precision=15)), child=json.loads(child.to_json(orient='split', date_format='iso', double_precision=15)), dtypes=[str(d) for d in parent.dtypes], phase=context.workspace_scope.phase, allowed_datasets=sorted(context.workspace_scope.allowed_datasets), parent_facade_read=True,child_independent_original_read=True,child_facade_read_before_receipt=False)
         return result
     monkeypatch.setattr(registry, 'execute', observe_execute)
     original_record = AgentLoop._record_turn_tool_result
@@ -266,7 +283,9 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
             receipt = next((r for r in self.context.analysis_state.tool_receipts if r['id'] == receipt_id))
             assert receipt['arguments'] == item['arguments'] == args
             assert receipt['data_identities'][source] == item['parent_identity']
-            assert receipt['data_identities'][target] == item['child_identity']
+            from data_agent.agent.operation_effects import resolve_operation_effect
+            effect=resolve_operation_effect(session_id=self.session_id,receipt_id=receipt_id)
+            assert effect['object']['name']==target and effect['object']['identity']==item['child_identity']
             assert self.context.workspace._publication_data_identity(source) == item['parent_identity']
             assert self.context.workspace._publication_data_identity(target) == item['child_identity']
             copy_observations.append(item)
@@ -384,7 +403,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
         results.append({'phase': phase, 'money': money, 'tables': tables})
     assert len(results) == 2
     assert final_state.answer_requirements[0]['id'] == final_state.active_business_requirement_id
-    assert sum((c['name'] == 'start_analysis' for c in model.calls)) == 1 and sum((c['name'] == 'replace_current_analysis_source' for c in model.calls)) == 1
+    assert sum((c['name'] == 'start_analysis' for c in model.calls)) == 0 and sum((c['name'] == 'replace_current_analysis_source' for c in model.calls)) == 1
     for reference in old_refs:
         assert read_answer(sid, reference['answer_ref'])['body'] == reference['content']
     assert model.calls == before_calls + [q for q in model.calls if q['phase'] == 'changed']

@@ -39,7 +39,6 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
     model=_NativeProductModel(content,"experiment","compare_periods",{"name":"experiment","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs,product_filters=_comparison_products("experiment"))
     model.actions.insert(0,('ask_user_question',{'question':'请选择experiment的比较窗口。','confirmation_type':'time_window','blocking_reason':'当前原请求未指定两期范围。',
         'options':[{'label':'近七日对比前七日','value':'last_7_vs_previous_7'},{'label':'近三十日对比前三十日','value':'last_30_vs_previous_30'}]}))
-    model.actions.insert(0,('start_analysis',{'datasets':['experiment']}));model.bind_new_business=False
     model.necessary_scope_proposal={'choices':[
         {'value':'last_7_vs_previous_7','label':'近七日对比前七日',
          'results':[{'source_ref':'$original_message','meaning':'比较experiment的amount在原两期的变化',

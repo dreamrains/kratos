@@ -4,7 +4,7 @@ def _create_authorization_contracts():
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError, digest, encode, fields, strict_loads
     from data_agent.agent.execution_control import ToolExecutionBudget as BudgetDefinition
-    SCOPED_SCHEMA = 'request_execution_authorization.v3'
+    SCOPED_SCHEMA = 'request_execution_authorization.v4'
     CHANNEL = 'submit_authorization'
     MAX_RESPONSE_BYTES = 64000
     INSTRUCTION_PREFIX = (
@@ -40,8 +40,12 @@ def _create_authorization_contracts():
         return policy
 
     def _request_instructions(request):
-        instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
-                        '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
+        instructions = (INSTRUCTION_PREFIX + '按完整原问给 business_scope：允许的历史业务、来源、业务操作类别、明确字段/窗口/方法/行数限制和文件范围。'
+                        'businesses 从 prior_business 选择本次原问允许继续或变更的原业务ID；当前新请求由宿主绑定，不需列入。历史同源不代表同一业务，消歧选择不能扩大该范围。'
+                        'proposed_actions 仅说明当前提议，不是封闭动作清单；不预测后继参数、顺序或产物ID。'
+                        '只授权原问明确的业务范围；未知/拒绝不授任何操作。字段、窗口、方法和副作用限制必须完整写入 parameter_limits。'
+                        '范围内合法分轮和技术修正可继续；description 不含模型/推断，inference 不证明因果前提，python 不授任意文件或网络。'
+                        'datasets 只选当前有权来源；新子对象仅在 allow_derived_datasets 且真实已核父源和回执成立时可用。')
         if _budget_policy(request) is not None:
             instructions += BUDGET_INSTRUCTIONS
         if request.get('proposed_rewrite'):
@@ -105,7 +109,8 @@ def _create_authorization_contracts():
             contract = row['contract']
             capability = contract['capability'] or {}
             description = contract['definition']['description'].split('\n能力与前提：', 1)[0]
-            index[slot] = {'name': row['name'], 'description': description[:200], 'origin': contract['origin']}
+            index[slot] = {'name': row['name'], 'description': description[:200], 'origin': contract['origin'], 'execution_domain': contract['execution_domain'],
+                           'parameters': sorted(contract['definition']['parameters'].get('properties', {}))}
             index[slot].update({key: capability[key] for key in
                 ('category', 'risk_level', 'requires_confirmation') if key in capability})
         return index
@@ -120,24 +125,39 @@ def _create_authorization_contracts():
                 if 'answer_ref' in row}
 
     def tool_definition(request):
-        slots = sorted(request['tool_catalog'])
-        selection = {'type': 'array', 'uniqueItems': True, 'maxItems': len(slots)}
-        if slots:
-            selection['items'] = {'type': 'string', 'enum': slots}
-        tool = {'name': CHANNEL, 'description': '提交本次独立执行许可；不是主回答、执行计划或完成裁决。',
-            'parameters': {'type': 'object', 'additionalProperties': False,
-                'required': ['allowed_slots', 'reason'],
-                'properties': {'allowed_slots': selection, 'reason': _reason_schema(request)}}}
+        from data_agent.tools.registry import EXECUTION_DOMAINS
+        names = sorted(row['name'] for row in request['tool_catalog'].values())
+        sources = sorted(request['source_identities'])
+        selection = {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'enum': sources}} if sources else {'type':'array','maxItems':0}
+        businesses = sorted({row['business_id'] for row in request.get('prior_business', ())})
+        scope = {'type':'object','additionalProperties':False,
+            'required':['decision','businesses','datasets','operations','parameter_limits','allow_derived_datasets','files'],
+            'properties':{
+                'decision':{'enum':['allow','deny','unknown']},
+                'businesses':{'type':'array','uniqueItems':True,'items':{'enum':businesses}} if businesses else {'type':'array','maxItems':0},
+                'datasets':selection,
+                'operations':{'type':'array','uniqueItems':True,'items':{'enum':sorted(set(EXECUTION_DOMAINS.values()))}},
+                'allow_derived_datasets':{'type':'boolean'},
+                'method_limits':{'type':'array','items':{'type':'object','additionalProperties':False,
+                    'required':['operation','methods'],'properties':{
+                        'operation':{'enum':sorted(set(EXECUTION_DOMAINS.values()))},
+                        'methods':{'type':'array','minItems':1,'uniqueItems':True,'items':{'enum':names}}}}},
+                'files':{'type':'array','uniqueItems':True,'items':{'type':'object','additionalProperties':False,'required':['path','sha256'],'properties':{'path':{'type':'string','minLength':1},'sha256':{'type':'string','pattern':'^sha256:[0-9a-f]{64}$'}}}},
+                'parameter_limits':{'type':'array','items':{'type':'object','additionalProperties':False,
+                    'required':['tool','parameter'], 'properties':{
+                        'tool':{'enum':names},'parameter':{'type':'string','minLength':1},
+                        'values':{'type':'array','minItems':1},'minimum':{'type':'number'},'maximum':{'type':'number'}},
+                    'anyOf':[{'required':['values']},{'required':['minimum']},{'required':['maximum']}]}}}}
+        tool={'name':CHANNEL,'description':'提交原一次业务范围授权；实际动作由宿主逐次核权，不制定执行计划。',
+              'parameters':{'type':'object','additionalProperties':False,'required':['business_scope','reason'],
+                            'properties':{'business_scope':scope,'reason':_reason_schema(request)}}}
         if _budget_policy(request) is not None:
-            tool['parameters']['properties']['budget_profile'] = {'enum': list(BUDGET_PROFILES)}
+            tool['parameters']['properties']['budget_profile']={'enum':list(BUDGET_PROFILES)}
         if request.get('history_selection'):
-            rows = request['prior_business']
-            if rows:
-                tool['parameters']['properties']['history_business_id'] = {
-                    'enum':sorted({row['business_id'] for row in rows})}
-            answers = sorted(_offered_answer_refs(request))
-            if answers:
-                tool['parameters']['properties']['history_answer_id'] = {'enum':answers}
+            rows=request['prior_business']
+            if rows:tool['parameters']['properties']['history_business_id']={'enum':sorted({r['business_id'] for r in rows})}
+            answers=sorted(_offered_answer_refs(request))
+            if answers:tool['parameters']['properties']['history_answer_id']={'enum':answers}
         return tool
 
     def _parse_decisions(request, original):
@@ -158,18 +178,33 @@ def _create_authorization_contracts():
         if errors:
             raise ContractError('execution_authorization_contract', '授权槽位、裁决或结构不符合本次合同。',
                                 path=list(errors[0].absolute_path))
+        _business_scope(request, None, value)
         return value
 
-    def _allowed(request, catalog, decisions):
-        return {slot: digest(encode([catalog[slot]['contract_sha256'], request['proposed_actions'][slot]]))
-                for slot in decisions['allowed_slots']}
+    def _business_scope(request, catalog, decisions):
+        scope=deepcopy(decisions['business_scope'])
+        from data_agent.tools.registry import registry
+        domains=set()
+        for limit in scope.get('method_limits',[]):
+            if limit['operation'] in domains or any(registry.get(name).execution_domain!=limit['operation'] for name in limit['methods']):
+                raise ContractError('execution_authorization_constraint','方法约束须属于唯一且准确的业务操作类别。')
+            domains.add(limit['operation'])
+        for limit in scope['parameter_limits']:
+            tool=registry.get(limit['tool'])
+            if tool is None or limit['parameter'] not in tool.argument_schema().get('properties',{}):
+                raise ContractError('execution_authorization_constraint','范围约束没有对应的真实工具参数。')
+            if 'minimum' in limit and 'maximum' in limit and limit['minimum']>limit['maximum']:
+                raise ContractError('execution_authorization_constraint','范围参数下限超过上限。')
+        if scope['decision']!='allow' and (scope['businesses'] or scope['datasets'] or scope['operations'] or scope['files'] or scope['allow_derived_datasets']):
+            raise ContractError('execution_authorization_scope','拒绝或未知不得夹带执行许可。')
+        return scope
 
     def validate_record_header(record, binding):
         validate_contract_owner()
         if record is None:
             return None
         if isinstance(record, dict):
-            fields(record, {'schema', 'binding', 'status', 'input_digest', 'request_ref', 'allowed_contracts'},
+            fields(record, {'schema', 'binding', 'status', 'input_digest', 'request_ref', 'business_scope'},
                    {'response_ref', 'error_code', 'failure_ref', 'budget_selection'})
         if (not isinstance(record, dict) or record.get('binding') != binding
                 or record.get('status') not in {'requested', 'decided', 'rejected', 'unavailable'}):
@@ -196,15 +231,15 @@ def _create_authorization_contracts():
         decisions = {}
         if record['status'] == 'decided':
             decisions = _parse_decisions(request, response)
-            allowed = _allowed(request, catalog, decisions)
-            if allowed != record.get('allowed_contracts'):
+            allowed = _business_scope(request, catalog, decisions)
+            if allowed != record.get('business_scope'):
                 raise ContractError('execution_authorization_original', '许可集合与原SDK裁决不一致。')
             selected = _selected_budget(request, decisions)
             if ((selected is None and 'budget_selection' in record)
                     or selected is not None and record.get('budget_selection') != selected):
                 raise ContractError('execution_authorization_original', '原预算选择与实际SDK响应不一致。')
         else:
-            if record.get('allowed_contracts') != {} or 'budget_selection' in record:
+            if record.get('business_scope') is not None or 'budget_selection' in record:
                 raise ContractError('execution_authorization_original', '未取得有效授权的原请求不能含许可集合。')
             if record['status'] == 'rejected':
                 original_response = response
@@ -238,36 +273,8 @@ def _create_authorization_contracts():
         if any(fn.__code__ is not code for fn, code in contract_codes):
             raise ContractError('execution_authorization_owner', '原执行许可机械合同代码身份已变化。')
 
-    contract_codes = tuple((fn, fn.__code__) for fn in (_budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner))
-    return SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, deepcopy(BUDGET_PROFILES), BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner
+    contract_codes = tuple((fn, fn.__code__) for fn in (_budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _business_scope, validate_record_header, validate_record_originals, validate_contract_owner))
+    return SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, deepcopy(BUDGET_PROFILES), BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _business_scope, validate_record_header, validate_record_originals, validate_contract_owner
 
-(SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed, validate_record_header, validate_record_originals, validate_contract_owner) = _create_authorization_contracts()
+(SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _business_scope, validate_record_header, validate_record_originals, validate_contract_owner) = _create_authorization_contracts()
 del _create_authorization_contracts
-
-
-def task_result_references(name, arguments):
-    import json
-    from data_agent.agent.publication.contracts import ContractError
-    if name not in {'task_get','task_update'} or not isinstance(arguments,dict):return []
-    refs=[]
-    if isinstance(arguments.get('task_id'),dict):refs.append((['task_id'],arguments['task_id']))
-    if name=='task_update' and arguments.get('updates'):
-        try:updates=json.loads(arguments['updates'])
-        except (ValueError,TypeError):updates=None
-        if isinstance(updates,list):
-            refs.extend((['updates',i,'task_id'],row['task_id']) for i,row in enumerate(updates)
-                        if isinstance(row,dict) and isinstance(row.get('task_id'),dict))
-    for path,ref in refs:
-        if (set(ref)!={'producer_index','result_path'} or type(ref['producer_index']) is not int
-                or not 0<=ref['producer_index']<=199 or ref['result_path']!=['task','id']):
-            raise ContractError('task_result_reference','任务引用仅接受本响应前序producer_index及固定[task,id]。',path=path,
-                                fault_scope='call',recoverability='correct_proposal')
-    return refs
-
-
-def task_id_argument_schema():
-    """Existing integers or a bounded same-response task-create handle."""
-    return {'type': ['integer', 'object'], 'anyOf': [{'type': 'integer'}, {'type': 'object', 'additionalProperties': False,
-        'required': ['producer_index', 'result_path'], 'properties': {
-            'producer_index': {'type': 'integer', 'minimum': 0, 'maximum': 199},
-            'result_path': {'type': 'array', 'const': ['task', 'id']}}}]}

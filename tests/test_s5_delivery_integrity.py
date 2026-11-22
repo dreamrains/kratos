@@ -441,24 +441,27 @@ def test_aggregate_does_not_promote_text_or_nonfinite_sum_to_completed_numeric_f
 
 
 @pytest.mark.parametrize("missing", ["dataset", "metric"])
-def test_plan_cannot_define_away_an_explicit_original_source_or_metric(engine, missing):
-    from tests.support.plan_inputs import declare_component_requirements, component_record
-    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-    from data_agent.session.history import load_canonical_history
-    loop, _ = engine
-    loop.context.workspace.add("other", pd.DataFrame({"amount": [20]}))
-    content = "Report the totals for every explicitly requested source and metric."
-    scope = {"datasets": ["orders", "other"] if missing == "dataset" else ["orders"], "metrics": ["amount", "cost"] if missing == "metric" else ["amount"], "quantity": "sum"}
-    loop.messages.append({"role": "user", "content": content, "request_id": "original_complete"})
-    declare_component_requirements(loop,[component_record(loop,'original_complete',source_start=0,source_end=len(content),semantic_kind='result',business_scope=scope,attributes={})])
-    state = loop.context.analysis_state
-    req = state.answer_requirements[0]
-    plan = {"contract_version": "stage3c0b.v2", "requirement_revision": state.requirement_revision, "goal": content,
-        "method_plan": [{"goal": content, "expected_output": "All totals", "dataset_inputs": ["orders"], "evidence_requirements": ["Original receipt"],
-            "required_deliveries": [{"requirement_id": req["id"], "kind": "measurement", "label": "Only one part", "scope": {"datasets": ["orders"], "metrics": ["amount"], "quantity": "sum"}}]}]}
-    result = validate_analysis_plan_contract(plan, answer_requirements=state.answer_requirements, requirement_revision=state.requirement_revision,
-        canonical_history=load_canonical_history(loop.session_id))
-    assert not result.ok and result.error_type == "incomplete_business_scope"
+def test_actual_partial_computation_cannot_define_away_original_source_or_metric(engine,missing):
+    from tests.support.source_units import unit_request
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.component_drafts import component_snapshot,component_candidate
+    from tests.support.publication_runtime import draft,native_tool_receipt
+    loop,_=engine
+    persist_original_data(loop,'other',pd.DataFrame({'amount':[20]}))
+    names=['orders','other'] if missing=='dataset' else ['orders']
+    metrics=['amount','cost'] if missing=='metric' else ['amount']
+    original='Report the totals for every explicitly requested source and metric.'
+    specs=[{'kind':'measurement','scope':{'datasets':[name],'metrics':[metric],'quantity':'sum'}}
+        for name in names for metric in metrics]
+    root=unit_request(loop,original,specs)
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
+    assert rid and next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==180
+    snapshot=component_snapshot(loop);host=snapshot.as_dict();req=next(r for r in host['requirements'] if r['id']==root['id'])
+    assert req['gap'] and req['pending_deliveries']
+    assert not any(c['scope']['dataset']=='other' or c['target'].get('metric')=='cost' for c in host['claims'])
+    body,error=component_candidate(loop,snapshot=snapshot,sections=json.loads(draft(snapshot))['sections'])
+    assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'
+    assert '180' in body
 
 
 def test_managed_auxiliary_failure_closes_actual_app_turn_before_dispatch(engine):

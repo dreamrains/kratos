@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -23,7 +24,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 @pytest.mark.parametrize("tool,args,key",[
     ("curve_fitting",{"name":"orders","x_col":"x","y_col":"amount"},"points"),
     ("transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":"amount","functions":["sum"]}]},"measurement_records"),
-    ("run_python",{"code":"df=get_dataset('orders'); result={'sum':float(df['amount'].sum())}","purpose":"current total","inputs":["orders"],"outputs":[{"key":"sum","kind":"measurement"}]},"result_data"),
+    ("run_python",{"code":"df=get_dataset('orders'); result={'sum':float(df['amount'].sum())}","inputs":["orders"],"outputs":[{"key":"sum","kind":"measurement"}]},"result_data"),
     ("analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"},"statistics"),
     ("top_n",{"name":"orders","sort_by":"amount","n":12},"records"),
     ("distribution_analysis",{"name":"orders","columns":"amount"},"amount"),
@@ -32,7 +33,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 def test_actual_family_keeps_original_complete_measurements(engine,tool,args,key):
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"x":range(1,31),"amount":range(1,31),"group":["A","B","C"]*10}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"x":range(1,31),"amount":range(1,31),"group":["A","B","C"]*10}))
     rid,result=execute(loop,tool,args)
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     path=[key,"sum"] if tool=="run_python" else [key]
@@ -48,9 +49,9 @@ def test_actual_family_keeps_original_complete_measurements(engine,tool,args,key
 
 @pytest.mark.parametrize("fault",[None,"wrong_dataset","wrong_metric","wrong_window","wrong_method"])
 def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fault):
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     loop,_=engine
-    loop.context.workspace.add("other",pd.DataFrame({"amount":[60,120]}))
+    persist_original_data(loop,"other",pd.DataFrame({"amount":[60,120]}))
     scope={"datasets":["orders"],"metrics":["amount"],"parameters":{"period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}}
     if fault=="wrong_dataset":scope["datasets"]=["other"]
     if fault=="wrong_metric":scope["metrics"]=["cost"]
@@ -62,7 +63,8 @@ def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fa
     assert row["id"]==loop.context.analysis_state.answer_requirements[0]["id"]
     if fault:
         assert row["claim_ids"]==[]
-        assert row["gap"]["status"]==("failed" if fault in {"wrong_dataset","wrong_window"} else "not_computed")
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert _declared_delivery_gap(loop)==('failed' if fault in {'wrong_dataset','wrong_window'} else 'not_computed')
         if fault in {"wrong_dataset","wrong_window"}:assert "product_scope_mismatch" in row["gap"]["reason"]
     else:assert len(row["claim_ids"])==4 and row["gap"] is None
 
@@ -75,11 +77,11 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     from tests.support.publication_runtime import native_terminal_draft
     from data_agent.tools.data_io import _record_trust_workflow
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     code="df=get_dataset('orders'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}"
-    args={"code":code+"\nresult={'calculation':result}","purpose":"original product","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]}
+    args={"code":code+"\nresult={'calculation':result}","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]}
     native_operation_request(loop,'Compute product of current operands',['start_analysis','run_python'],
         proposed=[ToolCall('numeric-start','start_analysis',{'datasets':['orders']}),ToolCall('numeric-product','run_python',args)])
     started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
@@ -127,7 +129,8 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.support.source_units import unit_request as request
+    from tests.support.publication_runtime import draft
     from data_agent.session.history import load_session
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
@@ -138,8 +141,8 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
         "amount":[2*x+1+(i//40)*5 for i,x in enumerate(list(range(1,41))*2)],"group":["A"]*40+["B"]*40,
         "user":["u"+str(i%10) for i in range(80)],"class":[i%2 for i in range(80)],
         "treat":[0]*40+[1]*40,"period":([0]*20+[1]*20)*2,"step":(["view"]*20+["buy"]*20)*2,"count":[2]*20+[1]*20+[3]*20+[1]*20})
-    loop.context.workspace.add("orders",frame)
-    loop.context.workspace.add("other",frame.iloc[2:-2].copy())
+    persist_original_data(loop,"orders",frame)
+    persist_original_data(loop,"other",frame.iloc[2:-2].copy())
     kind={"preview_data":"table","correlation_analysis":"table","cohort_analysis":"table","segmentation_analysis":"table","contribute_decomposition":"table","funnel_analysis":"table","ab_test":"table","attribution_analysis":"table","classification":"fit","regression_analysis":"fit","what_if_simulation":"scenario","synthesize_time_series":"series"}.get(tool,"measurement")
     scope={"datasets":["orders","other"] if tool=="synthesize_time_series" else ["orders"]}
     if tool=="shap_analysis":
@@ -194,7 +197,7 @@ def test_actual_preview_preserves_original_integer_float_and_null(engine):
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     value=1.1234567890123457
-    loop.context.workspace.add("orders",pd.DataFrame({"integer":[9_000_000_000_000_000_001],"value":[value],"missing":[None]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"integer":[9_000_000_000_000_000_001],"value":[value],"missing":[None]}))
     rid,result=execute(loop,"preview_data",{"name":"orders","n":1})
     assert result["data"]==[{"integer":9_000_000_000_000_000_001,"value":value,"missing":None}]
     claim=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["data"])
@@ -352,7 +355,8 @@ def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unasse
     from data_agent.llm.request_policy import RequestCapacityError, resolve_request_budget
     from copy import copy
     from data_agent.agent.publication.service import PublicationService
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.support.source_units import unit_request as request
+    from tests.support.publication_runtime import draft
     loop,cfg=engine
     request(loop,'当前合计并解释',{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     loop.context.analysis_state.answer_requirements[-1]['purposes']=['interpretation']
@@ -378,7 +382,7 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     from data_agent.tools.data_io import export_data
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.session.history import load_canonical_history
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     loop,cfg=engine
     source=tmp_path/'original.csv'
     source.write_text('amount\n10\n20\n',encoding='utf-8')
@@ -418,13 +422,16 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
     scope={"datasets":["orders"],"metrics":["amount"]}
     scope.update({"quantity":"mean"} if product=="mean" else {"parameters":{"forecast_periods":3}})
-    plan=_s1_register(loop,"交付amount均值" if product=="mean" else "交付amount未来三期预测",[{"kind":"measurement" if product=="mean" else "forecast","scope":scope}])
+    declared=_s1_register(loop,"交付amount均值" if product=="mean" else "交付amount未来三期预测",[{"kind":"measurement" if product=="mean" else "forecast","scope":scope}])
     rid,result=execute(loop,"distribution_analysis" if product=="mean" else "forecast",{"name":"orders","columns":"amount"} if product=="mean" else {"name":"orders","target_col":"amount","date_col":"day","periods":3})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    from data_agent.agent.publication.facts import load_execution_binding
+    dispatch=load_execution_binding(loop.context,receipt)
+    assert dispatch['method']==receipt['tool_name'] and dispatch['method_parameters']==receipt['arguments']
+    assert declared['requirement_ids'][0] in receipt['requirement_ids']
     snapshot=component_snapshot(loop); req=snapshot.as_dict()["requirements"][0]
     assert req["gap"] is None,req
     claims=[c for c in snapshot.as_dict()["claims"] if c["id"] in req["claim_ids"]]
@@ -437,66 +444,31 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     assert all(str(v) in body for v in ([15.5] if product=="mean" else [31,32,33]))
 
 
-def test_s1_factual_step_with_open_obligation_unlocks_real_dependent_calculation(engine):
-    from data_agent.session.task_manager import task_manager
-    from tests.test_trusted_publication_runtime import draft
+def test_actual_calculation_does_not_close_the_original_open_explanation(engine):
+    from tests.support.publication_runtime import _NativeProductModel,native_tool_receipt,draft
     loop,_=engine
-    _s1_register(loop,"记录数、解释与amount均值",[
-        {"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}},
-        {"kind":"interpretation","scope":{"datasets":["orders"]}},
-        {"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}},
-    ],dependencies=True)
-    execute(loop,"describe_dataset",{"name":"orders"})
-    tasks=task_manager.list_active_for_scope(session_id=loop.session_id)
-    assert next(t for t in tasks if t["step_id"]=="s1_0")["status"]=="completed",tasks
-    assert next(t for t in tasks if t["step_id"]=="s1_1")["status"]=="in_progress",tasks
-    execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
+    original='记录数、解释与amount均值'
+    explanation={'kind':'interpretation','scope':{'datasets':['orders']}}
+    _s1_register(loop,original,[
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},
+        {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}])
+    reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False)
+    loop.auxiliary_llm_client=reviewer
+    rid,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['orders'],
+        'obligations':[dict(explanation,source_text=original)]})
+    assert rid and started['status']=='started'
+    _,count=execute(loop,'describe_dataset',{'name':'orders'})
+    assert count['shape']['rows']==12
+    _,statistics=execute(loop,'distribution_analysis',{'name':'orders','columns':'amount'})
+    assert statistics['amount']['mean']==15
     snapshot=component_snapshot(loop)
-    assert snapshot.as_dict()["requirements"][0]["open_purposes"]==["interpretation"]
-    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
-    assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
-
-
-@pytest.mark.parametrize("save_failure",[False,True])
-def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engine,monkeypatch,save_failure):
-    from copy import deepcopy
-    from data_agent.tools.registry import registry
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.products import collect_products
-    from data_agent.session.task_manager import task_manager
-    loop,_=engine
-    _s1_register(loop,"amount均值及必要原表",[{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}])
-    rid,_=execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
-    state=loop.context.analysis_state;before=deepcopy(state.tool_receipts)
-    original=deepcopy(state.answer_requirements[0]["necessary_deliveries"])
-    plan=deepcopy(state.analysis_plan);plan["requirement_revision"]=state.requirement_revision
-    plan["method_plan"][0]["required_deliveries"]=[{"id":d["id"]} for d in original]+[{"requirement_id":state.answer_requirements[0]["id"],"kind":"table","label":"Amount distribution table","scope":{"datasets":["orders"],"metrics":["amount"]}}]
-    if save_failure:
-        saved=deepcopy((state.answer_requirements,state.requirement_revision,state.analysis_plan))
-        task_bytes={p.name:p.read_bytes() for p in task_manager.dir.glob("*.json")}
-        monkeypatch.setattr(state,"save",lambda: (_ for _ in ()).throw(OSError("append save failed")))
-        from data_agent.tools.analysis_flow import commit_analysis_plan
-        with pytest.raises(OSError,match='append save failed'):commit_analysis_plan(plan)
-        assert (state.answer_requirements,state.requirement_revision,state.analysis_plan)==saved
-        assert state.tool_receipts==before
-        assert {p.name:p.read_bytes() for p in task_manager.dir.glob("*.json")}==task_bytes
-        return
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    response=commit_analysis_plan(plan)
-    assert "error" not in response,response
-    assert state.tool_receipts==before
-    additions=state.answer_requirements[0]["delivery_additions"]
-    assert additions[-1]["retained_ids"]==[original[0]["id"]] and len(additions[-1]["added_ids"])==1
-    new_id=additions[-1]["added_ids"][0]
-    claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id)
-    projection=project_deliveries(state.answer_requirements,claims,artifacts,product_gaps=gaps)[1]
-    assert projection[original[0]["id"]]["gap"] is None
-    assert projection[new_id]["gap"]["status"]=="not_computed"
-    task=next(t for t in task_manager.list_active_for_scope(session_id=loop.session_id) if t["step_id"]=="s1_0")
-    assert task["status"]=="in_progress"
-    execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
-    assert component_snapshot(loop).as_dict()["requirements"][0]["gap"] is None
-    assert state.tool_receipts[0]==before[0]
+    origins=snapshot.as_dict()['requirements'][0]['obligation_origins']
+    assert any(o.get('proposed_delivery',{}).get('kind')=='interpretation' for o in origins)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections',[]))
+    assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'
+    assert len(reviewer.audit_requests)==1
+    assert any(p['kind']=='request' and p['text']==original for p in reviewer.audit_requests[0]['parts'].values())
+    assert not hasattr(loop.context.analysis_state,'analysis_plan')
 
 
 @pytest.mark.parametrize("fault",["parameter","internal_contract","post_dispatch"])
@@ -504,7 +476,7 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
     spec={"kind":"forecast","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":{"forecast_periods":3}}}
     _s1_register(loop,"交付未来三期amount",[spec])
     if fault=="post_dispatch":
@@ -528,9 +500,11 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
     if fault=="internal_contract":
         assert native_calls and all(c['session_id']==loop.session_id and c['receipt_id']==rid for c in native_calls)
     if fault=="post_dispatch":
-        assert req["gap"]["status"]=="not_computed" and not req["claim_ids"]
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert _declared_delivery_gap(loop)=='not_computed' and not req['claim_ids']
     else:
-        assert req["gap"]["status"]=="failed",req
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert _declared_delivery_gap(loop)=='failed',req
         assert ("product_scope_mismatch" if fault=="parameter" else "result_contract_mismatch") in req["gap"]["reason"]
         assert "没有实际预测序列" not in req["gap"]["reason"]
 
@@ -544,7 +518,7 @@ def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_trun
     from data_agent.agent.publication.contracts import encode
     loop,cfg=engine
     frame=pd.DataFrame({"amount":range(3000),"label":["字段"*30+str(i) for i in range(3000)]})
-    loop.context.workspace.add("orders",frame)
+    persist_original_data(loop,"orders",frame)
     params={"topn_sort_by":"amount","topn_ascending":False,"topn_n":3000,"topn_columns":["amount","label"],"topn_output":"records"}
     _s1_register(loop,"完整交付3000条原值，不截断",[{"kind":"table","scope":{"datasets":["orders"],"metrics":["amount","label"],"parameters":params}}])
     execute(loop,"top_n",{"name":"orders","n":3000});snapshot=component_snapshot(loop);before=snapshot.as_dict()
@@ -570,12 +544,12 @@ def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_trun
 
 
 def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine):
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from data_agent.agent.publication.runtime import model_publication_context
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.deliveries import project_deliveries
     loop,_=engine
-    request(loop,"报告当前合计并解释",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}},purposes=["interpretation"])
+    request(loop,"报告当前合计并解释",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}})
     execute(loop,"describe_dataset",{"name":"orders"})
     claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
     state=loop.context.analysis_state
@@ -583,7 +557,16 @@ def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine)
     binding={'claim_ids':list(dict.fromkeys(cid for delivery in state.answer_requirements[0]['necessary_deliveries']
         for cid in projection[delivery['id']]['claim_ids'])),'context_claim_ids':[c['id'] for c in claims],
         'open_purposes':['interpretation']}
-    snapshot=component_snapshot(loop,bindings={state.answer_requirements[0]['id']:binding});host=snapshot.as_dict()
+    # This is a pure packing component, separate from the canonical runtime
+    # snapshot: all facts still come from actual native receipts.
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    actual=component_snapshot(loop).as_dict()
+    requirement=deepcopy(actual['requirements'][0]);requirement.update(binding)
+    snapshot=freeze_host_snapshot(session_id=loop.session_id,turn_id=actual['turn_id'],
+        history_revision=actual['history_revision'],requirement_revision=actual['requirement_revision'],mode='analysis',
+        requirements=[requirement],claims=actual['claims'],artifacts=actual['artifacts'],effects=actual['effects'],
+        data_identities=actual['data_identities'],uses_result_context=True)
+    host=snapshot.as_dict()
     view=model_publication_context(host,state,host['requirements'][0],rows=rows,projection=projection,
         completed_detail={'claim':set(),'artifact':set(),'effect':set()})
     needed=set(host["requirements"][0]["context_claim_ids"])

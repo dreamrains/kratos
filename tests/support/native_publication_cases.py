@@ -1,4 +1,4 @@
-"""Shared setup for native publication plans, operation effects, and receipt observations."""
+"""Shared authored obligations, operation effects, and receipt observations."""
 
 import json
 
@@ -13,12 +13,14 @@ def _save_native_case_observation(tmp_path,loop,name,**observations):
         stream.write('\n')
 
 
-def _s1_register(loop, content, specs, *, dependencies=False):
-    # Unit plan/algorithm setup, not a model/public-entry acceptance fixture.
+def _s1_register(loop, content, specs):
+    # Unit method setup with independently authored obligations on a real root.
     from data_agent.session.history import save_session,load_canonical_history
-    from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
+    from data_agent.agent.request_context import ensure_request_root
+    from tests.support.publication_runtime import declare_review_original
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
+    loop._reset_turn_tracking()
     state=loop.context.analysis_state
     request_id='s1_original_'+str(len(loop.messages))
     loop.messages.append({"role":"user","content":content,"request_id":request_id})
@@ -26,22 +28,18 @@ def _s1_register(loop, content, specs, *, dependencies=False):
     loop._last_jsonl_idx=len(loop.messages)
     datasets=sorted({n for s in specs for n in s.get("scope",{}).get("datasets",[])})
     purposes=list(dict.fromkeys(s['kind'] for s in specs if s['kind'] in {'knowledge','interpretation','limitation','conditional_action'}))
-    ids=install_requirement_fixtures(state,[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),request_id,content,
-        semantic_kind='result',business_scope={'datasets':datasets} if datasets else {},attributes={'purposes':purposes} if purposes else {})])
+    root=ensure_request_root(loop)
+    root['purposes']=purposes
+    ids=[root['id']]
+    declare_review_original(loop,original=content)
     for dataset in datasets:
         _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
-    declarations=[dict(s,requirement_id=ids[0],label="Required product "+str(i)) for i,s in enumerate(specs) if s["kind"] not in {"knowledge","interpretation","limitation","conditional_action"}]
-    groups=[declarations[:-1],declarations[-1:]] if dependencies else [declarations]
-    steps=[{"step_id":"s1_"+str(i),"goal":"Produce declared result","expected_output":"Declared business product","evidence_requirements":["native_receipt"],"dataset_inputs":sorted({n for d in group for n in d.get("scope",{}).get("datasets",[])}),"required_deliveries":group,**({"required_evidence_step_ids":["s1_0"]} if i else {})} for i,group in enumerate(groups)]
-    # Algorithm/proof fixture already owns canonical requirements and records;
-    # use their original internal plan owner. The new public main proposal is
-    # exercised separately through actual SDK/App tests, not a revived v2 API.
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    result=commit_analysis_plan({"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":content,"method_plan":steps,"visualization_strategy":[]})
-    assert result['plan']['id'] and result['workflow']['task_ids'],result
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declarations=declare_goal_deliveries(loop,[(ids[0],spec['kind'],spec.get('scope',{})) for spec in specs
+        if spec['kind'] not in {'knowledge','interpretation','limitation','conditional_action'}])
     loop.context.turn_requirement_ids=ids
-    loop._auto_save()  # Real persisted input identity before receipt sealing and dependent-step reconciliation.
-    return result['plan']
+    loop._auto_save()
+    return {'requirement_ids':ids,'deliveries':declarations,'original_text':content}
 
 
 def _operation_spec(tool,args,datasets=()):

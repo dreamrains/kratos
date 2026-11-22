@@ -141,7 +141,6 @@ def test_p7_prediction_is_bound_to_its_source(engine,include_b,text,should_rejec
 ])
 def test_p7_relation_must_satisfy_target_predicate(metric, delta, relation, expected, record_property):
     state = AnalysisSessionState(session_id="p7_hypothesis_oracle", data_state="data_loaded")
-    state.analysis_plan = {"id": "plan_p7"}
     state.dataset_contracts = [{
         "dataset": "sales",
         "field_roles": {"date": ["date"], "metrics": ["revenue", "orders"]},
@@ -151,7 +150,7 @@ def test_p7_relation_must_satisfy_target_predicate(metric, delta, relation, expe
     assert target["claim"] == "revenue changed between the compared periods in sales."
     observed = "increased" if delta > 0 else "flat"
     evidence = {
-        "id": "ev_p7", "dataset": "sales", "plan_id": "plan_p7",
+        "id": "ev_p7", "dataset": "sales", "business_requirement_id":"component_original_business",
         "claim": f"{metric} delta is {delta} in the compared periods.",
         "result_summary": f"{metric}: before=100, after={100 + delta}",
         "method": "compare_periods",
@@ -228,7 +227,6 @@ def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):
 
 def _p7_relation_state():
     state = AnalysisSessionState(session_id="p7r2_predicates", data_state="data_loaded")
-    state.analysis_plan = {"id": "plan_p7"}
     state.dataset_contracts = [{
         "dataset": "sales",
         "field_roles": {"date": ["date"], "metrics": ["revenue", "orders"]},
@@ -239,7 +237,7 @@ def _p7_relation_state():
 
 def _p7_relation_evidence(target_id, metric, delta, relation, observed, *, method="compare_periods"):
     return {
-        "id": "ev_p7r2", "dataset": "sales", "plan_id": "plan_p7",
+        "id": "ev_p7r2", "dataset": "sales", "business_requirement_id":"component_original_business",
         "claim": f"{metric} delta is {delta}.",
         "result_summary": f"{metric}: {delta}",
         "method": method,

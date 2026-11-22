@@ -122,7 +122,7 @@ def test_skills_catalog_unreadable_or_unverified_source_is_not_empty_success(eng
 
 @pytest.mark.parametrize('kind',['measurement','forecast','chart','fit','series','scenario'])
 def test_skills_catalog_cannot_borrow_dataset_or_method_authority(kind):
- from data_agent.agent.analysis_plan_contracts import delivery_schema
+ from data_agent.agent.delivery_contracts import delivery_schema
  from jsonschema import Draft7Validator
  value=_skills_catalog_spec();value['kind']=kind
  if kind=='measurement':value['scope']['quantity']='count'
@@ -131,7 +131,7 @@ def test_skills_catalog_cannot_borrow_dataset_or_method_authority(kind):
 
 @pytest.mark.parametrize('fault',['datasets','metrics','quantity','no_scope','wrong_scope','wrong_output'])
 def test_skills_catalog_scope_requires_exact_metadata_only_boundary(fault):
- from data_agent.agent.analysis_plan_contracts import validate_business_scope
+ from data_agent.agent.delivery_contracts import validate_business_scope
  scope=_skills_catalog_spec()['scope']
  if fault=='datasets':scope['datasets']=['orders']
  elif fault=='metrics':scope['metrics']=['amount']
@@ -365,7 +365,7 @@ def test_conv_export_normal_guard_requires_matching_operation_before_writing(eng
 
 @pytest.mark.parametrize('kind',['measurement','table','fit','forecast','chart'])
 def test_conv_export_effect_cannot_be_used_as_data_fact(kind):
- from data_agent.agent.analysis_plan_contracts import validate_business_scope
+ from data_agent.agent.delivery_contracts import validate_business_scope
  scope={'operation':{'action':'export_conversation','arguments':{'format':'html'}}}
  with pytest.raises(ValueError):validate_business_scope(scope,required=True,measurement=kind=='measurement',metadata=kind=='table')
 

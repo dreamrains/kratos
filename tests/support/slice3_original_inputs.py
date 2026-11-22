@@ -133,15 +133,11 @@ def _n_audit_response(q,dispositions,*,originals,coverage_outcome,coverage_kind=
     return Response(text=encode(dict(command='submit_review',decisions=decisions)))
 
 
-def _h_scope_formal_plan(loop,route,names,marker):
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    state=loop.context.analysis_state
+def declare_hypothesis_duties(loop,route,names,marker):
+    """Independent original hypothesis declarations; no execution plan."""
+    from tests.support.plan_inputs import declare_goal_deliveries
     rid=loop.context.turn_requirement_ids[0]
-    raw={'contract_version':'stage3c0b.v2','requirement_revision':state.requirement_revision,'goal':marker,'visualization_strategy':[], 'method_plan':[{'step_id':'hypothesis_'+marker,'goal':marker,'expected_output':'当前原件假设关系','dataset_inputs':names,'combination_mode':'independent','dataset_contract_ids':[c['id'] for c in state.dataset_contracts if c.get('dataset') in names],'evidence_requirements':['original current receipt'],'required_deliveries':[{'requirement_id':rid,'kind':'hypothesis','scope':{'datasets':[name],'metrics':['amount']},'label':'当前'+name+'假设'} for name in names]}]}
-    assert registry.get('record_analysis_plan') is None
-    parsed=commit_analysis_plan(raw)['plan']
-    assert parsed['id']
-    return parsed
+    return declare_goal_deliveries(loop,[(rid,'hypothesis',{'datasets':[name],'metrics':['amount']}) for name in names])
 
 
 def _original_cp_numeric_input():

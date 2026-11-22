@@ -24,7 +24,6 @@ def test_commit_retains_only_the_original_independent_file_delivery(engine, lost
     author = _NativeProductModel(prompt, None, tool, paths[1],
                                  [_file_spec(tool, **p) for p in paths], [(tool, paths[0])],
                                  batch_actions=True)
-    author.bind_new_business = False
     app, manager = _app(author, deepcopy(author))
     original_commit = runtime._commit
     attempted = []

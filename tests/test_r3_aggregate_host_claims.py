@@ -258,7 +258,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
         assert "账面净收益："+str(expected) in body
 
 
-@pytest.mark.parametrize("fault",["none","changed_source","missing_answer","plan_changed_during_commit"])
+@pytest.mark.parametrize("fault",["none","changed_source","missing_answer","dispatch_changed_during_commit"])
 def test_presentation_continuation_requires_published_same_plan_and_source(engine,tmp_path,monkeypatch,fault):
     from data_agent.agent.context import use_agent_context
     from copy import deepcopy
@@ -284,11 +284,12 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     model.terminal_content=[{'purpose':'interpretation','text':'金额和记录计数属于不同口径；当前观测仍不能确定未来行动阈值。'}]
     loop.client=loop.auxiliary_llm_client=model
     attempted=[];original_commit=runtime._commit
-    if fault=='plan_changed_during_commit':
+    if fault=='dispatch_changed_during_commit':
         def changed_before_commit(owner,message,body):
             assert has_number(body,'amount_sum',20.0)
             before=load_canonical_history(owner.session_id)
-            owner.context.analysis_state.analysis_plan={'id':'changed_plan'}
+            receipt=next(r for r in owner.context.analysis_state.tool_receipts if r.get('execution_binding_ref'))
+            receipt['execution_binding_ref']['sha256']='sha256:'+'0'*64
             refusal=original_commit(owner,message,body)
             attempted.append(refusal)
             assert refusal and load_canonical_history(owner.session_id)==before
@@ -297,7 +298,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     result=observed_turn(loop,'请改成分析师表达，保留同一限制。')
     assert loop.context.analysis_state.tool_receipts==receipts
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
-    if fault=='plan_changed_during_commit':
+    if fault=='dispatch_changed_during_commit':
         assert attempted and len(loop.context.analysis_state.accepted_answers)==1,result
     else:
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])

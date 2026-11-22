@@ -11,8 +11,10 @@ from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.agent.analysis_state import AnalysisSessionState, analysis_state_summary
 from data_agent.agent.loop import AgentLoop
 from data_agent.llm.client import Response, ToolCall
-from data_agent.session.task_manager import TaskManager
 from data_agent.session.workspace import Workspace
+from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+from tests.support.scoped_context import scoped_context
+from tests.support.workspace_scope import authorize_scope,observe_probe
 from data_agent.tools.registry import ToolCapability, ToolDefinition, ToolResult, registry
 
 
@@ -25,38 +27,6 @@ def _isolate_request_storage(tmp_path, monkeypatch):
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
     monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
-
-
-def _scoped_task(
-    manager: TaskManager,
-    *,
-    session_id: str = "s1",
-    project_name: str = "",
-    datasets: list[str] | None = None,
-    contracts: list[str] | None = None,
-    mode: str = "single",
-    step_id: str = "step_banner",
-) -> dict:
-    plan = manager.create_plan(
-        session_id=session_id,
-        project_name=project_name,
-        goal="Analyze banner",
-        source="analysis_plan",
-    )
-    task = manager.create(
-        "Analyze banner",
-        session_id=session_id,
-        project_name=project_name,
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        analysis_plan_id="analysis_plan_banner",
-        step_id=step_id,
-        dataset_inputs=datasets if datasets is not None else ["banner"],
-        dataset_contract_ids=contracts if contracts is not None else ["contract_banner"],
-        combination_mode=mode,
-    )
-    manager.update(task["id"], status="in_progress")
-    return task
 
 
 def _install_tool(monkeypatch, name, func, parameters, capability):
@@ -72,72 +42,15 @@ def _install_tool(monkeypatch, name, func, parameters, capability):
         monkeypatch.setitem(registry._capabilities, name, capability)
 
 
-def test_current_execution_scope_selects_unique_in_progress_task(tmp_path):
-    from data_agent.agent.execution_scope import current_execution_scope
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    task = _scoped_task(manager, datasets=["  banner  ", ""], contracts=[" contract_banner "])
-
-    scope = current_execution_scope(manager, "s1")
-
-    assert scope.active is True
-    assert scope.task_id == task["id"]
-    assert scope.step_id == "step_banner"
-    assert scope.combination_mode == "single"
-    assert scope.allowed_datasets == {"banner"}
-    assert scope.dataset_contract_ids == {"contract_banner"}
+    observe_probe(monkeypatch,name)
 
 
-def test_failed_computation_advances_only_independent_tasks_without_forging_success(tmp_path):
-    """R3 M02 completed two steps in one tool round, then lost task scope."""
-    from data_agent.agent.execution_scope import resolve_workspace_scope
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    plan = manager.create_plan(session_id="m02", source="analysis_plan")
-    common = {"session_id": "m02", "plan_id": plan["id"], "analysis_plan_id": "ap_m02"}
-    first = manager.create("Observe", step_id="s1", dataset_inputs=["retention"], **common)
-    second = manager.create("Fit", step_id="s2", dataset_inputs=["retention"], **common)
-    final = manager.create("Synthesize", step_id="s3", combination_mode="synthesis", **common)
-    manager.update(first["id"], addBlocks=[final["id"]])
-    manager.update(second["id"], addBlocks=[final["id"]])
-    manager.start_next_ready_stage3c0b_task(session_id="m02")
-
-    assert manager.update(first["id"], status="completed") is None
-    assert resolve_workspace_scope(manager, "m02").task_id == first["id"]
-    manager.update(first["id"], status="failed")
-    assert resolve_workspace_scope(manager, "m02").task_id == second["id"]
-    assert manager.get(final["id"])["blockedBy"] == [first["id"],second["id"]]
-
-    assert manager.update(second["id"], status="completed") is None
-    manager.update(second["id"], status="failed")
-    scope = resolve_workspace_scope(manager, "m02")
-    assert scope.phase == "error"
-    assert manager.get(final["id"])["status"] == "pending"
-    assert manager.get(final["id"])["blockedBy"] == [first["id"],second["id"]]
 
 
-def test_manual_completion_does_not_cross_session_or_plan(tmp_path):
-    from data_agent.agent.execution_scope import resolve_workspace_scope
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    first = _scoped_task(manager, session_id="first")
-    other = _scoped_task(manager, session_id="other", datasets=["other_data"])
-    assert manager.update(first["id"], status="completed") is None
-    manager.update(first["id"], status="failed")
-
-    assert resolve_workspace_scope(manager, "first").phase == "synthesis"
-    assert resolve_workspace_scope(manager, "other").task_id == other["id"]
 
 
-def test_manual_completion_does_not_advance_legacy_tasks_without_active_plan(tmp_path):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    first = manager.create("old step", session_id="legacy", analysis_plan_id="old", step_id="s1")
-    second = manager.create("old pending", session_id="legacy", analysis_plan_id="old", step_id="s2")
-    manager.update(first["id"], status="in_progress")
 
-    manager.update(first["id"], status="completed")
 
-    assert manager.get(second["id"])["status"] == "pending"
 
 
 def test_execution_scope_is_immutable_and_has_independent_sets():
@@ -151,133 +64,63 @@ def test_execution_scope_is_immutable_and_has_independent_sets():
         first.active = True
 
 
-def test_no_in_progress_or_legacy_in_progress_task_keeps_scope_inactive(tmp_path):
-    from data_agent.agent.execution_scope import current_execution_scope
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    legacy = manager.create("Legacy task", session_id="s1")
-    manager.update(legacy["id"], status="in_progress")
-
-    scope = current_execution_scope(manager, "s1")
-
-    assert scope.active is False
-    assert scope.error_type == ""
-
-
-def test_multiple_in_progress_stage3c0b_tasks_fail_closed(tmp_path):
-    from data_agent.agent.execution_scope import current_execution_scope
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
-    second = manager.create(
-        "Analyze IAP",
-        session_id="s1",
-        plan_id=manager.get_active_plan_id("s1"),
-        analysis_plan_id="analysis_plan_banner",
-        step_id="step_iap",
-        dataset_inputs=["iap"],
-    )
-    manager.update(second["id"], status="in_progress")
-
-    scope = current_execution_scope(manager, "s1")
-
-    assert scope.active is False
-    assert scope.error_type == "multiple_in_progress_tasks"
-    assert "only one" in scope.message.lower()
-
-
-def test_scope_isolated_by_session_and_project(tmp_path):
-    from data_agent.agent.execution_scope import current_execution_scope
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, session_id="s1", project_name="p1", datasets=["banner"])
-    _scoped_task(manager, session_id="s1", project_name="p2", datasets=["iap"], step_id="step_iap")
-
-    scope = current_execution_scope(manager, "s1", "p1")
-
-    assert scope.allowed_datasets == {"banner"}
-    assert scope.step_id == "step_banner"
-
-
 def test_dataset_guard_blocks_unbound_dataset_and_allows_bound_dataset(tmp_path):
-    from data_agent.agent.execution_scope import ensure_dataset_allowed_for_current_task
+    from data_agent.agent.execution_scope import ensure_dataset_for_snapshot
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(['banner']))
 
-    blocked = ensure_dataset_allowed_for_current_task(manager, "s1", dataset="iap")
-    allowed = ensure_dataset_allowed_for_current_task(manager, "s1", dataset=" banner ")
+    blocked = ensure_dataset_for_snapshot(snapshot, dataset="iap")
+    allowed = ensure_dataset_for_snapshot(snapshot, dataset=" banner ")
 
     assert blocked.allowed is False
-    assert blocked.error_type == "dataset_outside_current_task_scope"
+    assert blocked.error_type == "dataset_outside_request_scope"
     assert allowed.allowed is True
 
 
-def test_dataset_guard_blocks_synthesis_from_raw_dataset(tmp_path):
-    from data_agent.agent.execution_scope import ensure_dataset_allowed_for_current_task
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, mode="synthesis")
-
-    result = ensure_dataset_allowed_for_current_task(manager, "s1", dataset="banner")
-
-    assert result.allowed is False
-    assert result.error_type == "synthesis_cannot_read_raw_dataset"
-
-
 def test_run_python_get_dataset_cannot_read_unbound_dataset(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
     import data_agent.tools.sandbox as sandbox
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
     ws = Workspace()
     ws.add("banner", pd.DataFrame({"value": [1]}))
     ws.add("iap", pd.DataFrame({"secret": [9876]}))
     monkeypatch.setattr(sandbox, "workspace", ws)
     ctx = AgentContext(session_id="s1", workspace=ws)
 
-    with use_agent_context(ctx):
+    with scoped_context(ctx, datasets=["banner"]):
         payload = json.loads(sandbox.run_python("result={'value':int(get_dataset('iap')['secret'].iloc[0])}",inputs=['iap'],outputs=[{'key':'value','kind':'measurement'}]))
 
-    assert "dataset_outside_current_task_scope" in payload.get("result", "")
+    assert "dataset_outside_request_scope" in payload.get("result", "")
     assert "9876" not in payload.get("result", "")
 
 
-def test_run_python_get_dataset_blocks_raw_reads_during_synthesis(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
+def test_run_python_cannot_read_without_an_allowed_source(tmp_path, monkeypatch):
     import data_agent.tools.sandbox as sandbox
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=[], mode="synthesis")
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset([]))
     ws = Workspace()
     ws.add("banner", pd.DataFrame({"secret": [9876]}))
     monkeypatch.setattr(sandbox, "workspace", ws)
     ctx = AgentContext(session_id="s1", workspace=ws)
 
-    with use_agent_context(ctx):
+    with scoped_context(ctx, datasets=[]):
         payload = json.loads(sandbox.run_python("result={'value':int(get_dataset('banner')['secret'].iloc[0])}",inputs=['banner'],outputs=[{'key':'value','kind':'measurement'}]))
 
-    assert "synthesis_cannot_read_raw_dataset" in payload.get("result", "")
+    assert "dataset_outside_request_scope" in payload.get("result", "")
     assert "9876" not in payload.get("result", "")
 
 
-def test_run_python_get_dataset_keeps_allowed_and_inactive_reads_working(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
+def test_run_python_keeps_independently_allowed_reads_working(tmp_path, monkeypatch):
     import data_agent.tools.sandbox as sandbox
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
     ws = Workspace()
     ws.add("banner", pd.DataFrame({"value": [42]}))
     ws.add("iap", pd.DataFrame({"value": [84]}))
 
-    with use_agent_context(AgentContext(session_id="s1", workspace=ws)):
+    with scoped_context(AgentContext(session_id="s1", workspace=ws), datasets=["banner"]):
         allowed = json.loads(sandbox.run_python("result={'value':int(get_dataset('banner')['value'].iloc[0])}",inputs=['banner'],outputs=[{'key':'value','kind':'measurement'}]))
-    with use_agent_context(AgentContext(session_id="legacy", workspace=ws)):
+    with scoped_context(AgentContext(session_id="legacy", workspace=ws), datasets=["iap"]):
         inactive = json.loads(sandbox.run_python("result={'value':int(get_dataset('iap')['value'].iloc[0])}",inputs=['iap'],outputs=[{'key':'value','kind':'measurement'}]))
 
     assert allowed["result_data"] == {"value":42}
@@ -290,19 +133,16 @@ def test_run_python_get_dataset_keeps_allowed_and_inactive_reads_working(tmp_pat
 
 
 def test_interpret_dataset_does_not_scan_unbound_datasets(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
     import data_agent.tools.data_understand as data_understand
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
     ws = Workspace()
     ws.add("banner", pd.DataFrame({"user_id": [1, 2], "value": [10, 20]}))
     ws.add("iap", pd.DataFrame({"user_id": [1, 2], "secret": [9876, 9877]}))
     monkeypatch.setattr(data_understand, "workspace", ws)
     monkeypatch.setattr("data_agent.tools._utils.workspace", ws)
 
-    with use_agent_context(AgentContext(session_id="s1", workspace=ws)):
+    with scoped_context(AgentContext(session_id="s1", workspace=ws), datasets=["banner"]):
         result = data_understand.interpret_dataset("banner")
 
     assert isinstance(result, ToolResult)
@@ -311,13 +151,10 @@ def test_interpret_dataset_does_not_scan_unbound_datasets(tmp_path, monkeypatch)
     assert "iap" not in result.summary
 
 
-def test_interpret_dataset_blocks_synthesis_before_inspecting_data(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
+def test_interpret_dataset_rejects_before_inspecting_an_unallowed_source(tmp_path, monkeypatch):
     import data_agent.tools.data_understand as data_understand
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=[], mode="synthesis")
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset([]))
     ws = Workspace()
     ws.add("banner", pd.DataFrame({"secret": [9876]}))
     monkeypatch.setattr(data_understand, "workspace", ws)
@@ -329,28 +166,25 @@ def test_interpret_dataset_blocks_synthesis_before_inspecting_data(tmp_path, mon
         lambda df: inspected.append(df) or {},
     )
 
-    with use_agent_context(AgentContext(session_id="s1", workspace=ws)):
+    with scoped_context(AgentContext(session_id="s1", workspace=ws), datasets=[]):
         result = data_understand.interpret_dataset("banner")
 
     payload = json.loads(result)
-    assert payload["error_type"] == "synthesis_cannot_read_raw_dataset"
+    assert payload["error_type"] == "dataset_outside_request_scope"
     assert inspected == []
 
 
 def test_interpret_dataset_keeps_relationships_within_allowed_scope(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
     import data_agent.tools.data_understand as data_understand
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner", "iap"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner", "iap"]))
     ws = Workspace()
     ws.add("banner", pd.DataFrame({"user_id": [1, 2], "value": [10, 20]}))
     ws.add("iap", pd.DataFrame({"user_id": [1, 2], "value": [30, 40]}))
     monkeypatch.setattr(data_understand, "workspace", ws)
     monkeypatch.setattr("data_agent.tools._utils.workspace", ws)
 
-    with use_agent_context(AgentContext(session_id="s1", workspace=ws)):
+    with scoped_context(AgentContext(session_id="s1", workspace=ws), datasets=["banner", "iap"]):
         result = data_understand.interpret_dataset("banner")
 
     assert isinstance(result, ToolResult)
@@ -362,11 +196,7 @@ def test_interpret_dataset_keeps_relationships_within_allowed_scope(tmp_path, mo
 
 
 def test_single_tool_guard_blocks_before_registry_execution(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(['banner']))
     called = []
     capability = ToolCapability("data.test_read", category="data_view")
     _install_tool(
@@ -379,20 +209,20 @@ def test_single_tool_guard_blocks_before_registry_execution(tmp_path, monkeypatc
     loop = AgentLoop(client=object(), session_id="s1")
     tc = ToolCall(id="tc_single", name="scope_test_read", arguments={"name": "iap"})
 
+    for source_name in ['banner']:
+        if not loop.context.workspace._publication_dataset_exists(source_name):loop.context.workspace.add(source_name,pd.DataFrame({'scope_input':[1]}))
+    authorize_scope(loop,datasets=['banner'])
+    assert "dataset_outside_request_scope" in loop._current_execution_scope_guard(tc.name,dict(tc.arguments))
     result = loop._invoke_tool(tc,0,kernel_request_frame(loop,[(tc).name]));events=result
 
-    assert any(e["type"]=="error" for e in result)
+    assert not any(e["type"]=="error" for e in result)
     assert called == []
     payload = next(e["issue"] for e in events if e["type"]=="tool_issue")
-    assert payload["code"] == "dataset_outside_current_task_scope"
+    assert payload["code"] == "execution_not_authorized"
 
 
 def test_streaming_tool_guard_blocks_before_registry_execution(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(['banner']))
     called = []
     capability = ToolCapability("data.test_stream_read", category="data_view")
     _install_tool(
@@ -406,19 +236,19 @@ def test_streaming_tool_guard_blocks_before_registry_execution(tmp_path, monkeyp
     loop.context.analysis_state = None
     tc = ToolCall(id="tc_stream", name="scope_test_stream_read", arguments={"name": "iap"})
 
+    for source_name in ['banner']:
+        if not loop.context.workspace._publication_dataset_exists(source_name):loop.context.workspace.add(source_name,pd.DataFrame({'scope_input':[1]}))
+    authorize_scope(loop,datasets=['banner'])
+    assert "dataset_outside_request_scope" in loop._current_execution_scope_guard(tc.name,dict(tc.arguments))
     events=list(loop._process_tool_calls(kernel_response(loop,[tc]), round_num=1))
 
     assert called == []
     payload = next(e["issue"] for e in events if e["type"]=="tool_issue")
-    assert payload["code"] == "dataset_outside_current_task_scope"
+    assert payload["code"] == "execution_not_authorized"
 
 
 def test_parallel_guard_validates_every_dataset_argument(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
     called = []
     capability = ToolCapability("analysis.test_compare", category="relationship")
     _install_tool(
@@ -448,11 +278,15 @@ def test_parallel_guard_validates_every_dataset_argument(tmp_path, monkeypatch):
         ),
     ]
 
+    for source_name in ["banner"]:
+        if not loop.context.workspace._publication_dataset_exists(source_name):loop.context.workspace.add(source_name,pd.DataFrame({'scope_input':[1]}))
+    authorize_scope(loop,datasets=["banner"])
+    assert "dataset_outside_request_scope" in loop._current_execution_scope_guard(calls[0].name,dict(calls[0].arguments))
     events = list(loop._process_tool_calls(kernel_response(loop,calls),round_num=1))
     outputs={m['tool_call_id']:m['content'] for m in loop.messages if m.get('role')=='tool' and m.get('name')!='tool_search'}
 
     assert called == [("banner", "banner")]
-    assert next(e["issue"]["code"] for e in events if e["type"]=="tool_issue" and e["tool_call_id"]=="tc_parallel_1") == "dataset_outside_current_task_scope"
+    assert next(e["issue"]["code"] for e in events if e["type"]=="tool_issue" and e["tool_call_id"]=="tc_parallel_1") == "execution_not_authorized"
     assert outputs['tc_parallel_2'] == "executed"
     assert len([e for e in events if e['type']=='tool_result'])==2
 
@@ -474,35 +308,19 @@ def test_tool_guard_checks_all_references_even_when_first_is_blocked(tmp_path, m
         },
         capability,
     )
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
 
-    class TrackingManager:
-        def __init__(self, wrapped):
-            self.wrapped = wrapped
-            self.list_calls = 0
-
-        def get_active_plan_id(self, *args, **kwargs):
-            return self.wrapped.get_active_plan_id(*args, **kwargs)
-
-        def list_all(self, *args, **kwargs):
-            self.list_calls += 1
-            return self.wrapped.list_all(*args, **kwargs)
-
-    tracking_manager = TrackingManager(manager)
-
-    result = execution_scope.ensure_tool_allowed_for_current_task(
-        registry,
-        tracking_manager,
-        "s1",
-        "",
-        "scope_test_all_references",
-        {"left": "iap", "right": "banner"},
-    )
-
-    assert result.allowed is False
-    assert result.error_type == "dataset_outside_current_task_scope"
-    assert tracking_manager.list_calls == 1
+    from types import SimpleNamespace
+    visited=[]
+    class Names(frozenset):
+        def __contains__(self,name):
+            visited.append(name)
+            return super().__contains__(name)
+    observed=SimpleNamespace(active=True,error_type='',allowed_datasets=Names(['banner']))
+    result=execution_scope.ensure_tool_allowed_for_scope(registry,observed,'scope_test_all_references',
+        {'left':'iap','right':'banner'})
+    assert not result.allowed and result.error_type=='dataset_outside_request_scope'
+    assert visited==['iap','banner']
 
 
 def test_legacy_native_dataset_reader_is_classified_without_capability(monkeypatch):
@@ -520,11 +338,7 @@ def test_legacy_native_dataset_reader_is_classified_without_capability(monkeypat
 
 
 def test_unrelated_tool_with_name_argument_is_not_falsely_guarded(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(['banner']))
     called = []
     capability = ToolCapability("workflow.rename", category="workflow")
     _install_tool(
@@ -537,6 +351,9 @@ def test_unrelated_tool_with_name_argument_is_not_falsely_guarded(tmp_path, monk
     loop = AgentLoop(client=object(), session_id="s1")
     tc = ToolCall(id="tc_rename", name="scope_test_rename", arguments={"name": "iap"})
 
+    for source_name in ['banner']:
+        if not loop.context.workspace._publication_dataset_exists(source_name):loop.context.workspace.add(source_name,pd.DataFrame({'scope_input':[1]}))
+    authorize_scope(loop,datasets=['banner'])
     loop._invoke_tool(tc,0,kernel_request_frame(loop,[(tc).name]))
 
     assert called == ["iap"]
@@ -549,7 +366,7 @@ def test_unrelated_tool_with_name_argument_is_not_falsely_guarded(tmp_path, monk
         ("create_chart", {"chart_type": "bar", "data": "iap"}),
         (
             "export_data",
-            {"output_type": "data", "name": "iap", "path": "data/iap.csv"},
+            {"name": "iap", "path": "data/iap.csv"},
         ),
     ],
 )
@@ -559,12 +376,9 @@ def test_real_dataset_output_tools_block_unbound_datasets(
     tool_name,
     arguments,
 ):
-    import data_agent.session.task_manager as task_manager_module
     from data_agent.tools import data_io, visualization  # noqa: F401
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(['banner']))
     executed = []
     monkeypatch.setattr(
         registry,
@@ -574,13 +388,16 @@ def test_real_dataset_output_tools_block_unbound_datasets(
     loop = AgentLoop(client=object(), session_id="s1")
     tc = ToolCall(id=f"tc_{tool_name}", name=tool_name, arguments=arguments)
 
-    guard=loop._current_task_scope_guard(tc.name,tc.arguments)
-    assert json.loads(guard)['error_type']=='dataset_outside_current_task_scope'
+    for source_name in ['banner']:
+        if not loop.context.workspace._publication_dataset_exists(source_name):loop.context.workspace.add(source_name,pd.DataFrame({'scope_input':[1]}))
+    authorize_scope(loop,datasets=['banner'])
+    guard=loop._current_execution_scope_guard(tc.name,tc.arguments)
+    assert json.loads(guard)['error_type']=='dataset_outside_request_scope'
     events=loop._invoke_tool(tc,0,kernel_request_frame(loop,[tc.name]))
     assert executed==[]
     # Both real producers require a current business before dispatch. The
     # independent guard above still owns the out-of-scope dataset rejection.
-    assert next(e['issue']['code'] for e in events if e['type']=='tool_issue')=='business_binding_required'
+    assert next(e['issue']['code'] for e in events if e['type']=='tool_issue')=='execution_not_authorized'
 
 
 
@@ -588,18 +405,16 @@ def test_create_chart_without_dataset_is_forced_to_unique_current_scope_dataset(
     tmp_path,
     monkeypatch,
 ):
-    import data_agent.session.task_manager as task_manager_module
     from data_agent.tools import visualization  # noqa: F401
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
     loop = AgentLoop(client=object(), session_id="s1")
+    loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     loop.context.workspace.add("banner", pd.DataFrame({"x": [1]}))
     arguments = {"chart_type": "bar"}
 
-    with use_agent_context(loop.context):
-        error = loop._current_task_scope_guard("create_chart", arguments)
+    with scoped_context(loop.context, datasets=["banner"]):
+        error = loop._current_execution_scope_guard("create_chart", arguments)
 
     assert error == ""
     assert arguments["data"] == "banner"
@@ -611,16 +426,14 @@ def test_create_chart_auto_read_fails_closed_without_unique_scope_dataset(
     monkeypatch,
     datasets,
 ):
-    import data_agent.session.task_manager as task_manager_module
     from data_agent.tools import visualization  # noqa: F401
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=datasets)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(datasets))
     loop = AgentLoop(client=object(), session_id="s1")
+    loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     arguments = {"chart_type": "bar"}
 
-    error = loop._current_task_scope_guard("create_chart", arguments)
+    error = loop._current_execution_scope_guard("create_chart", arguments)
 
     assert json.loads(error)["error_type"] == "dataset_scope_requires_unique_dataset"
     assert "data" not in arguments
@@ -630,31 +443,26 @@ def test_create_chart_cannot_fall_back_when_scoped_dataset_is_unavailable(
     tmp_path,
     monkeypatch,
 ):
-    import data_agent.session.task_manager as task_manager_module
     from data_agent.tools import visualization  # noqa: F401
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["banner"]))
     loop = AgentLoop(client=object(), session_id="s1")
+    loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     loop.context.workspace.add("iap", pd.DataFrame({"x": [1]}))
 
-    with use_agent_context(loop.context):
-        error = loop._current_task_scope_guard(
+    with scoped_context(loop.context, datasets=["banner"]):
+        error = loop._current_execution_scope_guard(
             "create_chart",
             {"chart_type": "bar", "data": "banner"},
         )
 
-    assert json.loads(error)["error_type"] == "current_task_dataset_unavailable"
+    assert json.loads(error)["error_type"] == "current_request_dataset_unavailable"
 
 
-def test_streaming_create_chart_cannot_auto_read_during_synthesis(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
+def test_streaming_create_chart_cannot_auto_read_without_an_allowed_source(tmp_path, monkeypatch):
     from data_agent.tools import visualization  # noqa: F401
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, mode="synthesis")
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset([]))
     executed = []
     monkeypatch.setattr(
         registry,
@@ -665,73 +473,25 @@ def test_streaming_create_chart_cannot_auto_read_during_synthesis(tmp_path, monk
     loop.context.analysis_state = None
     tc = ToolCall(id="tc_chart_synthesis", name="create_chart", arguments={"chart_type": "bar"})
 
+    for source_name in []:
+        if not loop.context.workspace._publication_dataset_exists(source_name):loop.context.workspace.add(source_name,pd.DataFrame({'scope_input':[1]}))
+    authorize_scope(loop,datasets=[])
     events=list(loop._process_tool_calls(kernel_response(loop,[tc]), round_num=1))
 
     assert executed == []
     payload = next(e["issue"] for e in events if e["type"]=="tool_issue")
-    assert payload["code"] == "synthesis_cannot_read_raw_dataset"
+    assert payload["code"] == "dataset_scope_requires_unique_dataset"
 
 
 
 
 
-def test_analysis_state_summary_injects_compact_current_task_scope(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    task = _scoped_task(manager, project_name="p1", datasets=["iap", "banner"])
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
-    state = AnalysisSessionState(session_id="s1", project_name="p1")
-
-    summary = analysis_state_summary(state)
-
-    assert (
-        f"current_task_scope: task_id={task['id']}, step_id=step_banner, "
-        "mode=single, datasets=banner,iap"
-    ) in summary
 
 
-def test_analysis_state_summary_survives_scope_lookup_failure(monkeypatch):
-    import data_agent.agent.execution_scope as execution_scope
-
-    monkeypatch.setattr(
-        execution_scope,
-        "current_execution_scope",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("broken")),
-    )
-
-    summary = analysis_state_summary(AnalysisSessionState(session_id="s1"))
-
-    assert "session_id: s1" in summary
-    assert "current_task_scope" not in summary
 
 
-def test_successful_tool_does_not_generically_complete_stage3c0b_task(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    task = _scoped_task(manager)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
-    loop = AgentLoop(client=object(), session_id="s1")
-
-    loop._auto_track_task_progress("describe_dataset", True)
-
-    assert manager.get(task["id"])["status"] == "in_progress"
 
 
-def test_generic_legacy_completion_does_not_cross_project_scope(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, project_name="p1")
-    legacy = manager.create("Other project legacy", session_id="s1", project_name="p2")
-    manager.update(legacy["id"], status="in_progress")
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
-    loop = AgentLoop(client=object(), session_id="s1", project_name="p1")
-
-    loop._auto_track_task_progress("describe_dataset", True)
-
-    assert manager.get(legacy["id"])["status"] == "in_progress"
 
 
 def test_snapshot_tool_guard_is_pure_and_does_not_resolve_manager_or_workspace(monkeypatch):
@@ -741,15 +501,11 @@ def test_snapshot_tool_guard_is_pure_and_does_not_resolve_manager_or_workspace(m
     snapshot = execution_scope.WorkspaceScopeSnapshot(
         phase="execution",
         session_id="s1",
-        plan_id="plan_1",
-        task_id=1,
-        step_id="step_1",
         allowed_datasets=frozenset({"bound"}),
-        dataset_contract_ids=frozenset({"contract_1"}),
     )
     monkeypatch.setattr(
         execution_scope,
-        "resolve_workspace_scope",
+        "current_context_execution_scope",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("manager accessed")),
     )
     monkeypatch.setattr(
@@ -769,14 +525,13 @@ def test_snapshot_tool_guard_is_pure_and_does_not_resolve_manager_or_workspace(m
 
 
 def test_dataset_argument_format_is_tool_declared_and_each_source_is_guarded(tmp_path, monkeypatch):
-    from data_agent.agent.execution_scope import dataset_arguments_for_tool, ensure_dataset_allowed_for_current_task
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager, datasets=["a", "b"], mode="independent")
+    from data_agent.agent.execution_scope import dataset_arguments_for_tool, ensure_dataset_for_snapshot
+    snapshot=WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets=frozenset(["a", "b"]))
     capability = ToolCapability("analysis.multi", input_contract={"dataset_argument_separators": {"datasets": ","}})
     _install_tool(monkeypatch, "declared_multi", lambda datasets: "unused",
         {"type": "object", "properties": {"datasets": {"type": "string"}}}, capability)
     names = dataset_arguments_for_tool(registry, "declared_multi", {"datasets": "a, b, foreign"})
     assert names == ["a", "b", "foreign"]
-    assert [ensure_dataset_allowed_for_current_task(manager, "s1", dataset=n).allowed for n in names] == [True, True, False]
+    assert [ensure_dataset_for_snapshot(snapshot, dataset=n).allowed for n in names] == [True, True, False]
     capability.input_contract = {}
     assert dataset_arguments_for_tool(registry, "declared_multi", {"datasets": "a,b"}) == ["a,b"]

@@ -45,19 +45,11 @@ function chatApp() {
             section: 'skills',
             loading: false,
             knowledge: [],
-            memory: [],
             evidence: [],
             evidenceQuery: '',
             globalQuery: '',
-            globalResults: { knowledge: [], memory: [], evidence: [] },
-            memorySources: null,
+            globalResults: { knowledge: [], evidence: [] },
             domains: [],
-        },
-        managementDrawer: {
-            show: false,
-            kind: '',
-            title: '',
-            form: {},
         },
 
         // Artifacts modal
@@ -80,15 +72,6 @@ function chatApp() {
         expandedFullAnswer: false,
 
         // Bind-to-project modal
-        _bindModal: { show: false, sessionId: '' },
-
-        // Tasks
-        tasks: [],
-        tasksExpanded: false,
-        expandedTasks: {},
-        _taskDebounceTimer: null,
-        _taskPollInterval: null,
-        _taskPollMs: null,
 
         // Rewind modal (for toolbar button)
         rewindModal: { show: false, rounds: [], selectedRound: null, loading: false },
@@ -197,7 +180,6 @@ function chatApp() {
                 allow_free_text: payload.allow_free_text !== false,
                 confirmation_type: payload.confirmation_type || '',
                 blocking_reason: payload.blocking_reason || '',
-                related_task_id: payload.related_task_id || '',
                 related_spec_id: payload.related_spec_id || '',
                 skippable: payload.skippable !== false,
                 _resuming: false,
@@ -256,7 +238,6 @@ function chatApp() {
                 this.loadProjects(),
                 this.loadCapabilities(),
                 this.loadModelInfo(),
-                this.loadTasks(),
             ]);
             const requestedSessionId = new URLSearchParams(window.location.search).get('session_id');
             if (requestedSessionId) {
@@ -274,11 +255,9 @@ function chatApp() {
                 }
             });
             this._setupRenderObserver();
-            this._updateTaskPollInterval();
             // Refresh on tab focus
             document.addEventListener('visibilitychange', () => {
                 if (!document.hidden && this.currentSessionId) {
-                    this.loadTasks();
                     this.loadSessionArtifacts();
                     const sid = this.currentSessionId;
                     const state = this._getSessionState(sid);
@@ -311,25 +290,6 @@ function chatApp() {
 
         get unboundSessions() {
             return this.filteredSessions.filter(s => !s.project_name);
-        },
-
-        get activeTasks() {
-            if (!this.currentSessionId) return [];
-            return this.tasks.filter(t => t.status !== 'deleted' && t.session_id === this.currentSessionId);
-        },
-
-        get taskProgress() {
-            const active = this.activeTasks;
-            const done = active.filter(t => t.status === 'completed').length;
-            const status = this.currentSessionId ? this._getSessionState(this.currentSessionId).runStatus : 'idle';
-            const terminal = {failed: '执行失败', cancelled: '已停止', unknown: '执行状态未确认'}[status];
-            return `${terminal ? terminal + ' · ' : ''}执行步骤 ${done}/${active.length}`;
-        },
-
-        taskStatusLabel(task) {
-            return {cancelled: '已停止', unknown: '执行状态未确认', failed: '执行失败'}[task.execution_terminal_status]
-                || {completed: '执行完成', closed_by_publication: '本轮已收尾', failed: '执行失败', blocked: '等待依赖', pending: '待执行', in_progress: '执行中'}[task.status]
-                || task.status;
         },
 
         get analysisSummary() {
@@ -439,16 +399,14 @@ function chatApp() {
             return {
                 skills: '分析方法材料',
                 knowledge: '知识',
-                memory: '记忆',
                 evidence: '会话搜索',
-            }[this.managementCenter.section] || '管理';
+            }[this.managementCenter.section] || '参考资料';
         },
 
         managementSubtitle() {
             return {
                 skills: '查看静态分析方法材料',
-                knowledge: '维护用户确认的正式知识',
-                memory: '审查从会话中提取的候选记忆',
+                knowledge: '查看只读参考资料',
                 evidence: '跨会话检索历史内容和证据',
             }[this.managementCenter.section] || '';
         },
@@ -459,7 +417,6 @@ function chatApp() {
         },
 
         async loadManagementSection(section) {
-            this.closeManagementDrawer();
             this.managementCenter.section = section;
             this.managementCenter.loading = true;
             try {
@@ -469,10 +426,6 @@ function chatApp() {
                 } else if (section === 'knowledge') {
                     const res = await fetch('/api/management/knowledge');
                     this.managementCenter.knowledge = res.ok ? await res.json() : [];
-                } else if (section === 'memory') {
-                    const res = await fetch('/api/management/memory');
-                    this.managementCenter.memory = res.ok ? await res.json() : [];
-                    this.managementCenter.memorySources = null;
                 } else if (section === 'evidence') {
                     await this.searchEvidence();
                 }
@@ -480,233 +433,6 @@ function chatApp() {
                 this.showToast('加载失败');
             }
             this.managementCenter.loading = false;
-        },
-
-        closeManagementDrawer() {
-            this.managementDrawer = { show: false, kind: '', title: '', form: {} };
-        },
-
-
-
-
-
-        openKnowledgeDrawer(item = null) {
-            this.managementDrawer = {
-                show: true,
-                kind: 'knowledge',
-                title: item ? '编辑知识' : '新建知识',
-                form: item ? { ...item } : { title: '', domain: 'general', summary: '', content: '' },
-            };
-        },
-
-        async saveKnowledgeItem() {
-            const form = this.managementDrawer.form || {};
-            const payload = {
-                title: form.title || '',
-                domain: form.domain || 'general',
-                summary: form.summary || '',
-                content: form.content || '',
-                tags: form.tags || [],
-            };
-            const url = form.id ? `/api/management/knowledge/${encodeURIComponent(form.id)}` : '/api/management/knowledge';
-            const method = form.id ? 'PATCH' : 'POST';
-            const res = await fetch(url, {
-                method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            if (!res.ok) {
-                this.showToast('知识保存失败');
-                return;
-            }
-            this.closeManagementDrawer();
-            await this.loadManagementSection('knowledge');
-        },
-
-        async deprecateKnowledge(item) {
-            if (!confirm(`确定废弃知识「${item.title}」？`)) return;
-            await fetch(`/api/management/knowledge/${encodeURIComponent(item.id)}/deprecate`, { method: 'POST' });
-            await this.loadManagementSection('knowledge');
-        },
-
-        async restoreKnowledge(item) {
-            await fetch(`/api/management/knowledge/${encodeURIComponent(item.id)}/restore`, { method: 'POST' });
-            await this.loadManagementSection('knowledge');
-        },
-
-        async deleteKnowledge(item) {
-            if (!confirm(`确定删除知识「${item.title}」？此操作不可撤销。`)) return;
-            const res = await fetch(`/api/management/knowledge/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-            if (!res.ok) {
-                this.showToast('删除失败');
-                return;
-            }
-            await this.loadManagementSection('knowledge');
-        },
-
-        openMemoryDrawer(item = null) {
-            const sourceIds = item?.source_evidence_ids || [];
-            this.managementDrawer = {
-                show: true,
-                kind: 'memory',
-                title: item ? '编辑记忆' : '新建记忆',
-                form: item ? {
-                    ...item,
-                    memory_type: item.type || item.memory_type || 'workflow_pattern',
-                    reason: item.reason || '',
-                    review_note: item.review_note || '',
-                    needs_review: !!item.needs_review,
-                    dedup_key: item.dedup_key || '',
-                    source_evidence_ids_text: Array.isArray(sourceIds) ? sourceIds.join('\n') : String(sourceIds || ''),
-                } : {
-                    summary: '',
-                    memory_type: 'workflow_pattern',
-                    text: '',
-                    reason: '',
-                    review_note: '',
-                    needs_review: false,
-                    dedup_key: '',
-                    source_evidence_ids_text: '',
-                },
-            };
-        },
-
-        _memorySourceEvidenceIds(form) {
-            if (form.source_evidence_ids_text === undefined && Array.isArray(form.source_evidence_ids)) {
-                return form.source_evidence_ids;
-            }
-            return String(form.source_evidence_ids_text || '')
-                .split(/[\n,]/)
-                .map(v => v.trim())
-                .filter(Boolean);
-        },
-
-        _memoryReviewPayload(form) {
-            return {
-                reason: form.reason || '',
-                source_evidence_ids: this._memorySourceEvidenceIds(form),
-                needs_review: !!form.needs_review,
-                review_note: form.review_note || '',
-                dedup_key: form.dedup_key || '',
-            };
-        },
-
-        async saveMemoryCandidate() {
-            const form = this.managementDrawer.form || {};
-            const res = await fetch('/api/management/memory', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    summary: form.summary || '',
-                    memory_type: form.memory_type || 'workflow_pattern',
-                    text: form.text || '',
-                    ...this._memoryReviewPayload(form),
-                }),
-            });
-            if (!res.ok) {
-                this.showToast('记忆保存失败');
-                return;
-            }
-            this.closeManagementDrawer();
-            await this.loadManagementSection('memory');
-        },
-
-        async updateMemory() {
-            const form = this.managementDrawer.form || {};
-            const res = await fetch(`/api/management/memory/${encodeURIComponent(form.id)}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    summary: form.summary || '',
-                    memory_type: form.memory_type || form.type || 'workflow_pattern',
-                    text: form.text || '',
-                    domain: form.domain || 'general',
-                    tags: form.tags || [],
-                    ...this._memoryReviewPayload(form),
-                }),
-            });
-            if (!res.ok) {
-                this.showToast('记忆更新失败');
-                return;
-            }
-            this.closeManagementDrawer();
-            await this.loadManagementSection('memory');
-        },
-
-        async confirmMemoryCandidate(item) {
-            await fetch(`/api/management/memory/${encodeURIComponent(item.id)}/confirm`, { method: 'POST' });
-            await this.loadManagementSection('memory');
-        },
-
-        async rejectMemoryCandidate(item) {
-            await fetch(`/api/management/memory/${encodeURIComponent(item.id)}/reject`, { method: 'POST' });
-            await this.loadManagementSection('memory');
-        },
-
-        async deprecateMemory(item) {
-            await fetch(`/api/management/memory/${encodeURIComponent(item.id)}/deprecate`, { method: 'POST' });
-            await this.loadManagementSection('memory');
-        },
-
-        async promoteMemory(item) {
-            const title = item.summary || (item.text || '').slice(0, 40) || '晋升知识';
-            const res = await fetch(`/api/management/memory/${encodeURIComponent(item.id)}/promote`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title, summary: item.summary || '' }),
-            });
-            if (!res.ok) {
-                this.showToast('提升为知识失败');
-                return;
-            }
-            await this.loadManagementSection('memory');
-        },
-
-        async deleteMemory(item) {
-            if (!confirm(`确定删除记忆「${item.summary || item.text || item.id}」？`)) return;
-            const res = await fetch(`/api/management/memory/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-            if (!res.ok) {
-                this.showToast('只能删除候选或已拒绝的记忆');
-                return;
-            }
-            await this.loadManagementSection('memory');
-        },
-
-        async extractMemoryCandidates() {
-            const hasSavedSession = this.currentSessionId && this.currentSessionId !== '_pending_';
-            if (!hasSavedSession) {
-                this.showToast('请先打开一个会话');
-                return;
-            }
-            const res = await fetch('/api/management/memory/extract', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ session_id: this.currentSessionId }),
-            });
-            if (!res.ok) {
-                this.showToast('记忆提取失败');
-                return;
-            }
-            const data = await res.json();
-            this.showToast(`已创建 ${data.created || 0} 条候选记忆`);
-            await this.loadManagementSection('memory');
-        },
-
-        async loadMemorySources(item) {
-            this.managementCenter.memorySources = { memory_id: item.id, sources: [] };
-            try {
-                const res = await fetch(`/api/management/memory/${encodeURIComponent(item.id)}/sources`);
-                if (!res.ok) {
-                    this.showToast('来源证据加载失败');
-                    return;
-                }
-                this.managementCenter.memorySources = await res.json();
-                const count = (this.managementCenter.memorySources.sources || []).length;
-                this.showToast(`来源证据 ${count} 条`);
-            } catch (e) {
-                this.managementCenter.memorySources = { memory_id: item.id, sources: [] };
-                this.showToast('来源证据加载失败');
-            }
         },
 
         async searchEvidence() {
@@ -735,7 +461,7 @@ function chatApp() {
         async globalManagementSearch() {
             const q = encodeURIComponent(this.managementCenter.globalQuery || '');
             const res = await fetch(`/api/management/search?q=${q}`);
-            this.managementCenter.globalResults = res.ok ? await res.json() : { knowledge: [], memory: [], evidence: [] };
+            this.managementCenter.globalResults = res.ok ? await res.json() : { knowledge: [], evidence: [] };
         },
 
         // --- Sessions ---
@@ -871,7 +597,7 @@ function chatApp() {
             }
         },
 
-        async newSession() {
+        async newSession(projectName = '') {
             if (this.isLoading && !confirm('任务正在运行，确认新建会话？')) return;
             this._saveCurrentState();
             this._stopRunObserver(this.currentSessionId);
@@ -879,7 +605,7 @@ function chatApp() {
             this.currentSessionId = null;
             this.sessionReadOnly = false;
             this._trustRequestGeneration += 1;
-            this.activeProjectName = '';
+            this.activeProjectName = projectName;
             this.analysisState = null;
             this.trustView = null;
             this.trustLoading = false;
@@ -933,7 +659,6 @@ function chatApp() {
                 this.loadAnalysisState(sessionId),
                 this.loadTrustView(sessionId),
                 this.loadSessionArtifacts(sessionId),
-                this.loadTasks(),
             ]);
             this._scrollToBottom();
         },
@@ -986,94 +711,6 @@ function chatApp() {
                     alert(data.error || 'Failed to create project');
                 }
             } catch {}
-        },
-
-        async deleteProject(projectName) {
-            if (!confirm(`确认删除项目 "${projectName}" 并解除所有会话绑定？`)) return;
-            try {
-                const res = await fetch(`/api/projects/${encodeURIComponent(projectName)}`, { method: 'DELETE' });
-                if (res.ok) {
-                    await this.loadProjects();
-                    await this.loadSessions();
-                } else {
-                    const data = await res.json();
-                    alert(data.error || 'Failed');
-                }
-            } catch {}
-        },
-
-        async renameProject(projectName) {
-            const newName = prompt(`将 "${projectName}" 重命名为：`, projectName);
-            if (!newName || newName === projectName) return;
-            try {
-                const res = await fetch(`/api/projects/${encodeURIComponent(projectName)}/rename`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ new_name: newName }),
-                });
-                if (res.ok) {
-                    await this.loadProjects();
-                    await this.loadSessions();
-                } else {
-                    const data = await res.json();
-                    alert(data.error || 'Rename failed');
-                }
-            } catch (e) {
-                alert('Rename failed: ' + e.message);
-            }
-            this.activePopover = null;
-        },
-
-        async bindSessionToProject(sessionId, projectName) {
-            if (!projectName) {
-                // Show project selection modal
-                this._bindModal = { show: true, sessionId };
-                this.activePopover = null;
-                return;
-            }
-            try {
-                const res = await fetch('/api/projects/bind', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: sessionId, name: projectName }),
-                });
-                const data = await res.json();
-                if (res.ok) {
-                    await this.loadSessions();
-                    await this.loadProjects();
-                    if (this.currentSessionId === sessionId) {
-                        this.activeProjectName = projectName;
-                    }
-                } else {
-                    alert(data.error || 'Bind failed');
-                }
-            } catch (e) {
-                alert('Bind failed: ' + e.message);
-            }
-            this.activePopover = null;
-        },
-
-        async unbindSession(sessionId) {
-            try {
-                const res = await fetch('/api/projects/unbind', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: sessionId }),
-                });
-                const data = await res.json();
-                if (res.ok) {
-                    await this.loadSessions();
-                    await this.loadProjects();
-                    if (this.currentSessionId === sessionId) {
-                        this.activeProjectName = '';
-                    }
-                } else {
-                    alert(data.error || 'Unbind failed');
-                }
-            } catch (e) {
-                alert('Unbind failed: ' + e.message);
-            }
-            this.activePopover = null;
         },
 
         toggleProject(projectName) {
@@ -1195,7 +832,7 @@ function chatApp() {
             const updates = [this.loadSessions()];
             if (sessionId === this.currentSessionId) {
                 updates.push(this.loadTrustView(sessionId), this.loadAnalysisState(sessionId),
-                    this.loadSessionArtifacts(sessionId), this.loadTasks());
+                    this.loadSessionArtifacts(sessionId));
             }
             await Promise.all(updates);
             return sessionId === this.currentSessionId;
@@ -1414,57 +1051,6 @@ function chatApp() {
             if (path) window.open(this.artifactUrl(path), '_blank');
         },
 
-        // --- Tasks ---
-
-        async loadTasks() {
-            try {
-                const query = this.currentSessionId && this.currentSessionId !== '_pending_' ? `?session_id=${encodeURIComponent(this.currentSessionId)}` : '';
-                const res = await fetch('/api/tasks' + query);
-                const newTasks = await res.json();
-                this.tasks = [...newTasks];
-                // Progress is a read-only projection; expansion belongs to the user.
-                this._updateTaskPollInterval();
-            } catch (e) {
-                console.warn('loadTasks failed:', e);
-            }
-        },
-
-        _desiredTaskPollMs() {
-            if (!this.currentSessionId || this.currentSessionId === '_pending_') return 0;
-            if (this.activeTasks.some(t => t.status === 'in_progress')) return 5000;
-            if (this.activeTasks.some(t => t.status === 'pending')) return 30000;
-            return 0;
-        },
-
-        _updateTaskPollInterval() {
-            const desired = this._desiredTaskPollMs();
-            if (this._taskPollMs === desired) return;
-            clearInterval(this._taskPollInterval);
-            this._taskPollInterval = null;
-            this._taskPollMs = desired;
-            if (desired > 0) {
-                this._taskPollInterval = setInterval(() => {
-                    if (!document.hidden && this.currentSessionId && this.currentSessionId !== '_pending_') {
-                        this.loadTasks();
-                    }
-                }, desired);
-            }
-        },
-
-        _debouncedLoadTasks() {
-            clearTimeout(this._taskDebounceTimer);
-            this._taskDebounceTimer = setTimeout(() => this.loadTasks(), 300);
-        },
-
-
-        toggleTask(taskId) {
-            this.expandedTasks[taskId] = !this.expandedTasks[taskId];
-        },
-
-        isTaskExpanded(taskId) {
-            return !!this.expandedTasks[taskId];
-        },
-
         // --- Popover ---
 
         popoverPos: { top: 0, left: 0, right: 0, align: 'left' },
@@ -1574,6 +1160,7 @@ function chatApp() {
             try {
                 const body = { message: text };
                 if (sseSessionId && sseSessionId !== '_pending_') body.session_id = sseSessionId;
+                else if (this.activeProjectName) body.project_name = this.activeProjectName;
                 if (this.modelName) body.model_id = this.modelName;
                 if (attachedUploads.length) body.uploads = attachedUploads;
                 const response = await fetch('/api/chat', {
@@ -1625,7 +1212,6 @@ function chatApp() {
                     }
                 }
                 await this.loadSessions();
-                await this.loadTasks();
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
                     await Promise.all([
@@ -1826,7 +1412,6 @@ function chatApp() {
                     }
                 }
                 await this.loadSessions();
-                await this.loadTasks();
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
                     await Promise.all([
@@ -2898,9 +2483,6 @@ function chatApp() {
                         }
                     }
                     break;
-                case 'task_update':
-                    this._debouncedLoadTasks();
-                    break;
                 case 'suspended':
                     turn.isThinking = false;
                     turn.isResponding = false;
@@ -2915,7 +2497,6 @@ function chatApp() {
                         allow_free_text: data.allow_free_text,
                         confirmation_type: data.confirmation_type || '',
                         blocking_reason: data.blocking_reason || '',
-                        related_task_id: data.related_task_id || '',
                         related_spec_id: data.related_spec_id || '',
                         skippable: data.skippable !== false,
                     });
@@ -2940,7 +2521,6 @@ function chatApp() {
                     this._appendExecutionNotice(state, data.execution_notice || '');
                     state.isLoading = false;
                     state._resuming = false;
-                    this._debouncedLoadTasks();
                     if (isCurrentSession) {
                         this.isLoading = false;
                         this.turns = [...state.turns];

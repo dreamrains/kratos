@@ -72,14 +72,6 @@ class TestOracleContractConsistency:
 
 
 class TestSessionVerdicts:
-    @pytest.mark.parametrize('task_status', ['completed', 'pending'])
-    def test_terminal_plan_pointer_preserves_read_scope_without_hiding_pending_tasks(self, tmp_path, task_status):
-        sdir = _make_session(tmp_path, 's_plan', summary=M01_SUMMARY)
-        _write_json(tmp_path/'workspace/tasks/active_plans.json', {'s_plan::':'plan1'})
-        _write_json(tmp_path/'workspace/tasks/task_1.json', {'session_id':'s_plan','plan_id':'plan1','status':task_status})
-        check = next(c for c in audit_session(sdir, 'M05', actions=[])['checks'] if c['check']=='tasks_terminal')
-        assert check['passed'] is (task_status == 'completed')
-
     @pytest.mark.parametrize('fault', [None, 'wrong_body', 'empty', 'wrong_reply', 'wrong_sha', 'unfrozen_export'])
     def test_frozen_reply_export_checks_exact_accepted_content_independent_of_filename(self, tmp_path, fault):
         import hashlib

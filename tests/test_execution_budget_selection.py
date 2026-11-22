@@ -227,7 +227,6 @@ def test_actual_confirmation_checkpoint_keeps_selected_profile_counts_elapsed_an
     original_author.main.native.actions.insert(0, ('start_analysis', {'datasets': ['orders']}))
     # The queue now explicitly starts its business, just as the original
     # constructor detects when a preparatory start control is provided.
-    original_author.main.native.bind_new_business = False
     author = BudgetAuthor(loop, profile='deep', request=CHOICE_REQUEST,
                           permitted=original_author.permitted, main=original_author.main)
     install(loop, author, 'direct')
@@ -270,7 +269,6 @@ def test_cold_checkpoint_budget_drift_reaches_budget_guard_before_restoring_or_a
     loop, _ = engine
     base = _confirmation_author(loop)
     base.main.native.actions.insert(0,('start_analysis',{'datasets':['orders']}))
-    base.main.native.bind_new_business=False
     author = BudgetAuthor(loop, profile='deep', request=CHOICE_REQUEST, permitted=base.permitted, main=base.main)
     install(loop, author, 'direct')
     declare_review_original(loop,original=CHOICE_REQUEST)

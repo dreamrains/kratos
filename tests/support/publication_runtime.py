@@ -6,7 +6,7 @@ from copy import deepcopy
 from data_agent.agent.publication.contracts import digest, encode
 from types import SimpleNamespace
 from data_agent.agent.loop import AgentLoop as _NativeScopeLoop
-_native_scope_guard = _NativeScopeLoop._current_task_scope_guard
+_native_scope_guard = _NativeScopeLoop._current_execution_scope_guard
 
 
 def reference_slots(request):
@@ -54,7 +54,8 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
         loop.context.analysis_state=AnalysisSessionState(loop.session_id)
     if not any(m.get('role')=='user' and m.get('request_id') for m in loop.messages):
         loop._reset_turn_tracking()
-        loop.messages.append({'role':'user','request_id':'kernel_original','content':content})
+        from uuid import uuid4
+        loop.messages.append({'role':'user','request_id':'msg_'+uuid4().hex,'content':content})
     if loop.context.turn_state is None:
         from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
         loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
@@ -108,7 +109,7 @@ def kernel_response(loop, calls):
     with bind_request_frame(frame):
         return Response(tool_calls=calls)
 
-def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope_guard):
+def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None):
     """Cross-interface kernel fixture with real admission, never a fixture plan."""
     import json
     from data_agent.llm.client import ToolCall
@@ -116,7 +117,7 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
     from data_agent.agent.publication.turns import admit_native_call, bind_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     from uuid import uuid4
-    call=ToolCall('cross_interface_'+uuid4().hex,name,arguments)
+    call=ToolCall(call_id or 'cross_interface_'+uuid4().hex,name,arguments)
     frame=kernel_request_frame(loop,[name], proposed=[call])
     before={r['id'] for r in loop.context.analysis_state.tool_receipts}
     if route=='automatic':
@@ -156,13 +157,12 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
                     guarded_scope=loop.context.workspace_scope)
                 if suspension is not None:
                     return '', {'status': 'suspended', **loop._suspended_event(suspension)}
-            binding=operation_effects.capture_execution_binding(loop, name,arguments)
-            if isinstance(admission,dict):
-                binding.update(plan_id='',plan_sha256='',step_id='',task_id=0,task_plan_id='',**admission)
+            binding=operation_effects.capture_execution_binding(loop, name,arguments,admission=admission)
             root=next(r for r in loop.context.analysis_state.answer_requirements
                 if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
             binding['request_requirement_id']=root['id']
             binding['requirement_ids']=list(dict.fromkeys([root['id']]+binding.get('requirement_ids',[])))
+            binding=operation_effects.seal_execution_binding(loop,binding)
             with bind_turn_owner(loop,frame):
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
             from data_agent.tools.registry import ToolResult
@@ -182,7 +182,8 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
     from data_agent.agent.request_context import ensure_request_root
     loop._reset_turn_tracking()
     loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
-    loop.messages.append({'role':'user','content':content,'request_id':'native_operation_'+str(len(loop.messages))})
+    from uuid import uuid4
+    loop.messages.append({'role':'user','content':content,'request_id':'msg_'+uuid4().hex})
     frame=kernel_request_frame(loop,tool_names,content,proposed=proposed)
     loop._publication_turn_id=frame.request_id
     if type(loop.client) is object:
@@ -191,46 +192,23 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
 
 
 def request(loop,content,delivery=None,kind="result",purposes=None):
-    # Every invocation appends a new canonical user message, hence owns a new
-    # turn and one new audit budget. Persisted receipts and goals remain intact.
-    loop._reset_turn_tracking()
-    from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
-    budget=deepcopy(loop.context.turn_state.budget) if loop.context.turn_state is not None else ToolExecutionBudget(profile='analysis')
-    loop.context.turn_state=TurnExecutionState(budget)
-    from data_agent.session.history import save_session
-    from data_agent.session.history import load_canonical_history
-    loop.messages.append({"role":"user","content":content,"request_id":"msg_runtime_"+str(len(loop.messages))})
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
-    loop._last_jsonl_idx=len(loop.messages)
-    proposed={}
-    if purposes: proposed["purposes"]=purposes
-    specs=delivery if isinstance(delivery,list) else [delivery] if delivery else []
-    if specs:
-        from data_agent.agent.analysis_plan_contracts import validate_business_scope
-        for d in specs:validate_business_scope(d["scope"],required=True,operation=d["kind"]=="operation")
-        proposed["business_scope"]=deepcopy(specs[0]["scope"]) if len(specs)==1 else {"datasets":sorted({n for d in specs for n in d["scope"].get("datasets",[])})}
-    from tests.support.publication_inputs import requirement_fixture,install_requirement_fixtures
-    attributes={k:proposed[k] for k in ('purposes',) if k in proposed}
-    ids=install_requirement_fixtures(loop.context.analysis_state,[requirement_fixture(loop.session_id,
-        load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],content,
-        semantic_kind=kind,business_scope=proposed.get('business_scope',{}),attributes=attributes)])
-    if delivery:
-        from tests.support.plan_inputs import declare_goal_deliveries
-        declare_goal_deliveries(loop,[(ids[0],d["kind"],d["scope"]) for d in specs])
-    loop._publication_turn_id="runtime_turn"
-    loop.context.turn_requirement_ids=ids
-    if type(loop.client) is object:
-        # Isolated publication tests still use the same one typed review.
-        # Fixed transport accepts wiring; each test retains its own original
-        # numerical, scope, permission and missing-delivery oracle.
-        loop.client = _NativeProductModel('', None, None, None, [])
-    declare_review_original(loop,original=content,proposals=specs)
+    """Canonical request plus independent component delivery oracles.
+
+    Kind is a fixture description; it supplies no execution authority. Native
+    admission and the original one review own actual permission and coverage.
+    """
+    from tests.support.source_units import unit_request
+    root=unit_request(loop,content,delivery)
+    if purposes:
+        root['purposes']=deepcopy(purposes)
+        loop.context.analysis_state.save()
+    return root
 
 
 
 def review_proposal_shape(proposal):
     """Current lean declaration shape from explicit fixture intent only."""
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    from data_agent.agent.delivery_contracts import normalize_delivery
     # Canonicalize the public shape of the explicit test declaration only.
     # Original business intent and numerical/method oracles remain test input.
     canonical = normalize_delivery(dict(requirement_id='finite_fixture', label='finite fixture',
@@ -377,7 +355,7 @@ class AppClient:
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None,review_proposals=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None,review_proposals=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.review_originals={review_original} if review_original is not None else set()
         # In a data/action fixture, content is the constructor's original
@@ -434,7 +412,6 @@ class _NativeProductModel:
         self.ticket=None;self.tickets={};self.calls=[];self.step=0
         self.loaded=False
         self.loaded_names = set()
-        self.business_datasets = business_datasets
         self.actions=[(name, unit_args(name, arguments)) for name, arguments in self.preparatory_calls]
         if tool:self.actions.append((tool, self.args))
         self.audit_requests=[]
@@ -447,8 +424,6 @@ class _NativeProductModel:
             self.product_filters=[{'kind':'effect','action':tool}]
         standalone_operations = bool(specs) and all(d['kind']=='operation' and not d['scope'].get('datasets') for d in specs)
         self.source_free_operations = standalone_operations
-        self.bind_new_business = (not standalone_operations or batch_actions) and not any(name in {'start_analysis','continue_analysis','replace_current_analysis_source','withdraw_current_analysis'} for name,_ in self.actions)
-        self.business_started = False
         self.terminal_requests = set()
         self.request_sources = []
     @staticmethod
@@ -494,7 +469,7 @@ class _NativeProductModel:
         self.audit_requests.append(deepcopy(view))
         decisions = {}
         for slot, part in view['parts'].items():
-            row = {'disposition': 'gap' if part['kind']=='request' and self.expected_result_available is False else 'accept',
+            row = {'disposition': 'gap' if part['kind']=='request' and part.get('purpose')!='business_obligation' and self.expected_result_available is False else 'accept',
                    'reason': '固定作者验证开放段传输'}
             if part['kind'] == 'hypothesis':
                 row.update(disposition='accept',
@@ -517,7 +492,10 @@ class _NativeProductModel:
         if is_authorization_request(tools):
             request=json.loads(messages[-1]['content'])
             self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request,permitted=self.authorization_permissions)
+            return authorization_response(request,permitted=self.authorization_permissions,
+                business_scope=getattr(self,'authorization_scope',None),
+                sql_connections=getattr(self,'authorization_sql_connections',()),
+                files=getattr(self,'authorization_files',()))
         if is_publication_review(system):
             request=json.loads(messages[-1]['content'])
             from data_agent.agent.publication.review_contract import PROTOCOL
@@ -538,6 +516,10 @@ class _NativeProductModel:
             return any(row.get('dataset')==name and all(row.get(key)==ticket.get(key)
                 for key in ('upload_id','filename','sha256'))
                 for row in view.get('current_uploads',{}).get('uploads',[]))
+        for name,ticket in self.tickets.items():
+            if offered_input(name,ticket):self.loaded_names.add(name)
+        if self.ticket and self.dataset and offered_input(self.dataset,self.ticket):
+            self.loaded=True
         pending_uploads = [(name, ticket) for name, ticket in getattr(self, 'tickets', {}).items()
             if name not in self.loaded_names and not offered_input(name,ticket)]
         loading=bool(pending_uploads or self.ticket and self.dataset and not self.loaded
@@ -563,17 +545,6 @@ class _NativeProductModel:
             # must have an explicit filter; a perfect select-all hides omissions.
             selected=public_product_slots(view,self.product_filters) if self.product_filters is not None else []
             return Response(tool_calls=[ToolCall('native_terminal','submit_answer',{'content':content,'products':selected})])
-        if self.bind_new_business and not self.business_started and not loading and name not in {'load_data','reload_data','load_sql','list_data','ask_user_question'}:
-            names = [] if self.source_free_operations else self.business_datasets or ([args['name']] if isinstance(args.get('name'),str) else
-                     [args['data']] if isinstance(args.get('data'),str) else args.get('inputs',[])) or ([self.dataset] if self.dataset else [])
-            if names or self.source_free_operations:
-                self.business_started = True
-                if self.batch_actions:
-                    self.actions.insert(0,('start_analysis',{'datasets':names}))
-                    name,args=self.actions[0]
-                else:
-                    self.calls.append('start_analysis')
-                    return Response(tool_calls=[ToolCall('native_start_'+str(self.step),'start_analysis',{'datasets':names})])
         missing = name if name not in offered else None
         if self.batch_actions and not loading:
             missing=next((n for n,_ in self.actions if n not in offered),missing)
@@ -623,9 +594,7 @@ class _NativeProductModel:
             while (self.actions and self.actions[0][0] in offered
                     and (name!='ask_user_question' and self.actions[0][0]!='ask_user_question'
                          or name in self.coalesce_tools and self.actions[0][0] in self.coalesce_tools)
-                    and (self.actions[0][0] in self.coalesce_tools)==(name in self.coalesce_tools)
-                    and not (self.bind_new_business and not self.business_started
-                        and self.actions[0][0] not in {'load_data','reload_data','load_sql','list_data','ask_user_question'})):
+                    and (self.actions[0][0] in self.coalesce_tools)==(name in self.coalesce_tools)):
                 next_name,next_args=self.actions.pop(0)
                 next_args=scope_arguments(next_name,next_args)
                 self.calls.append(next_name)
@@ -646,9 +615,9 @@ class _NativeProductModel:
                 if dataset is not None:proposal['dataset']=dataset
                 if spec['kind']=='operation':
                     operation=scope.get('operation',{})
-                    from data_agent.tools.registry import registry
+                    from data_agent.agent.operation_contracts import operation_spec
                     indices=[i for i,call in enumerate(calls) if call.name==operation.get('action')
-                        and registry.get(call.name).effective_arguments(call.arguments)==operation.get('arguments')]
+                        and operation_spec(call.name,call.arguments)==operation_spec(operation['action'],operation['arguments'])]
                     if len(indices)!=1:continue
                     proposal['action_index']=indices[0]
                 else:proposal['scope']=scope
@@ -797,7 +766,10 @@ def public_product_slots(view, filters=None):
     effects={e['id']:e for e in view.get('effects',[])+view.get('reusable_effects',[])}
     selected=[]
     for slot,p in view.get('product_slots',{}).items():
-        target=p.get('target',{})
+        target=deepcopy(p.get('target',{}))
+        parameters=view.get('catalog_context',{}).get('parameters',[])
+        product=target.get('business_product',{})
+        if 'parameters_ref' in product:product['parameters']=parameters[product['parameters_ref']]
         fields={'kind':p['kind'],'tool':target.get('tool'),'dataset':target.get('dataset'),
             'statistic':target.get('statistic'),'metric':target.get('metric'),
             'parameters':target.get('business_product',{}).get('parameters',{}),
@@ -947,16 +919,21 @@ def expand_answer_references(context):
         claims={row[fields.index('id')]:row[fields.index('value')] for row in context['claims']}
         for family in families:
             value=claims[family['claim_id']]
+            for key in family['path']:value=value[key]
             assert len(value)==len(family['row_slots'])
             for index,slots in enumerate(family['row_slots']):
                 assert len(slots)==len(family['columns'])
                 for column,slot in zip(family['columns'],slots):
                     if slot is None:continue
                     assert isinstance(slot,str) and slot not in references
-                    cell=value[index][column['key']]
+                    descriptor=deepcopy(column['reference'])
+                    cell=value[index][column['key']] if column['key'] is not None else value[index]
+                    if column['coordinate_from_row']:
+                        descriptor['coordinate']=deepcopy(value[index])
+                        if descriptor['kind']=='coordinate':cell=value[index]['x']
                     assert type(cell) in (int,float)
-                    references[slot]={**deepcopy(column['reference']),
-                        'claim_id':family['claim_id'],'path':[index,column['key']],'value':deepcopy(cell)}
+                    references[slot]={**descriptor,
+                        'claim_id':family['claim_id'],'path':[*family['path'],index,*([column['key']] if column['key'] is not None else [])],'value':deepcopy(cell)}
     roles, result = context.get('reference_roles', []), {}
     for slot, original in references.items():
         row = deepcopy(original)

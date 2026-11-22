@@ -1,4 +1,4 @@
-"""Original plan, model, and transform fixtures shared by source-unit tests."""
+"""Original unit, model, and transform fixtures shared by source-unit tests."""
 
 import json
 
@@ -15,22 +15,70 @@ def source_unit_disclosures(loop):
         if gap.get('public_context',{}).get('kind')=='source_unit']
 
 
-def _ac25_unit_plan(loop,route,names,deliveries,marker):
-    from data_agent.tools.registry import registry
-    from data_agent.tools.analysis_flow import commit_analysis_plan
+def external_source_write(loop,name,frame):
+    """Independent real persisted producer; grants no model read permission."""
+    from contextvars import Context
+    def write():
+        from data_agent.session.workspace import Workspace
+        from data_agent.config import get_config
+        writer=Workspace()
+        directory=get_config().sessions_resolved/loop.session_id
+        meta=directory/'workspace_meta.json'
+        if meta.exists():
+            for old in json.loads(meta.read_bytes()).get('datasets',{}):
+                assert writer.restore_persisted_snapshot(loop.session_id,old)
+            restored=writer.restore_persisted_namespace_metadata(loop.session_id)
+            metadata=json.loads(meta.read_bytes()).get('workspace_state')
+            if metadata and metadata.get('lineage_known'):assert restored
+        result=writer.add(name,frame)
+        assert not result.startswith('Error:')
+        assert writer.persist_dataset(loop.session_id,name)
+        writer.save_meta(loop.session_id)
+    Context().run(write)
+
+
+def unit_request(loop,content,delivery=None):
+    """Create the actual canonical original, with independent typed unit duties."""
+    from tests.support.publication_runtime import native_operation_request,declare_review_original
+    from tests.support.plan_inputs import declare_goal_deliveries
+    if loop.context.workspace_scope is None or loop.context.workspace_scope.phase=='legacy':
+        for name in loop.context.workspace._publication_source_identities():
+            loop.context.workspace.persist_dataset(loop.session_id,name)
+        loop.context.workspace.save_meta(loop.session_id)
+    specs=delivery if isinstance(delivery,list) else [delivery] if delivery else []
+    from data_agent.agent.delivery_contracts import normalize_delivery
+    for index,spec in enumerate(specs):
+        normalize_delivery(dict(spec,requirement_id='unit_validation',label=str(index)))
+    root=native_operation_request(loop,content,[])
+    if specs:declare_goal_deliveries(loop,[(root['id'],d['kind'],d['scope']) for d in specs])
+    loop.context.turn_requirement_ids=[root['id']]
+    declare_review_original(loop,original=content,proposals=specs)
+    return root
+
+
+def declare_unit_deliveries(loop,deliveries):
+    """Independent original unit duties, never an executable plan or grant."""
+    from copy import deepcopy
+    from data_agent.agent.delivery_contracts import normalize_delivery
+    from data_agent.agent.request_requirements import target_datasets
     state=loop.context.analysis_state
-    plan=dict(contract_version='stage3c0b.v2',requirement_revision=state.requirement_revision,goal=marker,visualization_strategy=[],method_plan=[dict(step_id=marker,goal=marker,expected_output='Original independent unit-bound products',dataset_inputs=names,evidence_requirements=['original receipts'],required_deliveries=deliveries)])
-    assert registry.get('record_analysis_plan') is None
-    value=commit_analysis_plan(plan)['plan']
-    assert value['id']
-    return value
+    existing={d['id']:d for r in state.answer_requirements
+        for d in [*r.get('necessary_deliveries',()),*[o['delivery'] for o in r.get('request_obligations',())]]}
+    declared=[deepcopy(existing[d['id']]) if set(d)=={'id'} else normalize_delivery(d) for d in deliveries]
+    from tests.support.plan_inputs import install_declared_deliveries
+    install_declared_deliveries(loop,declared)
+    return declared
 
 
 class _Ac25MultiInitial(_NativeProductModel):
     def __init__(self, content, specs, *, tool='describe_dataset', args=None, preparatory_calls=None):
-        super().__init__(content, '', tool, args or {'name':'sales_b'}, specs,
-            [('describe_dataset', {'name':'sales_a'})] if preparatory_calls is None else preparatory_calls,
-            business_datasets=sorted({n for d in specs for n in d['scope'].get('datasets',[])}) or ['sales_a','sales_b'], expected_result_available=False)
+        names=sorted({n for d in specs for n in d['scope'].get('datasets',[])}) or ['sales_a','sales_b']
+        calls=[('describe_dataset',{'name':'sales_a'})] if preparatory_calls is None else list(preparatory_calls)
+        # These finite multi-source fixtures explicitly ask for independent
+        # typed duties; the ordinary author continues to require no registration.
+        calls.insert(0,('start_analysis',{'datasets':names}))
+        super().__init__(content, '', tool, args or {'name':'sales_b'}, specs,calls,
+             expected_result_available=False)
         self.tickets = {}
 
 

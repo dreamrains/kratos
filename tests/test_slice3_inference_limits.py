@@ -1,6 +1,10 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from pathlib import Path
+from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
+from tests.support.source_units import unit_request as request,external_source_write
+from tests.support.publication_runtime import native_tool_receipt
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -29,13 +33,12 @@ from tests.test_trusted_publication_semantics import engine, execute
 @pytest.mark.parametrize('case',list(_N_PARTS)+['unavailable'])
 def test_original_n_retention_observation_action_and_no_inference_cross_interfaces(engine,tmp_path,route,case):
     from types import SimpleNamespace
-    from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.client import Response
-    loop,_=engine;frame,args,spec=_n_retention_input();loop.context.workspace.add('ret_a',frame)
+    loop,_=engine;frame,args,spec=_n_retention_input();persist_original_data(loop,'ret_a',frame)
     purpose,text,expected=_N_PARTS['observation' if case=='unavailable' else case]
     text=text.replace('10%','0.10') if expected=='accept' else text
-    request(loop,'F-RET7：留存为小数比例；交付全部D1至D7实际观察、D30未知边界及明确条件的补数/试点建议。',[spec],purposes=[purpose])
+    request(loop,'F-RET7：留存为小数比例；交付全部D1至D7实际观察、D30未知边界及明确条件的补数/试点建议。',[spec])
     rid,raw,summary=_p1_original_call(loop,route,'curve_fitting',args)
     assert raw['points'][-1]['x']==7 and raw['points'][-1]['y']==.10 and not raw.get('scenarios')
     audits=[]
@@ -53,7 +56,7 @@ def test_original_n_retention_observation_action_and_no_inference_cross_interfac
     from data_agent.agent.publication.answer_references import build_reference_catalog
     from tests.support.primary_text import exact_ref,replace_spans
     series=next(c for c in host['claims'] if c['basis_refs'][0]['result_path']==['points'])
-    req['context_claim_ids']=[point['id'],series['id']]
+    # Keep the complete host manifest; each authored segment selects its own evidence.
     snap=freeze_host_snapshot(**host)
     part=dict(kind='text',purpose=purpose,text=text,claim_refs=[series['id']])
     if expected=='accept':
@@ -85,15 +88,15 @@ def test_original_n_retention_observation_action_and_no_inference_cross_interfac
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['current','changed_a','changed_b'])
 def test_original_n06_two_scope_observations_and_version_isolation(engine,tmp_path,route,case):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     loop,_=engine;inputs=[_n_retention_input('ret_a'),_n_retention_input('ret_b',30)]
-    for name,(frame,args,spec) in zip(['ret_a','ret_b'],inputs):loop.context.workspace.add(name,frame)
+    for name,(frame,args,spec) in zip(['ret_a','ret_b'],inputs):persist_original_data(loop,name,frame)
     request(loop,'F-TWO-SCOPE：A仅观测D1至D7，B独立观测D30；各自小数比例分别交付，不将A外推或借B作A的预测。',[row[2] for row in inputs])
     originals={}
     for frame,args,spec in inputs:
         rid,raw,summary=_p1_original_call(loop,route,'curve_fitting',args);originals[args['name']]=dict(receipt=rid,result=raw)
     if case!='current':
-        name='ret_a' if case=='changed_a' else 'ret_b';frame=loop.context.workspace.get(name).copy();frame.loc[len(frame)-1,'retention']=.99;loop.context.workspace.add(name,frame)
+        name='ret_a' if case=='changed_a' else 'ret_b';frame=loop.context.workspace.get(name).copy();frame.loc[len(frame)-1,'retention']=.99;external_source_write(loop,name,frame)
     snap=component_snapshot(loop);host=snap.as_dict();body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     (tmp_path/'n06-two-scope.json').write_text(json.dumps(dict(route=route,case=case,originals=originals,host=host,answer=loop._accepted_answer,error=error,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     by_source={n:[c for c in host['claims'] if c['scope']['dataset']==n] for n in ['ret_a','ret_b']}
@@ -114,13 +117,12 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     from types import SimpleNamespace
     from data_agent.llm.client import Response
     from tests.support.native_method_cases import _did_frame
-    from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.contracts import encode
     from scipy.stats import norm
-    loop,_=engine;loop.context.workspace.add('experiment',_did_frame())
+    loop,_=engine;persist_original_data(loop,'experiment',_did_frame())
     spec={'kind':'measurement','scope':{'datasets':['experiment'],'metrics':['outcome'],'quantity':'value','parameters':{'causal_method':'did','causal_output':'p_value'}}}
     other={'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}
-    request(loop,'分别给出experiment实际DID检验与orders记录数；experiment的检验不能证明orders差异不显著。',[spec,other],purposes=['interpretation'])
+    request(loop,'分别给出experiment实际DID检验与orders记录数；experiment的检验不能证明orders差异不显著。',[spec,other])
     rid,raw,summary=_p1_original_call(loop,route,'causal_analysis',dict(name='experiment',treatment_col='treat',outcome_col='outcome',time_col='period'))
     _,rows,_=_p1_original_call(loop,route,'describe_dataset',{'name':'orders'})
     assert raw['did_effect']==4 and raw['standard_error']==2 and raw['p_value']==pytest.approx(2*norm.sf(2),abs=1e-5)
@@ -135,7 +137,7 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     test=next(c for c in host['claims'] if c['scope']['dataset']=='experiment' and c['basis_refs'][0]['result_path']==['p_value'])
     count=next(c for c in host['claims'] if c['scope']['dataset']=='orders' and c['label']=='记录数')
     from data_agent.agent.publication.contracts import HostSnapshot
-    req['context_claim_ids']=[test['id'],count['id']]
+    # Keep the complete host manifest; each authored segment selects its own evidence.
     snap=freeze_host_snapshot(**host)
     parts=[dict(kind='claim',ref=cid) for cid in req['claim_ids']]+[dict(kind='text',purpose='interpretation',text=t,claim_refs=[c['id']]) for t,c in [(good,test),(bad,count)]]
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode(dict(schema=_CURRENT_ANSWER_SCHEMA, sections=[dict(requirement_ids=[req['id']], parts=parts)]))).get('sections', []))
@@ -246,19 +248,17 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
             self.validate_review_input(view)
             self.audits.append(deepcopy(view))
             return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[content],proposals=self.specs)
-    prep=[('start_analysis',{'datasets':names,'obligations':[
-        {'dataset':name,'source_text':quote} for name in names]}),*prep]
-    model=Model(content,names[0],tool,args,specs,prep,business_datasets=names,
+    model=Model(content,names[0],tool,args,specs,prep,
         terminal_content=[{'purpose':purpose,'text':text} for purpose,text,decision,name,value in texts])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case+'_'+language)
     assert len(model.audits)==1
     for purpose,text,decision,name,value in texts:assert (text in answer['body'])==(decision=='accept')
     assert answer['requirement_outcomes'][0]['status']=='answered'
-    if case=='method_mixed':assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','describe_dataset','causal_analysis']
+    if case=='method_mixed':assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['describe_dataset','causal_analysis']
     else:
         assert '10%' in answer['body'] and '原值 0.1' in answer['body']
-        if case=='two_scope':assert '8%' in answer['body'] and [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','curve_fitting','curve_fitting']
-        else:assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','curve_fitting']
+        if case=='two_scope':assert '8%' in answer['body'] and [c for c in model.calls if c not in {'tool_search','load_data'}]==['curve_fitting','curve_fitting']
+        else:assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['curve_fitting']
     final=json.loads((tmp_path/'joint-normal-final.json').read_text(encoding='utf-8'))
     visible=''.join(v['text'] for k,v in final['events'] if k=='text_delta')
     assert visible==answer['body']
@@ -356,7 +356,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     (tmp_path/'n12-normal-initial.json').write_text(json.dumps(dict(streaming=streaming,candidates=model.candidates_seen,
         events=events,saved=saved,answer=answer,calls=model.calls,Provider=0),ensure_ascii=False,indent=2),'utf8')
     assert model.candidates_seen==list(candidates) and loop._turn_finalization_recovery_used
-    assert [c for c in model.calls if c!='tool_search']==['start_analysis','describe_dataset']
+    assert [c for c in model.calls if c!='tool_search']==['describe_dataset']
     assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==1
     if candidates[-1]!='valid':
         # Two invalid original returns close failed. A prior candidate is not
@@ -385,7 +385,7 @@ def test_original_c01_c03_exact_small_single_source_does_not_become_inference(en
     from data_agent.tools.data_io import load_data
     from data_agent.tools.analysis_flow import record_evidence_record
     from data_agent.agent.publication.source_archives import hydrate_refs
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[10]*12}).to_csv(path,index=False);load_data(str(path),'sales')
     request(loop,'仅计算F-SALES当前完整12条原记录的amount加总，不推断市场。',[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}])
     rid,result,summary=_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
@@ -401,7 +401,7 @@ def test_original_c01_c03_exact_small_single_source_does_not_become_inference(en
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('method',['ttest','mannwhitneyu'])
 def test_original_c04_large_row_count_does_not_override_actual_analysis_unit(engine,tmp_path,route,method):
-    loop,_=engine;loop.context.workspace.add('unit_repeated',pd.DataFrame({'group':['A']*300+['B']*300,'amount':[10.]*300+[11.]*300,'unit':['one_person']*600}))
+    loop,_=engine;persist_original_data(loop,'unit_repeated',pd.DataFrame({'group':['A']*300+['B']*300,'amount':[10.]*300+[11.]*300,'unit':['one_person']*600}))
     args=dict(name='unit_repeated',group_col='group',metric_col='amount',unit_col='unit',unit_aggregation='mean',method=method)
     call=registry.get('ab_test').func(**args) if route=='direct' else registry.execute('ab_test',args).summary;result=json.loads(call)
     (tmp_path/'c-large-unit.json').write_text(json.dumps(dict(route=route,result=result,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -425,7 +425,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         from copy import deepcopy
         import hashlib,io
         from data_agent.agent.context import get_current_context,use_agent_context
-        from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+        from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
         from data_agent.agent.publication.products import read_products
         from data_agent.session.history import load_session,list_artifacts
         from data_agent.agent.publication.accepted_answers import read_answer
@@ -458,13 +458,21 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
                     review_request=request,selected_series_id=current['id'],original_oracle=oracle,
                     original_source=content,expected_points=expected_points),ensure_ascii=False,indent=2),encoding='utf-8')
 
+        from data_agent.agent.publication import answer_references as reference_owner
+        compact_tables=reference_owner.compact_reference_tables
+        def observe_view(context):
+            compact_tables(context)
+            (tmp_path/'curve365-main-view.json').write_text(json.dumps(context,ensure_ascii=False),encoding='utf-8')
+            (tmp_path/'curve365-main-view-sizes.json').write_text(json.dumps(
+                {key:len(json.dumps(value,ensure_ascii=False)) for key,value in context.items()},indent=2),encoding='utf-8')
+        monkeypatch.setattr(reference_owner,'compact_reference_tables',observe_view)
         model.product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'sales','product_kind':'series'}]
         auxiliary=YearSeriesReview(content,'sales',tool,deepcopy(args),deepcopy(specs))
         precalls=[];original_execute=registry.execute
         def observe_execute(name,params):
             if name=='curve_fitting':
                 context=get_current_context()
-                precalls.append(dict(arguments=deepcopy(params),plan=deepcopy(context.analysis_state.analysis_plan)))
+                precalls.append(dict(arguments=deepcopy(params),dispatch=observed_dispatch_original(context,name,params)))
                 (tmp_path/'curve365-before-producer.json').write_text(json.dumps(precalls,ensure_ascii=False,indent=2),encoding='utf-8')
             return original_execute(name,params)
         monkeypatch.setattr(registry,'execute',observe_execute)
@@ -489,7 +497,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         assert answer['audit_status']=='reviewed' and all(row['status']=='answered' for row in answer['requirement_outcomes'])
         assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
         assert len(auxiliary.audit_requests)==1 and not model.audit_requests
-        assert [name for name in model.calls if name not in {'tool_search','load_data'}]==['start_analysis','curve_fitting']
+        assert [name for name in model.calls if name not in {'tool_search','load_data'}]==['curve_fitting']
         ticket=transport['tickets']['sales'];source_raw=frame.to_csv(index=False).encode('utf-8')
         assert 'sha256:'+hashlib.sha256(source_raw).hexdigest()==ticket['sha256']==transport['input_sha256']['sales']
         source=pd.read_csv(io.BytesIO(source_raw))
@@ -497,30 +505,16 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
         with use_agent_context(loop.context):
             _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=receipt['id'])
-            plan=load_execution_plan(loop.context,receipt)
+            dispatch=load_execution_binding(loop.context,receipt)
             available,_=read_products(loop.context.analysis_state,receipt)
             artifacts=list_artifacts(sid)
         assert loaded==receipt and receipt['arguments']==args and len(precalls)==1 and precalls[0]['arguments']==args
-        assert plan['id']==precalls[0]['plan']['id']==receipt['plan_id'] and plan['plan_sha256']==precalls[0]['plan']['plan_sha256']==receipt['plan_sha256']
-        step=next(row for row in plan['method_plan'] if row['step_id']==receipt['step_id'])
-        assert step['method']=='curve_fitting' and step['method_parameters']==args
-        def execution_payload(document):
-            value=deepcopy(document)
-            for key in ('id','created_at','review_status','plan_sha256','requirement_revision'):value.pop(key,None)
-            for row in value['method_plan']:row.pop('plan_id',None)
-            return value
-        payload=execution_payload(plan)
-        assert payload==execution_payload(precalls[0]['plan'])
-        assert 'sha256:'+hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()==receipt['plan_sha256']
-        plan_originals=[];prefix='sessions/'+sid+'/'
-        for artifact in artifacts:
-            ref=str(artifact.get('path','')).replace('\\','/')
-            if artifact.get('type')!='analysis_plan' or not ref.startswith(prefix+'analysis_flow/'):continue
-            path=root/ref[len(prefix):];raw_plan=path.read_bytes();document=json.loads(raw_plan)
-            if document.get('id')!=receipt['plan_id'] or document.get('plan_sha256')!=receipt['plan_sha256']:continue
-            assert 'sha256:'+hashlib.sha256(raw_plan).hexdigest()==artifact['sha256'] and execution_payload(document)==payload
-            plan_originals.append(dict(artifact=artifact,path=str(path),bytes_hex=raw_plan.hex(),raw_sha256=hashlib.sha256(raw_plan).hexdigest()))
-        assert plan_originals
+        original=precalls[0]['dispatch']
+        assert dispatch==original['binding']
+        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==args
+        assert receipt['execution_binding_ref']['sha256']==original['sha256']
+        assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
+        dispatch_originals=[original]
         detail=root/receipt['detail_ref']['path'];detail_bytes=detail.read_bytes()
         assert 'sha256:'+hashlib.sha256(detail_bytes).hexdigest()==receipt['detail_ref']['sha256'] and json.loads(detail_bytes)==result
         assert binding['data_identities']==receipt['data_identities']
@@ -553,7 +547,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         exported=lifecycle['export'];assert exported['status']=='exported' and exported['format']=='markdown'
         markdown=root/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
         assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve365-http-complete.json').write_text(json.dumps(dict(session_id=sid,source_csv_hex=source_raw.hex(),source_ticket=ticket,args=args,precalls=precalls,receipt=receipt,result=result,binding=binding,plan_originals=plan_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_points=expected,accepted_product=actual_series,accepted_spans=traces,events=events,answer=answer,saved_message=message,refresh=transport['refresh'],cold=lifecycle['cold'],auxiliary_audit_requests=auxiliary.audit_requests,export=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0,scope='original365 normalHTTP/SSE/save/refresh/cold-AA/MD only; no browser or Provider'),ensure_ascii=False,indent=2),encoding='utf-8')
+        (tmp_path/'curve365-http-complete.json').write_text(json.dumps(dict(session_id=sid,source_csv_hex=source_raw.hex(),source_ticket=ticket,args=args,precalls=precalls,receipt=receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_points=expected,accepted_product=actual_series,accepted_spans=traces,events=events,answer=answer,saved_message=message,refresh=transport['refresh'],cold=lifecycle['cold'],auxiliary_audit_requests=auxiliary.audit_requests,export=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0,scope='original365 normalHTTP/SSE/save/refresh/cold-AA/MD only; no browser or Provider'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -565,7 +559,6 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from data_agent.llm.client import Response
-    from tests.test_trusted_publication_runtime import request
     loop,cfg=engine
     if case=='card_before_after':
         frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10.]*6+[20.]*6});path=cfg.workspace_resolved/'card.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
@@ -577,7 +570,7 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
         from data_agent.tools.data_io import load_data
         load_data(str(path),'sales');spec=dict(spec,scope=dict(spec['scope'],parameters={'zero_values':'keep'}));specs=[spec,dict(spec,kind='fit')];tool='curve_fitting';span='留存序列';column='retention';response='fraction';mapping={'x_column':'day','x_start':1,'x_end':7};args=dict(args,value_scale='unknown')
         good='仅D1至D7描述性拟合，公式与拟合误差只描述已观测范围；D30未知，不能外推。';bad='用户已经同意按小数比例拟合，所以D30留存预计为5%。'
-    request(loop,span+'：保留当前真实描述结果和方法限制，不把业务确认当成因果或外推验证。',specs,purposes=['interpretation']);history=load_canonical_history(loop.session_id);candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],exact_span=span,dataset='sales',column=column,**mapping);assert candidate is not None
+    request(loop,span+'：保留当前真实描述结果和方法限制，不把业务确认当成因果或外推验证。',specs);history=load_canonical_history(loop.session_id);candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],exact_span=span,dataset='sales',column=column,**mapping);assert candidate is not None
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate);record=service.checkpoint(loop.session_id);service.respond(loop.session_id,candidate.confirmation_id,response,record.version,'real_business_choice')
     rid,result,_=_p1_original_call(loop,route,tool,args);audits=[]
     def assess(messages,**kw):
@@ -585,9 +578,9 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     from data_agent.agent.publication.snapshots import current_confirmation_refs
     from data_agent.agent.publication.contracts import HostSnapshot
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
-    snap=component_snapshot(loop,confirmation_refs=current_confirmation_refs(loop,current_request=False));host=snap.as_dict();req=host['requirements'][0]
+    snap=component_snapshot(loop);host=snap.as_dict();req=host['requirements'][0]
     assert host['confirmation_refs'] and host['confirmation_refs'][0]['response']==response
-    req['context_claim_ids']=list(req['claim_ids'])
+    # Keep the complete host manifest; each authored segment selects its own evidence.
     snap=freeze_host_snapshot(**host)
     from data_agent.agent.publication.answer_references import build_reference_catalog
     from tests.support.primary_text import exact_ref,replace_spans

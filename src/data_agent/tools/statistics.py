@@ -11,7 +11,7 @@ from scipy import stats as sp_stats
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df
 from data_agent.tools.registry import registry, field_uses
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 
 
 def _ab_unit_column(frame, unit_col):

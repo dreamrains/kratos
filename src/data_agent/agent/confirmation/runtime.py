@@ -81,7 +81,7 @@ def canonical_scope_question(loop, arguments):
     if (not isinstance(arguments, dict) or arguments.get('confirmation_type') != 'scope_confirmation'
             or any(arguments.get(key) for key in ('necessary_scope', 'questions', 'multi_select',
                 'state_updates', 'measurement_mapping', 'reuse_decision_id', 'upload_object_binding',
-                'related_task_id', 'related_spec_id'))):
+                'related_spec_id'))):
         return arguments
     from pandas.api.types import is_numeric_dtype
     from data_agent.agent.request_context import _without_upload_footer
@@ -148,7 +148,7 @@ def build_direct_question_candidate(
     bindings = []
     for index, question in enumerate(questions):
         payload = {key: candidate.resolution_params[key] for key in (
-            "confirmation_type", "blocking_reason", "state_updates", "related_task_id", "related_spec_id", "scope_data_version"
+            "confirmation_type", "blocking_reason", "state_updates", "related_spec_id", "scope_data_version"
         ) if key in candidate.resolution_params}
         # Display metadata is preserved in input, but a model cannot mint host
         # provenance, data versions, defaults, or state actions in a child.
@@ -418,7 +418,6 @@ def confirmation_record_to_suspended_event(record: ConfirmationRecord) -> dict[s
         "allow_free_text": _allows_free_text(record),
         "confirmation_type": str(params.get("confirmation_type") or ""),
         "blocking_reason": record.decision_impact,
-        "related_task_id": int(params.get("related_task_id") or 0),
         "related_spec_id": str(params.get("related_spec_id") or ""),
     }
 
@@ -509,7 +508,7 @@ def historical_confirmation_payloads(state, messages, records, *, active_id, con
                         context.workspace._restore_persisted_snapshot(name)
                     restored.update(names)
                 if not confirmation_binding_is_current(record, context=context, scope=scope,
-                        request_id=record.continuation_context.get('turn_id'), explicit_resume=True):
+                        request_id=record.continuation_context.get('turn_id')):
                     continue
             payloads.append({**confirmation_record_to_session_payload(record), 'request_id': request_id})
         except (ValueError, OSError, KeyError, TypeError, PermissionError):
@@ -568,7 +567,6 @@ def confirmation_record_to_loop_result(
         allow_free_text=event["allow_free_text"],
         confirmation_type=event["confirmation_type"],
         blocking_reason=event["blocking_reason"],
-        related_task_id=event["related_task_id"],
         related_spec_id=event["related_spec_id"],
     )
 
@@ -667,7 +665,6 @@ def _question_identity(
         "options": [option.to_dict() for option in _normalise_options(_request_value(request, "options", ()))],
         "multi_select": bool(_request_value(request, "multi_select", False)),
         "confirmation_type": str(_request_value(request, "confirmation_type", "") or "").strip(),
-        "related_task_id": int(_request_value(request, "related_task_id", 0) or 0),
         "related_spec_id": str(_request_value(request, "related_spec_id", "") or "").strip(),
         "state_update_shape": _state_update_shape(_request_value(request, "state_updates", "")),
     }
@@ -713,7 +710,6 @@ def _resolution_params_for(request: Any) -> dict[str, Any]:
         "confirmation_type": str(_request_value(request, "confirmation_type", "") or "").strip(),
         "blocking_reason": str(_request_value(request, "blocking_reason", "") or "").strip(),
         "context": str(_request_value(request, "context") or ""),
-        "related_task_id": int(_request_value(request, "related_task_id", 0) or 0),
         "related_spec_id": str(_request_value(request, "related_spec_id", "") or "").strip(),
         "question": str(_request_value(request, "question", "") or "").strip(),
         "state_updates": _safe_state_updates(_request_value(request, "state_updates", "")),
@@ -781,7 +777,7 @@ def host_curve_sensitivity_without_window(context=None, scope=None):
     """Prove the current bound native deliveries, not a model dependency label."""
     from data_agent.agent.context import get_current_context
     from data_agent.tools.registry import registry
-    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
     from pandas.api.types import is_numeric_dtype
     context=context or get_current_context()
     if context is None:return False
@@ -830,11 +826,9 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
         return candidate  # This producer already validates exact source/version/permission.
     binding = _owned_request_requirements._host_confirmation_binding(context, scope)
     params = dict(candidate.resolution_params)
-    related_task = params.get("related_task_id")
     related_spec = params.get("related_spec_id")
-    actual_spec = (getattr(context.analysis_state, "analysis_plan", None) or {}).get("id")
+    actual_spec = (context.analysis_state.analysis_spec or {}).get("id")
     if (candidate.session_id != context.session_id
-            or (related_task and int(related_task) != scope.task_id)
             or (related_spec and related_spec != actual_spec)):
         binding = None
     if binding is None:
@@ -945,44 +939,7 @@ def _confirmation_binding_version(binding):
                        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _can_record_suspended_scope(record, context, request_id, payload, frozen):
-    """Recheck the original typed question and owned snapshot for a record-only resume."""
-    from types import SimpleNamespace
-    from data_agent.agent.execution_authorization import require_tool_permission
-    from data_agent.agent.publication.contracts import strict_loads
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.session.history import load_canonical_history, request_message_owners
-    from data_agent.session.public_messages import _expanded_public_history
-
-    prepared = record.continuation_context
-    original_id = payload['request_source']['source_message_ref']
-    if (record.resolution_action != 'record_confirmation_answer'
-            or request_id != prepared.get('turn_id') or original_id != prepared.get('request_id')
-            or frozen.get('session_id') != context.session_id
-            or frozen.get('project_name') != (context.project_name or '')):
-        return False
-    history = load_canonical_history(context.session_id)
-    root = current_request_root(context.analysis_state, history.messages)
-    if (root is None or root['source_message_ref'] != original_id
-            or root['id'] not in prepared.get('requirement_ids', ())
-            or root.get('execution_authorization', {}).get('status') not in {None, 'decided'}):
-        return False
-    expanded = _expanded_public_history(history.messages, context.session_id, strict=True)
-    calls = [call['function'] for owner, message in request_message_owners(expanded)
-             if owner == original_id and message.get('role') == 'assistant'
-             for call in message.get('tool_calls', []) if call.get('id') == record.turn_id]
-    if len(calls) != 1 or calls[0].get('name') != 'ask_user_question':
-        return False
-    arguments = strict_loads(calls[0]['arguments'])
-    if not isinstance(arguments, dict) or not arguments.get('necessary_scope'):
-        return False
-    require_tool_permission(SimpleNamespace(session_id=context.session_id, context=context),
-                            'ask_user_question', arguments)
-    return all(context.workspace._publication_persisted_identity_matches(name, identity)
-               for name, identity in frozen['objects'].items())
-
-
-def confirmation_binding_is_current(record, *, context, scope, request_id=None, explicit_resume=False):
+def confirmation_binding_is_current(record, *, context, scope, request_id=None):
     if record.source == 'rewrite_answer_choice.v1':
         from data_agent.agent.publication.answer_source import rewrite_choice_is_current
         return rewrite_choice_is_current(context, record)
@@ -1026,21 +983,8 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
                 if not choices:return False
             names={n for c in choices for r in c['results'] for n in r['scope'].get('datasets',[])}
             relevant_frozen={**frozen,'objects':{n:i for n,i in frozen['objects'].items() if n in names}}
-            authority=frozen.get('metadata_authority')
-            if authority is not None:
-                from data_agent.agent.request_requirements import _validate_metadata_scope_authority
-                _validate_metadata_scope_authority(authority,payload,frozen['objects'])
-                authority={**authority,'source_receipts':{n:v for n,v in authority['source_receipts'].items() if n in names}}
-                relevant_frozen['metadata_authority']=authority
-            record_only_resume = (explicit_resume and durable is not None
-                and status == ConfirmationStatus.SUSPENDED and authority is None
-                and scope is not None and scope.phase == 'synthesis'
-                and not names.issubset(scope.allowed_datasets)
-                and _can_record_suspended_scope(record, context, request_id, payload, relevant_frozen))
             history=load_canonical_history(context.session_id)
-            binding=necessary_scope_binding(context,scope,payload,history=history,choices=choices,
-                metadata_authority=authority,allow_metadata=authority is not None,
-                record_only_resume=record_only_resume)
+            binding=necessary_scope_binding(context,scope,payload,history=history,choices=choices)
             if (record.session_id!=context.session_id or record.spec_version!=NECESSARY_SCOPE_SPEC
                     or binding is None or necessary_scope_binding_version(binding)!=necessary_scope_binding_version(relevant_frozen)
                     or necessary_scope_binding_version(frozen)!=record.data_version
@@ -1072,6 +1016,8 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
                 session_id=context.session_id, turn_id=record.turn_id,
                 canonical_history=load_canonical_history(context.session_id), **mapping)
             return (current is not None and current.data_version == record.data_version
+                    and context.workspace._receipt_identity_matches(
+                        dataset, context.workspace._publication_data_identity(dataset))
                     and current.spec_version == record.spec_version)
         except (OSError, ValueError, KeyError, TypeError, PermissionError):
             return False
@@ -1101,10 +1047,12 @@ def _full_table_count_requirements(required, *, confirmed=False):
         return bool(results) and all(set(r['scope'])=={'datasets','quantity'} and r['scope']['quantity']=='rows'
             for r in results)
     return bool(required) and all(
-        r.get("semantic_kind") == "result"
-        and set(r.get("business_scope", {})) == {"datasets", "quantity"}
-        and r["business_scope"]["quantity"] == "rows" and r.get("necessary_deliveries")
-        and all(d.get("kind") == "measurement" and d.get("scope") == r["business_scope"]
+        r.get("semantic_kind") in {"request", "result"}
+        and r.get("necessary_deliveries")
+        and all(d.get("kind") == "measurement"
+                and set(d["scope"]) == {"datasets", "quantity"}
+                and d["scope"]["quantity"] == "rows"
+                and (not r.get("business_scope") or d["scope"] == r["business_scope"])
                 for d in r["necessary_deliveries"]) for r in required)
 
 
@@ -1253,7 +1201,7 @@ def suspend_confirmation(
         from data_agent.agent.publication.contracts import ContractError
         if any((request.question, request.options, request.context, request.multi_select,
                 request.confirmation_type, request.blocking_reason, request.state_updates,
-                request.related_task_id, request.related_spec_id, request.measurement_mapping,
+                request.related_spec_id, request.measurement_mapping,
                 request.reuse_decision_id, request.necessary_scope)):
             raise ContractError('upload_object_binding', '附件对象提议不能混用其他确认或状态动作。')
         from data_agent.session.uploads import build_upload_object_binding_candidate
@@ -1385,7 +1333,6 @@ def request_confirmation(loop, candidate):
                 "operation": candidate.operation,
                 "requirement_ids": sorted(loop.context.turn_requirement_ids),
                 "requirement_revision": loop.context.analysis_state.requirement_revision,
-                "plan_id": (loop.context.analysis_state.analysis_plan or {}).get("id", ""),
                 "data_version": candidate.data_version, "spec_version": candidate.spec_version}
             if turn_state.record_nonblocking_permission(host_scope):
                 from data_agent.agent.execution_control import BudgetExceeded
@@ -1614,7 +1561,7 @@ def resolve_confirmation(
         with loop._AgentLoop__context_operation("use"):
             binding_current = confirmation_binding_is_current(
                 record, context=loop.context, scope=loop._AgentLoop__context_operation("refresh"),
-                request_id=getattr(loop,"_publication_turn_id",None), explicit_resume=True)
+                request_id=getattr(loop,"_publication_turn_id",None))
             from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current
             if binding_current and record.source == REWRITE_CHOICE:
                 selected = _owned_models.normalize_confirmation_answer(record, response_text)

@@ -13,8 +13,8 @@ import pandas as pd
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df, validate_pandas_expr
 from data_agent.tools.registry import ToolResult, registry, field_uses
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
-from data_agent.agent.analysis_plan_contracts import business_scope_schema
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import business_scope_schema
 
 
 def understanding_deliveries(context, arguments, tool):
@@ -32,15 +32,7 @@ def understanding_deliveries(context, arguments, tool):
     if tool=='quick_profile':parameters['profile_compact']=arguments.get('compact',False)
     if tool=='assess_readiness':parameters['readiness_intent']=arguments.get('intent','')
     datasets=[arguments['name']]
-    if tool=='interpret_dataset' and context.analysis_state is not None:
-        from data_agent.agent.request_requirements import selected_business_owners
-        owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
-        if len(owners)==1:
-            selected=next(iter(owners.values())).get('business_scope',{}).get('datasets',[])
-            if arguments['name'] in selected:
-                # Peer reads are original selected inputs, never the whole
-                # ambient workspace. The normal admission owns versions/guards.
-                datasets=list(selected)
+    if tool=='interpret_dataset':datasets=_interpret_source_names(arguments['name'])
     return [{'kind':'table','scope':{'datasets':datasets,
         'parameters':dict(parameters,**{parameter:output})}} for output in outputs]
 
@@ -305,37 +297,6 @@ def _preview_result(df: pd.DataFrame, name: str, n: int = 10) -> dict:
 def preview_data(name: str, n: int = 10) -> ToolResult | str:
     if type(n) is not int or not 1 <= n <= 50:
         return ToolResult(summary="预览行数 n 必须是 1—50 的整数。", data={"error": "unsupported_preview_rows"})
-    from data_agent.agent.publication.contracts import ContractError, encode
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.publication.turns import current_turn_owner
-    from data_agent.agent.local_analysis_permission import approved_preview_scope, approved_preview_reservation
-
-    try:
-        loop, frame = current_turn_owner()
-    except ContractError as exc:
-        if exc.code != 'request_frame':
-            raise
-        loop = None
-    root = current_request_root(loop.context.analysis_state, loop.messages) if loop else None
-    if root and (approval := approved_preview_scope(root)):
-        with loop._tool_lock:
-            frame.validate_admission(loop)
-            marker, identity = approved_preview_reservation(loop, root, {'name': name, 'n': n}, approval)
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                with marker.open('xb') as original:
-                    original.write(encode({'request_id': frame.request_id, 'source': identity,
-                                           'name': name, 'n': n, 'columns': approval['columns']}).encode('utf-8'))
-            except FileExistsError as exc:
-                raise ContractError('execution_not_authorized', '本轮限定预览已用。',
-                                    fault_scope='call', recoverability='correct_proposal') from exc
-            df, err = get_df(name)
-            if (err or list(df.columns) != approval['columns']
-                    or not loop.context.workspace._publication_frame_matches(name, identity)):
-                raise ContractError('stale_request_source', '限定预览的当前来源或列已变化。')
-            result = _preview_result(df, name, n)
-            result['observation']['preview_limit'] = approval['max_rows']
-            return ToolResult.from_str(encode(result))
     df, err = get_df(name)
     if err:
         return ToolResult(summary=err, data={"error": err})
@@ -389,9 +350,6 @@ def derive_field(name: str, field_name: str, expression: str) -> str | ToolResul
         new_df = df.copy()
         new_df[field_name] = new_col
         target = derived_field_output_name(name, field_name)
-        summary = workspace.derive(name, target, new_df, expression)
-        if summary.startswith("Error:"):
-            return summary
         import ast
         program=ast.parse(expression,mode="eval").body
         algebra=dict(workspace.get_metadata(name,"_column_algebra") or {})
@@ -400,7 +358,9 @@ def derive_field(name: str, field_name: str, expression: str) -> str | ToolResul
             algebra[field_name]={"operator":"non_additive"}
             if isinstance(program,ast.BinOp) and isinstance(program.op,ast.Div) and isinstance(program.left,ast.Name) and isinstance(program.right,ast.Name) and program.left.id in df.columns and program.right.id in df.columns:
                 algebra[field_name].update(numerator=program.left.id,denominator=program.right.id)
-        workspace.set_metadata(target,"_column_algebra",algebra)
+        summary = workspace.derive(name, target, new_df, expression, column_algebra=algebra)
+        if summary.startswith("Error:"):
+            return summary
         return ToolResult(summary=summary, data={"dataset": target, "source_dataset": name,
             "operation": "derive_field", "field_name": field_name, "expression": expression,
             "rows": len(new_df), "source_rows": len(df),
@@ -1171,6 +1131,22 @@ def _interpret_result(df: pd.DataFrame, name: str, other_dfs: dict) -> dict:
     return data
 
 
+def _interpret_source_names(name):
+    """The producer's actual selected readers, shared with dispatch admission."""
+    from data_agent.agent.execution_scope import current_context_execution_scope
+    scope=current_context_execution_scope()
+    names=scope.allowed_datasets if scope.active else workspace.list_datasets()
+    identities={other:workspace.get_data_identity(other) for other in names}
+    # A raw original remains a legitimate selected source. Only its actual
+    # backup parent of an offered analysis view is redundant for peer hints.
+    raw_backups={parent for identity in identities.values() if identity.get('role')=='analysis'
+        for parent in identity.get('parent_version_ids',())}
+    fingerprint=workspace.get_data_identity(name).get('source_fingerprint')
+    return [name,*sorted(other for other,identity in identities.items() if other!=name
+        and identity and identity.get('version_id') not in raw_backups
+        and (not fingerprint or identity.get('source_fingerprint')!=fingerprint))]
+
+
 @registry.register(
     name="interpret_dataset",
     declare=lambda context,arguments:understanding_deliveries(context,arguments,"interpret_dataset"),
@@ -1185,13 +1161,9 @@ def interpret_dataset(name: str) -> str:
         return json.dumps({"error":guard.message,"error_type":guard.error_type},ensure_ascii=False)
     df, err = get_df(name)
     if err: return ToolResult(summary=err,data={"error":err})
-    scope = current_context_execution_scope()
-    names = scope.allowed_datasets if scope.active else workspace.list_datasets()
     other_dfs = {}
-    fingerprint = workspace.get_data_identity(name).get("source_fingerprint")
-    for other_name in names:
-        if other_name==name: continue
-        if fingerprint and workspace.get_data_identity(other_name).get("source_fingerprint")==fingerprint: continue
+    for other_name in _interpret_source_names(name):
+        if other_name==name:continue
         other = workspace.get(other_name)
         if other is not None: other_dfs[other_name]=other
     data = _interpret_result(df,name,other_dfs)

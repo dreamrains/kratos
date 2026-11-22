@@ -76,6 +76,22 @@ def declaration_proof(*, session_id, canonical_history, source_message_ref,
             exact = words.strip()
             start = sentence.start() + clause.start() + len(words) - len(words.lstrip())
             matches.append((start, exact, scales[match['scale']]))
+    # The same literal source declaration may be written in English. This
+    # accepts an exact affirmative sentence, never infers a scale from values,
+    # a tool parameter, a quoted example, or a conditional recommendation.
+    english = re.compile(r'(?:^|[;；。\n]|\.\s+)\s*(?P<declaration>'
+        r'(?:(?P<dataset>'+names+r')\.)?'+re.escape(column)+
+        r'\s+(?:is|uses)\s+(?P<scale>decimal fractions?|percentage points)'
+        r'(?:,\s*including zero)?)(?=\s*(?:[.;；。\n]|$))', re.IGNORECASE)
+    for match in english.finditer(original):
+        start,end=match.span('declaration')
+        if any(a < end and start < b for a,b in protected):
+            return None
+        named=match['dataset']
+        if named and named != dataset:
+            continue
+        matches.append((start,match['declaration'],
+            'fraction' if match['scale'].lower().startswith('decimal') else 'percentage_points'))
     if len(matches) != 1:
         return None
     start, exact, response = matches[0]

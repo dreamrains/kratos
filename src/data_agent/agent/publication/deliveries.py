@@ -4,7 +4,7 @@ Business declarations precede execution. Catalogue rows are rebuilt from native
 claims and byte-verified artifacts, never from model completion or prose labels.
 No catalogue state or second evidence ledger is persisted.
 """
-import data_agent.agent.analysis_plan_contracts as _owned_analysis_plan_contracts
+import data_agent.agent.delivery_contracts as _owned_delivery_contracts
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode, prior_delivery_products
 
@@ -57,10 +57,6 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
             if "exact_aggregates" in path and path[-1] in {"period_a","period_b","a","b"}: quantity="sum"
         declared=producing_ids(p["receipt_id"] for p in claim["basis_refs"])
         derivation=claim.get("derivation",{})
-        if kind=="hypothesis" and ctx is not None and derivation.get("plan_id")== (ctx.analysis_state.analysis_plan or {}).get("id"):
-            declared=sorted(set(declared) | {d["id"] for r in ctx.analysis_state.answer_requirements if r.get("lifecycle_status")=="active"
-                and (not derivation.get('business_requirement_id') or r.get('business_requirement_id')==derivation['business_requirement_id'])
-                for d in r.get("necessary_deliveries",[]) if d["kind"]=="hypothesis"})
         members=[claim["id"]]
         if target.get("tool")=="curve_fitting" and path==["points"]:
             members.extend(c["id"] for c in claims if c["id"]!=claim["id"] and c["basis_refs"][0]["receipt_id"]==claim["basis_refs"][0]["receipt_id"] and c["basis_refs"][0]["result_path"][:1]==["points"])
@@ -71,11 +67,10 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
             "data_identities":deepcopy(identities),"metrics":sorted(metrics),"quantity":quantity,
             "subject_data_identities":deepcopy(target.get("subject_data_identities")),
             "source_scope":deepcopy(filter_scope),
-            "parameters":deepcopy(parameters) if product else {k:deepcopy(v) for k,v in parameters.items() if k in _owned_analysis_plan_contracts.BUSINESS_PARAMETERS},
+            "parameters":deepcopy(parameters) if product else {k:deepcopy(v) for k,v in parameters.items() if k in _owned_delivery_contracts.BUSINESS_PARAMETERS},
             "hypothesis_ids":[target["hypothesis_id"]] if target.get("hypothesis_id") else [],
             "receipt_ids":list(dict.fromkeys(p["receipt_id"] for p in claim["basis_refs"])),
-            "completion_gap":deepcopy(target.get("completion_gap")), "source_message_ref":target.get("source_message_ref"), "declared_delivery_ids":declared,
-            "requires_execution_binding":any(p["tool_name"]=="run_python" for p in claim["basis_refs"])})
+            "completion_gap":deepcopy(target.get("completion_gap")), "source_message_ref":target.get("source_message_ref"), "declared_delivery_ids":declared})
     for effect in effects:
         if effect['id'] in reused:
             rows.append(reused[effect['id']])
@@ -94,7 +89,7 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
         metrics=[params[k] for k in ("x","y","x_col","y_col","value_col","column") if isinstance(params.get(k),str) and params[k]]
         rows.append({"id":artifact["id"],"kind":"chart" if target.get("tool") in {"create_chart","plot_chart"} or artifact["type"] in {"chart","plot"} else "artifact",
             "claim_ids":[],"artifact_ids":[artifact["id"]],"data_identities":deepcopy(target["data_identities"]),
-            "metrics":sorted(set(metrics)),"quantity":None,"parameters":{k:deepcopy(v) for k,v in params.items() if k in _owned_analysis_plan_contracts.BUSINESS_PARAMETERS},
+            "metrics":sorted(set(metrics)),"quantity":None,"parameters":{k:deepcopy(v) for k,v in params.items() if k in _owned_delivery_contracts.BUSINESS_PARAMETERS},
             "hypothesis_ids":[],"receipt_ids":[target["receipt_id"]],"completion_gap":deepcopy(chart_publication_gap(artifact) or target.get("completion_gap")),"declared_delivery_ids":producing_ids([target["receipt_id"]])})
     if len({r["id"] for r in rows})!=len(rows): raise ContractError("catalogue_identity", "交付目录身份重复。")
     return rows
@@ -186,7 +181,7 @@ def formal_product_owners(admissions, *, selected=None, retained=None):
     selected = selected or {}
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
-                             if 'default' in roles
+                             if 'default' in roles and (not selected or 'automatic' not in roles)
                              or ('selected' in roles and rid in selected.get(key, ()))])}
 
 
@@ -213,7 +208,7 @@ def subject_row(delivery, row, expected):
 
 def matches(delivery, row, expected, *, explicit=False):
     if delivery["kind"]!=row["kind"]: return False
-    if delivery["id"] not in row["declared_delivery_ids"] and (not explicit or row.get("requires_execution_binding") or delivery["kind"] == "operation"):
+    if delivery["id"] not in row["declared_delivery_ids"] and not explicit:
         return False
     row = subject_row(delivery, row, expected)
     scope=delivery["scope"]
@@ -228,11 +223,11 @@ def matches(delivery, row, expected, *, explicit=False):
         actual_range = row['parameters'].get(key)
         if actual_range not in (None, '', [], {}) and key not in scope.get('parameters', {}):
             return False
-    if _owned_analysis_plan_contracts.is_file_scope(scope):
+    if _owned_delivery_contracts.is_file_scope(scope):
         return delivery["kind"]=="table" and isinstance(row.get("file_binding"),dict) and not row["data_identities"] and not scope.get("datasets")
-    if _owned_analysis_plan_contracts.is_catalog_scope(scope) and scope["parameters"]["catalog_output"]=="skills":
+    if _owned_delivery_contracts.is_catalog_scope(scope) and scope["parameters"]["catalog_output"]=="skills":
         return delivery["kind"]=="table" and isinstance(row.get("skills_binding"),dict) and not row["data_identities"] and not scope.get("datasets")
-    if _owned_analysis_plan_contracts.is_catalog_scope(scope):
+    if _owned_delivery_contracts.is_catalog_scope(scope):
         return delivery["kind"]=="table" and isinstance(row.get("catalog_binding"),dict) and row["parameters"].get("catalog_scope")=="current_visible" and all(row["data_identities"].get(n)==expected.get(n) and n in expected for n in scope.get("datasets",[]))
     sources=scope.get("datasets",[])
     if any(n not in expected for n in sources): return False
@@ -240,6 +235,12 @@ def matches(delivery, row, expected, *, explicit=False):
     if subject is not None and (set(subject) != set(sources) or any(subject[n] != expected[n] for n in sources)):
         return False
     actual=row["data_identities"]
+    # Unit bindings apply to the exact observed object. Lineage can preserve
+    # arithmetic provenance, but cannot turn parent or composite declarations
+    # into the current child's unit authority.
+    if any(scope.get('parameters',{}).get(k) for k in ('source_unit_columns','formula_unit_columns')):
+        if len(sources)!=1 or set(actual)!=set(sources) or actual[sources[0]]!=expected[sources[0]]:
+            return False
     authorized_roots={encode(o) for n in sources for o in expected[n].get("source_origins",[])}
     for name in sources:
         identity=expected[name]
@@ -255,51 +256,6 @@ def matches(delivery, row, expected, *, explicit=False):
                 or subject is not None and i.get("version_id") in expected[n].get("ancestor_version_ids",[]) for n in sources))
            for name,i in actual.items()): return False
     return True
-
-
-def _bound_chart_failure_targets(context, binding, arguments):
-    """Resolve a failed attempt only to its current predeclared chart deliveries."""
-    if context is None or not isinstance(binding, dict): return []
-    producer = binding.get("producer_binding", {})
-    if producer != {"session_id":context.session_id,"tool_name":"create_chart","arguments":arguments}: return []
-    state=context.analysis_state; plan=state.analysis_plan or {}
-    if not binding.get("plan_id") or binding["plan_id"]!=plan.get("id") or binding.get("plan_sha256")!=plan.get("plan_sha256"): return []
-    step=next((s for s in plan.get("method_plan",[]) if s["step_id"]==binding.get("step_id")),None)
-    if step is None or set(binding.get("requirement_ids",[]))!=set(step.get("requirement_ids",[])) or set(binding.get("required_delivery_ids",[]))!={d["id"] for d in step.get("required_deliveries",[])}: return []
-    identities=binding.get("input_data_identities",{})
-    if not identities or any(context.workspace.get_data_identity(n)!=i for n,i in identities.items()): return []
-    targets=[]
-    for req in state.answer_requirements:
-        if req.get("lifecycle_status")!="active" or req["id"] not in binding["requirement_ids"]: continue
-        for delivery in req.get("necessary_deliveries",[]):
-            scope=delivery["scope"];names=scope.get("datasets",[])
-            if (delivery["id"] not in binding["required_delivery_ids"] or delivery["kind"]!="chart"
-                    or set(names)!={arguments.get("data")} or any(req.get("source_data_identities",{}).get(n)!=identities.get(n) for n in names)
-                    or any(arguments.get(k)!=v for k,v in scope.get("parameters",{}).items())): continue
-            targets.append((req,delivery))
-    return targets
-
-
-def record_chart_delivery_failure(context, binding, arguments, structured_data, *, is_error):
-    """Annotate the existing goal, without a positive receipt or another ledger."""
-    targets=_bound_chart_failure_targets(context,binding,arguments)
-    if not targets:return
-    state=context.analysis_state;before=deepcopy(state.answer_requirements)
-    failure=structured_data if isinstance(structured_data,dict) else {}
-    typed=(is_error and failure.get("error_type")=="chart_validation" and isinstance(failure.get("error_code"),str)
-           and bool(failure["error_code"]) and isinstance(failure.get("error"),str) and bool(failure["error"]))
-    for req,delivery in targets:
-        if typed:
-            req.setdefault("source_binding",{}).setdefault("delivery_failures",{})[delivery["id"]]={
-                "tool_name":"create_chart","code":failure["error_code"],"reason":failure["error"],
-                "execution_binding":deepcopy(binding),"arguments":deepcopy(arguments)}
-        elif not is_error:
-            req.get("source_binding",{}).get("delivery_failures",{}).pop(delivery["id"],None)
-    if state.answer_requirements!=before:
-        try:state.save()
-        except BaseException:
-            state.answer_requirements=before
-            raise
 
 
 def delivery_receipt_signature(receipt):
@@ -415,7 +371,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
         from data_agent.agent.request_requirements import business_delivery_proposals
         proposals=business_delivery_proposals(req)
         for delivery in [*req.get("necessary_deliveries",[]),*proposals]:
-            if delivery['kind'] in _owned_analysis_plan_contracts.OPEN_KINDS or delivery['kind'] == 'hypothesis':
+            if delivery['kind'] in _owned_delivery_contracts.OPEN_KINDS or delivery['kind'] == 'hypothesis':
                 # A new relation is a formal reviewed fragment, not a closed
                 # fact. It is settled by Service or the exact saved-AA reader.
                 continue
@@ -438,10 +394,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                         if row['kind']=='operation' and len(row['receipt_ids'])==1:
                             receipt=receipts[row['receipt_ids'][0]]
                             operation=row.get('operation');call_id=receipt.get('tool_call_id')
-                            if receipt.get('task_action_binding'):
-                                from data_agent.agent.operation_effects import task_approved_operation
-                                approved=task_approved_operation(ctx,receipt)
-                                operation=approved['operation'];call_id=approved['call_id']
                             if (receipt.get('request_requirement_id')==req['id']
                                     and call_id==proposed.get('action_call_id') and operation==delivery['scope']['operation']
                                     and receipt['id'] in delivery_scope_owned):
@@ -472,9 +424,21 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             if trust_gap:
                 gaps.append(trust_gap)
             associated={r["id"] for r in receipts.values() if delivery["id"] in r.get("required_delivery_ids",[])}
-            aliases={rid:{d['id'] for d in receipts[rid].get('execution_deliveries',[])
-                if d.get('kind')==delivery['kind'] and d.get('scope')==delivery['scope']}
-                for rid in delivery_scope_owned}
+            # An attempted producer can fail before its products exist. Match
+            # its sealed dispatch outputs to the original duty with the same
+            # scope predicate, solely to attribute that failure, never as facts.
+            def failed_output_ids(rid):
+                if not any(g.get('receipt_id')==rid for g in product_gaps):return set()
+                from .facts import load_execution_binding
+                try:binding=load_execution_binding(ctx,receipts[rid])
+                except (ValueError,OSError,KeyError,TypeError):return set()
+                return {d['id'] for d in binding.get('execution_deliveries',[]) if matches(delivery,{
+                    'kind':d['kind'],'declared_delivery_ids':[],
+                    'metrics':d['scope'].get('metrics',[]),'quantity':d['scope'].get('quantity'),
+                    'hypothesis_ids':d['scope'].get('hypothesis_ids',[]),
+                    'parameters':d['scope'].get('parameters',{}),'operation':d['scope'].get('operation'),
+                    'data_identities':binding.get('input_data_identities',{})},expected,explicit=True)}
+            aliases={rid:failed_output_ids(rid) for rid in delivery_scope_owned}
             associated.update(rid for rid, ids in aliases.items() if ids)
             def concerns_source(gap):
                 receipt=receipts.get(gap.get("receipt_id"),{})
@@ -488,7 +452,8 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                      or bool(set(g['delivery_ids']) & aliases.get(g.get('receipt_id'),set()))) and concerns_source(g)]
             gaps.extend({"status":"failed" if g.get("code")=="result_contract_mismatch" else "evidence_insufficient","reason":"产物核验 ["+g.get("code","receipt_unavailable")+"]："+g["reason"]} for g in invalid)
             incompatible=[r for r in rows if r["id"] in explicit_ids and r["kind"]==delivery["kind"]
-                and delivery["id"] in r["declared_delivery_ids"]
+                and (delivery["id"] in r["declared_delivery_ids"]
+                     or bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
                 and set(delivery["scope"].get("metrics",[])).issubset(r["metrics"])
                 and ("quantity" not in delivery["scope"] or delivery["scope"]["quantity"]==r["quantity"])]
             if not candidates and incompatible and not gaps:
@@ -496,11 +461,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             if not candidates and not incompatible and not invalid and delivery["kind"]=="forecast":
                 if ctx is not None and any(r.get("tool_name")=="forecast" and delivery["id"] in r.get("required_delivery_ids",[]) for r in ctx.analysis_state.tool_receipts):
                     gaps.append({"status":"evidence_insufficient","reason":"没有实际预测序列："+delivery["label"]+"。"})
-            chart_failure=req.get("source_binding",{}).get("delivery_failures",{}).get(delivery["id"])
-            if not candidates and isinstance(chart_failure,dict) and chart_failure.get("tool_name")=="create_chart":
-                valid=_bound_chart_failure_targets(ctx,chart_failure.get("execution_binding"),chart_failure.get("arguments"))
-                if any(r["id"]==req["id"] and d["id"]==delivery["id"] for r,d in valid):
-                    gaps.append({"status":"failed","reason":"图表失败 ["+chart_failure["code"]+"]："+chart_failure["reason"]})
             failure=req.get("source_binding",{}).get("operation_failures",{}).get(delivery["id"])
             if (not candidates and delivery["kind"]=="operation" and isinstance(failure,dict)
                     and failure.get("operation")==delivery["scope"].get("operation")):
@@ -547,9 +507,18 @@ def project_original_measurements(root, receipts, products, deliveries, gaps, *,
                 by_source[name].append(row)
     pending, required, settled_scope_spans = [], [], set()
     incompatible, compatible = set(), set()
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    explicit = [*root.get('necessary_deliveries', ()), *business_delivery_proposals(root)]
     for name, candidates in by_source.items():
         binding = bindings[name]
-        for measure in binding['measurements'] or ([None] if not candidates else []):
+        # An exact original delivery can prove a result on a verified derived
+        # child. Reuse its settled projection; do not invent an additional
+        # unnamed raw-source computation beside that original obligation.
+        settled = any(name in delivery['scope'].get('datasets', ())
+            and delivery['kind'] in {'measurement', 'table', 'series', 'point'}
+            and (proof := deliveries.get(delivery['id'])) is not None
+            and proof['gap'] is None and proof['claim_ids'] for delivery in explicit)
+        for measure in binding['measurements'] or ([None] if not candidates and not settled else []):
             if measure is None:
                 pending.append((name, None, False))
                 continue
@@ -724,7 +693,7 @@ def claim_is_result_product(claim, requirement=None):
                 requirement.get('claim_ids', []) + requirement.get('product_claim_ids', [])):
             return False
     if 'business_product' in target:
-        from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
+        from data_agent.agent.delivery_contracts import DELIVERY_KINDS
         product = target['business_product']
         return isinstance(product, dict) and product.get('kind') in DELIVERY_KINDS
     # The legacy catalogue treats a verified scalar as a measurement, including

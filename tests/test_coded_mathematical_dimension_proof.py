@@ -57,6 +57,8 @@ def _source(engine, family, frame=None, content=None, *, return_input=False):
     source.parent.mkdir(parents=True,exist_ok=True)
     source.write_bytes(frame.to_csv(index=False).encode('utf-8'))
     native_operation_request(loop,'读取original-coded-input.csv为experiment，保留原编码。',['load_data'])
+    from tests.support.execution_authorization import authorize_existing_request
+    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('authored-input','load_data',{'source':str(source),'name':'experiment'})],files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}])
     receipt,result=native_tool_receipt(loop,'registry','load_data',{'source':str(source),'name':'experiment'})
     assert receipt and result['status']=='loaded',result
     native_operation_request(loop,content or REQUESTS[family],['start_analysis','classification','shap_analysis','what_if_simulation'])
@@ -83,7 +85,7 @@ def _admit(loop, family):
     name,args=_method(family);args=dict(args)
     frame=kernel_request_frame(loop,[name]);definition=registry.get(name)
     admitted=admit_native_call(loop,frame,ToolCall('original_code_proof',name,args),definition,args)
-    assert admitted is True,admitted
+    assert admitted['method']==definition.name and admitted['method_parameters']==args,admitted
     raw=definition.input_fields(loop.context,args)
     proofs=[atom for values in raw['experiment'].values() for atom in values
             if type(atom) is CodedMathematicalDimensionUse]
@@ -230,20 +232,16 @@ def test_seal_binds_coded_use_purpose_column_and_original_producer(engine,family
 
 
 @pytest.mark.parametrize('family',['classification','shap','sensitivity'])
-def test_actual_parameter_or_true_task_read_revocation_cannot_reuse_old_coded_proof(engine,family,monkeypatch):
-    from data_agent.session.task_manager import task_manager
+def test_actual_parameter_or_c14_read_revocation_cannot_reuse_old_coded_proof(engine,family,monkeypatch):
     loop=_prepared(engine,family)
     definition,args,raw,decisions,proof=_admit(loop,family)
     changed=dict(args,**({'cv_folds':0} if family=='classification' else
                           {'model_kind':'auto'} if family=='shap' else {'change_pct':20}))
     assert _question(loop,definition,changed,raw,decisions) is not None
-    task_id=loop.context.workspace_scope.task_id
-    previous=task_manager.get(task_id)
-    assert previous and 'experiment' in previous['dataset_inputs']
-    revoked=task_manager.update(task_id,dataset_inputs=[])
-    assert revoked and revoked['status']==previous['status'] and revoked['dataset_inputs']==[]
-    guard_error=loop._current_task_scope_guard(definition.name,dict(args))
-    assert guard_error and 'experiment' not in loop.context.workspace_scope.allowed_datasets
+    from tests.support.workspace_scope import authorize_scope
+    native_operation_request(loop,'仅咨询方法；此请求不读取任何数据。',['ask_user_question'])
+    authorize_scope(loop,datasets=())
+    assert loop.context.workspace_scope.allowed_datasets==frozenset()
     def no_source_rows(*a,**kw):
         raise AssertionError('A genuinely revoked mathematical proof must not read source rows.')
     monkeypatch.setattr(type(loop.context.workspace),'get',no_source_rows)

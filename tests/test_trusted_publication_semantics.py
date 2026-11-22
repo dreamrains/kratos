@@ -60,12 +60,9 @@ def engine(tmp_path,monkeypatch):
     from data_agent.agent.loop import AgentLoop
     from data_agent.tools import discover_tools
     discover_tools()
-    from data_agent.session.task_manager import task_manager
     cfg=get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    monkeypatch.setattr(task_manager,"_dir",cfg.workspace_resolved/"tasks")
-    monkeypatch.setattr(task_manager,"_next_id_val",0)
     loop=AgentLoop(client=object(),session_id="native_contract")
     loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}))
     with use_agent_context(loop.context):
@@ -77,29 +74,12 @@ def engine(tmp_path,monkeypatch):
 
 
 def execute(loop,tool,args,*,allow_error=False):
-    from data_agent.tools.registry import registry
-    plan=loop.context.analysis_state.analysis_plan or {}
-    from data_agent.session.task_manager import task_manager
-    fixture_plan=bool(plan.get("method_plan") and plan["method_plan"][0].get("step_id")=="fixture")
-    isolated=not plan or (fixture_plan and not task_manager.get_active_plan_id(loop.session_id,loop.context.project_name or ""))
-    # Unit-isolation binding is explicit BEFORE execution. It never signs off
-    # the normal AgentLoop/app path, which must pass its own real task guard.
-    if not isolated:
-        error=loop._current_task_scope_guard(tool,args)
-        if error and allow_error:return '',{'error':error,'scope_guard':True}
-        assert not error,error
-    binding=operation_effects.capture_execution_binding(loop, tool,args)
-    if isolated and fixture_plan:
-        step=plan["method_plan"][0]
-        binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],
-            requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
-    result=registry.execute(tool,args)
-    try: structured=result.data or json.loads(result.summary)
-    except ValueError: structured=None
-    rid=loop._record_turn_tool_result(tool,result.summary,args,tool+"-call-"+str(len(loop.context.analysis_state.tool_receipts)),structured,execution_binding=binding)
-    assert rid or allow_error, result.summary
-    if rid and structured is not None: assert loop.context.analysis_state.tool_receipts[-1]["detail_ref"]["sha256"],result.summary
-    return rid,structured
+    # Component method tests still enter the real native admission, scope and
+    # immutable receipt owners. Their business oracles are authored separately.
+    from tests.support.publication_runtime import native_tool_receipt
+    rid,result=native_tool_receipt(loop,'registry',tool,args)
+    assert rid or allow_error,result
+    return rid,result
 
 
 def test_actual_describe_and_compare_are_combined_without_builder_precedence(engine):
@@ -151,13 +131,18 @@ def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(e
     if fault=="flat": loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[20]*12}))
     from tests.test_trusted_publication_runtime import request
     request(loop,"核当前描述假设",{'kind':'hypothesis','scope':{'datasets':['orders'],'metrics':['amount']}})
-    plan_id=loop.context.analysis_state.analysis_plan["id"]
     rid,result=execute(loop,"analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"})
     receipt=loop.context.analysis_state.tool_receipts[-1]
-    hypothesis_set={"id":"hs1","plan_id":plan_id,"dataset":"orders","hypotheses":[{
+    state=loop.context.analysis_state
+    owner=next(r for r in state.answer_requirements if r.get('necessary_deliveries'))
+    owner['business_requirement_id']=owner['id']
+    owner['source_data_identities']={'orders':receipt['data_identities']['orders']}
+    business_id=owner['id']
+    hypothesis_set={"id":"hs1","business_requirement_id":business_id,
+        "source_data_identity":receipt['data_identities']['orders'],"dataset":"orders","hypotheses":[{
         "id":"h1","claim":"amount changes","claim_type":"descriptive","status":"supported",
         "verification_level":"verifiable","decision_rule":{"predicate":"changed","metrics":["amount"]}}]}
-    record={"id":"ev1","plan_id":plan_id,"dataset":"orders","claim":"unrelated phrasing",
+    record={"id":"ev1","business_requirement_id":business_id,"dataset":"orders","claim":"unrelated phrasing",
         "tool_receipt_ids":[rid],"result_bindings":[{"receipt_id":rid,"result_sha256":receipt["structured_result_sha256"],"data_identities":receipt["data_identities"]}]}
     if fault=="old_version": loop.context.workspace.add("orders",pd.DataFrame({"amount":[20]*12}))
     if fault=="causal": hypothesis_set["hypotheses"][0]["claim_type"]="causal"
@@ -279,11 +264,11 @@ def test_target_completion_cannot_retarget_an_existing_metric(engine):
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
     other=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
-    before=deepcopy(state.answer_requirements)
+    before=deepcopy(state.answer_requirements);revision=state.requirement_revision
     from data_agent.agent.publication.deliveries import catalogue,matches
     row=next(r for r in catalogue(claims) if r['id']==other['id'])
     assert not matches(before[0]['necessary_deliveries'][0],row,before[0]['source_data_identities'],explicit=True)
-    assert state.answer_requirements==before and state.requirement_revision==1
+    assert state.answer_requirements==before and state.requirement_revision==revision
 
 
 
@@ -327,7 +312,7 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
     projection=project_deliveries(state.answer_requirements,claims,state=state)[1]
-    rows=[projection[r['necessary_deliveries'][0]['id']] for r in state.answer_requirements]
+    rows=[projection[r['necessary_deliveries'][0]['id']] for r in state.answer_requirements if r.get('necessary_deliveries')]
     assert all(row['claim_ids'] and not row['gap'] for row in rows)
     assert rows[0]['claim_ids']==rows[1]['claim_ids']!=rows[2]['claim_ids']
     bindings={r['id']:{'claim_ids':row['claim_ids'],'open_purposes':r.get('purposes',[])}

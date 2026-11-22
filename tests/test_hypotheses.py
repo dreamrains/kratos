@@ -1,4 +1,5 @@
 from tests.support.hypothesis_cases import declared_revenue_candidates
+from tests.test_trusted_publication_semantics import engine
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.hypotheses import (
     hydrate_hypothesis_refs,
@@ -71,7 +72,7 @@ def test_update_hypotheses_from_evidence_marks_supported_and_inconclusive():
 
 
 def _evidence(evidence_id: str, claim: str, **overrides) -> dict:
-    record = {"id": evidence_id, "claim": claim, "result_summary": claim, "dataset": "sales"}
+    record={"id":evidence_id,"claim":claim,"result_summary":claim,"dataset":"sales","business_requirement_id":"component_original_business"}
     record.update(overrides)
     return record
 
@@ -108,13 +109,12 @@ def test_h02_identical_text_from_other_dataset_is_not_related():
 
 def test_h03_same_dataset_evidence_from_other_plan_is_not_related():
     state = _state()
-    state.analysis_plan = {"id": "plan_current", "goal": "Compare periods"}
     hypothesis_set = declared_revenue_candidates(state)
     first = hypothesis_set["hypotheses"][0]
 
     updated = update_hypotheses_from_evidence(
         hypothesis_set,
-        [_evidence("ev_other_plan", first["claim"], plan_id="plan_other")],
+        [_evidence("ev_other_plan", first["claim"], business_requirement_id="other_business")],
     )
 
     hypothesis = updated["hypotheses"][0]
@@ -188,6 +188,7 @@ def _relation_evidence(
 ):
     return {
         "id": evidence_id,
+        "business_requirement_id":"component_original_business",
         "claim": claim,
         "result_summary": claim,
         "dataset": dataset,
@@ -230,159 +231,76 @@ def test_matching_model_measurement_without_tool_value_does_not_decide_hypothesi
     assert updated["hypotheses"][0]["evidence_relations"] == []
 
 
-def test_receipt_value_and_version_verify_measurements_without_authorizing_statement_truth(tmp_path, monkeypatch):
-    import hashlib
-    import json
-
+def test_receipt_value_and_version_verify_measurements_without_authorizing_statement_truth(engine,tmp_path,monkeypatch):
+    import hashlib,json
+    from copy import deepcopy
+    from decimal import Decimal
     import pandas as pd
 
-    from data_agent.agent.context import AgentContext, use_agent_context
-    from data_agent.agent.hypotheses import (
-        receipt_verified_descriptive_directions,
-        receipt_verified_hypothesis_measurements,
-    )
-    from data_agent.config import get_config
-    from data_agent.session.workspace import Workspace
-
-    cfg = get_config()
-    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
-    workspace = Workspace()
-    workspace.add("sales", pd.DataFrame({
-        "day": pd.to_datetime(["2026-09-01", "2026-09-02", "2026-09-03"]),
-        "revenue": [10, 15, 20],
-    }))
-    ctx = AgentContext(session_id="hyp_receipt_values", workspace=workspace)
-    ctx.analysis_state = AnalysisSessionState(session_id=ctx.session_id)
-    ctx.analysis_state.analysis_plan = {"id": "plan_value_fixture"}
-    result = {"metrics": {"revenue": {"period_a": 10, "period_b": 20, "diff": 10}}}
-    detail = cfg.sessions_resolved / ctx.session_id / "tool_outputs" / "comparison_detail.json"
-    detail.parent.mkdir(parents=True)
-    detail.write_text(json.dumps(result), encoding="utf-8")
-    digest = "sha256:" + hashlib.sha256(
-        json.dumps(result, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
-    ).hexdigest()
-    identity = {"sales": workspace.get_data_identity("sales")}
-    ctx.analysis_state.tool_receipts = [{
-        "id": "tr_comparison", "plan_id": "plan_value_fixture", "tool_call_id": "call_comparison", "tool_name": "compare_periods",
-        "arguments": {"name": "sales", "date_col": "day", "metrics": "revenue"},
-        "data_identities": identity, "structured_result_sha256": digest,
-        "detail_ref": {"path": "tool_outputs/comparison_detail.json"},
-    }]
-    fixture_state = _state()
-    fixture_state.analysis_plan = {"id": "plan_value_fixture"}
-    hypothesis_set = declared_revenue_candidates(fixture_state)
-    primary = hypothesis_set["hypotheses"][0]
-    record = _relation_evidence(
-        "ev_receipt", primary["id"], "supports", "revenue", "increased", delta=10,
-        claim="Revenue increased between compared periods.",
-    )
-    record["plan_id"] = "plan_value_fixture"
-    record["tool_receipt_ids"] = ["tr_comparison"]
-    record["result_bindings"] = [{
-        "receipt_id": "tr_comparison", "result_sha256": digest, "data_identities": identity,
-    }]
-    with use_agent_context(ctx):
-        verified = receipt_verified_hypothesis_measurements(ctx.analysis_state, [record])
-        supported = update_hypotheses_from_evidence(
-            hypothesis_set, [record], verified_measurements=verified,
-        )
-        assert verified["ev_receipt"]["revenue"]["value"] == "10"
-        assert supported["hypotheses"][0]["status"] == "inconclusive"
-        assert supported["hypotheses"][0]["evidence_relations"] == []
-
-        trend_result = {"data_points": 3, "inferred_columns": {"value_col": "revenue"},
-                        "trend": {"slope": 5.0, "direction": "up", "p_value": 0.0}}
-        trend_detail = detail.parent / "trend_detail.json"
-        trend_detail.write_text(json.dumps(trend_result), encoding="utf-8")
-        trend_digest = "sha256:" + hashlib.sha256(
-            json.dumps(trend_result, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
-        ).hexdigest()
-        ctx.analysis_state.tool_receipts.append({
-            "id": "tr_trend", "plan_id": "plan_value_fixture", "tool_call_id": "call_trend", "tool_name": "analyze_time_series",
-            "arguments": {"name": "sales", "date_col": "day", "value_col": "revenue"},
-            "data_identities": identity, "structured_result_sha256": trend_digest,
-            "detail_ref": {"path": "tool_outputs/trend_detail.json"},
-        })
-        trend_record = _relation_evidence(
-            "ev_trend", primary["id"], "supports", "revenue", "increased", delta=5,
-            claim="Revenue has an observed upward descriptive trend.",
-        )
-        trend_record["measurements"][0].pop("delta")
-        trend_record["measurements"][0]["value"] = 5
-        trend_record["plan_id"] = "plan_value_fixture"
-        trend_record["tool_receipt_ids"] = ["tr_trend"]
-        trend_record["result_bindings"] = [{
-            "receipt_id": "tr_trend", "result_sha256": trend_digest, "data_identities": identity,
-        }]
-        trend_verified = receipt_verified_hypothesis_measurements(ctx.analysis_state, [trend_record])
-        assert update_hypotheses_from_evidence(
-            hypothesis_set, [trend_record], verified_measurements=trend_verified,
-        )["hypotheses"][0]["status"] == "inconclusive"
-        # The model may name a slope statistic instead of the hypothesis's
-        # target metric. The current bound trend receipt still decides the
-        # closed descriptive predicate; the rejected proposal stays visible.
-        wrong_metric = dict(trend_record)
-        wrong_metric["measurements"] = [{"metric": "trend_slope_per_day", "value": 5}]
-        wrong_metric["competing_hypotheses"] = [{
-            "hypothesis_id": primary["id"], "relation": "supports",
-            "metric": "trend_slope_per_day", "observed": "increased",
-        }]
-        directions = receipt_verified_descriptive_directions(ctx.analysis_state, [wrong_metric])
-        resolved = update_hypotheses_from_evidence(
-            hypothesis_set, [wrong_metric], verified_directions=directions,
-        )
-        assert resolved["hypotheses"][0]["status"] == "inconclusive"
-        assert resolved["hypotheses"][0]["evidence_relations"] == []
-        assert resolved["hypotheses"][0]["relation_candidates"][0]["metric"] == "trend_slope_per_day"
-        assert resolved["hypotheses"][1]["status"] != "supported"
-
-        # Real app calls may pass only the dataset name; the bound tool result
-        # records which metric it actually inferred. Conflicting identities
-        # must not create a descriptive relation.
-        ctx.analysis_state.tool_receipts[-1]["arguments"] = {"name": "sales"}
-        assert receipt_verified_descriptive_directions(ctx.analysis_state, [wrong_metric]) == directions
-        ctx.analysis_state.tool_receipts[-1]["arguments"] = {"name": "sales", "value_col": "other"}
-        assert receipt_verified_descriptive_directions(ctx.analysis_state, [wrong_metric]) == {}
-        assert receipt_verified_hypothesis_measurements(ctx.analysis_state, [trend_record]) == {}
-        ctx.analysis_state.tool_receipts[-1]["arguments"] = {"name": "sales"}
-        assert receipt_verified_hypothesis_measurements(ctx.analysis_state, [trend_record])["ev_trend"]["revenue"]["value"] == "5.0"
-
-        flat_result = {"data_points": 3, "inferred_columns": {"value_col": "revenue"},
-                       "trend": {"slope": 0.0, "direction": "flat"}}
-        trend_detail.write_text(json.dumps(flat_result), encoding="utf-8")
-        flat_digest = "sha256:" + hashlib.sha256(
-            json.dumps(flat_result, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
-        ).hexdigest()
-        ctx.analysis_state.tool_receipts[-1]["structured_result_sha256"] = flat_digest
-        wrong_metric["result_bindings"] = [{
-            "receipt_id": "tr_trend", "result_sha256": flat_digest, "data_identities": identity,
-        }]
-        flat = update_hypotheses_from_evidence(
-            hypothesis_set, [wrong_metric],
-            verified_directions=receipt_verified_descriptive_directions(ctx.analysis_state, [wrong_metric]),
-        )
-        assert flat["hypotheses"][0]["status"] == "inconclusive"
-        assert flat["hypotheses"][0]["conflicting_evidence_ids"] == []
-        causal = hypothesis_set["hypotheses"][1]
-        causal_record = dict(trend_record)
-        causal_record["competing_hypotheses"] = [{
-            "hypothesis_id": causal["id"], "relation": "supports",
-            "metric": "revenue", "observed": "increased",
-        }]
-        causal_record["method"] = "causal"
-        assert update_hypotheses_from_evidence(
-            hypothesis_set, [causal_record], verified_measurements=trend_verified,
-        )["hypotheses"][1]["status"] != "supported"
-
-        record["measurements"][0]["delta"] = 99
-        assert receipt_verified_hypothesis_measurements(ctx.analysis_state, [record]) == {}
-        record["measurements"][0]["delta"] = 10
-        workspace.add("sales", pd.DataFrame({
-            "day": pd.to_datetime(["2026-09-01", "2026-09-02", "2026-09-03"]),
-            "revenue": [100, 150, 200],
-        }))
-        assert receipt_verified_hypothesis_measurements(ctx.analysis_state, [record]) == {}
-        assert receipt_verified_descriptive_directions(ctx.analysis_state, [wrong_metric]) == {}
+    from tests.support.publication_inputs import persist_original_data,verified_dispatch_original
+    from tests.support.source_units import unit_request,external_source_write
+    from tests.support.publication_runtime import native_tool_receipt
+    from tests.support.hypothesis_cases import revenue_candidates
+    from tests.test_r3_comparison_host_claims import _tamper
+    from data_agent.agent.hypotheses import receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
+    loop,cfg=engine;ctx=loop.context;state=ctx.analysis_state
+    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'revenue':[10,15,20]})
+    persist_original_data(loop,'sales',frame)
+    unit_request(loop,'Compare revenue between September 1 and 3 and inspect the original trend; no causal proof.')
+    rid,result=native_tool_receipt(loop,'registry','compare_periods',{'name':'sales','date_col':'day','metrics':'revenue','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})
+    assert rid and result['metrics']['revenue']['diff']==10
+    _,proposed=native_tool_receipt(loop,'registry','propose_hypotheses',{'data':'sales','candidates':revenue_candidates()})
+    hypothesis_set=proposed['hypothesis_set'];primary=hypothesis_set['hypotheses'][0]
+    receipt=next(r for r in state.tool_receipts if r['id']==rid);verified_dispatch_original(loop,receipt)
+    def annotated(receipt,evidence_id,delta,metric='revenue'):
+        record=_relation_evidence(evidence_id,primary['id'],'supports',metric,'increased',delta=delta)
+        record['business_requirement_id']=hypothesis_set['business_requirement_id']
+        record['tool_receipt_ids']=[receipt['id']]
+        record['result_bindings']=[{'receipt_id':receipt['id'],'result_sha256':receipt['structured_result_sha256'],'data_identities':deepcopy(receipt['data_identities'])}]
+        return record
+    record=annotated(receipt,'ev_receipt',10)
+    verified=receipt_verified_hypothesis_measurements(state,[record])
+    assert Decimal(verified['ev_receipt']['revenue']['value'])==Decimal(10)
+    other=deepcopy(record);other['business_requirement_id']='unrelated_business'
+    assert receipt_verified_hypothesis_measurements(state,[other])=={}
+    updated=update_hypotheses_from_evidence(hypothesis_set,[record],verified_measurements=verified)
+    assert updated['hypotheses'][0]['status']=='inconclusive' and updated['hypotheses'][0]['evidence_relations']==[]
+    for args in [{'name':'sales','date_col':'day','value_col':'revenue'},{'name':'sales'}]:
+        tid,trend=native_tool_receipt(loop,'registry','analyze_time_series',args)
+        assert tid and trend['trend']['slope']==5
+        tr=next(r for r in state.tool_receipts if r['id']==tid);verified_dispatch_original(loop,tr)
+        trend_record=annotated(tr,'ev_trend',5);trend_record['measurements'][0].pop('delta');trend_record['measurements'][0]['value']=5
+        trend_verified=receipt_verified_hypothesis_measurements(state,[trend_record])
+        assert Decimal(trend_verified['ev_trend']['revenue']['value'])==Decimal(5)
+        wrong=deepcopy(trend_record);wrong['measurements']=[{'metric':'trend_slope_per_day','value':5}]
+        wrong['competing_hypotheses']=[{'hypothesis_id':primary['id'],'relation':'supports','metric':'trend_slope_per_day','observed':'increased'}]
+        directions=receipt_verified_descriptive_directions(state,[wrong])
+        assert directions and Decimal(directions['ev_trend']['revenue']['value'])==Decimal(5)
+        resolved=update_hypotheses_from_evidence(hypothesis_set,[wrong],verified_directions=directions)
+        assert resolved['hypotheses'][0]['status']=='inconclusive' and not resolved['hypotheses'][0]['evidence_relations']
+        assert resolved['hypotheses'][0]['relation_candidates'][0]['metric']=='trend_slope_per_day'
+        before=deepcopy(tr);raw=(cfg.sessions_resolved/loop.session_id/tr['detail_ref']['path']).read_bytes()
+        try:
+            tr['arguments']['value_col']='other'
+            assert receipt_verified_descriptive_directions(state,[wrong])=={}
+            assert receipt_verified_hypothesis_measurements(state,[trend_record])=={}
+            tr.clear();tr.update(deepcopy(before))
+            forged=deepcopy(trend);forged['trend']['slope']=999
+            _tamper(loop,cfg,tid,forged)
+            forged_record=annotated(tr,'ev_forged',999)
+            assert receipt_verified_hypothesis_measurements(state,[forged_record])=={}
+        finally:
+            tr.clear();tr.update(before);(cfg.sessions_resolved/loop.session_id/tr['detail_ref']['path']).write_bytes(raw)
+        assert receipt_verified_descriptive_directions(state,[wrong])==directions
+    causal=deepcopy(trend_record);causal['competing_hypotheses']=[{'hypothesis_id':hypothesis_set['hypotheses'][1]['id'],'relation':'supports','metric':'revenue','observed':'increased'}]
+    causal['method']='causal'
+    assert update_hypotheses_from_evidence(hypothesis_set,[causal],verified_measurements=trend_verified)['hypotheses'][1]['status']!='supported'
+    record['measurements'][0]['delta']=99
+    assert receipt_verified_hypothesis_measurements(state,[record])=={}
+    record['measurements'][0]['delta']=10
+    external_source_write(loop,'sales',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'revenue':[100,150,200]}))
+    assert receipt_verified_hypothesis_measurements(state,[record])=={}
+    assert receipt_verified_descriptive_directions(state,[wrong])=={}
 
 
 def _verified_unit_stub(*records):

@@ -5,7 +5,6 @@ import io
 
 import pytest
 
-from data_agent.agent.publication.source_archives import recorded_local_input_allowed
 from data_agent.agent.publication.contracts import ContractError
 from data_agent.agent.execution_authorization import require_tool_permission
 from tests.test_shared_contract_normal_chains import _Main, _app, _events
@@ -49,7 +48,7 @@ def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohi
                                 'generic_standby','longer_alias','quoted_longer_alias','possessive'])
 def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(engine,fault):
     from data_agent.agent.context import use_agent_context
-    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='none'
+    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
     app,manager=_app(main,review);sid='alias_'+fault
     original='分析上传文件，将其命名为原始金额；计算amount均值。'
     if fault=='deny_alias':original+='不要读取原始金额。'
@@ -64,6 +63,11 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         tickets=[http.post('/api/upload',data={'file':(io.BytesIO(raw),filename)},content_type='multipart/form-data').get_json()
                  for raw,filename in [(b'amount\n10\n20\n','amount.csv')]+([(b'amount\n999\n','backup.csv')] if fault=='multiple' else [])]
         main.actions=[('load_data',{'source':'upload:'+tickets[0]['upload_id'],'name':target})]
+        if fault=='multiple':review.authorization_permissions='none'
+        if fault=='wrong_alias':
+            review.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
+                'operations':['data_input'],'parameter_limits':[{'tool':'load_data','parameter':'name','values':['原始金额']}],
+                'allow_derived_datasets':True,'files':[{'path':'upload:'+tickets[0]['upload_id'],'sha256':'sha256:'+tickets[0]['sha256'].removeprefix('sha256:')}]}
         review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':original}))
     loop=manager.get(sid)
@@ -73,7 +77,7 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         assert loads[0]['arguments']=={'source':'upload:'+tickets[0]['upload_id'],'name':target}
         assert loads[0]['operation_binding']['input_file']['sha256']==tickets[0]['sha256']
         with use_agent_context(loop.context):assert loop.context.workspace.get(target)['amount'].tolist()==[10,20]
-        assert not review.authorization_requests
+        assert len(review.authorization_requests)==1
     else:
         assert not loads
         assert any(k=='tool_issue' and v['code']=='execution_not_authorized' for k,v in events)
@@ -84,7 +88,7 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
 def test_explicit_load_consumes_later_attachment_prohibition_before_local_license(engine,multiple,restriction,monkeypatch):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
-    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='none'
+    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
     app,manager=_app(main,review)
     sid='load_later_prohibition'
     before_dispatch=[]
@@ -113,7 +117,7 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
             issues=[m['tool_issue'] for m in loop.messages if m.get('name')=='load_data' and m.get('tool_issue')]
             assert len(issues)==len(names) and all(i['code']=='execution_not_authorized' and i['phase']=='admission' for i in issues)
         else:
-            assert not loads and not review.authorization_requests,events
+            assert not loads and len(review.authorization_requests)==1,events
             assert not any(kind=='error' for kind,_ in events),events
             assert all(loop.context.workspace.get(n)['amount'].tolist()==[10] for n in names)
 
@@ -148,21 +152,21 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     loaded, = [r for r in state.tool_receipts if r['tool_name'] == 'load_data']
     root = next(r for r in state.answer_requirements if r['id'] == loaded['request_requirement_id'])
     assert len(reviewer.authorization_requests) == 1
-    assert recorded_local_input_allowed(loop, root, loaded)
+    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):
+        dispatch=load_execution_binding(loop.context,loaded)
+    assert dispatch['execution_authorization_ref']==root['execution_authorization']['request_ref']
+    assert dispatch['operation_binding']['input_file']['sha256']==uploaded['sha256']
     assert any(r['tool_name'] == 'describe_dataset' and r['arguments'] == consume for r in state.tool_receipts)
     from data_agent.config import get_config
     import json
     result_receipt = next(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset')
     result = json.loads((get_config().sessions_resolved / sid / result_receipt['detail_ref']['path']).read_text('utf-8'))
     assert next(c for c in result['field_statistics'] if c['name'] == 'doubled')['stats']['sum'] == 60
-    from data_agent.agent.local_analysis_permission import authorized_request_inputs
-    assert authorized_request_inputs(loop, root)['local_source'] == root['source_data_identities']['local_source']
-    unrequested = deepcopy(root)
-    unrequested['source_data_identities']['invented_alias'] = root['source_data_identities']['local_source']
-    assert 'invented_alias' not in authorized_request_inputs(loop, unrequested)
-    transformed = deepcopy(root)
-    transformed['source_data_identities']['local_source'] = loop.context.workspace._publication_data_identity('local_source_doubled')
-    assert 'local_source' not in authorized_request_inputs(loop, transformed)
+    with use_agent_context(loop.context):
+        with pytest.raises(ContractError):
+            require_tool_permission(loop,'describe_dataset',{'name':'invented_alias','record_count':True})
     for fault in ('sha', 'source_id', 'existing_alias', 'other_ticket'):
         row = deepcopy(loaded)
         if fault in {'sha', 'source_id'}:
@@ -171,7 +175,9 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
             row['operation_binding']['target_before'] = {'version_id': 'already_exists'}
         else:
             row['arguments']['source'] = 'upload:' + other['upload_id']
-        assert not recorded_local_input_allowed(loop, root, row), fault
+        with use_agent_context(loop.context):
+            with pytest.raises(ContractError):
+                load_execution_binding(loop.context,row)
     before = len(state.tool_receipts)
     own_request = loaded['request_requirement_id']
     loaded['request_requirement_id'] = 'another_request'
@@ -293,27 +299,27 @@ def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_
             if c['target'].get('statistic') in {'rows','sum'}}=={'rows':12,'sum':120}
 
 
-def test_late_c14_after_actual_input_still_refuses_an_external_source_write(engine,monkeypatch):
+def test_actual_input_handoff_refuses_external_version_before_next_computation(engine,monkeypatch):
     import pandas as pd
-    from tests.support.execution_authorization import is_authorization_request
+    from data_agent.agent.loop import AgentLoop
     from data_agent.tools.registry import registry
     main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
-    original_chat=review.chat
+    original_invoke=AgentLoop._invoke_tool
     observed=[];physical=[];sid='late_c14_external_write'
     monkeypatch.setattr(registry,'_before_hooks',[*registry._before_hooks,
         lambda name,args:physical.append(name)])
-    def external_write(messages,system='',tools=None,**kwargs):
-        response=original_chat(messages,system=system,tools=tools,**kwargs)
-        if is_authorization_request(tools):
-            loop=manager.get(sid)
+    def external_write(loop,call,*args,**kwargs):
+        events=list(original_invoke(loop,call,*args,**kwargs))
+        if loop.session_id==sid and call.name=='load_data':
             loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
             assert len(loads)==1
+            require_tool_permission(loop,'describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})
             before=deepcopy(loop.context.workspace._publication_source_identities())
-            loop.context.workspace.add('m06_promo',pd.DataFrame({'amount':[999]*12}))
+            assert not loop.context.workspace.add('m06_promo',pd.DataFrame({'amount':[999]*12})).startswith('Error')
             assert loop.context.workspace._publication_source_identities()!=before
             observed.append(deepcopy(loads[0]))
-        return response
-    monkeypatch.setattr(review,'chat',external_write)
+        return events
+    monkeypatch.setattr(AgentLoop,'_invoke_tool',external_write)
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n'+b'10\n'*12),'M06-promo.csv')},
             content_type='multipart/form-data').get_json()
@@ -330,7 +336,7 @@ def test_late_c14_after_actual_input_still_refuses_an_external_source_write(engi
     assert observed[0] in state.tool_receipts
     assert observed[0]['operation_binding']['input_file']['sha256']==ticket['sha256']
     root=next(r for r in state.answer_requirements if r.get('request_root'))
-    assert root['execution_authorization']['status']=='unavailable'
+    assert root['execution_authorization']['status']=='decided'
 
 
 def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(engine,tmp_path):
@@ -373,6 +379,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     assert receipt['operation_binding']['operation']['arguments']['name']=='main'
     assert receipt['operation_binding']['input_file']['sha256']==uploaded['sha256']
     with use_agent_context(loop.context):
+        require_tool_permission(loop,'describe_dataset',{'name':'main','record_count':True})
         assert loop.context.workspace.get('main')['amount'].tolist()==[10,20]
         assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
         current=loop.context.workspace._publication_data_identity('main')
@@ -389,7 +396,10 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
                                 'named_only','read_forbidden','cardinal_read_forbidden','conflicting_load_list'])
 def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_write(engine,fault):
     from data_agent.agent.context import use_agent_context
-    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
+    main=_Main([],[]);review=RemainingReview()
+    # An alias-only request grants no file reading. C14 owns this semantic
+    # decision; the host still checks actual positions and explicit prohibitions.
+    review.authorization_permissions='none' if fault=='named_only' else 'all'
     app,manager=_app(main,review);sid='ordinal_alias_'+fault
     with app.test_client() as http:
         tickets=[http.post('/api/upload',data={'file':(io.BytesIO(raw),'same.csv')},
@@ -512,6 +522,17 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
         if fault == 'child_upload_binding':child['upload_object_binding'] = {'dataset':'orders'}
         arguments = {'questions':json.dumps([child], ensure_ascii=False), 'confirmation_type':'file_scope'}
     frame = kernel_request_frame(loop, ['ask_user_question'], '分析 orders 的 amount 合计；请先让我确认来源，未确认前不要计算。')
+    from data_agent.agent.execution_authorization import authorize_once
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    permission={'decision':'allow','businesses':[],'datasets':[],'operations':['confirmation'],
+        'parameter_limits':[{'tool':'ask_user_question','parameter':key,'values':['']}
+            for key in ('state_updates','measurement_mapping')],
+        'allow_derived_datasets':False,'files':[]}
+    author=FixedAuthorizationClient(permitted='all',business_scope=permission)
+    loop.auxiliary_llm_client=author
+    authorize_once(loop,proposed=[ToolCall('original_question','ask_user_question',
+        {'question':'请选择实际来源。','options':[{'label':'第一份','value':'first'}]})])
+    frame=kernel_request_frame(loop,['ask_user_question'])
     state = loop.context.analysis_state
     before = deepcopy(state.to_dict())
     sources = loop.context.workspace._publication_source_identities()
@@ -522,7 +543,7 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
         else:
             with pytest.raises(ContractError) as rejected:
                 require_tool_permission(loop, 'ask_user_question', arguments)
-            assert rejected.value.code == 'execution_not_authorized'
+            assert rejected.value.code == ('invalid_tool_arguments' if fault=='parent_mapping' else 'execution_not_authorized')
         events = loop._invoke_tool(ToolCall('ordinary_' + fault, 'ask_user_question', arguments), 1, frame)
     assert loop.context.workspace._publication_source_identities() == sources
     assert state.stage == before['stage'] and state.active_scope == before['active_scope']
@@ -584,13 +605,14 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
             assert [v['status'] for k, v in loaded if k == 'turn_end'] == ['completed'], loaded
             uploads.append(ticket)
         main.tickets = {}
+        previous_calls=len(review.authorization_requests)
         main.actions = [('ask_user_question', card)]
         review.review_originals.add(message)
         first = _events(http.post('/api/chat', json={'session_id':sid, 'message':message}))
         assert [v['status'] for k, v in first if k == 'turn_end'] == ['suspended'], first
         active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
         loop = manager.get(sid)
-        assert not review.authorization_requests
+        assert len(review.authorization_requests)==previous_calls+1
         assert not any(r['tool_name'] in {'start_analysis', 'describe_dataset', 'compare_periods'}
                        for r in loop.context.analysis_state.tool_receipts)
         visible = json.loads(active['context']) if grouped else [active]
@@ -609,7 +631,7 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
             refused_events = _events(refused)
             assert any(kind == 'error' for kind, _ in refused_events), refused_events
             assert store.events_path.read_bytes() == original
-            assert not review.authorization_requests
+            assert len(review.authorization_requests)==previous_calls+1
         main.actions = [('start_analysis', {'datasets':selections})] + [
             ('describe_dataset', {'name':name, 'record_count':False, 'sum_columns':['amount']}) for name in selections]
         main.product_filters = [{'kind':'claim', 'tool':'describe_dataset', 'dataset':name,
@@ -627,7 +649,8 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
     measured = [r['arguments']['name'] for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] == 'describe_dataset']
     assert measured == selections
-    assert len(review.authorization_requests) == 1
+    assert len(review.authorization_requests)==previous_calls+1
+    assert len({r['binding']['request_id'] for r in review.authorization_requests})==len(review.authorization_requests)
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert any(c['target']['dataset'] == 'sales_21' and c['value'] == 630 for c in shown), shown
     if grouped:assert any(c['target']['dataset'] == 'cost_b' and c['value'] == 600 for c in shown), shown

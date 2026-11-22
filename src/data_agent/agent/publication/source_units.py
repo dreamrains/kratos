@@ -70,10 +70,9 @@ def apply_source_units(context,receipt,result,facts):
     # Ancestor-bound scopes remain relevant and keep the existing conservative gate.
     declarations=_unit_declarations(state, receipt, name, versions)
     if not declarations:return facts, []
-    # Keep the original execution plan as authority when a later plan replaces it.
-    from .facts import load_execution_plan
-    plan=load_execution_plan(context,receipt)
-    plan_scopes={(step['step_id'],d['id'],d['requirement_id']):d for step in plan.get('method_plan',[]) for d in step.get('required_deliveries',[])}
+    from .facts import load_execution_binding
+    dispatch=load_execution_binding(context,receipt)
+    source_scopes={(d['id'],d['requirement_id']):d for d in dispatch['execution_deliveries']}
     valid_source=identity is not None and context.workspace._receipt_identity_matches(name,identity)
     proofs={};gaps=[]
     for req,delivery,native in declarations:
@@ -86,7 +85,7 @@ def apply_source_units(context,receipt,result,facts):
             owner_current = req.get('source_data_identities',{}).get(name)==identity
         for metric,column in mapping.items():
             reason=None;units=[];count=0;public_code='unit_unverified'
-            if plan_scopes.get((receipt.get('step_id'),delivery['id'],req['id']))!=delivery:reason='执行前正式计划及单位声明不能核定。'
+            if source_scopes.get((delivery['id'],req['id']))!=delivery:reason='实际派发及单位声明不能核定。'
             elif set(scope.get('datasets',[]))!={name} or not owner_current or not valid_source:reason='源单位的当前对象、版本或原权限不能核定。'
             elif not _producer_unit_scope(receipt['tool_name'],delivery,metric,result):reason='该实际生产者的源单位范围尚未评估。'
             elif isinstance(column,dict) and result.get('parameters',{}).get('metric_formulas',{}).get(metric)!=params['comparison_formulas'][metric]:reason='实际原公式与正式交付的两端绑定不一致。'

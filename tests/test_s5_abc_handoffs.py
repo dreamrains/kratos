@@ -21,7 +21,9 @@ def test_required_slot_defaults_preserve_original_outputs_for_every_terminal_sel
     frame = _computed(loop)
     slots = json.loads(frame.view_json)['product_slots']
     assert slots and all(type(p['included_by_default']) is bool for p in slots.values())
-    assert {p['target'].get('statistic') for p in slots.values() if p['included_by_default']} == {'rows', 'sum'}
+    assert {p['target'].get('statistic') for p in slots.values()
+            if p['included_by_default'] and p['kind']=='claim'
+            and p['target'].get('statistic') is not None} == {'rows', 'sum'}
     selected = [slot for slot, p in slots.items()
                 if p.get('target', {}).get('statistic') in {'rows', 'sum'}]
     payload = {'content': []}
@@ -30,7 +32,8 @@ def test_required_slot_defaults_preserve_original_outputs_for_every_terminal_sel
     prepared = prepare_terminal_draft(loop, _submission(frame, payload)).as_dict()
     refs = [p['ref'] for section in prepared['sections'] for p in section['parts'] if p['kind'] == 'claim']
     claims = {c['id']: c for c in loop._publication_runtime.snapshot.as_dict()['claims']}
-    assert {claims[ref]['target']['statistic']: claims[ref]['value'] for ref in refs} == {'rows': 12, 'sum': 120}
+    assert {claims[ref]['target']['statistic']: claims[ref]['value'] for ref in refs
+            if claims[ref]['target'].get('statistic') is not None} == {'rows': 12, 'sum': 120}
     terminal = next(d for d in json.loads(frame.tools_json) if d['name'] == 'submit_answer')
     assert 'products' not in terminal['parameters']['required']
 
@@ -40,8 +43,7 @@ def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp
     loop, _, _ = _source(engine, tmp_path, formal=False)
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
     from data_agent.llm.client import ToolCall
-    proposals = [ToolCall('start', 'start_analysis', {'datasets': ['orders']}),
-        ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})]
+    proposals = [ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})]
     native_operation_request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。',
                              [p.name for p in proposals], proposed=proposals)
     for call in proposals:
@@ -72,6 +74,8 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
         def __init__(self):
             super().__init__(ORIGINAL, None, None, None, [], expected_root_kind='explanation',
                              authorization_permissions=('read_file','tool_search'))
+
+            self.review_texts.add(REWRITE)
 
         def chat_once(self,messages,system='',response_format=None,**kwargs):
             if system.startswith('回答通用数据分析咨询或普通寒暄。'):
@@ -163,13 +167,10 @@ def _measured_candidate(loop, tmp_path):
     candidates = [
         {'statement': 'orders的amount合计为180。', 'claim_type': 'descriptive', 'target_metrics': ['amount']},
         {'statement': 'orders的amount合计为0。', 'claim_type': 'descriptive', 'target_metrics': ['amount']}]
-    proposals = [ToolCall('start', 'start_analysis', {'datasets': ['orders']}),
-        ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
+    proposals = [ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
         ToolCall('candidates', 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})]
     kernel_request_frame(loop, [p.name for p in proposals],
         '基于orders记录两个竞争解释并报告amount合计，保持描述性边界。', proposed=proposals)
-    _, started = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['orders']})
-    assert started['status'] == 'started'
     _, described = native_tool_receipt(loop, 'automatic', 'describe_dataset', {
         'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     assert 'error' not in described, described
@@ -209,12 +210,12 @@ def test_shared_hypothesis_context_keeps_each_candidates_exact_execution_bounds(
             candidate['execution_context_ref'] = True
         elif kind == 'embedded':
             candidate['execution_context'] = context
-        elif kind == 'candidate_plan':
-            context['candidate_plan_id'] += '_other'
-        elif kind == 'current_plan':
-            context['current_plan']['id'] += '_other'
-        elif kind == 'plan_sha':
-            context['current_plan']['plan_sha256'] = 'sha256:' + '0' * 64
+        elif kind == 'business':
+            context['business_requirement_id'] += '_other'
+        elif kind == 'method':
+            context['executions'][0]['method'] = 'invented_method'
+        elif kind == 'dispatch_sha':
+            context['executions'][0]['execution_binding_ref']['sha256'] = 'invalid'
         elif kind == 'source_version':
             identity = next(iter(context['executions'][0]['data_identities'].values()))
             identity['version_id'] += '_other'
@@ -230,7 +231,7 @@ def test_shared_hypothesis_context_keeps_each_candidates_exact_execution_bounds(
             value['hypothesis_execution_contexts']['execution_context_99'] = deepcopy(context)
         return value
 
-    for kind in ('missing_ref', 'bool_ref', 'embedded', 'candidate_plan', 'current_plan', 'plan_sha',
+    for kind in ('missing_ref', 'bool_ref', 'embedded', 'business', 'method', 'dispatch_sha',
                  'source_version', 'result_sha', 'basis_path', 'candidate_subset', 'extra_field', 'unused_context'):
         with pytest.raises(ContractError) as refused:
             freeze_host_snapshot(**changed(kind))
@@ -248,30 +249,30 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     loop, _ = engine
     old, part, _ = _measured_candidate(loop, tmp_path)
     state = loop.context.analysis_state
-    plan = deepcopy(state.analysis_plan)
+    receipts=deepcopy(state.tool_receipts)
     candidate_files = deepcopy(state.hypothesis_sets)
     owner = state.active_business_requirement_id
     _single_business_upload(loop, 99, 'new-other-source.csv')
-    assert state.analysis_plan is None
-    assert state.regression_history[-1]['analysis_plan'] == plan
+    assert 'analysis_plan' not in state.to_dict()
+    assert state.tool_receipts==receipts
     loop._reset_turn_tracking()
     text = '继续原orders业务，保留已登记候选；先说明当前执行适用性，不把新附件当成原来源。'
     loop.messages.append({'role': 'user', 'content': text, 'request_id': 'abc_continue'})
     loop._prepare_analysis_turn(text)
     _, continued = native_tool_receipt(loop, 'automatic', 'continue_analysis', {'task_id': owner})
     assert continued['status'] == 'continued'
-    assert state.analysis_plan is None and state.hypothesis_sets == candidate_files
+    assert 'analysis_plan' not in state.to_dict() and state.hypothesis_sets == candidate_files
     now = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
     assert len(now['hypotheses']) == 2
     for candidate in now['hypotheses']:
-        assert 'execution_context' not in candidate and candidate.get('execution_context_ref') is None and candidate['claim_refs'] == []
+        assert 'execution_context' not in candidate and candidate['execution_context_ref'] and candidate['claim_refs']
         marker = candidate['evidence_snapshot'][-1]['execution_scope']
-        assert marker['state'] == 'unassessed' and '当前执行计划尚未建立' in marker['reason']
+        assert marker['state']=='current'
     assert {c['id'] for c in old['claims']} <= {c['id'] for c in now['claims']}
     _publication_owner.publication_prompt(loop)  # Next actual model request can be built, no Provider call.
-    assert state.analysis_plan is None and not state.accepted_answers
-    # Even a positive semantic proposal cannot grant a closed relation from
-    # this no-plan projection; the existing evidence guard must still reject.
+    assert 'analysis_plan' not in state.to_dict() and not state.accepted_answers
+    # A request lacking the shared execution originals cannot grant a closed
+    # relation, even though the actual live snapshot above is current.
     candidate = dict(now['hypotheses'][0], requirement_ids=[owner])
     q = {'parts': [candidate], 'claims': now['claims'], 'requirements': now['requirements'], 'shared_user_requests': []}
     historical, historical_status = review_parts(q, lambda _: pytest.fail('Unprepared old request must not dispatch.'))
@@ -279,33 +280,31 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     assert historical[candidate['part_id']]['issue']['code'] == 'audit_request_version'
     q = scoped_request(dict(q, schema=AUDIT_REQUEST_SCHEMA,
         snapshot_digest=digest(encode(now)), draft_digest=digest(encode([candidate]))))
-    decisions, _ = review_parts(q, lambda request: bind(request, document(request, [{
-        'part_id': candidate['part_id'], 'disposition': 'accept', 'relation': 'supported',
-        'evidence_refs': candidate['requirement_ids'],
-        'limitations': [], 'reason': '故意越权关系提议，必须拒绝。'}])))
-    assert decisions[candidate['part_id']]['disposition'] != 'accept'
-    assert decisions[candidate['part_id']]['issue']['code'] == 'audit_hypothesis_evidence'
+    from data_agent.agent.publication.live_review import review_view
+    from data_agent.agent.publication.contracts import ContractError
+    # The real dispatch builds this SDK view before the one review call. An
+    # injected component verdict must not bypass that original-proof owner.
+    with pytest.raises(ContractError) as refused:
+        review_view(q)
+    assert refused.value.code=='hypothesis_execution_context'
 
 
-@pytest.mark.parametrize('fault', ['empty_plan', 'damaged_plan', 'foreign_business', 'new_source_version'])
-def test_no_plan_projection_does_not_hide_bad_plan_business_or_source(engine, tmp_path, fault):
+@pytest.mark.parametrize('fault',['missing_dispatch','damaged_dispatch','foreign_business','new_source_version'])
+def test_actual_dispatch_business_and_source_proof_remain_required(engine,tmp_path,fault):
     import pandas as pd
     from data_agent.agent.publication.snapshots import _hypothesis_execution_context
     from data_agent.agent.publication.contracts import ContractError
-    loop, _ = engine
-    _, part, claims = _measured_candidate(loop, tmp_path)
-    candidate = dict(part, plan_id=part['candidate_plan_id'])
-    state = loop.context.analysis_state
-    if fault == 'empty_plan':
-        state.analysis_plan = {}
-    elif fault == 'damaged_plan':
-        state.analysis_plan['plan_sha256'] = 'sha256:' + '0' * 64
-    elif fault == 'foreign_business':
-        candidate['business_requirement_id'] = 'unowned_business'
-    else:
-        loop.prepare_for_bound_upload()
-        loop.context.workspace.add('orders', pd.DataFrame({'amount': [999]}))
-    with pytest.raises(ContractError) as refused:
-        _hypothesis_execution_context(loop.context, candidate, claims)
-    assert refused.value.code == 'hypothesis_execution_context'
-    assert not state.accepted_answers
+    from tests.support.source_units import external_source_write
+    loop,cfg=engine;_,part,claims=_measured_candidate(loop,tmp_path)
+    candidate=dict(part);state=loop.context.analysis_state
+    receipt=next(r for r in state.tool_receipts if r['id']==claims[0]['basis_refs'][0]['receipt_id'])
+    before=deepcopy(receipt);path=cfg.sessions_resolved/loop.session_id/receipt['execution_binding_ref']['path'];raw=path.read_bytes()
+    try:
+        if fault=='missing_dispatch':receipt.pop('execution_binding_ref')
+        elif fault=='damaged_dispatch':path.write_bytes(raw+b'\n')
+        elif fault=='foreign_business':candidate['business_requirement_id']='unowned_business'
+        else:external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
+        with pytest.raises(ContractError) as refused:_hypothesis_execution_context(loop.context,candidate,claims)
+        assert refused.value.code in {'hypothesis_execution_context','execution_dispatch_binding'}
+        assert not state.accepted_answers
+    finally:receipt.clear();receipt.update(before);path.write_bytes(raw)

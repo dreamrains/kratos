@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data,read_original_frame
+from tests.support.source_units import external_source_write
 """Native model training, explanations, feature engineering, optimization, and sensitivity."""
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -15,28 +17,47 @@ from tests.test_trusted_publication_semantics import engine, execute
 @pytest.mark.parametrize("fault",["missing_model","stale_model"])
 def test_actual_shap_keeps_model_prerequisite_and_current_identity(engine,monkeypatch,fault):
     from data_agent.tools import ml
-    from data_agent.tools.registry import registry
-    monkeypatch.setattr(ml,"_trained_models",{})
-    monkeypatch.setattr(ml,"_trained_model_metadata",{})
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from copy import deepcopy
+    monkeypatch.setattr(ml,'_trained_models',{})
+    monkeypatch.setattr(ml,'_trained_model_metadata',{})
     loop,_=engine
-    frame=pd.DataFrame({"x":range(40),"amount":[x*x+1 for x in range(40)]})
-    loop.context.workspace.add("orders",frame)
-    if fault=="stale_model":
-        execute(loop,"regression_analysis",{"name":"orders","target_col":"amount","features":"x","method":"gbrt"})
-        loop.context.workspace.add("orders",frame.assign(amount=frame.amount+1))
-    result=registry.execute("shap_analysis",{"name":"orders","target_col":"amount"})
-    payload=json.loads(result.summary)
-    assert "error" in payload and not payload.get("shap_importance")
-    if fault=="stale_model": assert payload["error_type"]=="stale_model_data_identity"
-    # A refused model explanation cannot register a successful source receipt.
-    assert not loop._record_turn_tool_result("shap_analysis",result.summary,{"name":"orders","target_col":"amount"},"shap-refused",result.data)
+    frame=pd.DataFrame({'x':range(40),'amount':[x*x+1 for x in range(40)]})
+    persist_original_data(loop,'orders',frame)
+    if fault=='stale_model':
+        execute(loop,'regression_analysis',{'name':'orders','target_col':'amount','features':'x','method':'gbrt'})
+        external_source_write(loop,'orders',frame.assign(amount=frame.amount+1))
+        # The hot original correctly refuses a changed durable version. Use
+        # the actual cold owner to admit the new version, then reach the stale
+        # estimator guard itself rather than signing an earlier source refusal.
+        from contextvars import Context
+        original_loop=loop
+        def cold_probe():
+            cold=AgentLoop(client=object(),session_id=original_loop.session_id)
+            cold.context.analysis_state=load_analysis_state(original_loop.session_id)
+            cold.messages=deepcopy(original_loop.messages);cold._restore_workspace()
+            with use_agent_context(cold.context):
+                native_operation_request(cold,'以当前orders版本核缓存模型，旧训练不能冒用当前来源。',['shap_analysis'])
+                receipt,payload=native_tool_receipt(cold,'registry','shap_analysis',{'name':'orders','target_col':'amount'})
+            return cold,receipt,payload
+        loop,denied,payload=Context().run(cold_probe)
+    else:
+        with use_agent_context(loop.context):
+            native_operation_request(loop,'以当前orders版本核缓存模型，旧训练不能冒用当前来源。',['shap_analysis'])
+            denied,payload=native_tool_receipt(loop,'registry','shap_analysis',{'name':'orders','target_col':'amount'})
+    assert not denied and 'error' in payload and not payload.get('shap_importance')
+    if fault=='stale_model':assert payload['error_type']=='stale_model_data_identity',payload
+    assert not any(r['tool_name']=='shap_analysis' for r in loop.context.analysis_state.tool_receipts)
 
 
 @pytest.mark.parametrize("method",["auto","logistic","rf"])
 @pytest.mark.parametrize("folds",[0,3])
 def test_ml_classification_all_methods_preserve_original_label_mapping_and_confusion_oracle(engine,method,folds):
     from data_agent.tools.ml import classification
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(True))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True))
     result=json.loads(classification("orders","target","x,z",method,folds))
     assert result["method"]=={"auto":"GradientBoostingClassifier","logistic":"LogisticRegression","rf":"RandomForestClassifier"}[method]
     assert result["requested_method"]==method and result["target_col"]=="target" and result["feature_cols"]==["x","z"]
@@ -63,7 +84,7 @@ def test_ml_classification_all_methods_preserve_original_label_mapping_and_confu
 def test_ml_regression_all_methods_match_independent_holdout_metric_oracle(engine,method,folds):
     import math
     from data_agent.tools.ml import regression_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame())
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame())
     result=json.loads(regression_analysis("orders","target","x,z",method,folds))
     assert result["method"]=={"auto":"GradientBoostingRegressor","gbrt":"GradientBoostingRegressor","rf":"RandomForestRegressor","linear":"ElasticNet"}[method]
     truth=result["evaluation"]["y_true"];pred=result["evaluation"]["y_pred"];n=len(truth)
@@ -84,7 +105,7 @@ def test_ml_invalid_declared_inputs_fail_before_recording_a_model(engine,tool,fa
     if fault=="missing_feature":args["features"]="absent"
     if fault=="bad_feature":frame["x"]=frame["x"].astype(object);frame.loc[0,"x"]="bad"
     if fault.startswith("fold_"):args["cv_folds"]={"fold_one":1,"fold_negative":-1,"fold_too_large":100}[fault]
-    loop.context.workspace.add("orders",frame)
+    persist_original_data(loop,"orders",frame)
     result=json.loads(getattr(ml,tool)(**args))
     assert "error" in result and "metrics" not in result
 
@@ -94,7 +115,7 @@ def test_shap_preserves_every_class_and_uses_explicit_equal_weight_aggregation(e
     import numpy as np,shap
     from data_agent.tools.ml import classification
     from data_agent.tools.statistics import shap_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(True));classification("orders","target","x,z","rf")
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True));classification("orders","target","x,z","rf")
     values=np.tile(np.array([[[1,-3],[-2,4]]],dtype=float),(40,1,1))
     class Explainer:
         def __init__(self,model):pass
@@ -111,7 +132,7 @@ def test_shap_preserves_every_class_and_uses_explicit_equal_weight_aggregation(e
 def test_actual_tree_shap_keeps_supported_model_kind_labels_and_current_data(engine,kind):
     from data_agent.tools.ml import classification,regression_analysis
     from data_agent.tools.statistics import shap_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(kind!="regression",labels=(2,3,4) if kind=="multiclass" else (2,3)))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(kind!="regression",labels=(2,3,4) if kind=="multiclass" else (2,3)))
     trainer=regression_analysis if kind=="regression" else classification
     trained=json.loads(trainer("orders","target","x,z","rf"));assert "error" not in trained,trained
     result=json.loads(shap_analysis("orders","target"));assert "error" not in result,result
@@ -127,7 +148,7 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
     from data_agent.tools.ml import regression_analysis
     from data_agent.tools.statistics import shap_analysis
     from data_agent.tools.simulation import what_if_simulation
-    loop,_=engine;frame=_ml_frame();loop.context.workspace.add("orders",frame)
+    loop,_=engine;frame=_ml_frame();persist_original_data(loop,"orders",frame)
     trained=json.loads(regression_analysis("orders","target","x,z","rf"));assert "error" not in trained
     with use_agent_context(AgentContext(session_id="other_model_owner",workspace=Workspace())) as other:
         other.workspace.add("orders",frame)
@@ -141,7 +162,7 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
 def test_shap_auto_requires_unique_current_model_and_explicit_kind_chooses_exact_estimator(engine):
     from data_agent.tools.ml import classification,regression_analysis
     from data_agent.tools.statistics import shap_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(True))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True))
     classification("orders","target","x,z","rf");regression_analysis("orders","target","x,z","rf")
     auto=json.loads(shap_analysis("orders","target"));assert auto["error_type"]=="ambiguous_current_model"
     for kind in ("classification","regression"):
@@ -154,7 +175,7 @@ def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,m
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(tool!="regression_analysis"))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(tool!="regression_analysis"))
     params={"shap_output":"overall","model_kind":"classification"} if tool=="shap_analysis" else {"classification_method" if tool=="classification" else "regression_method":method,"model_output":"metrics","cv_folds":0}
     specs=[{"kind":"table" if tool=="shap_analysis" else "fit","scope":{"datasets":["orders"],"metrics":["target"],"parameters":params}}]
     if tool=="shap_analysis":
@@ -181,7 +202,7 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
     from functools import wraps
     import hashlib
     from tests.test_r3_comparison_host_claims import _tamper
-    loop,cfg=engine;loop.context.workspace.add("orders",_ml_frame(True))
+    loop,cfg=engine;persist_original_data(loop,"orders",_ml_frame(True))
     scope={"datasets":["orders"],"metrics":["target"],"parameters":{"classification_method":"rf","model_output":"metrics","cv_folds":3}}
     _s1_register(loop,"交付原分类模型评估",[{"kind":"fit","scope":scope}])
     rid,result=execute(loop,"classification",{"name":"orders","target_col":"target","features":"x,z","method":"rf","cv_folds":3})
@@ -223,7 +244,8 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
     monkeypatch.setattr(native,"_native_products",observe_native)
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
-        assert not req["claim_ids"] and req["gap"]["status"]=="failed",req
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert not req["claim_ids"] and req["gap"] and _declared_delivery_gap(loop)=="failed",req
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
         assert target_rejections and all(o["code"]=="result_contract_mismatch" for o in target_rejections)
     finally:
@@ -238,7 +260,7 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     from functools import wraps
     import hashlib
     from tests.test_r3_comparison_host_claims import _tamper
-    loop,cfg=engine;loop.context.workspace.add("orders",_ml_frame(True))
+    loop,cfg=engine;persist_original_data(loop,"orders",_ml_frame(True))
     specs=[{"kind":"fit","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"classification_method":"rf","model_output":"metrics"}}},
            {"kind":"table","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"model_kind":"classification","shap_output":"overall"}}}]
     _s1_register(loop,"训练分类模型并交付全类别平均解释",specs)
@@ -283,7 +305,8 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     monkeypatch.setattr(native,"_native_products",observe_native)
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
-        assert req["gap"]["status"]==("evidence_insufficient" if fault=="identity" else "failed"),req
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert req["gap"] and _declared_delivery_gap(loop)==("evidence_insufficient" if fault=="identity" else "failed"),req
         assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in component_snapshot(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
         assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in component_snapshot(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
@@ -296,11 +319,11 @@ def test_ml_current_subset_features_are_reused_by_predict_and_stale_model_is_not
     from data_agent.tools.ml import regression_analysis,classification
     from data_agent.tools.statistics import shap_analysis
     from data_agent.tools.simulation import what_if_simulation
-    loop,_=engine;frame=_ml_frame();loop.context.workspace.add("orders",frame)
+    loop,_=engine;frame=_ml_frame();persist_original_data(loop,"orders",frame)
     regression_analysis("orders","target","x","linear")
     predicted=what_if_simulation("orders",mode="predict",target_col="target",feature_changes='{"x":0}')
     assert predicted.data["model_identity"]["feature_cols"]==["x"] and predicted.data["impact"]["absolute"]==0
-    loop.context.workspace.add("orders",_ml_frame(True))
+    persist_original_data(loop,"orders",_ml_frame(True))
     stale=json.loads(shap_analysis("orders","target","regression"));assert stale["error_type"]=="stale_model_data_identity"
     classification("orders","target","x,z","rf")
     current=json.loads(shap_analysis("orders","target"));assert current["model_identity"]["kind"]=="classification"
@@ -309,7 +332,7 @@ def test_ml_current_subset_features_are_reused_by_predict_and_stale_model_is_not
 @pytest.mark.parametrize("method",["auto","logistic","rf"])
 def test_ml_multiclass_string_labels_keep_all_class_metrics_and_coefficients(engine,method):
     from data_agent.tools.ml import classification
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(True,labels=("beta","alpha","gamma")))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True,labels=("beta","alpha","gamma")))
     result=json.loads(classification("orders","target","x,z",method,3))
     assert [r["label"] for r in result["label_mapping"]]==["alpha","beta","gamma"] and result["positive_class"] is None
     assert [r["label"] for r in result["class_metrics"]]==["alpha","beta","gamma"]
@@ -329,7 +352,7 @@ def test_feature_invalid_declared_input_is_atomic_and_cannot_report_a_fake_colum
     if fault=="negative_lag":kind="lag_features";params='{"lag_periods":[-1]}'
     if fault=="unknown_type":kind="typo"
     if fault=="collision":frame["x_rolling2_mean"]=[99.,99.,99.]
-    loop.context.workspace.add("orders",frame);before=loop.context.workspace.get_data_identity("orders");names=set(loop.context.workspace.list_datasets())
+    persist_original_data(loop,"orders",frame);before=loop.context.workspace.get_data_identity("orders");names=set(loop.context.workspace.list_datasets())
     result=json.loads(derive_features("orders",kind,columns,params,"features"))
     assert "error" in result and "new_columns" not in result,result
     assert set(loop.context.workspace.list_datasets())==names and loop.context.workspace.get_data_identity("orders")==before
@@ -352,7 +375,7 @@ def test_feature_invalid_declared_input_is_atomic_and_cannot_report_a_fake_colum
 def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_source(engine,kind,columns,params,expected):
     from data_agent.tools.derive_features import derive_features
     loop,_=engine;frame=pd.DataFrame({"x":[1.,2.,3.],"den":[2.,0.,2.],"group":["A","B","A"],"day":["2026-10-10","2026-10-09","2026-10-11"]})
-    loop.context.workspace.add("orders",frame);identity=loop.context.workspace.get_data_identity("orders")
+    persist_original_data(loop,"orders",frame);identity=loop.context.workspace.get_data_identity("orders")
     result=json.loads(derive_features("orders",kind,columns,params,"features"));assert "error" not in result,result
     output=loop.context.workspace.get("features")
     assert set(result["new_columns"])==set(expected) and all(col in output for col in result["new_columns"])
@@ -376,7 +399,7 @@ def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_so
 def test_ml_public_cv_schema_and_business_scope_share_the_actual_input_boundary(engine,tool,folds,valid):
     from jsonschema import Draft7Validator
     from data_agent.tools.registry import registry
-    from data_agent.agent.analysis_plan_contracts import business_scope_schema
+    from data_agent.agent.delivery_contracts import business_scope_schema
     args={"name":"orders","target_col":"target","cv_folds":folds}
     assert Draft7Validator(registry.get(tool).parameters).is_valid(args) is valid
     scope={"datasets":["orders"],"parameters":{"cv_folds":folds}}
@@ -386,7 +409,7 @@ def test_ml_public_cv_schema_and_business_scope_share_the_actual_input_boundary(
 @pytest.mark.parametrize("values,constraints",[([100.,100.],'{"A":{"max":5}}'),([100.,100.],'{"B":{"max":5}}')])
 def test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate(engine,values,constraints):
     from data_agent.tools.simulation import what_if_simulation
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","B"],"amount":values}))
+    loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":values}))
     raw=what_if_simulation("orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=100,constraints=constraints)
     result=raw.data if hasattr(raw,"data") else json.loads(raw)
     assert result["status"]=="candidate_not_found"
@@ -397,7 +420,7 @@ def test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate(engine,
 @pytest.mark.parametrize("values,constraints,goal",[([0.,100.],"",10),([-1.,100.],"",10),([100.,100.],"[]",10),([100.,100.],'{"A":{"max":-101}}',10),([100.,100.],'{"missing":{"max":5}}',10),([100.,100.],'{"A":{"max":true}}',10),([100.,100.],"",float("inf"))])
 def test_optimize_rejects_invalid_basis_or_constraint(engine,values,constraints,goal):
     from data_agent.tools.simulation import what_if_simulation
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","B"],"amount":values}))
+    loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":values}))
     raw=what_if_simulation("orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal,constraints=constraints)
     result=raw.data if hasattr(raw,"data") else json.loads(raw)
     assert "error" in result and "breakdown" not in result
@@ -406,7 +429,7 @@ def test_optimize_rejects_invalid_basis_or_constraint(engine,values,constraints,
 @pytest.mark.parametrize("goal",[10.,-20.])
 def test_optimize_legal_candidate_retains_exact_arithmetic_and_actual_method(engine,goal):
     from data_agent.tools.simulation import what_if_simulation
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","B"],"amount":[100.,200.]}))
+    loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":[100.,200.]}))
     result=what_if_simulation("orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal).data
     assert result["status"]=="candidate_verified" and result["method"]=="share_allocation_sequential_clipping"
     assert result["projected"]==pytest.approx(300*(1+goal/100))
@@ -423,7 +446,7 @@ def test_optimize_receipt_adapter_rechecks_candidate_instead_of_trusting_feasibl
     from copy import deepcopy
     import hashlib
     from data_agent.agent.publication.native import resolve_native_products
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","B"],"amount":[100.,100.]}))
+    loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":[100.,100.]}))
     tool=registry.get("what_if_simulation");original=tool.func
     cfg=engine[1];producer_observations=[];recorded=None;actual_error=None
     def corrupted(**kw):
@@ -505,7 +528,7 @@ def test_sensitivity_native_rejects_tampered_scenario_contract(engine,fault,monk
     from data_agent.agent.publication.contracts import ContractError
     import hashlib
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"group":["A","B"],"amount":[100.,-100.]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":[100.,-100.]}))
     args={"name":"orders","mode":"sensitivity","metric":"amount","dimension":"group","target_value":"100"}
     rid,_=execute(loop,"what_if_simulation",args)
     original=native.load_receipt_result
@@ -560,14 +583,14 @@ def test_sensitivity_preserves_original_dimension_identity_and_numeric_sum(engin
 @pytest.mark.parametrize("changes",['[]','{}','{"x":true}','{"x":"10"}','{"x":NaN}','{"unknown":10}'])
 def test_model_scenario_rejects_invalid_change_object_without_inventing_method(engine,changes):
     from data_agent.tools.simulation import what_if_simulation
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(False))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(False))
     execute(loop,"regression_analysis",{"name":"orders","target_col":"target","features":"x,z","method":"rf"})
     raw=what_if_simulation("orders",mode="predict",target_col="target",feature_changes=changes)
     assert "error" in str(raw).lower(),raw
 
 
 def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(engine):
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(False))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(False))
     specs=[{"kind":"scenario","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"simulation_mode":"predict","simulation_feature_changes":{"x":10},"simulation_output":output}}} for output in ("baseline","projected","impact")]
     _s1_register(loop,"当前模型的x加10%算术情景",specs)
     execute(loop,"regression_analysis",{"name":"orders","target_col":"target","features":"x,z","method":"rf"})
@@ -586,7 +609,7 @@ def test_model_scenario_tampered_identity_parameters_or_predictions_rejected(eng
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     import hashlib
-    loop,_=engine;loop.context.workspace.add("orders",_ml_frame(False))
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(False))
     execute(loop,"regression_analysis",{"name":"orders","target_col":"target","features":"x,z","method":"rf"})
     rid,_=execute(loop,"what_if_simulation",{"name":"orders","mode":"predict","target_col":"target","feature_changes":"{\"x\":10}"})
     original=native.load_receipt_result

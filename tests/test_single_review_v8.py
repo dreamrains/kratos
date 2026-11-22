@@ -288,13 +288,9 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         from data_agent.knowledge.rules import ProjectRules
         from data_agent.tools import knowledge_tools
         rules=ProjectRules(tmp_path/'actual-project-rules.md')
-        rules.update('- 显著性阈值: 0.05\n')
-        rules.update_session_rules(sid,'- 显著性阈值: 0.01\n')
-        original_instances=knowledge_tools.get_knowledge_instances
-        def local_instances():
-            _,library,memory=original_instances()
-            return rules,library,memory
-        monkeypatch.setattr(knowledge_tools,'get_knowledge_instances',local_instances)
+        rules.path.write_text('- 显著性阈值: 0.05\n',encoding='utf-8')
+        rules._session_knowledge_path(sid).write_text('- 显著性阈值: 0.01\n',encoding='utf-8')
+        monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:rules)
     class Main(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
             if system.startswith('回答通用数据分析咨询或普通寒暄。'):

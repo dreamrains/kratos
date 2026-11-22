@@ -76,9 +76,9 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
             if not is_publication_review(system) and self.phase==1 and not self.reconfigured:
-                self.reconfigured=True;self.bind_new_business=False
                 self.actions=[('reload_data',{'name':'experiment','source':'replacement.'+suffix})]
                 if not fault:self.actions += [('replace_current_analysis_source',{'data':'experiment','replacement':'experiment'}),('quick_profile',{'name':'experiment'}),('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})]
+                self.reconfigured=True
             response=super().chat(messages,system=system,**kw)
             if not is_publication_review(system) and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -101,8 +101,10 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
         assert prior_answer["requirement_outcomes"][0]["status"] == "answered"
         if replace:
             model.phase = 1; model.step = 0
+            model.authorization_files=[{'path':str(second),'sha256':'sha256:'+hashlib.sha256(second.read_bytes()).hexdigest()}]
             model.content = "明确加载replacement新版并替换原目标，报告experiment新版实际记录数。"
             declare_review_original(model,original=model.content,proposals=model.specs)
+            fault_invocations=[]
             if fault:
                 import data_agent.tools.data_clean as clean
                 from data_agent.session.workspace import Workspace
@@ -120,6 +122,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
                         import inspect
                         if not any(f.function == "commit" and f.filename.endswith("data_io.py") for f in inspect.stack()):
                             return original(*a, **kw)
+                    fault_invocations.append(True)
                     if fault != "clean": original(*a, **kw)
                     raise RuntimeError("injected app ingestion " + fault)
                 monkeypatch.setattr(owner, method, fail)
@@ -129,6 +132,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
             assert len(ends)==1 and ends[0]['status']==('failed' if fault else 'completed'),events
             assert read_answer(sid,prior_saved['answer_ref'])==prior_answer
             if fault:
+                assert fault_invocations, 'The intended ingestion failure must reach its real owner.'
                 host=manager.get(sid);state=host.context.analysis_state
                 assert state.accepted_answers==[prior_saved['answer_ref']]
                 assert not any(r['tool_name']=='reload_data' for r in state.tool_receipts)
@@ -169,7 +173,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
         active=manager.get(sid).context.analysis_state.answer_requirements[0]
         assert active['business_changes'][-1]['operation']=='replace_source' and active['business_changes'][-1]['data']=='experiment'
     receipt = next(r for r in reversed(manager.get(sid).context.analysis_state.tool_receipts) if r["tool_name"] == "describe_dataset")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_")
+    assert receipt["execution_binding_ref"] and receipt["request_requirement_id"] in receipt["requirement_ids"]
     assert any(m.get("answer_ref") == saved["answer_ref"] for m in refreshed["messages"])
     exported = export_assistant_reply(sid, answer["body"], "md",reply_id=saved["reply_id"])
     assert answer["body"] in (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -178,7 +182,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
 def test_pending_multisource_replacement_only_requires_load_for_attempted_source(engine):
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_plan
+    from data_agent.agent.publication.facts import load_execution_binding
     loop, cfg = engine; ws = loop.context.workspace; state = loop.context.analysis_state
     from data_agent.tools.data_io import load_data, reload_data
     # Materialize only the original fixture inputs through the existing loader.
@@ -223,7 +227,8 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
         product_filters=[{"kind": "claim", "tool": "describe_dataset", "quantity": "rows"},
             {"kind": "effect", "action": "reload_data"}, {"kind": "effect", "action": "replace_current_analysis_source"}],
         authorization_permissions=("tool_search", "reload_data", "replace_current_analysis_source", "describe_dataset"))
-    assert replacement.bind_new_business is False
+    replacement.authorization_files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]
+    declare_review_original(replacement,original='统计两表记录数',proposals=specs)
     loop.client = loop.auxiliary_llm_client = replacement
     declare_review_original(loop,original=content)
     final = loop.run_turn_structured(content)
@@ -239,10 +244,9 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
     assert owner["source_data_identities"]["stable"] == stable == ws._publication_data_identity("stable")
     assert owner["source_data_identities"]["orders"] == ws._publication_data_identity("orders")
     assert owner["source_data_identities"]["orders"]["fingerprint"] != original_orders["fingerprint"]
-    # The completed plan denies model-facing raw reads. Inspect the durable
-    # original through its existing read-only owner without granting a scope.
-    assert loop.context.workspace_scope.phase == "synthesis"
-    assert ws.get("orders") is None and ws.get("stable") is None
+    # No task completion phase closes legal later rounds. Cold originals
+    # remain independently tied to the exact current business versions.
+    assert loop.context.workspace_scope.phase == "execution"
     from data_agent.session.workspace import _read_persisted_snapshot
     for name, expected_values in (("orders", [99]), ("stable", [5, 6])):
         persisted = _read_persisted_snapshot(loop.session_id, name, sessions_root=cfg.sessions_resolved)
@@ -265,9 +269,9 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
     measurements = [r for r in new_receipts if r["tool_name"] == "describe_dataset"]
     assert {r["arguments"]["name"] for r in measurements} == {"orders", "stable"} and len(measurements) == 2
     for receipt in measurements:
-        plan = load_execution_plan(loop.context, receipt)
-        step = next(s for s in plan["method_plan"] if s["step_id"] == receipt["step_id"])
-        assert step["combination_mode"] == "independent" and step["dataset_inputs"] == [receipt["arguments"]["name"]]
+        dispatch = load_execution_binding(loop.context, receipt)
+        assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==receipt['arguments']
+        assert set(dispatch['input_data_identities'])=={receipt['arguments']['name']}
         assert receipt["required_delivery_ids"] == [d["id"] for d in receipt["execution_deliveries"]]
         assert receipt["required_delivery_ids"] and receipt["request_requirement_id"] in receipt["requirement_ids"]
 
@@ -295,6 +299,7 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tm
     specs = [{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}]
     model=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},specs,
         preparatory_calls=[("load_sql",{"name":"experiment","connection_string":connection,"query":query})])
+    model.authorization_sql_connections=(connection,)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = "s3_sql_" + case
@@ -327,14 +332,15 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tm
             assert meta["experiment"]["data_identity"] == original_identity
             parents = [d["data_identity"] for d in meta.values() if d["data_identity"]["version_id"] in original_identity["parent_version_ids"]]
             assert len(parents) == 1 and parents[0]["role"] == "raw" and parents[0]["source_origins"] == original_identity["source_origins"]
-        assert [n for n in model.calls if n!="tool_search"]==["load_sql","start_analysis","describe_dataset"]
+        assert [n for n in model.calls if n!="tool_search"]==["load_sql","describe_dataset"]
         receipt = next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "describe_dataset")
-        assert receipt["plan_id"] and receipt["step_id"].startswith("step_")
+        assert receipt["execution_binding_ref"] and receipt["request_requirement_id"] in receipt["requirement_ids"]
         if case == "collision":
             prior = deepcopy(answer)
             accepted=deepcopy(manager.get(sid).context.analysis_state.accepted_answers)
             model=_NativeProductModel("尝试重新载入同名SQL对象，不得覆盖既有来源。",None,"load_sql",
                 {"name":"experiment","connection_string":connection,"query":query},[],expected_root_kind="operation")
+            model.authorization_sql_connections=(connection,)
             manager.get(sid).client=manager.get(sid).auxiliary_llm_client=model
             response=http.post("/api/chat",json={"session_id":sid,"message":model.content})
             failed = read_sse_events(response)
@@ -377,6 +383,7 @@ def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(engine, tmp_p
     content = "从指定数据库查询载入experiment，报告本次查询记录数。"
     model=_NativeProductModel(content,None,"load_sql",
         {"name":"experiment","connection_string":connection,"query":query},[],expected_root_kind="operation")
+    model.authorization_sql_connections=(connection,)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = "s3_sql_refusal_" + case
@@ -403,16 +410,24 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
     from data_agent.agent.publication.requirements import project_requirements
     from data_agent.session.history import load_canonical_history
     loop, _ = engine
-    request(loop, "载入指定SQL来源并报告记录数")
-    req = loop.context.analysis_state.answer_requirements[-1]
-    req["business_scope"] = {"datasets": ["sql_retry"] + (["second"] if other_failed else [])}
+    from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.llm.client import ToolCall
+    from tests.support.plan_inputs import declare_goal_deliveries
+    kernel_request_frame(loop,['load_sql'],'载入指定SQL来源并报告记录数')
+    req=current_request_root(loop.context.analysis_state,loop.messages)
+    names=['sql_retry']+(['second'] if other_failed else [])
+    req['business_scope']={'datasets':names}
+    declare_goal_deliveries(loop,[(req['id'],'measurement',{'datasets':[name],'quantity':'rows'}) for name in names])
+    author=FixedAuthorizationClient(permitted=('load_sql',),sql_connections=('postgresql://unused/db','sqlite://'))
+    loop.auxiliary_llm_client=author
+    authorize_once(loop,proposed=[ToolCall('sql-first','load_sql',
+        {'name':'sql_retry','connection_string':'postgresql://unused/db','query':'SELECT 1'})])
     def run(name, connection, query):
-        args = {"name": name, "connection_string": connection, "query": query}
-        binding = operation_effects.capture_execution_binding(loop, "load_sql", args)
-        result = registry.execute("load_sql", args)
-        try: structured = result.data or json.loads(result.summary)
-        except ValueError: structured = None
-        return loop._record_turn_tool_result("load_sql", result.summary, args, "sql_" + name + "_" + str(len(loop._turn_tools_used)), structured, execution_binding=binding)
+        return native_tool_receipt(loop,'registry','load_sql',
+            {'name':name,'connection_string':connection,'query':query})[0]
     assert not run("sql_retry", "postgresql://unused/db", "SELECT 1")
     failure=req['source_binding']['load_failures']['sql_retry']
     assert failure['error_type']=='sql_read_only_unsupported' and failure['reason']
@@ -423,13 +438,17 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
     if other_failed:
         assert req['source_binding']['load_failures']['second']['error_type']=='sql_read_only_unsupported'
     else:
-        projected=project_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id),{})
-        assert projected[0]['gap']['status']=='not_computed'
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert _declared_delivery_gap(loop)=='not_computed'
     from data_agent.agent.publication.contracts import ContractError
     with pytest.raises(ContractError) as failure:
         resolve_native_products(session_id=loop.session_id,receipt_id=receipt)
     assert failure.value.code=='native_unsupported'
+    require_tool_permission(loop,'load_sql',{'name':'sql_retry','connection_string':'sqlite://','query':'SELECT 7 AS amount'})
     assert loop.context.workspace.get("sql_retry")["amount"].tolist() == [7]
+
+
+    assert len(author.requests)==1
 
 
 @pytest.mark.parametrize("case", ["persist", "meta", "state"])
@@ -450,6 +469,7 @@ def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(e
     content = "从指定数据库查询载入experiment，报告本次查询记录数。"
     model=_NativeProductModel(content,None,"load_sql",
         {"name":"experiment","connection_string":connection,"query":query},[],expected_root_kind="operation")
+    model.authorization_sql_connections=(connection,)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = "s3_sql_refusal_" + case

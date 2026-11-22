@@ -9,39 +9,41 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 
-def _original_plan(loop):
+def _original_business(loop):
     from io import BytesIO
-    from data_agent.agent.publication.turns import admit_native_call
-    from data_agent.tools.registry import registry
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
-
-    original = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
-    asset = Path('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
+    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+    from data_agent.agent.publication.turns import admit_native_call
+    from data_agent.tools.registry import registry,EXECUTION_DOMAINS
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,kernel_request_frame
+    from tests.support.execution_authorization import authorize_existing_request
+    original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
+    asset=Path('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
     with create_app().test_client() as http:
-        upload = http.post('/api/upload', data={'file': (BytesIO(asset.read_bytes()), asset.name)})
-    assert upload.status_code == 200
-    turn_context = ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [upload.get_json()]))
+        upload=http.post('/api/upload',data={'file':(BytesIO(asset.read_bytes()),asset.name)})
+    assert upload.status_code==200;ticket=upload.get_json()
+    turn_context=ingest_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[ticket]))
     loop._reset_turn_tracking()
-    loop._begin_turn_input(original, turn_context=turn_context)
+    loop._begin_turn_input(original,turn_context=turn_context)
     loop._prepare_analysis_turn(original)
-    from tests.test_s5_method_parameters import _actual_frame
-    frame = _actual_frame(loop)
-    from data_agent.llm.client import Response, ToolCall
-    start = ToolCall('start-business', 'start_analysis', {'datasets': ['M01-sales']})
-    loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [{
-        'id': start.id, 'type': 'function',
-        'function': {'name': start.name, 'arguments': json.dumps(start.arguments)},
-    }]})
-    response = Response(tool_calls=[start])
-    response.request_frame = frame
-    events = list(loop._process_tool_calls(response, 0))
-    assert not any(e['type']=='error' for e in events), events
-    frame = _actual_frame(loop)
+    kernel_request_frame(loop,[])
+    args={'source':'upload:'+ticket['upload_id'],'name':'M01-sales'}
+    methods=('load_data','start_analysis','describe_dataset','top_n')
+    scope={'decision':'allow','businesses':[],'datasets':['M01-sales'],
+        'operations':sorted({EXECUTION_DOMAINS[n] for n in methods}),'parameter_limits':[],
+        'allow_derived_datasets':True,'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']}],
+        'method_limits':[{'operation':domain,'methods':sorted(n for n in methods if EXECUTION_DOMAINS[n]==domain)}
+            for domain in sorted({EXECUTION_DOMAINS[n] for n in methods})]}
+    from tests.support.publication_inputs import read_original_frame
+    source=read_original_frame(loop,'M01-sales')
+    assert len(source)==12 and source['amount'].sum()==120
     arguments={'name':'M01-sales','record_count':True,'sum_columns':['amount']}
-    call=ToolCall(id='native-plan-registration',name='describe_dataset',arguments=arguments)
-    assert admit_native_call(loop,frame,call,registry.get(call.name),arguments)
-    assert loop.context.analysis_state.analysis_plan
+    call=ToolCall('actual_native_admission','describe_dataset',arguments)
+    authorize_existing_request(loop,permitted='all',proposed=[call],business_scope=scope)
+    frame=kernel_request_frame(loop,['describe_dataset'])
+    admitted=admit_native_call(loop,frame,call,registry.get(call.name),arguments)
+    assert admitted['method_parameters']==arguments and set(admitted['input_data_identities'])=={'M01-sales'}
 
 
 def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):
@@ -50,7 +52,7 @@ def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):
     from types import SimpleNamespace as NS
     from data_agent.tools.registry import registry
     loop, _ = engine
-    _original_plan(loop)
+    _original_business(loop)
     assert 'eda' not in loop.context.active_tool_groups
     actual = []
     def transport(**kwargs):
@@ -81,7 +83,7 @@ def test_actual_sdk_export_is_valid_schema_before_and_after_registration(engine,
     from tests.support.m05_transport import ExplicitAuthorizationTransport
     loop, _ = engine
     if registered:
-        _original_plan(loop)
+        _original_business(loop)
     else:
         loop._reset_turn_tracking()
         loop.messages.append({'role': 'user', 'content': '计算订单记录数与amount总额',
@@ -108,7 +110,7 @@ def test_actual_request_admission_rejects_before_hooks_budget_and_group_expansio
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall
     loop, _ = engine
-    _original_plan(loop)
+    _original_business(loop)
     request = loop._prepare_provider_request()
     # Capture through the real model adapter so this test also checks the frame
     # receives the definitions from the request it actually sends.
@@ -161,7 +163,7 @@ def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_gua
     from types import SimpleNamespace as NS
     from data_agent.tools.registry import registry
     loop, _ = engine
-    _original_plan(loop)
+    _original_business(loop)
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
         transport=lambda **_: NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')]), request_policy=ONE_SHOT)
     frame = next(e['response'].request_frame for e in loop._model_round(1, streaming=False) if e['type'] == '_response')

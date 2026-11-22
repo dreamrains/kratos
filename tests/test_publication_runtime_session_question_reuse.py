@@ -65,7 +65,6 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
                     ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
                 return _s3_original_authorization(self,messages,tools,permitted=permitted)
             if not is_publication_review(system) and self.second and not self.continued:
-                self.continued=True;self.bind_new_business=False
                 self.batch_actions=True
                 self.coalesce_tools={'continue_analysis','compare_periods'}
                 self.actions=[('continue_analysis',{}),('compare_periods',{'name':'experiment','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']})]
@@ -255,7 +254,6 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
                     ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
                 return _s3_original_authorization(self,messages,kw['tools'],permitted=permitted)
             if not is_publication_review(system) and self.replacing and not self.reconfigured:
-                self.reconfigured=True;self.bind_new_business=False
                 self.actions=[('replace_current_analysis_source',{'data':'experiment','replacement':'experiment_v2'}),('ask_user_question',dict(question,necessary_scope=encode(self.next_scope))),('compare_periods',dict(self.args))]
             return super().chat(messages,system=system,**kw)
     params=parameters(1)
@@ -405,7 +403,6 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
                     choice['explicit_limit_refs']=[source]
                 return Response(tool_calls=[ToolCall("old_cost","ask_user_question",{"question":"净收益定义是否扣除券成本？","options":[{"label":"扣除","value":"include"},{"label":"不扣除","value":"exclude"}],"confirmation_type":"metric_scope","blocking_reason":"原业务定义未明确，回答只用于本次请求。",'necessary_scope':encode(original)})])
             if self.phase==2 and not self.reconfigured:
-                self.reconfigured=True;self.bind_new_business=False
                 self.actions=[('start_analysis',{'datasets':['right']}),('ask_user_question',{
                     'question':'right的amount按哪两个统计窗口比较？','options':[{'label':'10月1日至7日 对 10月8日至14日','value':'window7'},{'label':'暂不确定','value':'unknown'}],
                     'confirmation_type':'time_window','blocking_reason':'当前比较窗口未确定。','necessary_scope':encode(current_proposal)}),('compare_periods',dict(self.args))]
@@ -425,7 +422,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
         payload_scope=original.resolution_params['necessary_scope']
         assert all([r['scope']['datasets'] for r in choice['results']]==[['left'],['right']] for choice in payload_scope['choices'])
         assert payload_scope['business_requirement_id']==payload_scope['requirement_id']
-        assert not original_loop.context.analysis_state.active_business_requirement_id and not original_loop.context.analysis_state.analysis_plan
+        assert not original_loop.context.analysis_state.active_business_requirement_id and 'analysis_plan' not in original_loop.context.analysis_state.to_dict()
         assert all(not r.get('business_requirement_id') for r in original_loop.context.analysis_state.answer_requirements if r.get('request_root'))
         from data_agent.agent.request_requirements import load_confirmed_scope_requirements
         from data_agent.session.history import load_canonical_history

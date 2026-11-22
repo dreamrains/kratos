@@ -229,8 +229,6 @@ def _is_read_only(tool_def) -> bool:
         "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
         "export_conversation",
         "clean_data", "apply_type_conversion",
-        "update_project_rules",
-        "task_create", "task_update",
     }
     return tool_def.name not in known_write
 
@@ -284,11 +282,8 @@ TOOL_GROUPS: dict[str, set[str]] = {
     "clean": {
         "suggest_column_types", "apply_type_conversion", "clean_data",
     },
-    "task": {
-        "task_create", "task_update", "task_get", "task_list",
-    },
     "knowledge": {
-        "show_project_rules", "update_project_rules",
+        "show_project_rules",
         "list_skills",
     },
     "conversation_query": {
@@ -347,8 +342,6 @@ DEFAULT_TOOL_CAPABILITIES: dict[str, ToolCapability] = {
     "record_data_requirement": _cap("artifact.data_requirement", "analysis_artifact", ["planning"], evidence_fields=["required_data", "limitations"]),
     "record_analysis_spec": _cap("artifact.analysis_spec", "analysis_artifact", ["planning"], evidence_fields=["method_plan", "limitations"]),
     "record_evidence_record": _cap("artifact.evidence_record", "evidence", ["evidence"], evidence_fields=["claim", "method", "confidence"]),
-    "task_create": _cap("workflow.task_create", "workflow", ["planning", "execution"]),
-    "task_update": _cap("workflow.task_update", "workflow", ["execution"]),
     "export_conversation": _cap("report.conversation_export", "report", ["export"], evidence_fields=["conversation"]),
     "create_chart": _cap("visual.chart", "visualization", ["report", "exploration"], evidence_fields=["chart"]),
 }
@@ -373,6 +366,31 @@ def field_uses(**roles):
             if column:
                 result.setdefault(column, set()).add(role)
     return result
+
+
+# Execution domains are part of the native tool contract, never inferred from
+# the user's wording or from the first batch of model proposals.
+EXECUTION_DOMAINS = {
+    **dict.fromkeys(('load_data', 'reload_data', 'load_sql'), 'data_input'),
+    **dict.fromkeys(('describe_dataset', 'preview_data', 'quick_profile', 'detect_data_quality',
+                     'assess_readiness', 'interpret_dataset', 'suggest_column_types'), 'inspection'),
+    **dict.fromkeys(('analyze_time_series', 'compare_periods', 'correlation_analysis',
+                     'distribution_analysis', 'segmentation_analysis', 'cohort_analysis',
+                     'contribute_decomposition', 'funnel_analysis', 'top_n', 'curve_fitting'), 'description'),
+    **dict.fromkeys(('ab_test', 'causal_analysis', 'attribution_analysis'), 'inference'),
+    **dict.fromkeys(('regression_analysis', 'classification', 'forecast', 'shap_analysis'), 'modeling'),
+    **dict.fromkeys(('transform_data', 'derive_field', 'derive_features', 'clean_data',
+                     'apply_type_conversion', 'synthesize_time_series'), 'transformation'),
+    'what_if_simulation': 'simulation', 'create_chart': 'chart', 'export_data': 'data_export',
+    'run_python': 'python', 'export_conversation': 'conversation_export',
+    'propose_hypotheses': 'hypotheses', 'record_evidence_record': 'research',
+    **dict.fromkeys(('record_data_requirement', 'record_analysis_spec'), 'research'),
+    **dict.fromkeys(('list_data', 'list_files', 'list_skills', 'search_knowledge',
+                     'retrieve_knowledge_context', 'show_project_rules', 'get_analysis_summary'), 'reference'),
+    'read_file': 'file_read', 'ask_user_question': 'confirmation',
+    **dict.fromkeys(('start_analysis', 'continue_analysis', 'withdraw_current_analysis',
+                     'replace_current_analysis_source'), 'business_change'),
+}
 
 
 class ToolDefinition:
@@ -409,6 +427,10 @@ class ToolDefinition:
         if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()):
             schema["additionalProperties"] = False
         return schema
+
+    @property
+    def execution_domain(self) -> str | None:
+        return EXECUTION_DOMAINS.get(self.name) if self.origin == 'native' else None
 
     def effective_arguments(self, arguments):
         signature = inspect.signature(self.func)

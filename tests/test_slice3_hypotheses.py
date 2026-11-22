@@ -21,7 +21,7 @@ from data_agent.agent.publication.contracts import encode
 from data_agent.tools.registry import registry
 
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
-from tests.support.slice3_original_inputs import _h_scope_formal_plan
+from tests.support.slice3_original_inputs import declare_hypothesis_duties
 from tests.support.slice3_publication import _joint_http_answer, _p1_original_call
 from tests.test_trusted_publication_semantics import engine
 
@@ -30,16 +30,15 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize("source",["current","changed_version","missing_original"])
 def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engine,tmp_path,route,source):
     from data_agent.agent.hypotheses import persist_hypothesis_set,hydrate_hypothesis_refs
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from data_agent.tools.data_io import load_data
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');load_data(str(path),'sales');assert loop.context.workspace.exists('sales')
     state=loop.context.analysis_state;content='请提出并检验至少两种竞争性假设，分析sales的amount描述性趋势；没有对照时原因保持未决。'
     request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
-    state.analysis_plan['method_plan'][0]['dataset_contract_ids']=[r['id'] for r in state.dataset_contracts if r.get('dataset')=='sales']
     _h_bind_original_business(loop,route,['sales'],content,proposals=[
         ('propose_hypotheses',{'data':'sales','candidates':amount_candidates(statement='amount has a directional trend over time in sales.')}),
         ('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
-    _h_commit_original_fixture_after_business(loop,content)
+    assert_hypothesis_duties(loop,content)
     payload=register_amount_candidates(loop,route,'sales',statement='amount has a directional trend over time in sales.');assert len(payload['hypotheses'])>=2
     rid,raw,summary=_p1_original_call(loop,route,'analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})
     assert rid and raw and not raw.get('error'),summary
@@ -108,7 +107,7 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
     assert values['amount：前期']==10. and values['amount：后期']==30. and values['amount：差值']==20.
     assert not any(c.get('target',{}).get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
     assert answer['requirement_outcomes'][0]['status']=='partial' and '未决' in answer['body']
-    assert [n for n in model.calls if n not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods'] and not loop.context.analysis_state.pending_confirmations
+    assert [n for n in model.calls if n not in {'tool_search','load_data'}]==['propose_hypotheses','compare_periods'] and not loop.context.analysis_state.pending_confirmations
     assert len(reviewer.audit_requests)==1 and not model.audit_requests
 
 
@@ -132,46 +131,12 @@ def _h_bind_original_business(loop,route,names,content,*,proposals=()):
     return owner
 
 
-def _h_commit_original_fixture_after_business(loop, content):
-    """Submit the original fixture declarations under the actual selected owner."""
-    from copy import deepcopy
+def assert_hypothesis_duties(loop,content):
     from data_agent.agent.publication.turns import current_business_owner
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    state = loop.context.analysis_state
-    owner = current_business_owner(loop)
-    assert owner and owner['original_text'] == content
-    original = deepcopy(state.analysis_plan)
-    assert len(original['method_plan']) == 1
-    assert original['method_plan'][0]['step_id'] == 'fixture'
-    assert all(d['kind'] == 'hypothesis'
-               for step in original['method_plan'] for d in step['required_deliveries'])
-    raw = deepcopy(original)
-    # These are host-derived execution identities, not original business inputs.
-    for key in ('id', 'plan_sha256', 'created_at', 'review_status', 'workflow_id'):
-        raw.pop(key, None)
-    raw['requirement_revision'] = state.requirement_revision
-    for step in raw['method_plan']:
-        step.pop('plan_id', None)
-        step.pop('requirement_ids', None)
-        for delivery in step['required_deliveries']:
-            delivery.pop('id', None)
-            # This is a new legal proposal to the real validator, never a write
-            # to the old requirement, an existing receipt or its frozen owner.
-            delivery['requirement_id'] = owner['id']
-    actual = commit_analysis_plan(raw)['plan']
-    assert state.analysis_plan == actual
-    assert actual['goal'] == original['goal']
-    for old, new in zip(original['method_plan'], actual['method_plan'], strict=True):
-        for key in ('step_id', 'goal', 'expected_output', 'dataset_inputs',
-                    'combination_mode', 'evidence_requirements', 'method', 'method_parameters'):
-            assert new.get(key) == old.get(key)
-        assert new['requirement_ids'] == [owner['id']]
-        assert [(d['kind'], d['label'], d['scope']) for d in new['required_deliveries']] == [
-            (d['kind'], d['label'], d['scope']) for d in old['required_deliveries']]
-        assert all(d['requirement_id'] == owner['id'] for d in new['required_deliveries'])
-    return actual
-
-
+    owner=current_business_owner(loop)
+    assert owner and owner['original_text']==content
+    assert not hasattr(loop.context.analysis_state,'analysis_plan')
+    assert all(d['kind']=='hypothesis' for r in loop.context.analysis_state.answer_requirements if r['id']==owner['id'] for d in r.get('necessary_deliveries',[]))
 
 
 def _h_original_public_relation(request,part):
@@ -266,8 +231,9 @@ def _h_lean_relation(view, part, original):
 
 class _HOriginalPublicReview:
     """Separate original host assertions and finite actual SDK verdict author."""
-    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False):
+    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False,review_proposals=None):
         from tests.support.execution_authorization import FixedAuthorizationClient
+        self.review_proposals=review_proposals or [dict(kind='hypothesis',scope=dict(datasets=['sales'],metrics=['amount']))]
         self.content=content; self.permitted_unknown=permitted_unknown; self.texts=set(texts)
         self.front=FixedAuthorizationClient(permitted='all')
         self.audit_requests=[]; self.host_requests=[]
@@ -326,18 +292,18 @@ class _HOriginalPublicReview:
                 assert part['text'] in originals, ('Unexpected original request', part['text'])
                 if part.get('purpose')=='business_obligation':
                     proposal = part['scope']['business_obligation']
-                    assert proposal == dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
+                    assert proposal in self.review_proposals
                 if part['kind']=='request' and part.get('purpose')!='business_obligation' and self.expected_result_available is False:
                     row['disposition']='gap'
             decisions[slot]=row
         return Response(text=encode(dict(command='submit_review', decisions=decisions)))
 
 
-def _h_publish_original_once(loop,content,*,permitted_unknown=False):
+def _h_publish_original_once(loop,content,*,permitted_unknown=False,review_proposals=None):
     from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
     from data_agent.llm.client import Response, ToolCall
     from tests.support.review_observation import observe_review
-    review = _HOriginalPublicReview(content, permitted_unknown=permitted_unknown)
+    review = _HOriginalPublicReview(content, permitted_unknown=permitted_unknown,review_proposals=review_proposals)
     loop.auxiliary_llm_client = review
     _publication_owner.publication_prompt(loop)
     snapshot = loop._publication_runtime.snapshot
@@ -382,11 +348,11 @@ def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持�
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('case',['support','refute','conflict','reverse','negated_text','claimed_proven','wrong_dataset','wrong_plan','changed_version','english'])
+@pytest.mark.parametrize('case',['support','refute','conflict','reverse','negated_text','claimed_proven','wrong_dataset','wrong_business','changed_version','english'])
 def test_original_h_real_producer_predicate_scope_and_dependency_joint_conditions(engine,tmp_path,route,case):
     from copy import deepcopy
     from data_agent.tools.data_io import load_data
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from data_agent.agent.hypotheses import update_hypotheses_from_evidence,receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     from data_agent.agent.workbench_view import build_workbench_view
@@ -400,7 +366,7 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     planned_tests=steps or [('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})]
     _h_bind_original_business(loop,route,['sales'],content,proposals=[
         ('propose_hypotheses',{'data':'sales','candidates':amount_candidates()}),*planned_tests])
-    _h_commit_original_fixture_after_business(loop,content)
+    assert_hypothesis_duties(loop,content)
     state=loop.context.analysis_state
     hs=register_amount_candidates(loop,route,'sales');primary=next(h for h in hs['hypotheses'] if h['claim_type']=='descriptive');hid=primary['id'];records=[];originals=[]
     if case not in ['negated_text','claimed_proven']:
@@ -408,12 +374,14 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
             rid,result,summary=_p1_original_call(loop,route,tool,args);delta=result['trend']['slope'] if tool=='analyze_time_series' else result['metrics']['amount']['diff'];assert delta==(.4 if tool=='analyze_time_series' else 0)
             record=_h_original_record(loop,route,hid,tool,delta,'Revenue changed.' if case=='english' else '原测量只能支持当前描述谓词');records.append(record);originals.append(dict(receipt=rid,result=result))
     else:
-        records=[dict(id='text_only',dataset='sales',plan_id=hs['plan_id'],claim=('It is false that '+primary['claim']) if case=='negated_text' else primary['claim']+' 已证明',measurements=[{'metric':'amount','delta':999}],competing_hypotheses=[{'hypothesis_id':hid,'relation':'supports','metric':'amount','observed':'increased'}])]
+        records=[dict(id='text_only',dataset='sales',business_requirement_id=hs['business_requirement_id'],claim=('It is false that '+primary['claim']) if case=='negated_text' else primary['claim']+' 已证明',measurements=[{'metric':'amount','delta':999}],competing_hypotheses=[{'hypothesis_id':hid,'relation':'supports','metric':'amount','observed':'increased'}])]
     if case=='reverse':records.reverse()
     if case=='wrong_dataset':records[0]['dataset']='other'
-    if case=='wrong_plan':records[0]['plan_id']='other_plan'
+    if case=='wrong_business':records[0]['business_requirement_id']='other_business'
     before=deepcopy(hs)
-    if case=='changed_version':loop.context.workspace.add('sales',frame.assign(amount=[9.,8.,7.,6.]))
+    if case=='changed_version':
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'sales',frame.assign(amount=[9.,8.,7.,6.]))
     updated=update_hypotheses_from_evidence(before,records,verified_measurements=receipt_verified_hypothesis_measurements(state,records),verified_directions=receipt_verified_descriptive_directions(state,records));item=next(h for h in updated['hypotheses'] if h['id']==hid)
     claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
     assert not claims and gaps and all(h['status'] not in ['supported','refuted','contested'] for h in updated['hypotheses'])
@@ -438,11 +406,11 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
         assert hid not in traces
         pending=[g['public_context'] for g in gaps if g.get('hypothesis_id')==hid]
         assert pending and all(not v['source_current'] and not v['roles_current'] and not v['candidate_action'] for v in pending)
-        assert hs['source_data_identity']!=loop.context.workspace._publication_data_identity('sales')
+        assert not loop.context.workspace._receipt_identity_matches('sales',hs['source_data_identity'])
         assert not any(p['hypothesis_id']==hid for p in snap.as_dict().get('hypotheses',[]))
         assert not any(t.get('purpose')=='conditional_action' and t.get('disposition')=='accepted' for t in answer['render_trace'])
-    if case in ['wrong_dataset','wrong_plan']:
-        assert records[0]['dataset']=='other' if case=='wrong_dataset' else records[0]['plan_id']=='other_plan'
+    if case in ['wrong_dataset','wrong_business']:
+        assert records[0]['dataset']=='other' if case=='wrong_dataset' else records[0]['business_requirement_id']=='other_business'
         assert originals and any(c['basis_refs'][0]['receipt_id']==originals[0]['receipt'] for c in answer['source_snapshot']['claims'])
     (tmp_path/'h-original-joint.json').write_text(json.dumps(dict(route=route,case=case,hypotheses=hs,records=records,originals=originals,updated=updated,claims=claims,gaps=gaps,expected=expected,answer=answer,review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
@@ -465,7 +433,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
         ('record_evidence_record',{'record_json':{'claim':'趋势与分期总量是不同描述，不把方向差异当作同一因果命题的支持/反证。',
             'dataset':'sales','method':'native descriptive comparison','tool_calls':['analyze_time_series','compare_periods'],
             'result_summary':'Original native trend and period totals.','limitations':['不能识别渠道成因'],'confidence':'medium'}})]
-    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],business_datasets=['sales'],
+    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
         expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],batch_actions=True)
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved'}
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]})
@@ -561,53 +529,58 @@ def _h_scope_record(loop,route,dataset,claim,hids,rid,delta):
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('case',['other_object','other_plan','current_control'])
-def test_original_h02_h03_real_other_object_and_formal_plan_receipts(engine,tmp_path,route,case):
+@pytest.mark.parametrize('case',['other_object','other_business','current_control'])
+def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from tests.test_trusted_publication_runtime import request
+    from tests.support.source_units import unit_request as request
     from data_agent.agent.hypotheses import update_hypotheses_from_evidence,receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.]})
+    from data_agent.agent.publication.facts import load_execution_binding
+    loop,cfg=engine
+    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.]})
     for name in ['sales','other']:
-        path=cfg.workspace_resolved/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),name)
-    content='检验当前sales和other的amount变化，各自核原证据，不继承其他对象或其他正式计划的证据。'
-    request(loop,content);_h_bind_original_business(loop,route,['sales','other'],content,proposals=[
-        *[('propose_hypotheses',{'data':name,'candidates':amount_candidates(name,f'amount has a directional trend over time in {name}.')}) for name in ['sales','other']],
-        ('analyze_time_series',{'name':'other' if case=='other_object' else 'sales','date_col':'day','value_col':'amount'})])
-    first_plan=_h_scope_formal_plan(loop,route,['sales','other'],'original_a');state=loop.context.analysis_state;candidate_sets=[]
-    def hs(name):
-        actual=register_amount_candidates(loop,route,name,statement=f'amount has a directional trend over time in {name}.');candidate_sets.append(actual)
-        return actual
-    target=hs('sales');oldtarget=target;other=hs('other');hid=target['hypotheses'][0]['id'];otherhid=other['hypotheses'][0]['id']
-    dataset='other' if case=='other_object' else 'sales';rid,result,_=_p1_original_call(loop,route,'analyze_time_series',{'name':dataset,'date_col':'day','value_col':'amount'});assert result['trend']['slope']==1.
-    receipt=next(r for r in state.tool_receipts if r['id']==rid);assert receipt['plan_id']==first_plan['id'] and set(receipt['data_identities'])=={dataset}
-    original,record=_h_scope_record(loop,route,dataset,target['hypotheses'][0]['claim'],[hid,otherhid] if case=='other_object' else [hid],rid,1.);assert record,original
-    original_record=json.loads(json.dumps(record));positive,positive_gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=other if case=='other_object' else target,evidence_records=[record]);assert not positive and positive_gaps
-    second=None
-    if case=='other_plan':
-        second=_h_scope_formal_plan(loop,route,['sales','other'],'original_b');assert second['id']!=first_plan['id'];target=hs('sales');hid=target['hypotheses'][0]['id'];assert target['hypotheses'][0]['claim']==oldtarget['hypotheses'][0]['claim']
-        oldclaims,oldgaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=target,evidence_records=[record]);assert not oldclaims and oldgaps
-        rebound,record=_h_scope_record(loop,route,'sales',target['hypotheses'][0]['claim'],[hid],rid,1.)
-        if record is None:assert rebound.get('error_type');records=[]
-        else:records=[record]
-    else:records=[record]
+        path=cfg.workspace_resolved/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True)
+        frame.to_csv(path,index=False);load_data(str(path),name)
+    content='检验当前sales和other的amount变化，各自核原证据，不继承其他对象或其他业务的证据。'
+    request(loop,content)
+    owner=_h_bind_original_business(loop,route,['sales','other'],content)
+    declare_hypothesis_duties(loop,route,['sales','other'],'original_a')
+    target=register_amount_candidates(loop,route,'sales',statement='amount has a directional trend over time in sales.')
+    other=register_amount_candidates(loop,route,'other',statement='amount has a directional trend over time in other.')
+    hid=target['hypotheses'][0]['id'];otherhid=other['hypotheses'][0]['id']
+    dataset='other' if case=='other_object' else 'sales'
+    rid,result,_=_p1_original_call(loop,route,'analyze_time_series',{'name':dataset,'date_col':'day','value_col':'amount'})
+    assert result['trend']['slope']==1.
+    state=loop.context.analysis_state
+    receipt=next(r for r in state.tool_receipts if r['id']==rid)
+    assert load_execution_binding(loop.context,receipt)['method']=='analyze_time_series'
+    assert set(receipt['data_identities'])=={dataset}
+    original,record=_h_scope_record(loop,route,dataset,target['hypotheses'][0]['claim'],[hid,otherhid] if case=='other_object' else [hid],rid,1.)
+    assert record,original
+    if case=='other_business':
+        content='独立业务B：重新检验sales的amount趋势，不能借业务A的测量完成。'
+        request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
+        second=_h_bind_original_business(loop,route,['sales'],content)
+        assert second['id']!=owner['id']
+        target=register_amount_candidates(loop,route,'sales',statement='amount has a directional trend over time in sales.')
+        hid=target['hypotheses'][0]['id']
+        assert target['business_requirement_id']==second['id']
+        assert owner['id'] in receipt['requirement_ids']
+    records=[record]
     claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=target,evidence_records=records)
-    updated=update_hypotheses_from_evidence(target,records,verified_measurements=receipt_verified_hypothesis_measurements(state,records),verified_directions=receipt_verified_descriptive_directions(state,records));primary=updated['hypotheses'][0]
-    assert not claims and gaps and primary['status'] not in ['supported','refuted','contested'] and not primary['supporting_evidence_ids'] and not primary['conflicting_evidence_ids']
-    snap,answer,review=_h_publish_original_once(loop,content)
-    traces={p['ref']:p for p in answer['render_trace'] if p['kind']=='hypothesis'};actual=traces[hid]
+    updated=update_hypotheses_from_evidence(target,records,verified_measurements=receipt_verified_hypothesis_measurements(state,records),verified_directions=receipt_verified_descriptive_directions(state,records))
+    primary=updated['hypotheses'][0]
+    assert not claims and gaps and primary['status'] not in ['supported','refuted','contested']
+    assert not primary['supporting_evidence_ids'] and not primary['conflicting_evidence_ids']
+    snap,answer,review=_h_publish_original_once(loop,content,review_proposals=[dict(kind='hypothesis',scope=dict(datasets=[name],metrics=['amount'])) for name in ['sales','other']])
+    traces={part['ref']:part for part in answer['render_trace'] if part['kind']=='hypothesis'}
+    actual=traces[hid]
     assert actual['semantic_reviewed'] is True and actual['relation']==('supported' if case=='current_control' else 'unresolved')
     if case=='other_object':
-        counterpart=traces[otherhid];assert counterpart['relation']=='supported' and counterpart['semantic_reviewed'] is True
+        assert traces[otherhid]['relation']=='supported' and traces[otherhid]['semantic_reviewed'] is True
         assert all(c['target']['dataset']=='other' for c in snap.as_dict()['claims'])
-    if case=='other_plan':
-        part=next(p for p in review.host_requests[0]['parts'] if p.get('hypothesis_id')==hid)
-        execution=snap.as_dict()['hypothesis_execution_contexts'][part['execution_context_ref']];assert execution['current_plan']['id']==second['id']
-        original_step=next(e for e in execution['executions'] if e['receipt_id']==rid)
-        assert original_step['plan_id']==first_plan['id'] and original_step['step']['step_id']=='hypothesis_original_a'
-        assert any(s['step_id']=='hypothesis_original_b' and s['goal']=='original_b' for s in execution['current_plan']['steps'])
-        assert original_step['step'] not in execution['current_plan']['steps'] and actual['relation']=='unresolved'
-    (tmp_path/'h-real-other-identity.json').write_text(json.dumps(dict(case=case,route=route,first_plan=first_plan,second_plan=second,candidate_sets=candidate_sets,original_record=original_record,current_records=records,original_receipt=receipt,current_plan=state.analysis_plan,target=target,claims=claims,gaps=gaps,updated=updated,answer=answer,actual_public_review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+    if case=='other_business':assert not next(h for h in snap.as_dict()['hypotheses'] if h['hypothesis_id']==hid)['claim_refs']
+    (tmp_path/'h-real-other-identity.json').write_text(json.dumps(dict(case=case,route=route,original_receipt=receipt,target=target,records=records,answer=answer,actual_public_review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def _h_with_reviewed_action_candidates(raw, requirements):
@@ -823,12 +796,14 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     assert 'record_analysis_plan' not in model.calls and 'record_answer_targets' not in model.calls
     if case=='same_business_next_operation':
         assert sum(r['tool_name']=='preview_data' for r in state.tool_receipts)==1
-        assert receipt['plan_sha256']!=state.analysis_plan['plan_sha256']
+        from data_agent.agent.publication.facts import load_execution_binding
+        from data_agent.agent.context import use_agent_context
+        with use_agent_context(loop.context):assert load_execution_binding(loop.context,receipt)['method']=='compare_periods'
         assert state.active_business_requirement_id in receipt['requirement_ids']
     if case=='distinguishing_steps':assert all(x in answer['body'] for x in ['orders','segment','day','对照','分组','基线','未决']) and '已排除' not in answer['body']
     (tmp_path/'h-actual-normal-joint.json').write_text(json.dumps(dict(case=case,answer=answer,hypotheses=hypotheses,records=records,receipts=state.tool_receipts,calls=model.calls,Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='current_control':
-        reader_probe=_qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch)
+        reader_probe=qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch)
         (tmp_path/'h03-reader-boundaries.json').write_text(json.dumps(reader_probe,ensure_ascii=False,indent=2),encoding='utf-8')
 
 
@@ -855,7 +830,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     specs=[dict(kind='measurement',scope=dict(datasets=['reconciliation'],metrics=[metric],quantity='sum',
         parameters=dict(source_unit_columns={metric:'currency'}))) for metric in report_order]
     specs.append(dict(kind='hypothesis',scope=dict(datasets=['reconciliation'],
-        metrics=['report_A_amount','report_B_amount'])))
+        metrics=['report_A_amount','report_B_amount'],quantity='sum')))
     actions=[('start_analysis', {'datasets':['reconciliation']}),
              ('propose_hypotheses',{'data':'reconciliation','candidates':[dict(statement=statement,
         claim_type='descriptive',target_metrics=['report_A_amount','report_B_amount'])]})]
@@ -921,6 +896,8 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                     assert content[:split].endswith('分别计算两列原币种合计，')
                     assert '若同口径报告相互支持与反证并存须保留争议' in content[split:]
                     self.original_ranges=[dict(start=0,end=split),dict(start=split,end=len(content))]
+                elif part.get('purpose')=='business_obligation':
+                    assert part['kind']=='request' and part['business_obligation'] in specs and part['text']==content
                 else:
                     assert part['kind']=='text' and part['text']==interpretation
         def chat_once(self,messages,system='',response_format=None,**kwargs):
@@ -971,9 +948,15 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     assert len(auxiliary.front.requests)==1 and len(auxiliary.requests)==1
     authorization, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     offered = json.loads(authorization['messages'][-1]['content'])['proposed_actions']
-    assert [p['name'] for p in offered.values()] == [action[0] for action in actions[1:]]
+    assert [p['name'] for p in offered.values()]==['start_analysis']
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert {'inspection','hypotheses','business_change'}<=set(root['execution_authorization']['business_scope']['operations'])
+    assert len(auxiliary.front.requests)==1
     registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
-    assert registration['arguments'] == actions[0][1]
+    assert registration['arguments']['datasets'] == actions[0][1]['datasets']
+    assert registration['arguments']['obligations'] == [
+        {'source_text':content,'dataset':'reconciliation','kind':spec['kind'],'scope':spec['scope']}
+        for spec in specs]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}
     assert sums['report_A_amount']['value']==120 and sums['report_B_amount']['value']==130
@@ -1058,151 +1041,50 @@ def _qualify_h03_legacy_execution_metadata_reader():
         answer_id=answer['answer_id'],body_sha256=answer['content_sha256'],fixture_sha256=expected,observed=observed)
 
 
-def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch):
-    """Extra reader probes after the original once-reviewed normal user chain."""
-    from copy import deepcopy
+def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
     from contextvars import Context
-    import hashlib
-    from data_agent.agent.context import use_agent_context,get_current_context
+    from copy import deepcopy
     from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.context import use_agent_context
     from data_agent.agent.workbench_view import build_workbench_view
-    from data_agent.agent.publication import native
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.contracts import ContractError
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    from tests.support.publication_runtime import request,native_tool_receipt
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    from data_agent.session.history import load_canonical_history
-    state=loop.context.analysis_state;before_plan=deepcopy(state.analysis_plan)
-    trace=next(t for t in answer['render_trace'] if t.get('kind')=='hypothesis' and t.get('relation')=='supported')
-    hid=trace['ref'];assert trace['semantic_reviewed'] is True and trace['disposition']=='accepted'
-    part=next(p for p in answer['source_snapshot']['hypotheses'] if p['hypothesis_id']==hid)
-    owner=part['business_requirement_id'];assert owner==state.active_business_requirement_id and answer['source_snapshot']['hypothesis_execution_contexts'][part['execution_context_ref']]
-    assert part['text']=='sales在这两个原窗口的amount合计不同。'
-    claims={c['id']:c for c in answer['source_snapshot']['claims']}
-    assert trace['evidence_refs'] and all(claims[c]['scope']['dataset'] == 'sales' for c in trace['evidence_refs'])
-    receipt_ids={p['receipt_id'] for cid in trace['evidence_refs'] for p in claims[cid]['basis_refs']}
-    assert len(receipt_ids)==1
-    comparison=next(r for r in state.tool_receipts if r['id'] in receipt_ids)
-    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
+    from tests.support.source_units import unit_request
+    from tests.support.publication_runtime import native_tool_receipt
+    state=loop.context.analysis_state
+    candidate=next(p for p in answer['source_snapshot']['hypotheses'] if p['claim_type']=='descriptive')
+    hid=candidate['hypothesis_id'];owner=candidate['business_requirement_id']
+    receipt=next(r for r in state.tool_receipts if r['tool_name']=='compare_periods')
     with use_agent_context(loop.context):
-        _, _, original_comparison, _ = load_receipt_result(session_id=loop.session_id, receipt_id=comparison['id'])
-    assert original_comparison['metrics']['amount']['exact_aggregates'] == {'period_a':3.,'period_b':7.,'diff':4.}
-    comparison_step=next(s for s in before_plan['method_plan'] if s['step_id']==comparison['step_id'])
-    from data_agent.session.task_manager import task_manager
-    completed_task=task_manager.get(comparison['task_id']);assert completed_task and completed_task['status']=='completed'
-    assert completed_task['analysis_plan_id']==before_plan['id'] and completed_task['plan_sha256']==before_plan['plan_sha256']
-    assert comparison['arguments']=={'name':'sales','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'}
-    reference=deepcopy(next(r for r in state.accepted_answers if r['answer_id']==answer['answer_id']))
-    from data_agent.config import get_config
-    root=get_config().sessions_resolved/loop.session_id;aa_path=root/reference['path'];aa_raw=aa_path.read_bytes()
-    assert aa_path.resolve().is_relative_to(root.resolve()) and reference['sha256']=='sha256:'+hashlib.sha256(aa_raw).hexdigest()
-    original_receipts=deepcopy(state.tool_receipts);original_answers=deepcopy(state.accepted_answers);main_calls=list(loop.client.calls);audit_count=len(reviewer.audit_requests)
-    source_identity=deepcopy(part['source_data_identity']);fronts=[];controls=[];phases=[]
-    def hashes():return {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
-    def observe_phase(label,current,reason=''):
-        outer=get_current_context();before_files=hashes();warm=build_workbench_view(state)
-        def cold_read():
-            assert get_current_context() is None
-            loaded=load_analysis_state(loop.session_id)
-            assert loaded.analysis_plan==state.analysis_plan and loaded.active_business_requirement_id==state.active_business_requirement_id
-            return build_workbench_view(loaded)
-        cold=Context().run(cold_read)
-        assert get_current_context() is outer and hashes()==before_files
+        dispatch=load_execution_binding(loop.context,receipt)
+        _,_,original,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+    assert original['metrics']['amount']['exact_aggregates']==dict(period_a=3.,period_b=7.,diff=4.)
+    assert dispatch['method']=='compare_periods' and dispatch['method_parameters']==receipt['arguments']
+    reference=deepcopy(next(ref for ref in state.accepted_answers if ref['answer_id']==answer['answer_id']))
+    phases=[]
+    def observe(label,current):
+        state.save()
+        warm=build_workbench_view(state)
+        cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
         for view in [warm,cold]:
-            if current:
-                assert any(c['id']==hid and c.get('relation')=='supported' for c in view['verified_conclusions'])
-                assert not any(c['id']==hid for c in view['pending_findings'])
-            else:
-                assert not any(c['id']==hid for c in view['verified_conclusions'])
-                matches=[c for c in view['pending_findings'] if c['id']==hid]
-                assert len(matches)==1 and matches[0]['status']=='unassessed' and reason in matches[0]['gap']
-        assert aa_path.read_bytes()==aa_raw and read_answer(loop.session_id,reference)==answer
-        assert loop.context.workspace._publication_data_identity('sales')==source_identity
-        phases.append(dict(phase=label,warm=warm,cold=cold,plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],active_business=state.active_business_requirement_id))
+            assert any(c['id']==hid and c.get('relation')=='supported' for c in view['verified_conclusions']) is current
+            if not current:assert any(c['id']==hid and c['status']=='unassessed' for c in view['pending_findings'])
+        assert read_answer(loop.session_id,reference)==answer
+        phases.append(dict(phase=label,warm=warm,cold=cold))
     with use_agent_context(loop.context):
-        observe_phase('normal_new_metadata',True)
-        # A real, schema-valid plan append retains the entire original step.
-        # Mutate only after the original builder returned its real old header,
-        # inside the actual snapshot path, not a fabricated HostSnapshot input.
-        appended=deepcopy(before_plan);appended['requirement_revision']=state.requirement_revision
-        appended['method_plan'].append(dict(step_id='h03_reader_boundary_append',goal='记录原竞争解释的未决限制',
-            expected_output='当前原记录的限制边界',dataset_inputs=['sales'],combination_mode='independent',
-            evidence_requirements=['原比较与未决原因边界'],required_evidence_step_ids=[],
-            required_deliveries=[dict(requirement_id=owner,kind='limitation',scope={'datasets':['sales'],'metrics':['amount']},label='原竞争解释边界')]))
-        original_builder=_owner_data_agent_agent_publication_snapshots._hypothesis_execution_context;mutations=[]
-        def drift_after_original_builder(context,candidate,measured,**kwargs):
-            value=original_builder(context,candidate,measured,**kwargs)
-            if candidate.get('hypothesis_id')==hid and not mutations:
-                assert value['current_plan']['plan_sha256']==before_plan['plan_sha256']
-                result=commit_analysis_plan(appended)
-                assert result['plan']['id']==before_plan['id'] and result['plan']['plan_sha256']!=before_plan['plan_sha256']
-                assert result['plan']['method_plan'][:-1]==before_plan['method_plan']
-                mutations.append(dict(original_header=deepcopy(value['current_plan']),committed_plan=deepcopy(result['plan'])))
-            return value
-        with monkeypatch.context() as observers:
-            observers.setattr(_owner_data_agent_agent_publication_snapshots,'_hypothesis_execution_context',drift_after_original_builder)
-            with pytest.raises(ContractError) as refused:_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
-        assert mutations and refused.value.code=='hypothesis_execution_context'
-        assert str(refused.value)=='冻结前当前计划或整步骤已变化。'
-        assert state.analysis_plan==mutations[0]['committed_plan'] and state.tool_receipts==original_receipts
-        rebound_task=task_manager.get(comparison['task_id']);assert rebound_task['status']=='completed' and rebound_task['id']==completed_task['id']
-        assert rebound_task['plan_sha256']==state.analysis_plan['plan_sha256']!=comparison['plan_sha256']
-        observe_phase('same_whole_step_new_SHA_after_actual_mixed_snapshot_refusal',True)
-        # Additional canonical/native control probes. These two new local
-        # requests are NOT original M01-M06 prompts or original47 actions.
-        original_front=FixedAuthorizationClient.chat
-        def observe_front(client,*args,**kwargs):
-            before=len(client.requests);response=original_front(client,*args,**kwargs)
-            fronts.extend(deepcopy(client.requests[before:]));return response
-        with monkeypatch.context() as observers:
-            observers.setattr(FixedAuthorizationClient,'chat',observe_front)
-            new_text='另开一个独立业务，登记sales原记录数任务。'
-            request(loop,new_text);new_owner=_h_bind_original_business(loop,'registry',['sales'],new_text)
-            assert new_owner['id']!=owner and state.active_business_requirement_id==new_owner['id']
-            new_business_plan={'contract_version':'stage3c0b.v2','requirement_revision':state.requirement_revision,
-                'goal':new_text,'visualization_strategy':[],'method_plan':[dict(step_id='h03_reader_independent_rows',
-                goal=new_text,expected_output='独立业务原记录数（本探针未计算）',dataset_inputs=['sales'],combination_mode='independent',
-                evidence_requirements=['本独立业务的新执行回执'],method='describe_dataset',
-                method_parameters={'name':'sales','record_count':True,'sum_columns':[]},
-                required_deliveries=[dict(requirement_id=new_owner['id'],kind='measurement',scope={'datasets':['sales'],'quantity':'rows'},label='独立业务记录数')])]}
-            independent=commit_analysis_plan(new_business_plan)['plan'];assert independent['id']!=before_plan['id']
-            controls.append(dict(text=new_text,operation='start_analysis',business_id=new_owner['id'],request_id=next(m['request_id'] for m in reversed(load_canonical_history(loop.session_id).messages) if m.get('role')=='user'),plan=deepcopy(independent)))
-            observe_phase('unrelated_real_business_and_plan_keeps_original_relation',True)
-            continue_text='继续先前的竞争假设业务，登记新的正式比较计划，旧关系须按当前计划重新核对。'
-            request(loop,continue_text)
-            from data_agent.agent.publication.answer_source import business_task_binding
-            offered_businesses=business_task_binding(loop.context);assert owner in offered_businesses['task_ids']
-            assert next(t for t in offered_businesses['tasks'] if t['id']==owner)['original_text']==next(r['original_text'] for r in state.answer_requirements if r['id']==owner)
-            rid,continued=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':owner})
-            assert rid and continued['status']=='continued' and continued['business_requirement_id']==owner
-            assert state.active_business_requirement_id==owner
-            new_step=deepcopy(comparison_step);new_step['step_id']='h03_reader_different_formal_step';new_step.pop('plan_id',None)
-            new_step['goal']='原竞争命题在不同正式步骤重新核对';new_step['required_evidence_step_ids']=[]
-            replanned=commit_analysis_plan({'contract_version':'stage3c0b.v2','requirement_revision':state.requirement_revision,
-                'goal':next(r['original_text'] for r in state.answer_requirements if r['id']==owner),
-                'visualization_strategy':[],'method_plan':[new_step]})['plan']
-            assert replanned['id'] not in {before_plan['id'],independent['id']}
-            assert replanned['method_plan'][0]['step_id']!=comparison_step['step_id']
-            assert replanned['method_plan'][0]['method_parameters']==comparison_step['method_parameters']
-            controls.append(dict(text=continue_text,operation='continue_analysis',business_id=owner,receipt_id=rid,actual_offered_businesses=offered_businesses,request_id=next(m['request_id'] for m in reversed(load_canonical_history(loop.session_id).messages) if m.get('role')=='user'),plan=deepcopy(replanned)))
-            observe_phase('same_original_business_different_formal_plan_is_unassessed',False,'同业务当前计划或原整步骤已变化')
-        assert len(fronts)==2 and len(controls)==2
-        assert [f['current_request']['text'] for f in fronts]==[c['text'] for c in controls]
-        extra_receipts=[r for r in state.tool_receipts if r['id'] not in {o['id'] for o in original_receipts}]
-        assert [r['tool_name'] for r in extra_receipts]==['start_analysis','continue_analysis']
-        assert [r['arguments'] for r in extra_receipts]==[{'datasets':['sales']},{'task_id':owner}]
-        assert loop.client.calls==main_calls and len(reviewer.audit_requests)==audit_count==1
-        assert state.accepted_answers==original_answers and aa_path.read_bytes()==aa_raw
-        legacy=_qualify_h03_legacy_execution_metadata_reader()
-    return dict(layer='Additional H03 reader/snapshot-boundary component probes after original accepted once-AA; not original20/3 or47/90 or extra numeric/model chain',
-        original_answer_id=answer['answer_id'],original_answer_sha256=reference['sha256'],source_identity=source_identity,
-        initial_plan=before_plan,completed_task_before=completed_task,completed_task_after_same_step_append=rebound_task,mixed_snapshot_refusal={'code':refused.value.code,'message':str(refused.value),'actual_mutations':mutations},
-        phases=phases,extra_control_requests=controls,actual_fixed_front_requests=fronts,
-        actual_extra_native_receipts=extra_receipts,actual_extra_control_count=2,actual_extra_plan_commits=3,
-        extra_numerical_tool_calls=0,original_main_calls_preserved=main_calls,original_once_review_count=audit_count,
-        final_actual_host_budget={'tool_calls':loop.context.turn_state.tool_calls,'max_tool_calls':loop.context.turn_state.budget.max_tool_calls},
-        legacy_metadata_component=legacy)
+        observe('original_actual_receipt',True)
+        unit_request(loop,'独立业务只核sales实际记录数，不改原假设关系。')
+        rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})
+        assert rid and result['shape']['rows']==4
+        assert state.active_business_requirement_id!=owner
+        observe('different_business_actual_count',True)
+        unit_request(loop,'继续原竞争假设业务，另测全表amount统计，旧关系按实际新增测量重核。')
+        rid,result=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':owner})
+        assert rid and result['business_requirement_id']==owner
+        rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']})
+        assert rid and next(f['stats']['mean'] for f in result['field_statistics'] if f['name']=='amount')==2.5
+        observe('same_business_new_actual_measurement',False)
+    return dict(phases=phases,original_dispatch=dispatch,original_answer=reference,Provider=0)
 
 
 @pytest.mark.parametrize('case', ['permitted_unknown', 'proof_unresolved', 'refuted', 'audit_unavailable'])
@@ -1220,7 +1102,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     content = ('加载附件将其命名为sales；比较2026-09-01至2026-09-02与2026-09-03至2026-09-04的amount；'+question)
     args = dict(name='sales', date_col='day', metrics='amount', period_a='2026-09-01~2026-09-02', period_b='2026-09-03~2026-09-04')
     declaration = dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
-    actions = [('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
+    actions = [('start_analysis',dict(datasets=['sales'],obligations=[dict(declaration,source_text=content)])),('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
         claim_type='descriptive' if case=='refuted' else 'causal', target_metrics=['amount'])]))]
     author = _NativeOriginalModel(content, 'sales', 'compare_periods', args, [declaration], actions)
     class Review(_HOriginalPublicReview):

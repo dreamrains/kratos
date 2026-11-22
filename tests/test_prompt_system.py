@@ -163,7 +163,7 @@ def test_analysis_state_summary_includes_compact_trust_context():
     assert "expected_evidence" not in summary
     assert "unsupported_claims" not in summary
 
-def test_analysis_state_summary_includes_dual_track_recommendation_counts():
+def test_analysis_state_summary_keeps_candidates_without_reclassifying_readiness():
     state = AnalysisSessionState(session_id="s1", data_state="data_loaded")
     state.active_scope["active_dataset"] = "orders"
     state.active_scope["active_mode"] = "data_loaded"
@@ -179,7 +179,8 @@ def test_analysis_state_summary_includes_dual_track_recommendation_counts():
     summary = analysis_state_summary(state)
 
     assert "- active_scope: mode=data_loaded, dataset=orders, route=-" in summary
-    assert "- recommendation_tracks: executable=1, exploratory=1" in summary
+    assert "- route_proposals: 1" in summary
+    assert "recommendation_tracks" not in summary and "executable=" not in summary
 
 def test_analysis_state_summary_omits_complex_trust_ref_values():
     state = AnalysisSessionState(session_id="s1")

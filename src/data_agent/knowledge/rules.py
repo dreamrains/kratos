@@ -1,4 +1,4 @@
-"""项目规则管理（project_rules.md），支持三层合并：全局 + 对象 + 会话。"""
+"""只读规则材料（project_rules.md）；不由 Agent 写入或晋升。"""
 
 from __future__ import annotations
 
@@ -6,16 +6,6 @@ from pathlib import Path
 from typing import Optional
 
 from data_agent.config import get_config
-
-
-def _write_rule_file(path: Path, content: str) -> None:
-    """Commit one UTF-8 rule snapshot; preserve old bytes on caught failures."""
-    from data_agent.utils.atomic_files import rollback_atomic_writes, write_bytes_atomic
-
-    encoded = content.encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with rollback_atomic_writes():
-        write_bytes_atomic(path, encoded)
 
 
 class ProjectRules:
@@ -33,7 +23,6 @@ class ProjectRules:
             content = self.path.read_bytes().decode("utf-8")
         else:
             content = self._default_rules()
-            _write_rule_file(self.path, content)
         self._content = content
         self._loaded = True
         return self._content
@@ -43,13 +32,6 @@ class ProjectRules:
         if not self._loaded:
             self.load()
         return self._content
-
-    def update(self, new_content: str) -> str:
-        """更新规则文件。"""
-        _write_rule_file(self.path, new_content)
-        self._content = new_content
-        self._loaded = True
-        return f"项目规则已更新: {self.path}"
 
     # ── 三层合并 ──────────────────────────────────────────
 
@@ -90,17 +72,11 @@ class ProjectRules:
                 return text
         return ""
 
-    def update_session_rules(self, session_id: str, new_content: str) -> str:
-        """更新会话级规则文件。"""
-        path = self._session_knowledge_path(session_id)
-        _write_rule_file(path, new_content)
-        return f"会话 '{session_id}' 的规则已更新"
-
     # ── 对象层读写 ─────────────────────────────────────────
 
     def _object_knowledge_path(self, object_name: str) -> Path:
         cfg = get_config()
-        return cfg.objects_dir / object_name / "knowledge" / "project_rules.md"
+        return cfg.projects_dir / object_name / "knowledge" / "project_rules.md"
 
     def _load_object_rules(self, object_name: str) -> str:
         path = self._object_knowledge_path(object_name)
@@ -110,61 +86,7 @@ class ProjectRules:
                 return text
         return ""
 
-    def update_object_rules(self, object_name: str, new_content: str) -> str:
-        """更新对象级规则文件。"""
-        path = self._object_knowledge_path(object_name)
-        _write_rule_file(path, new_content)
-        return f"对象 '{object_name}' 的规则已更新"
-
     # ── 知识提升与迁移 ─────────────────────────────────────
-
-    def promote_to_object(self, session_id: str, object_name: str) -> dict:
-        """将会话层规则提升到目标对象（追加）。"""
-        sess_content = self._load_session_rules(session_id)
-        if not sess_content:
-            return {"promoted": False, "reason": "无会话级规则"}
-
-        obj_path = self._object_knowledge_path(object_name)
-        obj_content = ""
-        if obj_path.exists():
-            obj_content = obj_path.read_bytes().decode("utf-8").strip()
-
-        # 追加会话规则到对象规则
-        merged = obj_content
-        if merged:
-            merged += "\n---\n" + sess_content
-        else:
-            merged = sess_content
-
-        _write_rule_file(obj_path, merged)
-        return {"promoted": True}
-
-    def migrate_between_objects(
-        self, session_id: str, from_object: str, to_object: str
-    ) -> dict:
-        """换绑时迁移规则。规则不按会话拆分，合并旧对象规则到新对象。"""
-        from_path = self._object_knowledge_path(from_object)
-        if not from_path.exists():
-            return {"migrated": False, "reason": "旧对象无规则"}
-
-        from_content = from_path.read_bytes().decode("utf-8").strip()
-        if not from_content:
-            return {"migrated": False, "reason": "旧对象规则为空"}
-
-        to_path = self._object_knowledge_path(to_object)
-        to_content = ""
-        if to_path.exists():
-            to_content = to_path.read_bytes().decode("utf-8").strip()
-
-        # 合并
-        merged = to_content
-        if merged:
-            merged += "\n---\n" + from_content
-        else:
-            merged = from_content
-
-        _write_rule_file(to_path, merged)
-        return {"migrated": True}
 
     def _default_rules(self) -> str:
         return """# 项目规则
@@ -192,6 +114,6 @@ _project_rules: Optional[ProjectRules] = None
 
 def get_project_rules() -> ProjectRules:
     global _project_rules
-    if _project_rules is None:
+    if _project_rules is None or _project_rules.path != get_config().knowledge_dir / 'project_rules.md':
         _project_rules = ProjectRules()
     return _project_rules

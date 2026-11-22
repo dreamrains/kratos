@@ -1,3 +1,4 @@
+from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Original unit evidence across plan replacement, follow-ups, and multiple sources."""
@@ -13,7 +14,7 @@ import pytest
 from tests.support.publication_runtime import _NativeProductModel, draft, request
 from tests.support.rendered_text import has_numeric_literal
 from tests.support.slice3_publication import _joint_http_answer, _p1_original_call
-from tests.support.source_units import _Ac25Continue, _Ac25MultiInitial, _ac25_unit_plan
+from tests.support.source_units import _Ac25Continue, _Ac25MultiInitial, declare_unit_deliveries
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -24,18 +25,6 @@ def _assert_current_unit_business_prefix(loop, first, names, *, tool='describe_d
     actual={r['arguments']['name'] for r in state.tool_receipts
             if r['tool_name']==tool and r.get('required_delivery_ids')}
     assert set(names)<=actual, (names,actual,first)
-
-
-def _ac25_register_same_deliveries(loop,route,marker):
-    from data_agent.tools.registry import registry
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    state=loop.context.analysis_state
-    deliveries=[{'id':d['id']} for q in state.answer_requirements if q.get('lifecycle_status')=='active' for d in q.get('necessary_deliveries',[])]
-    raw=dict(contract_version='stage3c0b.v2',requirement_revision=state.requirement_revision,goal=marker,visualization_strategy=[],method_plan=[dict(step_id=marker,goal=marker,expected_output='Same original source-unit delivery',dataset_inputs=['sales'],dataset_contract_ids=[c['id'] for c in state.dataset_contracts if c.get('dataset')=='sales'],evidence_requirements=['original receipt'],required_deliveries=deliveries)])
-    assert registry.get('record_analysis_plan') is None
-    result=commit_analysis_plan(raw)['plan']
-    assert result['id']
-    return result
 
 
 @pytest.mark.parametrize('change',['same','unrelated','source_changed'])
@@ -60,9 +49,8 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
         if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     receipts=len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])
     if change=='unrelated':
-        loop.prepare_for_bound_upload()
-        result=loop.context.workspace.add('other',pd.DataFrame({'x':[999.]}))
-        assert not result.startswith('Error:')
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'other',pd.DataFrame({'x':[999.]}))
     elif change=='source_changed':
         path,=list((cfg.sessions_resolved/loop.session_id/'data').glob('sales.*'))
         changed=frame.assign(currency=['USD','USD'])
@@ -84,7 +72,7 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
     assert read_answer(loop.session_id,reference)==old
     if change=='source_changed':
         assert all(o['status']!='answered' for o in current['requirement_outcomes'])
-        assert not current['source_snapshot']['claims']
+        assert not any(t['kind']=='claim' and t.get('disposition')=='accepted' for t in current['render_trace'])
         assert '当前来源原件已变化' in current['body']
     else:
         assert all(o['status']=='answered' for o in current['requirement_outcomes'])
@@ -137,45 +125,53 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('fault',['missing','changed','rehashed','unregistered','wrong_step','rebind','new_goal'])
-def test_ac25_old_plan_reuse_requires_original_registration_scope_and_goal(engine,tmp_path,route,fault):
+@pytest.mark.parametrize('fault',['missing','changed','rehashed','missing_ref','wrong_method','rebind','new_goal'])
+def test_ac25_reuse_requires_actual_dispatch_scope_and_original_goal(engine,tmp_path,route,fault):
     import hashlib
+    from copy import deepcopy
+    from data_agent.agent.publication.facts import load_execution_binding
     from tests.support.slice3_publication import _joint_trust_original
-    loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_currency=['USD','USD'])))
+    loop,cfg=engine
+    _joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_currency=['USD','USD'])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
-    request(loop,'amount源单位绑定currency，保留原目标。',spec);original_goal=loop.context.turn_requirement_ids[0]
-    first=_ac25_register_same_deliveries(loop,route,'unit_original')
-    _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-    _ac25_register_same_deliveries(loop,route,'unit_replacement')
-    from data_agent.session.history import list_artifacts
-    original=next(a for a in list_artifacts(loop.session_id) if a['type']=='analysis_plan'
-        and json.loads((cfg.sessions_resolved.parent/a['path']).read_bytes()).get('id')==first['id'])
-    original_path=original['path']
-    old=cfg.sessions_resolved.parent/original_path;raw=old.read_bytes();(tmp_path/'plan-original.json').write_bytes(raw)
-    manifest=cfg.sessions_resolved/loop.session_id/'artifacts.json';manifest_raw=manifest.read_bytes();(tmp_path/'manifest-original.json').write_bytes(manifest_raw)
+    unit_request(loop,'amount源单位绑定currency，保留原目标。',spec)
+    original_goal=loop.context.turn_requirement_ids[0]
+    rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='sales',sum_columns=['amount'],source_unit_columns={'amount':'currency'}))
+    state=loop.context.analysis_state
+    receipt=next(r for r in state.tool_receipts if r['id']==rid)
+    dispatch=load_execution_binding(loop.context,receipt)
+    assert dispatch['method_parameters']['source_unit_columns']=={'amount':'currency'}
+    from data_agent.agent.publication.native import resolve_native_products
+    before=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    assert any(c['value']==30 and c['unit']=='CNY' for c in before)
+    old=cfg.sessions_resolved/loop.session_id/receipt['execution_binding_ref']['path']
+    raw=old.read_bytes();(tmp_path/'dispatch-original.json').write_bytes(raw)
     if fault in {'missing','changed','rehashed'}:
         old.rename(old.with_suffix('.preserved'))
         if fault!='missing':
-            payload=json.loads(raw);payload['method_plan'][0]['required_deliveries'][0]['scope']['parameters']['source_unit_columns']['amount']='other_currency';old.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
-        if fault=='rehashed':
-            items=json.loads(manifest_raw)
-            for item in items:
-                if item['path']==original_path:item['sha256']='sha256:'+hashlib.sha256(old.read_bytes()).hexdigest()
-            manifest.write_text(json.dumps(items,ensure_ascii=False),encoding='utf-8')
-    elif fault=='unregistered':manifest.write_text(json.dumps([item for item in json.loads(manifest_raw) if item['path']!=original_path],ensure_ascii=False),encoding='utf-8')
-    elif fault=='wrong_step':loop.context.analysis_state.tool_receipts[-1]['step_id']='another_original_step'
-    elif fault=='rebind':loop.context.analysis_state.answer_requirements[0]['necessary_deliveries'][0]['scope']['parameters']['source_unit_columns']['amount']='other_currency'
+            payload=json.loads(raw)
+            payload['method_parameters']['source_unit_columns']['amount']='other_currency'
+            old.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
+        if fault=='rehashed':receipt['execution_binding_ref']['sha256']='sha256:'+hashlib.sha256(old.read_bytes()).hexdigest()
+    elif fault=='missing_ref':receipt.pop('execution_binding_ref')
+    elif fault=='wrong_method':receipt['tool_name']='distribution_analysis'
+    elif fault=='rebind':
+        # A changed receipt argument cannot borrow the original sealed dispatch.
+        receipt['arguments']['source_unit_columns']['amount']='other_currency'
     elif fault=='new_goal':
-        request(loop,'新增另一目标的amount同币合计，不能借旧交付ID完成。',spec)
+        unit_request(loop,'新增另一目标的amount同币合计，不能借旧交付ID完成。',deepcopy(spec))
         assert loop.context.turn_requirement_ids[0]!=original_goal
-        _ac25_register_same_deliveries(loop,route,'unit_new_goal')
-    snapshot=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));answer=loop._accepted_answer
-    (tmp_path/'unit-original-plan-guard.json').write_text(json.dumps(dict(route=route,fault=fault,original_goal=original_goal,snapshot=snapshot.as_dict(),answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
+    answer=loop._accepted_answer
+    (tmp_path/'unit-original-dispatch-guard.json').write_text(json.dumps(dict(route=route,fault=fault,original_goal=original_goal,snapshot=snapshot.as_dict(),answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None
     if fault=='new_goal':
-        target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==loop.context.turn_requirement_ids[0]);assert not target['claim_ids']
+        target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==loop.context.turn_requirement_ids[0])
+        assert not target['claim_ids']
         assert next(q for q in answer['requirement_outcomes'] if q['requirement_id']==target['id'])['status']!='answered'
-        assert any(c.get('target',{}).get('statistic')=='sum' and c['value']==30 and c['unit']=='CNY' for c in answer['source_snapshot']['claims'])
+        assert old.read_bytes()==raw
+        assert any(c['value']==30 and c['unit']=='CNY' for c in before)
     else:
         assert not any(c.get('target',{}).get('metric')=='amount' and c['target'].get('statistic')=='sum' for c in snapshot.as_dict()['claims'])
         assert answer['requirement_outcomes'][0]['status']!='answered'
@@ -186,14 +182,14 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
     from data_agent.agent.publication.native import resolve_native_products
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
-    request(loop,'在同一sales范围逐步交付amount统计，币种字段为currency。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
+    unit_request(loop,'在同一sales范围逐步交付amount统计，币种字段为currency。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
-    _ac25_unit_plan(loop,route,['sales'],[dict(requirement_id=rid,kind='measurement',label='Original sum',scope=scope)],'unit_sum')
-    old_id,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));before=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
-    old=state.answer_requirements[0]['necessary_deliveries'][0];old_copy=json.loads(json.dumps(old));deliveries=[{'id':old['id']},dict(requirement_id=rid,kind='measurement',label='Appended mean',scope=dict(scope,quantity='mean'))]
+    declare_unit_deliveries(loop,[dict(requirement_id=rid,kind='measurement',label='Original sum',scope=scope)])
+    old_id,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='sales',sum_columns=['amount'],source_unit_columns={'amount':'currency'}));before=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
+    old=state.answer_requirements[0]['necessary_deliveries'][0];old_copy=json.loads(json.dumps(old));deliveries=[{'id':old['id']},dict(requirement_id=rid,kind='measurement',label='Appended bounded mean',scope=dict(scope,quantity='mean',parameters=dict(source_unit_columns={'amount':'currency'},start_date='2026-09-01',end_date='2026-09-02')))]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
-    _ac25_unit_plan(loop,route,['sales'],deliveries,'unit_append')
-    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    declare_unit_deliveries(loop,deliveries)
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     after=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
     (tmp_path/'unit-append-before-compute.json').write_text(json.dumps(dict(route=route,before=before,after=after,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items()) and old_copy in state.answer_requirements[0]['necessary_deliveries']
@@ -210,13 +206,13 @@ def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,
     loop,cfg=engine;col='currency' if case=='same_field' else 'unit_b'
     _joint_trust_original(loop,'sales_a',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
     _joint_trust_original(loop,'sales_b',pd.DataFrame({'amount':[1.,3.],col:['USD','CNY' if case=='second_mixed' else 'USD']}))
-    request(loop,'分别交付sales_a和sales_b的amount同币合计，各用原单位字段；不合并金额。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
+    unit_request(loop,'分别交付sales_a和sales_b的amount同币合计，各用原单位字段；不合并金额。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     deliveries=[dict(requirement_id=rid,kind='measurement',label='Separate '+name,scope=dict(datasets=[name],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':unit}))) for name,unit in [('sales_a','currency'),('sales_b',col)]]
-    _ac25_unit_plan(loop,route,['sales_a','sales_b'],deliveries,'units_original')
-    receipts=[_p1_original_call(loop,route,'describe_dataset',dict(name=name))[0] for name in ['sales_a','sales_b']]
+    declare_unit_deliveries(loop,deliveries)
+    receipts=[_p1_original_call(loop,route,'describe_dataset',dict(name=name,sum_columns=['amount'],source_unit_columns={'amount':'currency' if name=='sales_a' else col}))[0] for name in ['sales_a','sales_b']]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
-    _ac25_unit_plan(loop,route,['sales_a','sales_b'],[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']],'units_replan')
-    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    declare_unit_deliveries(loop,[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']])
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'unit-multisource.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
     accepted={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'}
@@ -330,17 +326,17 @@ def test_ac25_compare_multisource_windows_replan_keeps_exact_original_proofs(eng
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;names,frames,args,specs=_ac25_window_inputs(case)
     for n,f in zip(names,frames):_joint_trust_original(loop,n,f)
-    request(loop,'分别比较两个来源各自明确日期窗口，按各自原单位列核同币金额，不合并来源或借窗口外币种。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
-    _ac25_unit_plan(loop,route,names,[dict(s,requirement_id=rid,label='Own windows '+str(i)) for i,s in enumerate(specs)],'multi_windows_original')
-    receipts=[_p1_original_call(loop,route,'compare_periods',a)[0] for a in args]
-    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
+    unit_request(loop,'分别比较两个来源各自明确日期窗口，按各自原单位列核同币金额，不合并来源或借窗口外币种。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
+    declare_unit_deliveries(loop,[dict(s,requirement_id=rid,label='Own windows '+str(i)) for i,s in enumerate(specs)])
+    receipts=[_p1_original_call(loop,route,'compare_periods',dict(a,source_unit_columns=spec['scope']['parameters']['source_unit_columns']))[0] for a,spec in zip(args,[next(spec for spec in specs if spec['scope']['datasets']==[a['name']]) for a in args])]
+    snap=component_snapshot(loop);_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
-    _ac25_unit_plan(loop,route,names,[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']],'multi_windows_replan')
-    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    declare_unit_deliveries(loop,[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']])
+    snap=component_snapshot(loop);_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'compare-multisource-original.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,first=first,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
     assert answer['source_snapshot']['requirements'][0]['id']==first['source_snapshot']['requirements'][0]['id']
-    assert not state.active_business_requirement_id  # An isolated internal plan cannot register a user business.
+    assert state.active_business_requirement_id==rid
     _ac25_assert_window_proofs(first,receipts,case=='second_mixed');_ac25_assert_window_proofs(answer,receipts,case=='second_mixed')
 
 

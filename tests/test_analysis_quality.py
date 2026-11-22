@@ -542,60 +542,23 @@ class TestCausalInferenceAwareness:
         assert "error" not in result_text or "saved" in result_text, \
             "因果声明+高置信度+无对照组应被处理"
 
-    def test_analysis_plan_covers_limitations(self, analysis_env):
-        """分析计划模板应包含 limitations 字段。"""
-        ctx, tmp_path = analysis_env
-
-        from data_agent.tools.analysis_flow import commit_analysis_plan
-        from data_agent.agent.analysis_state import AnalysisSessionState
-
-        ctx.analysis_state = AnalysisSessionState(session_id=ctx.session_id)
-        ctx.analysis_state.dataset_contracts.append({
-            "id": "contract_savings_card_orders",
-            "dataset": "savings_card_orders",
-            "quality_status": "ready",
-        })
-
-        plan = json.dumps({
-            "contract_version": "stage3c0b.v2",
-            "requirement_revision": 0,
-            "goal": "省钱卡效果分析",
-            "question_type": "evaluation",
-            "metrics": ["收益", "复购率", "付费频次"],
-            "dimensions": ["时间", "用户类型"],
-            "assumptions": ["比较窗口为购卡前后30天"],
-            "required_data": ["购卡前后订单"],
-            "method_plan": [
-                {
-                    "step_id": "step_savings_card_effect",
-                    "goal": "计算省钱卡效果指标并说明统计与因果限制",
-                    "dataset_inputs": ["savings_card_orders"],
-                    "combination_mode": "independent",
-                    "expected_output": "带有局限性说明的省钱卡效果证据",
-                    "evidence_requirements": ["收益", "复购率", "付费频次", "局限性"],
-                    "required_deliveries": [
-                        {"requirement_id": "rq_plan_fixture", "kind": "measurement", "label": "省钱卡效果指标", "scope": {"datasets": ['savings_card_orders'], "quantity": "rows"}},
-                        {"requirement_id": "rq_plan_fixture", "kind": "limitation", "label": "统计与因果限制", "scope": {}},
-                    ],
-                },
-            ],
-            "visualization_strategy": ["对比柱状图", "留存曲线"],
-            "limitations": [
-                "无对照组，不能建立因果关系",
-                "63个用户样本量有限",
-            ],
-        })
-
-        from tests.support.plan_inputs import bind_plan_fixture
-        raw=json.loads(plan)
-        original_limits=list(raw['limitations'])
-        raw['method_plan'][0]['required_deliveries']=[d for d in raw['method_plan'][0]['required_deliveries'] if d['kind']!='limitation']
-        original=bind_plan_fixture(ctx.analysis_state,raw)
-        ctx.analysis_state.answer_requirements[0]['purposes']=['limitation']
-        result=commit_analysis_plan(original)
-        assert result['plan']['limitations']==original_limits
-        assert ctx.analysis_state.answer_requirements[0]['purposes']==['limitation']
-        assert result['plan']['method_plan'][0]['evidence_requirements']==['收益','复购率','付费频次','局限性']
+    def test_optional_analysis_material_keeps_original_limitations(self,analysis_env):
+        """Optional method material retains limitations without fact authority."""
+        from data_agent.tools.analysis_flow import record_analysis_spec
+        ctx,_=analysis_env
+        original_limits=['无对照组，不能建立因果关系','63个用户样本量有限']
+        evidence=['收益','复购率','付费频次','局限性']
+        spec=dict(goal='省钱卡效果分析',question_type='evaluation',metrics=['收益','复购率','付费频次'],
+            dimensions=['时间','用户类型'],assumptions=['比较窗口为购卡前后30天'],required_data=['购卡前后订单'],
+            method_plan=[dict(step='计算省钱卡效果指标并说明统计与因果限制',expected_output='带有局限性说明的省钱卡效果证据',evidence_requirements=evidence)],
+            limitations=original_limits)
+        saved=json.loads(record_analysis_spec(json.dumps(spec,ensure_ascii=False)))
+        assert saved.get('saved'),saved
+        state=ctx.analysis_state
+        assert state.analysis_spec['limitations']==original_limits
+        assert state.analysis_spec['method_plan'][0]['evidence_requirements']==evidence
+        assert not state.tool_receipts and not state.evidence_records
+        assert not hasattr(state,'analysis_plan')
 
 
 # ============================================================

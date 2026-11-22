@@ -25,3 +25,57 @@ def install_requirement_fixtures(state, records):
     state.answer_requirements.extend(deepcopy(records))
     state.requirement_revision += 1
     return [record['id'] for record in records]
+def persist_original_data(loop,name,frame):
+    """Install the test author's independent input before native request admission."""
+    result=loop.context.workspace.add(name,frame)
+    assert not result.startswith('Error:'),result
+    assert loop.context.workspace.persist_dataset(loop.session_id,name)
+    loop.context.workspace.save_meta(loop.session_id)
+    return result
+
+
+def read_original_frame(loop,name):
+    """Independent owned disk input for test oracles, never a model read grant."""
+    from data_agent.session.workspace import _read_persisted_snapshot
+    snapshot=_read_persisted_snapshot(loop.session_id,name)
+    assert snapshot is not None,name
+    return snapshot[1]
+
+
+def verified_dispatch_original(loop,receipt):
+    """Read the actual immutable dispatch and independently check its raw bytes."""
+    import hashlib,json
+    from data_agent.config import get_config
+    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):binding=load_execution_binding(loop.context,receipt)
+    reference=receipt['execution_binding_ref']
+    path=get_config().sessions_resolved/loop.session_id/reference['path']
+    raw=path.read_bytes()
+    assert reference['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    assert json.loads(raw)==binding
+    assert binding['method']==receipt['tool_name'] and binding['method_parameters']==receipt['arguments']
+    assert set(binding['input_data_identities'])<=set(receipt['data_identities'])
+    assert all(receipt['data_identities'][n]==identity for n,identity in binding['input_data_identities'].items())
+    return binding,{'reference':reference,'path':str(path),'bytes_hex':raw.hex()}
+
+
+def observed_dispatch_original(context,method,arguments):
+    """Observe the existing sealed dispatch before the real producer runs."""
+    import hashlib,json
+    from data_agent.config import get_config
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.session.history import load_canonical_history
+    root=current_request_root(context.analysis_state,load_canonical_history(context.session_id).messages)
+    assert root is not None
+    sources=context.workspace._publication_source_identities()
+    candidates=[]
+    for path in (get_config().sessions_resolved/context.session_id/'tool_outputs').glob('dispatch_*_detail.json'):
+        raw=path.read_bytes();binding=json.loads(raw)
+        if (binding.get('method')==method and binding.get('method_parameters')==arguments
+                and binding.get('request_requirement_id')==root['id']
+                and all(sources.get(n)==identity for n,identity in binding.get('input_data_identities',{}).items())):
+            candidates.append({'path':str(path),'raw_hex':raw.hex(),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest(),
+                'binding':binding})
+    assert len(candidates)==1,{'method':method,'arguments':arguments,'root_id':root['id'],'candidates':candidates}
+    return candidates[0]

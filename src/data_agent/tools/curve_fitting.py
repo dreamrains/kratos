@@ -8,7 +8,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.tools._utils import get_df
 from data_agent.tools.method_contract import method_receipt
 from data_agent.tools.registry import ToolResult, registry
@@ -187,7 +187,7 @@ def _weight_sensitivity(points):
         "x_col": {"description": "长表 x 列（与 y_col 同时使用）"},
         "y_col": {"description": "长表 y 列（与 x_col 同时使用）"},
         "zero_values": {"description": "先按记录处理零值，再聚合；零值业务含义仍未知", "enum": ["exclude", "keep"]},
-        "value_scale": {"enum":["unknown","fraction","percentage_points"],"description":"同一正式计划的声明呈现口径；原值及源单位证据不改，不代表原表单位已验证。"},
+        "value_scale": {"enum":["unknown","fraction","percentage_points"],"description":"本次实际计算的声明呈现口径；原值及源单位证据不改，不代表原表单位已验证。"},
         "compare_weights": {"type":"boolean","description":"显式比较同一成熟/零值筛选后的普通与人数加权均值、逐点绝对差和最大差；需要weight_col，不重复拟合。"},
         "weight_col": {"description": "显式 cohort 人数列；仅对成熟且按零值口径保留的有效观测加权。省略使用普通均值，不推断人数。"},
         "mature_through_col": {"description": "显式每条 cohort 最大已观测日龄列；仅纳入 x 不大于该值的记录。省略不推断成熟度，零值业务含义仍未知。"},
@@ -197,28 +197,28 @@ def _weight_sensitivity(points):
 def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: str = "", zero_values: str = "exclude", scenario_points: list[float] | None = None, weight_col: str = "", mature_through_col: str = "", value_scale: str = "unknown", compare_weights: bool = False) -> ToolResult:
     df, error = get_df(name)
     if error:
-        return ToolResult(summary=error)
+        return ToolResult(summary=error, data={"error":error,"error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     if zero_values not in {"exclude", "keep"}:
-        return ToolResult(summary="zero_values must be exclude or keep")
+        return ToolResult(summary="zero_values must be exclude or keep", data={"error":"zero_values must be exclude or keep","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     if bool(series_columns) == bool(x_col or y_col):
-        return ToolResult(summary="Specify series_columns, or both x_col and y_col")
+        return ToolResult(summary="Specify series_columns, or both x_col and y_col", data={"error":"Specify series_columns, or both x_col and y_col","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     if scenario_points is not None and (not isinstance(scenario_points,list) or len(scenario_points)>16 or any(type(v) not in {int,float} or not math.isfinite(v) or v<=0 for v in scenario_points) or len(set(scenario_points))!=len(scenario_points)):
-        return ToolResult(summary="scenario_points must contain at most 16 unique finite positive x values")
+        return ToolResult(summary="scenario_points must contain at most 16 unique finite positive x values", data={"error":"scenario_points must contain at most 16 unique finite positive x values","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     if value_scale not in ("unknown", "fraction", "percentage_points"):
-        return ToolResult(summary="value_scale must be unknown, fraction or percentage_points")
+        return ToolResult(summary="value_scale must be unknown, fraction or percentage_points", data={"error":"value_scale must be unknown, fraction or percentage_points","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     if type(compare_weights) is not bool or (compare_weights and not weight_col):
-        return ToolResult(summary="compare_weights须为布尔值；显式比较需要人数权重列")
+        return ToolResult(summary="compare_weights须为布尔值；显式比较需要人数权重列", data={"error":"compare_weights须为布尔值；显式比较需要人数权重列","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     for column in (weight_col, mature_through_col):
         if not isinstance(column, str):
-            return ToolResult(summary="人数权重列与最大已观测日龄列必须为列名字符串，无法核定所指定列")
+            return ToolResult(summary="人数权重列与最大已观测日龄列必须为列名字符串，无法核定所指定列", data={"error":"人数权重列与最大已观测日龄列必须为列名字符串，无法核定所指定列","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
         if column and column not in df.columns:
-            return ToolResult(summary=f"列不存在: {column}")
+            return ToolResult(summary=f"列不存在: {column}", data={"error":f"列不存在: {column}","error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     try:
         points, mode = _curve_points(df, series_columns=series_columns, x_col=x_col, y_col=y_col,
                                     zero_values=zero_values, weight_col=weight_col,
                                     mature_through_col=mature_through_col, compare_weights=compare_weights)
     except ValueError as exc:
-        return ToolResult(summary=str(exc))
+        return ToolResult(summary=str(exc), data={"error":str(exc),"error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
     parameters = {"mode": mode, "zero_values": zero_values}
     if weight_col:
         parameters["weight_col"] = weight_col

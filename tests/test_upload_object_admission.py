@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import read_original_frame
 """Actual input producers consume the original record-only object choice."""
 from copy import deepcopy
 import json
@@ -43,31 +44,31 @@ def test_resolved_object_card_cannot_authorize_an_unowned_input_producer(engine,
     with pytest.raises(ContractError, match='当前主响应归属'):
         current_turn_owner()
     result = _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
-    assert result['code'] == 'upload_object_origin' and result['phase'] == 'admission'
+    assert result['code'] == 'request_frame' and result['phase'] == 'admission'
     assert _unchanged_state(loop, cfg) == before
 
 
-@pytest.mark.parametrize('fault,route', [('wrong_target', 'direct'), ('other_ticket', 'registry')])
-def test_input_producer_checks_the_actual_selected_ticket_and_target(engine, tmp_path, fault, route):
+@pytest.mark.parametrize('fault',['wrong_target','other_ticket'])
+def test_selected_upload_guard_rejects_other_actual_ticket_target_pair(engine,tmp_path,fault):
     from data_agent.agent.publication.turns import bind_turn_owner
-    loop, cfg, frame, candidate, tickets = binding_case(
-        engine, tmp_path, upload_count=2 if fault == 'other_ticket' else 1)
-    select_binding(loop, candidate, ['m06_promo', 'other'] if fault == 'other_ticket' else ['m06_promo'])
-    before = _unchanged_state(loop, cfg)
-    ticket = tickets[1] if fault == 'other_ticket' else tickets[0]
-    target = 'm06_promo' if fault == 'other_ticket' else 'other'
-    with bind_turn_owner(loop, frame):
-        if route == 'registry':
-            from data_agent.agent.publication.contracts import ContractError
-            with pytest.raises(ContractError) as rejected:
-                _reload_producer(route, {'source': 'upload:' + ticket.upload_id, 'name': target})
-            result = rejected.value.as_tool_error(phase='admission')
-            assert result['code'] == 'execution_not_authorized'
-        else:
-            result = _reload_producer(route, {'source': 'upload:' + ticket.upload_id, 'name': target})
-            assert result['code'] == 'upload_object_target'
-    assert result['phase'] == 'admission' and result['recoverability'] == 'correct_proposal'
-    assert _unchanged_state(loop, cfg) == before
+    from data_agent.session.uploads import guard_upload_object_replacement
+    from data_agent.agent.publication.contracts import ContractError,digest
+    import hashlib
+    loop,cfg,frame,candidate,tickets=binding_case(engine,tmp_path,upload_count=2)
+    select_binding(loop,candidate,['m06_promo','other'])
+    before=_unchanged_state(loop,cfg)
+    ticket=tickets[1] if fault=='other_ticket' else tickets[0]
+    target='m06_promo' if fault=='other_ticket' else 'other'
+    raw=ticket.path.read_bytes()
+    assert ticket.sha256=='sha256:'+hashlib.sha256(raw).hexdigest()
+    with bind_turn_owner(loop,frame),pytest.raises(ContractError) as rejected:
+        guard_upload_object_replacement(loop.context,tool_name='reload_data',
+            arguments={'source':'upload:'+ticket.upload_id,'name':target},frame=frame,
+            input_file={'path':str(ticket.path),'source_id':digest(str(ticket.path.resolve())),
+                        'sha256':ticket.sha256,'size':len(raw)})
+    assert rejected.value.code=='upload_object_target'
+    assert _unchanged_state(loop,cfg)==before
+    (tmp_path/'actual-source-guard.json').write_text(json.dumps(rejected.value.as_tool_error(phase='admission'),ensure_ascii=False,indent=2),encoding='utf8')
 
 
 def test_real_reload_receipt_consumes_choice_before_the_original_business_replacement(engine, tmp_path):
@@ -133,52 +134,48 @@ def test_real_reload_receipt_consumes_choice_before_the_original_business_replac
     assert {r['tool_name'] for r in current_receipts} == {'reload_data', 'replace_current_analysis_source'}
 
 
-def _assert_native_plan_task_cursor(loop, native_plan):
-    """Observe the original two owners and their actual receipt/task binding."""
-    from data_agent.session.task_manager import task_manager
-    cursor = task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '')
-    assert native_plan and cursor
-    tasks = task_manager._session_project_tasks(loop.session_id, loop.context.project_name or '', include_stale=True)
-    active = [task for task in tasks if task['plan_id']==cursor]
-    assert active
-    steps = {step['step_id']:step for step in native_plan['method_plan']}
-    assert {task['step_id'] for task in active}==set(steps)
-    for task in active:
-        step = steps[task['step_id']]
-        assert task['analysis_plan_id']==task['analysis_spec_id']==native_plan['id']
-        assert task['plan_sha256']==native_plan['plan_sha256']
-        assert task['requirement_ids']==step['requirement_ids']
-        assert task['required_delivery_ids']==[delivery['id'] for delivery in step['required_deliveries']]
-        assert task['dataset_inputs']==step['dataset_inputs']
-        assert task['dataset_contract_ids']==step['dataset_contract_ids']
-        bound = [r for r in loop.context.analysis_state.tool_receipts
-                 if r.get('task_id')==task['id'] and r.get('task_plan_id')==cursor
-                 and r.get('plan_id')==native_plan['id'] and r.get('step_id')==step['step_id']]
-        assert bound
-        assert all(r['plan_sha256']==native_plan['plan_sha256']
-                   and r['requirement_ids']==task['requirement_ids']
-                   and r['required_delivery_ids']==task['required_delivery_ids'] for r in bound)
-    return cursor
+def _original_dispatches(loop):
+    """Actual immutable receipt/dispatch originals, not a task cursor."""
+    from data_agent.config import get_config
+    from tests.support.publication_inputs import verified_dispatch_original
+    root=get_config().sessions_resolved/loop.session_id
+    result={}
+    for receipt in loop.context.analysis_state.tool_receipts:
+        if not receipt.get('execution_binding_ref'):continue
+        verified_dispatch_original(loop,receipt)
+        result[receipt['id']]={'receipt':deepcopy(receipt),'path':root/receipt['execution_binding_ref']['path'],
+            'raw':(root/receipt['execution_binding_ref']['path']).read_bytes()}
+    assert result
+    return result
 
 
-def _authorize_existing_plan_input(loop, tool, arguments):
+def _assert_dispatches_unchanged(loop,originals):
+    for rid,original in originals.items():
+        assert next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)==original['receipt']
+        assert original['path'].read_bytes()==original['raw']
+
+
+def _authorize_existing_business_input(loop, tool, arguments):
     from data_agent.llm.client import ToolCall
-    from data_agent.session.task_manager import task_manager
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_tool_receipt
 
-    scope = loop.context.workspace_scope
-    owner = loop.context.analysis_state.active_business_requirement_id
-    assert scope.phase == 'synthesis' and owner
-    authorize_existing_request(loop, permitted=('tool_search', 'continue_analysis', tool), proposed=[
-        ToolCall('continue_original', 'continue_analysis', {'task_id': owner}),
-        ToolCall('actual_input', tool, arguments),
-    ])
-    rid, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {'task_id': owner})
-    assert rid and result['status'] == 'continued'
-    assert result['business_requirement_id'] == owner
-    assert task_manager.get_active_plan_id(loop.session_id, scope.project_name) == scope.plan_id
-    assert loop.context.workspace_scope == scope
+    import hashlib
+    from pathlib import Path
+    scope=loop.context.workspace_scope
+    owner=loop.context.analysis_state.active_business_requirement_id
+    assert scope.phase=='execution' and owner
+    files=[]
+    if tool in {'load_data','reload_data'}:
+        path=Path(arguments['source'])
+        files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
+    authorize_existing_request(loop,permitted=('tool_search','continue_analysis',tool),files=files,
+        sql_connections=[arguments['connection_string']] if tool=='load_sql' else [],proposed=[
+            ToolCall('continue_original','continue_analysis',{'task_id':owner}),
+            ToolCall('actual_input',tool,arguments)])
+    rid,result=native_tool_receipt(loop,'automatic','continue_analysis',{'task_id':owner})
+    assert rid and result['status']=='continued' and result['business_requirement_id']==owner
+    assert not hasattr(loop.context.analysis_state,'analysis_plan')
 
 
 def _assert_completed_original_input_snapshot(loop, cfg, identity):
@@ -186,8 +183,7 @@ def _assert_completed_original_input_snapshot(loop, cfg, identity):
     import hashlib
     from data_agent.session.workspace import _read_persisted_snapshot
     state, ws = loop.context.analysis_state, loop.context.workspace
-    assert loop.context.workspace_scope.phase=='synthesis'
-    assert ws.get('m06_promo') is None
+    assert loop.context.workspace_scope.phase=='execution'
     persisted = _read_persisted_snapshot(loop.session_id, 'm06_promo', sessions_root=cfg.sessions_resolved)
     assert persisted is not None
     saved_meta, saved_frame = persisted
@@ -208,9 +204,8 @@ def _assert_completed_original_input_snapshot(loop, cfg, identity):
 
 @pytest.mark.parametrize('tool,route', [('load_data','direct'), ('reload_data','registry'), ('load_sql','automatic')])
 @pytest.mark.parametrize('failed_input', [False, True])
-def test_existing_plan_input_success_or_real_failure_preserves_original_authority(engine, tmp_path, tool, route, failed_input):
+def test_existing_business_input_success_or_real_failure_preserves_original_authority(engine, tmp_path, tool, route, failed_input):
     import sqlite3
-    from data_agent.session.task_manager import task_manager
     from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.support.publication_runtime import native_tool_receipt, prepare_original_request
     from tests.test_upload_object_binding import _single_business_upload, _single_business_publish
@@ -218,9 +213,7 @@ def test_existing_plan_input_success_or_real_failure_preserves_original_authorit
     first = _single_business_upload(loop, 100, 'original-input.csv')
     _single_business_publish(loop, first, 100, initial=True)
     state = loop.context.analysis_state
-    original_plan = deepcopy(state.analysis_plan)
-    original_task_plan_id = _assert_native_plan_task_cursor(loop, original_plan)
-    original_tasks = deepcopy(task_manager._session_project_tasks(loop.session_id, '', include_stale=True))
+    original_dispatches=_original_dispatches(loop)
     original_identities = deepcopy(loop.context.workspace._publication_source_identities())
     originals = _original_answers(loop, cfg)
     source = cfg.workspace_resolved/'input-transaction.csv'
@@ -238,22 +231,20 @@ def test_existing_plan_input_success_or_real_failure_preserves_original_authorit
     named_input = database.name+': '+arguments['query'] if tool=='load_sql' else source.name
     content = 'Continue the original m06_promo business, then '+tool+' '+named_input+' into '+target+'; keep all original data, versions and answers.'
     current = prepare_original_request(loop, content)
-    _authorize_existing_plan_input(loop, tool, arguments)
+    _authorize_existing_business_input(loop, tool, arguments)
     receipt_id, result = native_tool_receipt(loop, route, tool, arguments)
     assert _original_answers(loop, cfg) == originals
     if failed_input:
         expected_error = 'tool_execution_error' if tool=='load_sql' else 'data_load_error'
         assert not receipt_id and result['error_type']==expected_error
-        assert state.analysis_plan == original_plan
-        assert task_manager.get_active_plan_id(loop.session_id, '') == original_task_plan_id
-        assert task_manager._session_project_tasks(loop.session_id, '', include_stale=True)==original_tasks
+        _assert_dispatches_unchanged(loop,original_dispatches)
         assert loop.context.workspace._publication_source_identities() == original_identities
         _assert_completed_original_input_snapshot(loop, cfg, original_identities['m06_promo'])
         assert not any(r['tool_name']==tool and r.get('request_requirement_id')==current['id'] for r in state.tool_receipts)
     else:
         assert receipt_id and result['status']=='loaded' and result['dataset']==target
-        assert loop.context.workspace.get(target)['amount'].tolist() == [200]
-        assert state.analysis_plan is None and not task_manager.get_active_plan_id(loop.session_id, '')
+        assert read_original_frame(loop,target)['amount'].tolist() == [200]
+        assert not hasattr(state,'analysis_plan')
         receipt = next(r for r in state.tool_receipts if r['id']==receipt_id)
         assert receipt['arguments']==arguments and receipt['request_requirement_id']==current['id']
         effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt_id)
@@ -268,7 +259,6 @@ def test_existing_plan_input_success_or_real_failure_preserves_original_authorit
 
 def test_real_external_upload_after_frame_rejects_input_without_another_transition(engine):
     from data_agent.llm.client import ToolCall
-    from data_agent.session.task_manager import task_manager
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
     from tests.support.execution_authorization import authorize_existing_request
     from tests.test_upload_object_binding import _single_business_upload, _single_business_publish
@@ -277,7 +267,7 @@ def test_real_external_upload_after_frame_rejects_input_without_another_transiti
     _single_business_publish(loop, first, 100, initial=True)
     source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
-    _authorize_existing_plan_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     frame = kernel_request_frame(loop, ['reload_data'])
     external = _single_business_upload(loop, 300, 'external-input.csv')
     identities = deepcopy(loop.context.workspace._publication_source_identities())
@@ -285,16 +275,15 @@ def test_real_external_upload_after_frame_rejects_input_without_another_transiti
     originals = _original_answers(loop, cfg)
     call = ToolCall('original_stale_input','reload_data',{'source':str(source),'name':'m06_promo'})
     events = loop._invoke_tool(call, 0, frame)
-    assert [e['code'] for e in events if e['type']=='error']==['stale_admission']
+    assert [e['code'] for e in events if e['type']=='error']==['stale_request_source']
     assert loop.context.workspace._publication_source_identities()==identities
     assert loop.context.analysis_state.regression_history==history
-    assert not task_manager.get_active_plan_id(loop.session_id, '')
     assert not any(r.get('tool_call_id')==call.id for r in loop.context.analysis_state.tool_receipts)
     assert _original_answers(loop, cfg)==originals
     assert external.path.read_bytes()==b'amount\n300\n' and first.path.read_bytes()==b'amount\n100\n'
 
 
-def test_external_upload_during_input_is_retained_without_restoring_old_plan_authority(engine, monkeypatch):
+def test_external_upload_during_input_is_retained_without_restoring_old_business_authority(engine, monkeypatch):
     from functools import wraps
     from contextvars import Context
     from io import BytesIO
@@ -303,7 +292,6 @@ def test_external_upload_during_input_is_retained_without_restoring_old_plan_aut
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.turns import current_turn_owner
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.session.task_manager import task_manager
     from data_agent.tools.registry import registry
     from tests.support.publication_runtime import native_tool_receipt, prepare_original_request
     from tests.test_upload_object_binding import _single_business_upload, _single_business_publish
@@ -313,7 +301,7 @@ def test_external_upload_during_input_is_retained_without_restoring_old_plan_aut
     originals = _original_answers(loop, cfg)
     source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
-    _authorize_existing_plan_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     definition = registry.get('reload_data');producer = definition.func;external=[];loaded=[]
     read_csv = data_io.pd.read_csv
     @wraps(read_csv)
@@ -338,12 +326,13 @@ def test_external_upload_during_input_is_retained_without_restoring_old_plan_aut
         namespace = deepcopy(loop.context.workspace._publication_source_identities())
         name = record['dataset_name'];identity = namespace[name]
         assert identity==loop.context.workspace._publication_data_identity(name)
-        assert loop.context.workspace.get(name)['amount'].tolist()==[300]
+        assert read_original_frame(loop,name)['amount'].tolist()==[300]
+        assert loop.context.workspace.get(name) is None
         assert any(o.get('file_sha256')==ticket.sha256 for o in identity['source_origins'])
         parents = {n:i for n,i in namespace.items() if i['version_id'] in identity['parent_version_ids']}
         assert parents
         for parent in parents:
-            assert loop.context.workspace.get(parent)['amount'].tolist()==[300]
+            assert read_original_frame(loop,parent)['amount'].tolist()==[300]
         snapshots = {p: p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id/'data').iterdir()
                      if p.is_file() and p.stem in {name, *parents}}
         assert {p.stem for p in snapshots}=={name, *parents}
@@ -359,17 +348,17 @@ def test_external_upload_during_input_is_retained_without_restoring_old_plan_aut
     assert external[0].record_path.read_bytes()==record_bytes
     assert loop.context.workspace._publication_source_identities()==namespace
     assert loop.context.workspace._publication_data_identity(external_name)==external_identity
-    assert loop.context.workspace.get(external_name)['amount'].tolist()==[300]
+    assert read_original_frame(loop,external_name)['amount'].tolist()==[300]
+    assert loop.context.workspace.get(external_name) is None
     assert all(p.read_bytes()==raw for p,raw in snapshots.items())
-    assert loop.context.workspace.get('m06_promo')['amount'].tolist()==[100]
-    assert loop.context.analysis_state.analysis_plan is None and not task_manager.get_active_plan_id(loop.session_id, '')
+    assert read_original_frame(loop,'m06_promo')['amount'].tolist()==[100]
+    assert not hasattr(loop.context.analysis_state,'analysis_plan')
     assert _original_answers(loop, cfg)==originals and first.path.read_bytes()==b'amount\n100\n'
 
 
 
-def test_existing_plan_real_persistence_failure_rolls_back_input_files_state_and_scope(engine, monkeypatch):
+def test_existing_business_real_persistence_failure_rolls_back_input_files_state_and_scope(engine, monkeypatch):
     from pathlib import Path
-    from data_agent.session.task_manager import task_manager
     from data_agent.utils import atomic_files
     from tests.support.publication_runtime import native_tool_receipt, prepare_original_request
     from tests.test_upload_object_binding import _single_business_upload, _single_business_publish
@@ -377,16 +366,15 @@ def test_existing_plan_real_persistence_failure_rolls_back_input_files_state_and
     first = _single_business_upload(loop, 100, 'original-input.csv')
     _single_business_publish(loop, first, 100, initial=True)
     state = loop.context.analysis_state
-    original_plan, original_spec = deepcopy(state.analysis_plan), deepcopy(state.analysis_spec)
-    original_task_plan_id = _assert_native_plan_task_cursor(loop, original_plan)
+    original_spec=deepcopy(state.analysis_spec)
+    original_dispatches=_original_dispatches(loop)
     original_history = deepcopy(state.regression_history)
-    original_tasks = deepcopy(task_manager._session_project_tasks(loop.session_id, '', include_stale=True))
     original_scope = loop.context.workspace_scope
     original_identities = deepcopy(loop.context.workspace._publication_source_identities())
     originals = _original_answers(loop, cfg)
     source = cfg.workspace_resolved/'input-persistence.csv';source.write_bytes(b'amount\n200\n')
     current = prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+'; keep the original source, plan and answers if persistence fails.')
-    _authorize_existing_plan_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     sdir = cfg.sessions_resolved/loop.session_id
     trust_fields = ('dataset_contracts','cleaning_logs','preview_digests','route_proposals',
                     'data_understanding_bundles','data_requirements','data_pool','dataset_bundles','file_relationships')
@@ -406,7 +394,7 @@ def test_existing_plan_real_persistence_failure_rolls_back_input_files_state_and
             written = json.loads(Path(destination).read_text(encoding='utf-8'))
             assert written['dataset_contracts']==state.dataset_contracts
             assert written['dataset_contracts']!=original_trust['dataset_contracts']
-            assert state.analysis_plan is None and not task_manager.get_active_plan_id(loop.session_id, '')
+            assert not hasattr(state,'analysis_plan')
             assert loop.context.workspace.get('m06_promo')['amount'].tolist()==[200]
             identity = deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
             assert identity!=original_identities['m06_promo']
@@ -432,13 +420,11 @@ def test_existing_plan_real_persistence_failure_rolls_back_input_files_state_and
     assert {key:getattr(state,key) for key in trust_fields}==original_trust
     persisted_state = json.loads((sdir/'analysis_state.json').read_text(encoding='utf-8'))
     assert {key:persisted_state[key] for key in trust_fields}==original_trust
-    assert state.analysis_plan==persisted_state['analysis_plan']==original_plan
+    assert not hasattr(state,'analysis_plan') and 'analysis_plan' not in persisted_state
+    _assert_dispatches_unchanged(loop,original_dispatches)
     assert state.analysis_spec==persisted_state['analysis_spec']==original_spec
     assert state.regression_history==original_history
-    assert task_manager.get_active_plan_id(loop.session_id, '')==original_task_plan_id
-    assert task_manager._session_project_tasks(loop.session_id, '', include_stale=True)==original_tasks
     assert loop.context.workspace_scope.phase==original_scope.phase
-    assert loop.context.workspace_scope.plan_id==original_scope.plan_id==original_task_plan_id
     assert not any(r['tool_name']=='reload_data' and r.get('request_requirement_id')==current['id']
                    for r in state.tool_receipts)
     assert _original_answers(loop, cfg)==originals and first.path.read_bytes()==b'amount\n100\n'

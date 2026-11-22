@@ -96,16 +96,9 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
-        if req.get('request_root') and (req.get('business_request') or req.get('business_continuation')) and not req.get('source_answer_id'):
+        if req.get('request_root') and not req.get('source_answer_id'):
             origins=binding.get('obligation_origins',_owned_request_requirements.business_obligation_origins(req))
             if origins:projected['obligation_origins']=origins
-            elif not (req.get('confirmed_necessary_scope') or req.get('necessary_deliveries')
-                      or req.get('business_request',{}).get('arguments',{}).get('readback')):
-                projected['unresolved_business_obligations']=True
-                projected['gap']=projected['gap'] or {'status':'evidence_insufficient',
-                    'reason':('business_obligations_unresolved：原问的业务交付语义未绑定。请在start/continue的obligations中'
-                              '表达尚缺的kind/scope；唯一dataset及原文由宿主绑定，多解时才补准确来源／source_text。操作只引用本响应action_index，'
-                              '不重填工具参数。实际执行或选择产品不能代替原问义务。')}
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
         for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs',
@@ -148,7 +141,7 @@ def project_current_uses(state, bindings, delivery_projection):
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
                       request_id=None, allow_original_duties=True,metadata_selection=None):
     from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_comparison_charts, project_original_comparisons, project_deliveries, project_original_measurements
-    from data_agent.agent.analysis_plan_contracts import OPEN_KINDS
+    from data_agent.agent.delivery_contracts import OPEN_KINDS
     if catalogue_projection is None:
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
                                                product_gaps=product_gaps,state=state,metadata_selection=metadata_selection)
@@ -188,17 +181,26 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             binding['product_artifact_ids'] = [a['id'] for a in artifacts if a.get('target', {}).get('receipt_id') in owned]
             binding['product_effect_ids'] = [e['id'] for e in effects if e['receipt_id'] in owned
                 and e['action'] not in {'start_analysis','continue_analysis'}]
+            transition=req.get('business_request',{})
+            if transition.get('action') in {'replace_current_analysis_source','withdraw_current_analysis'}:
+                # The requested business change has an actual exact effect.
+                # A focused numeric selection cannot drop its original receipt.
+                binding['effect_ids']=[e['id'] for e in effects if e['receipt_id'] in owned
+                    and e['action']==transition['action'] and e['arguments']==transition['arguments']
+                    and owned[e['receipt_id']][0].get('request_requirement_id')==req['id']
+                    and e['object'].get('identity',{}).get('business_requirement_id')==transition['owner_id']]
+
             # A selected revision can retain the original delivery identity.
             explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS and d['kind'] != 'hypothesis']
             explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []) if need in projection)
-            resolved = [p for p in explicit if not p['gap'] and not p['has_alternatives']]
+            resolved = [p for p in explicit if not p['has_alternatives']]
             declared=[]
             for origin in req.get('request_obligations',()):
                 item={key:deepcopy(origin[key]) for key in ('source','kind')}
                 if origin['delivery']['kind'] not in OPEN_KINDS and origin['delivery']['kind'] != 'hypothesis':
                     product=projection[origin['delivery']['id']]
                     refs=([ref for key in ('claim_ids','artifact_ids','effect_ids') for ref in product[key]]
-                          if not product['gap'] and not product['has_alternatives'] else [])
+                          if not product['has_alternatives'] else [])
                     item['products']=list(dict.fromkeys(refs))
                 item['proposed_delivery']=deepcopy(origin['delivery'])
                 if item not in declared:declared.append(item)
@@ -209,17 +211,17 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             for delivery in necessary:
                 if delivery['kind'] == 'hypothesis':
                     origins.append({'source': {'start': 0, 'end': len(req['original_text'])},
-                                    'kind': 'result', 'required_delivery': deepcopy(delivery)})
+                                    'kind': 'result', 'proposed_delivery': deepcopy(delivery)})
             if origins: binding['obligation_origins'] = origins
             for key in ('claim_ids', 'artifact_ids', 'effect_ids'):
-                binding[key] = list(dict.fromkeys(ref for p in resolved for ref in p[key]))
+                binding[key] = list(dict.fromkeys([*binding.get(key,()),*(ref for p in resolved for ref in p[key])]))
             from .deliveries import hypothesis_delivery_members
             hypothesis_parts = [g['semantic_part'] for g in product_gaps if g.get('semantic_part')
                 and g.get('business_requirement_id') == business
                 and g.get('public_context', {}).get('source_current') is True]
             expected = {**original.get('source_data_identities', {}), **req.get('source_data_identities', {})}
             for origin in origins:
-                delivery = origin.get('proposed_delivery', origin.get('required_delivery'))
+                delivery = origin.get('proposed_delivery')
                 if delivery and delivery['kind'] == 'hypothesis':
                     for _, refs in hypothesis_delivery_members(delivery, hypothesis_parts, claims, expected, rows=catalogue_rows):
                         binding['claim_ids'].extend(ref for ref in refs if ref not in binding['claim_ids'])

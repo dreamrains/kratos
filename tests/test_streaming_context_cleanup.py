@@ -11,15 +11,10 @@ from tests.test_trusted_publication_runtime import AppClient
 @pytest.fixture
 def stream_loop(tmp_path,monkeypatch):
     from data_agent.config import get_config
-    import data_agent.session.task_manager as module
     cfg=get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    monkeypatch.setattr(module.task_manager,"_dir",tmp_path/"tasks")
-    monkeypatch.setattr(module.task_manager,"_next_id_val",0)
     loop=AgentLoop(client=object(),session_id="stream-lifecycle")
-    from data_agent.tools import task_tools
-    assert task_tools.task_manager is module.task_manager
     class ControlledResponseClient(AppClient):
         def chat_once(self, messages, system='', response_format=None, **kwargs):
             if response_format == {'type': 'json_object'} and system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):

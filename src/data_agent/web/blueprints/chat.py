@@ -34,14 +34,6 @@ def _restore_execution_workspace(manager, loop, turn_id, runs):
 
 
 def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
-    observe = getattr(loop, 'observe_native_steps', None)
-    if runs is not None and callable(observe):
-        with observe(lambda step_id: runs.admit_step(loop.session_id, turn_id, step_id)):
-            return _feed_owned_events(eq, loop, turn_id, gen, runs)
-    return _feed_owned_events(eq, loop, turn_id, gen, runs)
-
-
-def _feed_owned_events(eq: EventQueue, loop, turn_id: str, gen, runs):
     """Drain a stream_turn/resume generator into the EventQueue (runs in background thread)."""
     def _pct_payload():
         tu = _token_usage(loop)
@@ -82,7 +74,6 @@ def _feed_owned_events(eq: EventQueue, loop, turn_id: str, gen, runs):
                     terminal_status = "failed"
             else:
                 notice = "；".join(filter(None, [notice, post_notice]))
-        loop._finish_execution(terminal_status)
         loop._auto_save()
         from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
         from data_agent.session.history import load_session
@@ -135,9 +126,6 @@ def _feed_owned_events(eq: EventQueue, loop, turn_id: str, gen, runs):
                     "web": event.get("web"),
                     "duration_ms": event.get("duration_ms"),
                 }))
-                # Forward task updates when task tools are called
-                if event["name"] in ("task_create", "task_update"):
-                    eq.put(SSEEvent("task_update", {}))
             elif etype == "products_changed":
                 original = next((m['request_id'] for m in reversed(loop.messages)
                                  if m.get('role') == 'user' and m.get('request_id')), None)
@@ -168,7 +156,6 @@ def _feed_owned_events(eq: EventQueue, loop, turn_id: str, gen, runs):
                     "allow_free_text": event.get("allow_free_text"),
                     "confirmation_type": event.get("confirmation_type"),
                     "blocking_reason": event.get("blocking_reason"),
-                    "related_task_id": event.get("related_task_id"),
                     "related_spec_id": event.get("related_spec_id"),
                 }))
                 finish("suspended")
@@ -229,7 +216,12 @@ def chat():
     manager = current_app.config["agent_manager"]
     open_deferred = getattr(manager, "get_or_create_deferred", None) if upload_references == [] else None
     open_session = open_deferred or manager.get_or_create
-    agent_loop = open_session(session_id=session_id, model_id=model_id)
+    options={'session_id':session_id,'model_id':model_id}
+    if 'project_name' in data:options['project_name']=data['project_name']
+    try:
+        agent_loop = open_session(**options)
+    except ValueError as exc:
+        return jsonify({'error':str(exc),'code':'session_project'}),422
 
     turn_id = f"t_{uuid.uuid4().hex[:6]}"
     eq = EventQueue()

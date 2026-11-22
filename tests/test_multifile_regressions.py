@@ -1,5 +1,4 @@
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.route_capabilities import build_route_capabilities
 from data_agent.agent.trust_view import build_trust_view
 
 
@@ -47,15 +46,10 @@ def test_unsupported_retention_route_is_exploratory_when_identity_fields_are_mis
         }
     ]
 
-    capabilities = build_route_capabilities(state)
+    # Missing-field proposals carry no current fact or executed-method authority.
+    workbench = build_trust_view(state)['workbench']
+    assert not workbench['verified_conclusions'] and not workbench['verified_total']
 
-    assert capabilities["executable"] == []
-    assert len(capabilities["exploratory"]) == 1
-    assert capabilities["exploratory"][0]["support_status"] == "needs_more_data"
-    assert capabilities["exploratory"][0]["missing_requirements"] == [
-        "user_id",
-        "event_date",
-    ]
 
 
 def test_orphan_relationship_flag_does_not_create_an_actionable_confirmation_gate():

@@ -385,7 +385,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     assert len(author.main_views) == 1 and len(author.audit_requests) == expected_reviews
     assert not author.authorization_requests
     assert bool(getattr(loop, '_publication_audit_used', False)) == bool(expected_reviews)
-    assert not state.tool_receipts and not state.pending_confirmations and not state.analysis_plan
+    assert not state.tool_receipts and not state.pending_confirmations and 'analysis_plan' not in state.to_dict()
     assert state.route_proposals == [{"id": "old_route", "label": "Revenue trend", "direction": "trend"}]
     assert loop.context.workspace.get("orders").equals(source)
     roots = [r for r in state.answer_requirements if r.get("request_root")]

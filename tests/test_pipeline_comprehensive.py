@@ -38,27 +38,17 @@ def env(tmp_path):
     from data_agent.config import AgentConfig
     from data_agent.session.workspace import Workspace
     from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-    from data_agent.session.task_manager import task_manager
-
     old = config._config
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
     config._config = AgentConfig(
         PROJECT_DIR=tmp_path / "project",
         SESSIONS_DIR=tmp_path / "sessions",
     )
-    task_manager._dir = tmp_path / "tasks"
-    task_manager.reset_for_testing()
     ws = Workspace()
     ctx = AgentContext(session_id="pipeline_test", workspace=ws)
     token = set_current_context(ctx)
     yield ws, ctx, tmp_path
     reset_current_context(token)
     config._config = old
-    task_manager._dir = old_task_dir
-    task_manager._next_id_val = old_next_id
-
-
 def _game_df(rows=200, seed=42):
     np.random.seed(seed)
     return pd.DataFrame({
@@ -388,6 +378,22 @@ class TestCausalAnalysisEdge:
 # 三、紧凑系统测试
 # ================================================================
 
+def _compaction_turns(count=20):
+    return [row for i in range(count) for row in (
+        {'role':'user','request_id':'original_'+str(i),'content':'保留原要求及来源 '+str(i)},
+        {'role':'assistant','content':'原始说明 '+str(i)+' '+('x'*1000)})]
+
+
+class _CompactionAuthor:
+    def __init__(self):self.requests=[]
+    def chat(self,messages,system='',tools=None,**kwargs):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        self.requests.append({'messages':messages,'system':system})
+        answer=fixed_compaction_response(self,messages,system=system,tools=tools,**kwargs)
+        assert answer is not None
+        return answer
+
+
 class TestCompactSystem:
     """紧凑系统函数测试。"""
 
@@ -428,14 +434,20 @@ class TestCompactSystem:
 
     def test_micro_compact_preserves_full_content_to_disk(self, env):
         from data_agent.agent.compact import micro_compact
-        # 内容需 > 120 chars 才会被压缩
-        content = "Important data: " + "x" * 300
-        msgs = [{"role": "tool", "tool_call_id": "tc_preserve", "content": content}]
-        for i in range(10):
-            msgs.append({"role": "tool", "tool_call_id": f"tc_{i}", "content": "y" * 300})
-        micro_compact("test", msgs)
-        # 最旧的 msg 应被压缩（内容 > 120 chars 且不在最近 8 个）
-        assert "Compacted" in msgs[0]["content"] or len(msgs[0]["content"]) < len(content)
+        from data_agent.config import get_config
+        import hashlib
+        content='Important data: '+('x'*300);messages=[];provided=set()
+        for i in range(11):
+            call='actual_'+str(i);text=content if i==0 else 'y'*300
+            messages.extend([{'role':'assistant','content':'','tool_calls':[{'id':call,'type':'function','function':{'name':'describe_dataset','arguments':'{}'}}]},
+                             {'role':'tool','name':'describe_dataset','tool_call_id':call,'content':text}])
+            provided.add((call,hashlib.sha256(text.encode()).hexdigest()))
+        micro_compact('test',messages,provided=provided)
+        assert messages[1]['content'].startswith('[Compacted:')
+        originals=[p for p in (get_config().sessions_resolved/'test'/'tool_outputs').glob('*') if p.is_file() and p.read_bytes()==content.encode()]
+        assert len(originals)==1
+        before=originals[0].read_bytes();micro_compact('test',messages,provided=provided)
+        assert originals[0].read_bytes()==before
 
     def test_write_transcript(self, env):
         from data_agent.agent.compact import write_transcript
@@ -708,10 +720,10 @@ class TestAnalysisFlowTools:
     """analysis_flow 工具链测试。"""
 
     def test_full_artifact_pipeline(self, env):
-        """完整产物流水线：requirement → spec → plan → evidence。"""
+        """可选研究材料流水线：requirement → spec → evidence；不授予事实权威。"""
         from data_agent.tools.analysis_flow import (
             record_data_requirement, record_analysis_spec,
-            commit_analysis_plan, record_evidence_record,
+            record_evidence_record,
         )
 
         # 1. Requirement
@@ -733,50 +745,18 @@ class TestAnalysisFlowTools:
             "metrics": ["ARPU", "复购率"],
             "dimensions": ["时间"],
             "required_data": "省钱卡订单",
-            "method_plan": [{"step": "计算指标"}],
+            "method_plan": [{"step": "计算指标", "evidence_requirements": ["ARPU change", "sample size", "limitations"]}],
             "limitations": ["小样本"],
         })
         r2 = record_analysis_spec(spec)
         assert "saved" in r2 or "error" not in r2.lower()
 
-        # 3. Plan
-        _, ctx, _ = env
-        ctx.analysis_state.dataset_contracts.append({
-            "id": "duc_main",
-            "dataset": "main",
-            "quality_status": "ready",
-        })
-        plan = json.dumps({
-            "contract_version": "stage3c0b.v2",
-            "requirement_revision": 0,
-            "goal": "省钱卡效果评估",
-            "method_plan": [{
-                "step_id": "step_arpu",
-                "goal": "计算并检验省钱卡 ARPU 变化",
-                "dataset_inputs": ["main"],
-                "combination_mode": "independent",
-                "expected_output": "ARPU 变化 EvidenceRecord",
-                "evidence_requirements": ["ARPU change", "sample size", "limitations"],
-                "required_deliveries": [
-                    {"requirement_id": "rq_plan_fixture", "kind": "measurement", "label": "省钱卡 ARPU 变化", "scope": {"datasets": ['main'], "quantity": "rows"}},
-                    {"requirement_id": "rq_plan_fixture", "kind": "limitation", "label": "样本与方法限制", "scope": {}},
-                ],
-            }],
-            "visualization_strategy": ["对比图"],
-        })
-        from tests.support.plan_inputs import bind_plan_fixture
-        raw=json.loads(plan)
-        raw['method_plan'][0]['required_deliveries']=[d for d in raw['method_plan'][0]['required_deliveries'] if d['kind']!='limitation']
-        original=bind_plan_fixture(ctx.analysis_state,raw)
-        ctx.analysis_state.answer_requirements[0]['purposes']=['limitation']
-        r3=commit_analysis_plan(original)
-        plan_id=r3['plan']['id']
-        assert r3['plan']['method_plan'][0]['evidence_requirements']==['ARPU change','sample size','limitations']
+        _,ctx,_=env
+        assert ctx.analysis_state.analysis_spec['method_plan'][0]['evidence_requirements']==['ARPU change','sample size','limitations']
+        assert not hasattr(ctx.analysis_state,'analysis_plan')
 
         # 4. Evidence (with auto-limitations)
         evidence = json.dumps({
-            "plan_id": plan_id,
-            "step_id": "step_arpu",
             "claim_key": "arpu_change",
             "claim": "省钱卡使用户付费增加10%",
             "dataset": "main",
@@ -1124,31 +1104,27 @@ class TestCompactHistoryMock:
     """使用 mock client 的 compact_history 确定性测试。"""
 
     def test_basic_compaction(self, env):
-        from data_agent.agent.compact import compact_history, CompactState
-        # 需要 > keep_recent(10) 条消息才会触发压缩
-        msgs = [{"role": "user", "content": f"msg {i}"} for i in range(15)]
-        mock_client = MagicMock()
-        mock_client.chat.return_value = MagicMock(
-            text="用户要求分析数据，数据已加载100行。分析完成。"
-        )
-        state = CompactState()
-        result = compact_history("test", mock_client, msgs, state, token_threshold=0)
-        assert state.has_compacted
-        # 第一条应是压缩摘要
-        assert result[0]["role"] == "user"
-        assert "compressed" in result[0]["content"].lower() or "context" in result[0]["content"].lower()
+        from data_agent.agent.compact import compact_history,CompactState
+        from data_agent.config import get_config
+        messages=_compaction_turns();author=_CompactionAuthor();state=CompactState()
+        result=compact_history('test',author,messages,state,token_threshold=0)
+        assert state.has_compacted and result[0]['role']=='assistant'
+        assert result[0]['context_kind']=='compaction_summary'
+        original=next((get_config().sessions_resolved/'test').rglob(result[0]['canonical_transcript']['filename']))
+        assert [json.loads(line) for line in original.read_text(encoding='utf8').splitlines()]==messages
+        assert author.requests and len(result)<len(messages)
 
     def test_compaction_with_focus(self, env):
-        from data_agent.agent.compact import compact_history, CompactState
-        msgs = [{"role": "user", "content": f"msg {i}"} for i in range(15)]
-        mock_client = MagicMock()
-        mock_client.chat.return_value = MagicMock(text="摘要内容")
-        state = CompactState()
-        result = compact_history("test", mock_client, msgs, state,
-                                focus="用户要求详细计算", token_threshold=0)
+        from data_agent.agent.compact import compact_history,CompactState
+        from data_agent.config import get_config
+        messages=_compaction_turns();messages[0]['content']='用户要求详细计算，保留原来源及方法，不得把草稿当结论。'
+        author=_CompactionAuthor();state=CompactState();focus='用户要求详细计算'
+        result=compact_history('test',author,messages,state,focus=focus,token_threshold=0)
         assert state.has_compacted
-        # focus 应追加到摘要中
-        assert "用户要求详细计算" in state.last_summary
+        actual=json.loads(author.requests[0]['messages'][0]['content'])
+        assert actual['focus']==focus and actual['messages'][0]==messages[0]
+        original=next((get_config().sessions_resolved/'test').rglob(result[0]['canonical_transcript']['filename']))
+        assert json.loads(original.read_text(encoding='utf8').splitlines()[0])==messages[0]
 
     def test_short_history_not_compacted(self, env):
         """消息太少时不应压缩。"""
@@ -1164,30 +1140,21 @@ class TestCompactHistoryMock:
         assert not state.has_compacted
 
     def test_compact_preserves_recent_messages(self, env):
-        """压缩后最近的消息应完整保留。"""
-        from data_agent.agent.compact import compact_history, CompactState
-        msgs = [{"role": "user", "content": f"msg {i}"} for i in range(20)]
-        mock_client = MagicMock()
-        mock_client.chat.return_value = MagicMock(text="早期对话摘要")
-        state = CompactState()
-        result = compact_history("test", mock_client, msgs, state, token_threshold=0)
-        # 最近 10 条应完整保留
-        recent_orig = [m["content"] for m in msgs[-10:]]
-        recent_result = [m["content"] for m in result[-10:]]
-        assert recent_orig == recent_result
+        from data_agent.agent.compact import compact_history,CompactState
+        messages=_compaction_turns();author=_CompactionAuthor();state=CompactState()
+        result=compact_history('test',author,messages,state,token_threshold=0)
+        assert state.has_compacted and result[1:]==messages[-4:]
+        assert result[1]['role']=='user' and result[1].get('request_id')
 
     def test_compact_summary_contains_requirement_prompt(self, env):
-        """摘要 prompt 应要求保留用户质量要求。"""
-        from data_agent.agent.compact import compact_history, CompactState
-        import inspect
-        source = inspect.getsource(compact_history)
-        assert "用户对输出格式" in source or "质量" in source
+        from data_agent.agent.compact import compact_history,CompactState
+        messages=_compaction_turns();original='用户要求说明每一步计算方式，精确保留方法和来源。';messages[0]['content']=original
+        author=_CompactionAuthor();compact_history('test',author,messages,CompactState(),token_threshold=0)
+        assert author.requests
+        sent=json.loads(author.requests[0]['messages'][0]['content'])
+        assert sent['messages'][0]['content']==original
+        assert 'current goals, corrections, pending obligations' in author.requests[0]['system']
 
-    def test_estimate_tokens_accuracy(self):
-        from data_agent.agent.compact import estimate_tokens
-        msgs = [{"role": "user", "content": "a" * 400}]
-        t = estimate_tokens(msgs)
-        assert 80 <= t <= 150
 
 
 class TestSecurityValidation:

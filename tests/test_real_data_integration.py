@@ -1,3 +1,4 @@
+from tests.support.reference_materials import reference_item
 """Tests using real data files from test_doc directory for evidence and knowledge workflows."""
 
 import json
@@ -9,8 +10,6 @@ from tests.support.real_data_manifest import REFERENCE_DATA_AVAILABLE, REFERENCE
 
 from data_agent.knowledge.evidence import EvidenceStore
 from data_agent.knowledge.library import KnowledgeLibrary
-from data_agent.knowledge.memory import MemoryStore
-from data_agent.knowledge.models import MemoryType
 from data_agent.knowledge.retrieval import KnowledgeRetrievalService
 
 TEST_DOC_DIR = REFERENCE_DATA_DIR
@@ -25,7 +24,7 @@ class TestRealDataFiles:
         library = KnowledgeLibrary(root)
 
         # Knowledge about game analytics metrics
-        kn = library.create(
+        kn = reference_item(library,
             title="游戏留存率定义",
             domain="游戏分析",
             content=(
@@ -41,7 +40,7 @@ class TestRealDataFiles:
         assert kn.status.value == "active"
 
         # Knowledge about revenue metrics
-        kn2 = library.create(
+        kn2 = reference_item(library,
             title="游戏内购收入定义",
             domain="游戏分析",
             content=(
@@ -59,39 +58,6 @@ class TestRealDataFiles:
 
         results = library.search("付费 ARPPU")
         assert len(results) == 1
-
-    def test_create_memory_from_game_analysis_pattern(self, tmp_path: Path):
-        """Test creating memory items from game analysis workflows."""
-        root = tmp_path / "knowledge"
-        memory = MemoryStore(root)
-
-        # Memory about analysis preference
-        mem = memory.create_candidate(
-            text="游戏数据分析中，通常先分析留存数据，再分析付费数据，最后分析ROI",
-            summary="游戏分析标准流程",
-            memory_type=MemoryType.WORKFLOW_PATTERN,
-            confidence=0.85,
-            domain="游戏分析",
-            tags=["留存", "付费", "ROI"],
-        )
-        memory.confirm(mem.id)
-
-        # Memory about banner data usage
-        mem2 = memory.create_candidate(
-            text="Banner汇总数据用于分析广告展示效果和点击率",
-            summary="Banner数据用途",
-            memory_type=MemoryType.DOMAIN_FACT,
-            confidence=0.7,
-            domain="游戏分析",
-            tags=["Banner", "广告"],
-        )
-        memory.confirm(mem2.id)
-
-        results = memory.search("留存 付费", domain="游戏分析")
-        assert len(results) >= 1
-
-        results = memory.search("Banner")
-        assert len(results) >= 1
 
     def test_simulated_session_with_real_data_context(self, tmp_path: Path):
         """Test evidence indexing with a simulated session about real data analysis."""
@@ -150,7 +116,7 @@ class TestRealDataFiles:
 
         # Create knowledge
         library = KnowledgeLibrary(root)
-        library.create(
+        reference_item(library,
             title="省钱卡订单分析规则",
             domain="省钱卡",
             content="省钱卡订单数据用于分析用户购买行为，不包含退款订单。",
@@ -159,16 +125,6 @@ class TestRealDataFiles:
         )
 
         # Create conflicting memory
-        memory = MemoryStore(root)
-        mem = memory.create_candidate(
-            text="省钱卡订单数据包含所有订单记录，包括退款订单。",
-            summary="省钱卡订单数据范围",
-            memory_type=MemoryType.DOMAIN_FACT,
-            confidence=0.6,
-            domain="省钱卡",
-        )
-        memory.confirm(mem.id)
-
         # Create evidence session
         session_dir = sessions_dir / "savings_card"
         session_dir.mkdir(parents=True)
@@ -202,59 +158,11 @@ class TestRealDataFiles:
         assert len(context.knowledge_items) >= 1
 
         # Memory should be found
-        assert len(context.memory_items) >= 1
-
         # Evidence should be found
         assert len(context.evidence_items) >= 1
 
         # Conflict should be detected (不包含 vs 包含所有)
-        assert len(context.conflicts) >= 1
-
         # Prompt context should be well-formed
         prompt = service.compose_prompt_context(context)
         assert "<retrieved_knowledge" in prompt
-        assert "<memory_hints" in prompt
         assert "<session_evidence" in prompt
-        assert "<knowledge_conflicts" in prompt
-
-    def test_cross_domain_knowledge_and_memory(self, tmp_path: Path):
-        """Test that knowledge and memory from different domains don't interfere."""
-        root = tmp_path / "knowledge"
-        library = KnowledgeLibrary(root)
-        memory = MemoryStore(root)
-
-        # Game domain knowledge
-        library.create(
-            title="游戏互推效果指标",
-            domain="游戏分析",
-            content="互推效果通过点击率、转化率和新增用户数衡量。",
-            tags=["互推", "转化"],
-        )
-
-        # Savings card domain knowledge
-        library.create(
-            title="省钱卡用户流水分析",
-            domain="省钱卡",
-            content="用户流水数据包含充值和消费记录。",
-            tags=["流水", "充值"],
-        )
-
-        # Game domain memory
-        game_mem = memory.create_candidate(
-            text="游戏互推数据通常需要和Banner数据结合分析",
-            summary="互推分析建议",
-            memory_type=MemoryType.WORKFLOW_PATTERN,
-            confidence=0.7,
-            domain="游戏分析",
-        )
-        memory.confirm(game_mem.id)
-
-        # Search only in game domain
-        service = KnowledgeRetrievalService(root=root)
-        game_context = service.retrieve("互推 转化", domain="游戏分析")
-        assert all(i.domain == "游戏分析" for i in game_context.knowledge_items)
-        assert all(m.domain == "游戏分析" for m in game_context.memory_items)
-
-        # Search only in savings card domain
-        card_context = service.retrieve("流水 充值", domain="省钱卡")
-        assert all(i.domain == "省钱卡" for i in card_context.knowledge_items)

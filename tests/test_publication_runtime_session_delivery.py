@@ -1,3 +1,6 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.source_units import unit_request as request
+from tests.support.publication_runtime import native_tool_receipt
 """Original receipt scope, accepted answers, Workbench projection, and exact delivery."""
 from data_agent.agent import operation_effects
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -19,7 +22,6 @@ from tests.support.publication_runtime import (
     NativeRewriteModel,
     _NativeProductModel,
     is_publication_review,
-    request,
 )
 from tests.support.rendered_text import has_numeric_literal
 from tests.support.session_publication import (
@@ -103,9 +105,8 @@ def test_distribution_business_table_actual_direct_and_registry(engine,route):
  from data_agent.tools.registry import registry
  from data_agent.tools.eda import distribution_analysis
  from data_agent.agent.publication.contracts import encode
- loop,cfg=engine;loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,2.,3.,4.]}));scope={'datasets':['orders'],'metrics':['amount']};request(loop,'交付amount完整分布统计',{'kind':'table','scope':scope});args={'name':'orders','columns':'amount'}
- binding=operation_effects.capture_execution_binding(loop, 'distribution_analysis',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
- result=registry.execute('distribution_analysis',args) if route=='registry' else distribution_analysis(**args);text=result.summary if hasattr(result,'summary') else result;data=result.data if hasattr(result,'data') and result.data else json.loads(text);loop._record_turn_tool_result('distribution_analysis',text,args,'display_'+route,data,execution_binding=binding);host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[]})).get('sections', []));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
+ loop,cfg=engine;persist_original_data(loop,'orders',pd.DataFrame({'amount':[1.,2.,3.,4.]}));scope={'datasets':['orders'],'metrics':['amount']};request(loop,'交付amount完整分布统计',{'kind':'table','scope':scope});args={'name':'orders','columns':'amount'}
+ _,data=native_tool_receipt(loop,route,'distribution_analysis',args);host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[]})).get('sections', []));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
  assert error is None and table['value']['mean']==2.5 and [table['value']['quantiles'][k] for k in ['min','25%','50%','75%','max']]==[1.,1.75,2.5,3.25,4.]
  assert '"quantile_interpolation"' not in body and '"normality_test"' not in body
  assert '总体标准差' in body and '1.75' in body and '0.9718770585603881' in body and '未拒绝正态性' in body
@@ -195,7 +196,6 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     import os
     from pathlib import Path
     from contextlib import nullcontext
-    import data_agent.session.task_manager as tasks
     import data_agent.tools.interaction as ui
     from data_agent.tools import discover_tools
     from data_agent.config import get_config
@@ -208,11 +208,8 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     discover_tools();cfg=get_config()
-    from data_agent.tools.task_tools import task_manager as workflow_manager
-    assert workflow_manager is tasks.task_manager, "test fixture must use the original single task owner"
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
 
-    monkeypatch.setattr(tasks.task_manager,"_dir",tmp_path/"tasks");monkeypatch.setattr(tasks.task_manager,"_next_id_val",0)
     raw=b"amount,orders\n10,1\n20,2\n30,3\n";source=cfg.workspace_resolved/"inbox"/"experiment.csv";source.parent.mkdir(parents=True);source.write_bytes(raw)
     content="载入experiment.csv为experiment，按我随后选择的字段计算合计。"
     chosen=["amount","orders"] if multi else ["amount"]

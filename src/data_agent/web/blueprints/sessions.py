@@ -24,9 +24,8 @@ sessions_bp = Blueprint("sessions", __name__)
 
 @sessions_bp.get("/sessions")
 def get_sessions():
-    object_name = request.args.get("object_name", "")
     project_name = request.args.get("project_name", "")
-    return jsonify(list_sessions(object_name=object_name, project_name=project_name))
+    return jsonify(list_sessions(project_name=project_name))
 
 
 @sessions_bp.get("/sessions/<session_id>")

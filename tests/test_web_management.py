@@ -1,65 +1,25 @@
-from pathlib import Path
-
-import data_agent.config as config_module
+"""Read-only materials use the existing reference index; writer routes retired."""
 from data_agent.config import AgentConfig
 from data_agent.web.app import create_app
 
 
-def test_management_knowledge_and_memory_api(tmp_path: Path, monkeypatch):
-    cfg = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
-    monkeypatch.setattr(config_module, "_config", cfg)
-    app = create_app()
-    client = app.test_client()
+from data_agent.knowledge.library import KnowledgeLibrary
+from tests.support.reference_materials import reference_item
 
-    response = client.post(
-        "/api/management/knowledge",
-        json={
-            "title": "GMV definition",
-            "domain": "ecommerce",
-            "content": "GMV excludes canceled orders.",
-            "summary": "GMV rule",
-            "tags": ["metric"],
-        },
-    )
-    assert response.status_code == 200
-    item_id = response.get_json()["id"]
-
-    response = client.get("/api/management/knowledge/search?q=canceled&domain=ecommerce")
-    assert response.status_code == 200
-    assert response.get_json()[0]["id"] == item_id
-
-    response = client.post(
-        "/api/management/memory",
-        json={
-            "text": "Use net revenue.",
-            "summary": "Net revenue preference.",
-            "memory_type": "domain_fact",
-            "confidence": 0.7,
-            "domain": "ecommerce",
-        },
-    )
-    assert response.status_code == 200
-    memory_id = response.get_json()["id"]
-
-    response = client.post(f"/api/management/memory/{memory_id}/confirm")
-    assert response.status_code == 200
-    assert response.get_json()["status"] == "confirmed"
-
-
-def test_management_api_validates_required_fields(tmp_path: Path, monkeypatch):
-    cfg = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
-    monkeypatch.setattr(config_module, "_config", cfg)
-    app = create_app()
-    client = app.test_client()
-
-    response = client.post("/api/management/knowledge", json={"title": "Missing content"})
-    assert response.status_code == 400
-    assert "error" in response.get_json()
-
-    response = client.post("/api/management/memory", json={"summary": "Missing text"})
-    assert response.status_code == 400
-    assert "error" in response.get_json()
-
-    response = client.get("/api/management/memory?status=unknown")
-    assert response.status_code == 400
-    assert "error" in response.get_json()
+def test_reference_search_reads_exact_controlled_material(tmp_path,monkeypatch):
+    import data_agent.config as config
+    cfg=AgentConfig(WORKSPACE_DIR=tmp_path/'workspace',SESSIONS_DIR=tmp_path/'sessions')
+    monkeypatch.setattr(config,'_config',cfg)
+    library=KnowledgeLibrary(cfg.knowledge_dir)
+    item=reference_item(library,'GMV definition','ecommerce','GMV excludes canceled orders.')
+    raw=(library.root/item.path).read_bytes()
+    with create_app().test_client() as http:
+        response=http.get('/api/management/knowledge/search?q=canceled&domain=ecommerce')
+        assert response.status_code==200
+        found,=response.get_json()
+        assert found['id']==item.id and found['content']=='GMV excludes canceled orders.'
+        assert http.get('/api/management/knowledge/search?q=canceled&domain=gaming').get_json()==[]
+        routes={str(rule):set(rule.methods) for rule in http.application.url_map.iter_rules()}
+    assert all(methods<={'GET','HEAD','OPTIONS'} for path,methods in routes.items() if path.startswith('/api/management/knowledge'))
+    assert not any(path.startswith('/api/management/memory') for path in routes)
+    assert (library.root/item.path).read_bytes()==raw

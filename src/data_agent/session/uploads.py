@@ -227,141 +227,142 @@ def ingest_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
     if not uploads:
         return ""
 
-    from data_agent.agent.context import use_agent_context
-    from data_agent.session.history import _session_dir
-    from data_agent.session.workspace import workspace
-    from data_agent.tools.data_io import load_data
-    from data_agent.utils.atomic_files import write_text_atomic
+    with agent_loop._bound_upload_ingestion_scope(uploads):
+        from data_agent.agent.context import use_agent_context
+        from data_agent.session.history import _session_dir
+        from data_agent.session.workspace import workspace
+        from data_agent.tools.data_io import load_data
+        from data_agent.utils.atomic_files import write_text_atomic
 
-    loaded: list[tuple[BoundUpload, str]] = []
-    record_snapshots: dict[str, dict] = {}
-    # A retry of an upload that is already present must not retire a newer
-    # plan.  Inspect only ticket metadata plus the currently readable names;
-    # perform the authoritative scope transition only when bytes still need
-    # to enter this workspace.
-    with use_agent_context(agent_loop.context):
-        inventory = workspace._bound_upload_inventory()
-        readable = set(inventory)
-        needs_ingestion = False
-        for upload in uploads:
-            record = _read_upload_record(upload.record_path.parent, upload.upload_id)
-            _verify_upload_payload(upload.record_path.parent, record)
-            record_snapshots[upload.upload_id] = dict(record)
-            if (
-                record.get("status") != "loaded"
-                or str(record.get("dataset_name") or "") not in readable
-            ):
-                needs_ingestion = True
-        baseline_datasets = set(readable)
-        prior_objects = [name for name, eligible in inventory.items() if eligible]
-        workspace_meta_path = _session_dir(agent_loop.session_id) / "workspace_meta.json"
-        workspace_meta_before = (
-            workspace_meta_path.read_text(encoding="utf-8")
-            if workspace_meta_path.exists()
-            else None
-        )
-    retirement = {"retired": False}
-    if needs_ingestion:
-        # A new bound upload changes the data basis for the session. Retire
-        # the old execution plan so the authoritative scope can accept the
-        # new immutable raw snapshot and its analysis copy.
-        retirement = agent_loop.prepare_for_bound_upload()
-    try:
+        loaded: list[tuple[BoundUpload, str]] = []
+        record_snapshots: dict[str, dict] = {}
+        # A retry of an upload that is already present must not retire a newer
+        # plan.  Inspect only ticket metadata plus the currently readable names;
+        # perform the authoritative scope transition only when bytes still need
+        # to enter this workspace.
         with use_agent_context(agent_loop.context):
-            existing = set(workspace.list_datasets())
+            inventory = workspace._bound_upload_inventory()
+            readable = set(inventory)
+            needs_ingestion = False
             for upload in uploads:
                 record = _read_upload_record(upload.record_path.parent, upload.upload_id)
-                recorded_dataset = str(record.get("dataset_name") or "")
-                if record.get("status") == "loaded" and recorded_dataset in existing:
-                    loaded.append((upload, recorded_dataset))
-                    continue
-
-                dataset_name = _dataset_name_for_upload(upload.filename, existing)
-                from data_agent.tools.registry import ToolResult
-                loaded_result = load_data(str(upload.path), name=dataset_name)
-                loaded_result = loaded_result if isinstance(loaded_result, ToolResult) else ToolResult.from_str(str(loaded_result))
-                result = loaded_result.summary
-                if (loaded_result.data or {}).get("error"):
-                    raise UploadIngestionError(
-                        f"Uploaded file {upload.filename} could not be loaded: {result}"
-                    )
-
-                existing = set(workspace.list_datasets())
-                for name, info in workspace.list_datasets().items():
-                    metadata = info.get("metadata") if isinstance(info, dict) else {}
-                    if str((metadata or {}).get("_source_path") or "") == str(upload.path):
-                        workspace.set_metadata(name, "_upload_id", upload.upload_id)
-                        workspace.set_metadata(name, "_original_filename", upload.filename)
-                        workspace.set_metadata(name, "_source_sha256", upload.sha256)
-                workspace.save_meta(upload.session_id)
-                _update_ingestion_record(
-                    upload,
-                    status="loaded",
-                    dataset_name=dataset_name,
-                    loaded_at=_now(),
-                    error="",
-                )
-                loaded.append((upload, dataset_name))
-    except Exception as exc:
-        # Loading and metadata publication form one transaction from the
-        # caller's perspective.  Remove all datasets created by this batch,
-        # restore ticket records, then reactivate the exact prior plan/scope.
-        compensation_errors: list[str] = []
+                _verify_upload_payload(upload.record_path.parent, record)
+                record_snapshots[upload.upload_id] = dict(record)
+                if (
+                    record.get("status") != "loaded"
+                    or str(record.get("dataset_name") or "") not in readable
+                ):
+                    needs_ingestion = True
+            baseline_datasets = set(readable)
+            prior_objects = [name for name, eligible in inventory.items() if eligible]
+            workspace_meta_path = _session_dir(agent_loop.session_id) / "workspace_meta.json"
+            workspace_meta_before = (
+                workspace_meta_path.read_text(encoding="utf-8")
+                if workspace_meta_path.exists()
+                else None
+            )
+        retirement = {"retired": False}
+        if needs_ingestion:
+            # A new bound upload changes the optional research basis. Preserve
+            # the original projection so host intake can accept the
+            # new immutable raw snapshot and its analysis copy.
+            retirement = agent_loop.prepare_for_bound_upload()
         try:
             with use_agent_context(agent_loop.context):
-                for name in set(workspace.list_datasets()) - baseline_datasets:
-                    workspace.remove(name)
-            if workspace_meta_before is None:
-                workspace_meta_path.unlink(missing_ok=True)
-            else:
-                write_text_atomic(workspace_meta_path, workspace_meta_before)
-        except Exception as cleanup_exc:
-            compensation_errors.append(f"workspace:{cleanup_exc}")
-        for upload in uploads:
+                existing = set(workspace.list_datasets())
+                for upload in uploads:
+                    record = _read_upload_record(upload.record_path.parent, upload.upload_id)
+                    recorded_dataset = str(record.get("dataset_name") or "")
+                    if record.get("status") == "loaded" and recorded_dataset in existing:
+                        loaded.append((upload, recorded_dataset))
+                        continue
+
+                    dataset_name = _dataset_name_for_upload(upload.filename, existing)
+                    from data_agent.tools.registry import ToolResult
+                    loaded_result = load_data(str(upload.path), name=dataset_name)
+                    loaded_result = loaded_result if isinstance(loaded_result, ToolResult) else ToolResult.from_str(str(loaded_result))
+                    result = loaded_result.summary
+                    if (loaded_result.data or {}).get("error"):
+                        raise UploadIngestionError(
+                            f"Uploaded file {upload.filename} could not be loaded: {result}"
+                        )
+
+                    existing = set(workspace.list_datasets())
+                    for name, info in workspace.list_datasets().items():
+                        metadata = info.get("metadata") if isinstance(info, dict) else {}
+                        if str((metadata or {}).get("_source_path") or "") == str(upload.path):
+                            workspace.set_metadata(name, "_upload_id", upload.upload_id)
+                            workspace.set_metadata(name, "_original_filename", upload.filename)
+                            workspace.set_metadata(name, "_source_sha256", upload.sha256)
+                    workspace.save_meta(upload.session_id)
+                    _update_ingestion_record(
+                        upload,
+                        status="loaded",
+                        dataset_name=dataset_name,
+                        loaded_at=_now(),
+                        error="",
+                    )
+                    loaded.append((upload, dataset_name))
+        except Exception as exc:
+            # Loading and metadata publication form one transaction from the
+            # caller's perspective.  Remove all datasets created by this batch,
+            # restore ticket records, then reactivate the exact prior plan/scope.
+            compensation_errors: list[str] = []
             try:
-                original = dict(record_snapshots[upload.upload_id])
-                if original.get("status") != "loaded":
-                    original.update({
-                        "status": "failed",
-                        "error": str(exc)[:2000],
-                        "updated_at": _now(),
-                    })
-                _write_json_atomic(upload.record_path, original)
-            except Exception as record_exc:
-                compensation_errors.append(f"ticket:{upload.upload_id}:{record_exc}")
-        try:
-            rollback = agent_loop.rollback_bound_upload(retirement)
-            if retirement.get("retired") and not (
-                rollback.get("restored") or rollback.get("reason") == "already_restored"
-            ):
-                compensation_errors.append(f"plan:{rollback.get('reason')}")
-        except Exception as rollback_exc:
-            compensation_errors.append(f"plan:{rollback_exc}")
-        detail = f"Upload ingestion failed: {exc}"
-        if compensation_errors:
-            detail += "; compensation incomplete: " + " | ".join(compensation_errors)
-        raise UploadIngestionError(detail) from exc
+                with use_agent_context(agent_loop.context):
+                    for name in set(workspace.list_datasets()) - baseline_datasets:
+                        workspace.remove(name)
+                if workspace_meta_before is None:
+                    workspace_meta_path.unlink(missing_ok=True)
+                else:
+                    write_text_atomic(workspace_meta_path, workspace_meta_before)
+            except Exception as cleanup_exc:
+                compensation_errors.append(f"workspace:{cleanup_exc}")
+            for upload in uploads:
+                try:
+                    original = dict(record_snapshots[upload.upload_id])
+                    if original.get("status") != "loaded":
+                        original.update({
+                            "status": "failed",
+                            "error": str(exc)[:2000],
+                            "updated_at": _now(),
+                        })
+                    _write_json_atomic(upload.record_path, original)
+                except Exception as record_exc:
+                    compensation_errors.append(f"ticket:{upload.upload_id}:{record_exc}")
+            try:
+                rollback = agent_loop.rollback_bound_upload(retirement)
+                if retirement.get("retired") and not (
+                    rollback.get("restored") or rollback.get("reason") == "already_restored"
+                ):
+                    compensation_errors.append(f"plan:{rollback.get('reason')}")
+            except Exception as rollback_exc:
+                compensation_errors.append(f"plan:{rollback_exc}")
+            detail = f"Upload ingestion failed: {exc}"
+            if compensation_errors:
+                detail += "; compensation incomplete: " + " | ".join(compensation_errors)
+            raise UploadIngestionError(detail) from exc
 
-    invalidate = getattr(agent_loop, "invalidate_prompt_cache", None)
-    if callable(invalidate):
-        invalidate()
+        invalidate = getattr(agent_loop, "invalidate_prompt_cache", None)
+        if callable(invalidate):
+            invalidate()
 
-    agent_loop._current_uploads={"uploads":[{"upload_id":u.upload_id,"filename":u.filename,"sha256":u.sha256,"dataset":name}
-        for u,name in loaded],"prior_objects":prior_objects,"request_id":None}
+        agent_loop._current_uploads={"uploads":[{"upload_id":u.upload_id,"filename":u.filename,"sha256":u.sha256,"dataset":name}
+            for u,name in loaded],"prior_objects":prior_objects,"request_id":None}
 
-    lines = [
-        "<uploaded_data_context>",
-        "The server verified these attachment tickets. Bind a file to a positive action in the original request before analysis.",
-        "Listed dataset names are host intake names, not proof of the user's requested business alias. Do not ask for file paths or reload into the same name.",
-        "If the original request explicitly names another alias, use the existing load_data(source='upload:<upload_id>', name=<that exact alias>) before starting that business or confirming its formula. This still requires the original current-request permission and source guards. Do not guess or normalize aliases.",
-    ]
-    for upload, dataset_name in loaded:
-        lines.append(
-            f"- {upload.filename} -> dataset `{dataset_name}` "
-            f"(upload_id={upload.upload_id}, load_source=upload:{upload.upload_id}, name_origin=host_intake, sha256={upload.sha256})"
-        )
-    lines.append("</uploaded_data_context>")
-    return "\n".join(lines)
+        lines = [
+            "<uploaded_data_context>",
+            "The server verified these attachment tickets. Bind a file to a positive action in the original request before analysis.",
+            "Listed dataset names are host intake names, not proof of the user's requested business alias. Do not ask for file paths or reload into the same name.",
+            "If the original request explicitly names another alias, use the existing load_data(source='upload:<upload_id>', name=<that exact alias>) before starting that business or confirming its formula. This still requires the original current-request permission and source guards. Do not guess or normalize aliases.",
+        ]
+        for upload, dataset_name in loaded:
+            lines.append(
+                f"- {upload.filename} -> dataset `{dataset_name}` "
+                f"(upload_id={upload.upload_id}, load_source=upload:{upload.upload_id}, name_origin=host_intake, sha256={upload.sha256})"
+            )
+        lines.append("</uploaded_data_context>")
+        return "\n".join(lines)
 
 
 UPLOAD_OBJECT_BINDING_SOURCE = "host_upload_object_binding.v1"
@@ -542,13 +543,9 @@ def historical_reload_offer(loop, root, scope):
     """Offer only the old ticket and target named by this terminal-phase request."""
     from data_agent.agent.publication.contracts import digest
     from data_agent.agent.publication.answer_source import business_task_binding
-    from data_agent.session.task_manager import task_manager
-
-    if (not root or scope is None or scope.phase != 'synthesis' or not scope.plan_id
+    if (not root or scope is None or scope.phase == 'error'
             or scope.session_id != loop.session_id or scope.project_name != (loop.context.project_name or '')
-            or current_request_uploads(loop, root['source_message_ref'])
-            or task_manager.get_active_plan_id(loop.session_id, scope.project_name) != scope.plan_id
-            or task_manager.active_plan_has_live_stage_tasks(loop.session_id, scope.project_name)):
+            or current_request_uploads(loop, root['source_message_ref'])):
         return None
     context = loop.context
     try:
@@ -659,7 +656,16 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             request = req.get('business_request', {})
             if (req.get('request_root') and req.get('business_requirement_id') == req['id']
                     and request.get('action') != 'start_analysis'):
-                return None  # Missing original ownership evidence cannot prove historical absence.
+                from data_agent.agent.publication.facts import load_execution_binding
+                actual = by_request.get(req['id'], [])
+                if not actual:
+                    return None
+                for receipt in actual:
+                    dispatch = load_execution_binding(context, receipt)
+                    if (req['id'] not in dispatch.get('requirement_ids', [])
+                            or dispatch.get('request_requirement_id') != req['id']
+                            or not dispatch.get('execution_authorization_ref')):
+                        return None
             if request.get('action') == 'start_analysis':
                 original_names = request.get('arguments', {}).get('datasets')
                 if not isinstance(original_names, list) or any(not isinstance(n, str) for n in original_names):

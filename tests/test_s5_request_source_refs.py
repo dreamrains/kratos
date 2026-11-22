@@ -114,9 +114,9 @@ def test_previous_request_span_cannot_claim_current_request_ownership(engine):
 
 @pytest.mark.parametrize('fault', ['old_ref', 'unknown_target', 'root_presentation', 'result_as_presentation', 'scope_on_reuse', 'stale_version'])
 def test_bad_refs_and_typed_changes_fail_without_partial_state(engine, fault):
-    from tests.test_s5_request_tool_contract import _original_plan
+    from tests.test_s5_request_tool_contract import _original_business
     loop, _ = engine
-    _original_plan(loop)
+    _original_business(loop)
     target = loop.context.analysis_state.answer_requirements[0]['id']
     previous = _actual_frame(loop)
     loop._reset_turn_tracking()

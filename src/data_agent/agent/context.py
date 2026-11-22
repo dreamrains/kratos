@@ -27,46 +27,24 @@ def _create_context_state_registry():
     workspace_tokens = weakref.WeakKeyDictionary()
     workspace_facades = weakref.WeakKeyDictionary()
     identities = weakref.WeakKeyDictionary()
-    authoritative_managers = weakref.WeakKeyDictionary()
+    dispatch_scopes = weakref.WeakKeyDictionary()
     available_authorities = weakref.WeakKeyDictionary()
     claimed_authorities = weakref.WeakKeyDictionary()
     identity_ready_tokens = weakref.WeakSet()
     current_context = ContextVar("data_agent_current_context", default=None)
     workspace_binding = None
-    authoritative_resolver = None
     authoritative_scope_guard = None
     workspace_scope_snapshot_type = None
 
     class ResolverAuthority:
         pass
 
-    class ManagerCapabilities:
-        """Immutable, closure-private view of the manager operations we trust."""
-
-        __slots__ = ("_get_active_plan_id", "_list_all")
-
-        def __init__(self, manager):
-            object.__setattr__(self, "_get_active_plan_id", manager.get_active_plan_id)
-            object.__setattr__(self, "_list_all", manager.list_all)
-
-        def __setattr__(self, name, value):
-            raise AttributeError("Manager capabilities are immutable")
-
-        def get_active_plan_id(self, *args, **kwargs):
-            return self._get_active_plan_id(*args, **kwargs)
-
-        def list_all(self, *args, **kwargs):
-            return self._list_all(*args, **kwargs)
-
     def bind_owner(owner):
-        from data_agent.session.task_manager import task_manager
-
         token = ScopeToken()
         scope_vars[token] = ContextVar("data_agent_workspace_scope", default=None)
         preview_vars[token] = ContextVar("data_agent_planning_preview_rows", default=5)
         owners[token] = weakref.ref(owner)
         available_authorities[token] = ResolverAuthority()
-        authoritative_managers[token] = ManagerCapabilities(task_manager)
         context_tokens[owner] = token
 
     def operate_identity(owner, operation, *args):
@@ -125,7 +103,7 @@ def _create_context_state_registry():
         if target.phase == "legacy":
             reject_escalation("an active scoped phase cannot bind legacy access")
 
-        identity_fields = ("session_id", "project_name", "plan_id", "task_id", "step_id")
+        identity_fields = ("session_id", "project_name")
         changed = [
             field_name
             for field_name in identity_fields
@@ -135,11 +113,7 @@ def _create_context_state_registry():
             reject_escalation(f"scope identity changed: {', '.join(changed)}")
         if not target.allowed_datasets.issubset(current.allowed_datasets):
             reject_escalation("allowed datasets expanded")
-        if not target.dataset_contract_ids.issubset(current.dataset_contract_ids):
-            reject_escalation("dataset contract identities expanded")
-
         access_rank = {
-            "synthesis": 0,
             "error": 0,
             "planning": 1,
             "execution": 2,
@@ -154,9 +128,6 @@ def _create_context_state_registry():
             phase="error",
             session_id=current.session_id,
             project_name=current.project_name,
-            plan_id=current.plan_id,
-            task_id=current.task_id,
-            step_id=current.step_id,
             error_type="workspace_scope_authoritative_downgrade",
             message="The authoritative workspace scope disappeared during an active scoped session.",
         )
@@ -169,9 +140,6 @@ def _create_context_state_registry():
             project_name=(
                 basis.project_name if basis is not None else (owner.project_name or "")
             ),
-            plan_id=(basis.plan_id if basis is not None else ""),
-            task_id=(basis.task_id if basis is not None else 0),
-            step_id=(basis.step_id if basis is not None else ""),
             error_type="workspace_scope_guard_error",
             message="Workspace scope guard failed.",
         )
@@ -220,23 +188,6 @@ def _create_context_state_registry():
                 snapshot = authoritative_refresh_error(owner, current)
             scope_var.set(snapshot)
             return snapshot
-        if operation == "reset_authoritative_for_new_data":
-            authority = claimed_authorities.get(token)
-            if authority is None or not args or args[0] is not authority:
-                raise PermissionError("workspace_scope_authority_required")
-            current = ensure_authoritative(owner, scope_var)
-            snapshot = resolve_authoritative(owner)
-            if snapshot.phase != "legacy":
-                reject_escalation(
-                    "new data cannot replace a scope while an authoritative plan remains active"
-                )
-            if current is not None and (
-                snapshot.session_id != owner.session_id
-                or snapshot.project_name != (owner.project_name or "")
-            ):
-                reject_escalation("new-data scope identity does not match the agent context")
-            scope_var.set(snapshot)
-            return snapshot
         if operation == "bind":
             snapshot = args[0]
             current = ensure_authoritative(owner, scope_var)
@@ -261,41 +212,31 @@ def _create_context_state_registry():
         raise ValueError(f"Unsupported agent context scope operation: {operation}")
 
     def resolve_authoritative(owner):
-        if authoritative_resolver is None:
-            raise RuntimeError("Authoritative workspace scope resolver is not initialized")
-        manager = authoritative_managers.get(scope_token(owner))
-        if manager is None:
-            raise RuntimeError("Authoritative task manager binding is no longer available")
-        return authoritative_resolver(
-            manager,
-            owner.session_id,
-            owner.project_name or "",
-        )
+        if workspace_scope_snapshot_type is None:
+            raise RuntimeError('Workspace scope contract is not initialized')
+        return dispatch_scopes.get(scope_token(owner)) or workspace_scope_snapshot_type(
+            session_id=owner.session_id,project_name=owner.project_name or '')
 
-    def install_authoritative_resolver(resolver, snapshot_type, scope_guard):
-        nonlocal authoritative_resolver
+    def install_scope_guard(snapshot_type, scope_guard):
         nonlocal authoritative_scope_guard
         nonlocal workspace_scope_snapshot_type
         if (
-            not callable(resolver)
-            or not isinstance(snapshot_type, type)
+            not isinstance(snapshot_type, type)
             or not callable(scope_guard)
         ):
             raise TypeError("Invalid authoritative workspace scope resolver binding")
-        binding = (resolver, snapshot_type, scope_guard)
+        binding = (snapshot_type, scope_guard)
         current = (
-            authoritative_resolver,
             workspace_scope_snapshot_type,
             authoritative_scope_guard,
         )
-        if authoritative_resolver is not None:
+        if workspace_scope_snapshot_type is not None:
             if current != binding:
                 raise RuntimeError(
                     "Authoritative workspace scope resolver is already initialized"
                 )
             return None
         (
-            authoritative_resolver,
             workspace_scope_snapshot_type,
             authoritative_scope_guard,
         ) = binding
@@ -307,11 +248,17 @@ def _create_context_state_registry():
             raise RuntimeError("Authoritative workspace scope controller is unavailable")
         claimed_authorities[token] = authority
 
+        def bind_dispatch_scope(snapshot):
+            if (not isinstance(snapshot, workspace_scope_snapshot_type)
+                    or snapshot.session_id != owner.session_id
+                    or snapshot.project_name != (owner.project_name or '')):
+                raise PermissionError('workspace_dispatch_identity')
+            dispatch_scopes[token] = snapshot
+            scope_vars[token].set(snapshot)
+            return snapshot
+
         def refresh_from_resolver():
             return operate_scope(owner, "refresh_authoritative", authority)
-
-        def reset_for_new_data():
-            return operate_scope(owner, "reset_authoritative_for_new_data", authority)
 
         def guard_tool(tool_registry, tool_name, arguments):
             if authoritative_scope_guard is None:
@@ -343,7 +290,7 @@ def _create_context_state_registry():
                 raise RuntimeError("Agent context scope binding is no longer available")
             scope_var.set(snapshot)
 
-        return refresh_from_resolver, guard_tool, record_worker_refresh_error, reset_for_new_data
+        return refresh_from_resolver, guard_tool, record_worker_refresh_error, bind_dispatch_scope
 
     def bind_workspace(owner, storage):
         if workspace_binding is None:
@@ -423,7 +370,7 @@ def _create_context_state_registry():
         bind_current,
         reset_current,
         install_workspace_binding,
-        install_authoritative_resolver,
+        install_scope_guard,
     )
 
 
@@ -441,7 +388,7 @@ def _create_context_state_registry():
     _bind_current_context,
     _reset_current_context,
     _install_context_workspace_binding,
-    _install_context_authoritative_resolver,
+    _install_context_scope_guard,
 ) = _create_context_state_registry()
 del _create_context_state_registry
 
@@ -465,15 +412,6 @@ class AgentContext:
     audience: str = "general"  # "general" | "business" | "analyst" | "manager" (per-turn)
     detected_proficiency: str = ""  # cached auto-detection; user_proficiency stays "auto"
     user_quality_requirements: str = ""  # Extracted user quality/format requirements
-
-    @property
-    def object_name(self) -> Optional[str]:
-        """Backward-compatible alias for legacy object terminology."""
-        return self.project_name
-
-    @object_name.setter
-    def object_name(self, value: Optional[str]) -> None:
-        self.project_name = value
 
     def reset_turn_state(self) -> None:
         """Reset per-turn tool routing state.
@@ -572,14 +510,13 @@ def _create_agent_context_type(
             scope_operation(self, "reset", token)
 
     @contextmanager
-    def planning_workspace_scope(self, datasets, *, preview_rows=5, plan_id=""):
+    def planning_workspace_scope(self, datasets, *, preview_rows=5):
         from data_agent.agent.execution_scope import planning_workspace_scope_snapshot
 
         snapshot = planning_workspace_scope_snapshot(
             get_session_id(self),
             get_project_name(self) or "",
             allowed_datasets=list(datasets),
-            plan_id=plan_id,
         )
         rows_token = scope_operation(self, "preview_bind", preview_rows)
         try:

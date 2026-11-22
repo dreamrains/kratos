@@ -17,37 +17,12 @@ class KnowledgeSource(str, Enum):
     IMPORT = "import"
 
 
-class MemoryStatus(str, Enum):
-    OBSERVED = "observed"
-    CANDIDATE = "candidate"
-    CONFIRMED = "confirmed"
-    PROMOTED = "promoted"
-    REJECTED = "rejected"
-    DEPRECATED = "deprecated"
-
-
-class MemoryType(str, Enum):
-    PREFERENCE = "preference"
-    DOMAIN_FACT = "domain_fact"
-    WORKFLOW_PATTERN = "workflow_pattern"
-    CORRECTION = "correction"
-    TOOL_USAGE = "tool_usage"
-    SKILL_CANDIDATE = "skill_candidate"
-
-
 class EvidenceKind(str, Enum):
     MESSAGE = "message"
     TOOL_CALL = "tool_call"
     ANALYSIS_RESULT = "analysis_result"
     USER_CORRECTION = "user_correction"
     REPORT = "report"
-
-
-class ConflictSeverity(str, Enum):
-    NONE = "none"
-    LOW = "low"
-    REVIEW = "review"
-    BLOCKING = "blocking"
 
 
 @dataclass(frozen=True)
@@ -70,32 +45,6 @@ class KnowledgeItem:
 
 
 @dataclass(frozen=True)
-class MemoryItem:
-    id: str
-    type: MemoryType
-    text: str
-    summary: str
-    status: MemoryStatus
-    confidence: float
-    source_session_id: str = ""
-    source_message_ids: list[str] = field(default_factory=list)
-    source_tool_call_ids: list[str] = field(default_factory=list)
-    project_id: str = ""
-    domain: str = "general"
-    tags: list[str] = field(default_factory=list)
-    last_used_at: str = ""
-    hit_count: int = 0
-    created_at: str = ""
-    updated_at: str = ""
-    promotion_target: str = "none"
-    reason: str = ""
-    source_evidence_ids: list[str] = field(default_factory=list)
-    needs_review: bool = False
-    review_note: str = ""
-    dedup_key: str = ""
-
-
-@dataclass(frozen=True)
 class EvidenceRecord:
     id: str
     session_id: str
@@ -109,19 +58,8 @@ class EvidenceRecord:
     content: str = ""
 
 
-@dataclass(frozen=True)
-class ConflictRecord:
-    severity: ConflictSeverity
-    claim: str
-    conflicting_claim: str
-    sources: list[str]
-    impact: str
-
-
 @dataclass
 class RetrievedContext:
     knowledge_items: list[KnowledgeItem] = field(default_factory=list)
-    memory_items: list[MemoryItem] = field(default_factory=list)
     evidence_items: list[EvidenceRecord] = field(default_factory=list)
-    conflicts: list[ConflictRecord] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)

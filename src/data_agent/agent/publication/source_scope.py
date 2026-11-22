@@ -166,9 +166,9 @@ def validate_catalog_binding(value, session_id):
     fields(value,{"session_id","scope","scope_fingerprint","snapshot_sha256"})
     fields(value["scope"],{f.name for f in dataclass_fields(WorkspaceScopeSnapshot)})
     raw=value["scope"]
-    if any(not isinstance(raw[k],list) or any(not isinstance(n,str) or not n for n in raw[k]) or sorted(set(raw[k]))!=raw[k] for k in ("allowed_datasets","dataset_contract_ids")):
+    if any(not isinstance(raw[k],list) or any(not isinstance(n,str) or not n for n in raw[k]) or sorted(set(raw[k]))!=raw[k] for k in ("allowed_datasets",)):
         raise ContractError("catalog_scope","目录授权范围无效。")
-    if type(raw["task_id"]) is not int or any(not isinstance(v,str) for k,v in raw.items() if k not in {"task_id","allowed_datasets","dataset_contract_ids"}):
+    if any(not isinstance(v,str) for k,v in raw.items() if k not in {"allowed_datasets"}):
         raise ContractError("catalog_scope","目录授权范围类型无效。")
     scope=WorkspaceScopeSnapshot(**raw)
     if value["session_id"]!=session_id or raw["session_id"]!=session_id or scope.phase not in {"legacy","execution"} or scope.fingerprint!=value["scope_fingerprint"]:

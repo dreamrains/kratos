@@ -169,5 +169,5 @@ def synthesize_time_series(datasets: str, date_col: str = "日期", metrics: str
         message = workspace.derive_multi(names, save_as, aligned, expression=f'date-aligned daily sums: {metric_map}')
         if message.startswith('Error:'):
             return ToolResult(summary=message, data={'error': message, 'error_type': 'synthesis_save_failed'})
-        result.update(dataset=save_as, derived_dataset=save_as, derived_identity=workspace.get_data_identity(save_as))
+        result.update(dataset=save_as, derived_dataset=save_as, derived_identity=workspace._publication_data_identity(save_as))
     return ToolResult(summary='已按自然日汇总并外对齐；完整数值、有效范围和未知值已披露。', data=result)

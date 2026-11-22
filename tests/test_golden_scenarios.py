@@ -20,7 +20,6 @@ from data_agent.agent.context import use_agent_context
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
 from data_agent.llm.client import Response, ToolCall
-from data_agent.session.task_manager import task_manager
 from data_agent.session.workspace import workspace
 from data_agent.tools.registry import registry
 
@@ -28,9 +27,6 @@ from data_agent.tools.registry import registry
 # without requiring the full analytics dependency stack.
 from data_agent.tools import analysis_flow as _analysis_flow  # noqa: F401
 from data_agent.tools import eda as _eda  # noqa: F401
-from data_agent.tools import task_tools as _task_tools  # noqa: F401
-
-
 @dataclass
 class ScenarioCase:
     name: str
@@ -55,7 +51,6 @@ class ScenarioResult:
     case: ScenarioCase
     final_text: str
     state: AnalysisSessionState
-    tasks: list[dict[str, Any]]
     traces: list[ToolTrace]
     answer: dict[str, Any] = field(default_factory=dict)
 
@@ -107,16 +102,10 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=None) -> 
     from data_agent.config import AgentConfig
 
     old_cfg = config._config
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
-
     # Keep Windows artifact paths below MAX_PATH while retaining per-case isolation.
     case_key = hashlib.sha256((case.name + ":" + tmp_path.name).encode("utf-8")).hexdigest()[:8]
     case_root = tmp_path.parent / "g" / case_key
     config._config = AgentConfig(PROJECT_DIR=case_root / "project", SESSIONS_DIR=case_root / "sessions")
-    task_manager._dir = case_root / "tasks"
-    task_manager._next_id_val = 0
-
     try:
         author = (client_factory or CurrentGoldenClient)(case)
         loop = AgentLoop(client=author, auxiliary_llm_client=author, session_id=f"g_{case_key}", project_name=case.name)
@@ -136,19 +125,14 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=None) -> 
             final_text = loop.run_turn(case.user_input)
 
         state = load_analysis_state(loop.session_id, case.name)
-        tasks = task_manager.list_for_scope(session_id=loop.session_id, project_name=case.name)
         from data_agent.session.history import load_session
         from data_agent.agent.publication.accepted_answers import read_answer
         terminal = load_session(loop.session_id)["messages"][-1]
         answer = read_answer(loop.session_id, terminal["answer_ref"])
         assert answer["body"] == final_text and all(o["status"]=="answered" for o in answer["requirement_outcomes"])
-        return ScenarioResult(case=case, final_text=final_text, state=state, tasks=tasks, traces=recorder.traces, answer=answer)
+        return ScenarioResult(case=case, final_text=final_text, state=state, traces=recorder.traces, answer=answer)
     finally:
         config._config = old_cfg
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
-
 def assert_state(result: ScenarioResult, *, has_requirement=False, has_spec=False, min_evidence=0):
     if has_requirement:
         assert result.state.data_requirements, "expected at least one DataRequirement"
@@ -157,20 +141,10 @@ def assert_state(result: ScenarioResult, *, has_requirement=False, has_spec=Fals
     assert len(result.state.evidence_records) >= min_evidence
 
 
-def assert_task_workflow(result: ScenarioResult, *, min_tasks: int, node_types: set[str] | None = None):
-    workflow_tasks = [t for t in result.tasks if t.get("workflow_id") or t.get("node_type")]
-    assert len(workflow_tasks) >= min_tasks
-    if node_types:
-        present = {t.get("node_type") for t in workflow_tasks}
-        assert node_types <= present
-
-
 def assert_legacy_spec_is_display_only(result: ScenarioResult):
     assert result.state.analysis_spec is not None
     assert result.state.analysis_spec.get("contract_version") is None
-    workflow_tasks = [t for t in result.tasks if t.get("workflow_id") or t.get("node_type")]
-    assert workflow_tasks and all(t["status"] in {"completed","closed_by_publication"} for t in workflow_tasks)
-    assert all(t["analysis_plan_id"] == result.state.analysis_plan["id"] for t in workflow_tasks)
+    assert not hasattr(result.state,"analysis_plan")
 
 
 def assert_tool_trace(result: ScenarioResult, *, includes: set[str]):
@@ -203,14 +177,6 @@ def savings_card_case() -> ScenarioCase:
         "missing_limitations": ["without a comparable control group, the conclusion is not causal"],
         "minimum_viable_analysis": "compare card users before/after purchase and benchmark against non-card users",
     }
-    planning_task = {
-        "subject": "prepare evaluation data requirements",
-        "description": "List before-after, comparable non-card group and cost fields, and their limitations.",
-        "workflow_id": "wf_savings_card",
-        "stage": "scope",
-        "node_type": "analysis",
-        "expected_output": "data requirements and method limitations",
-    }
     return ScenarioCase(
         name="golden_savings_card",
         user_input="I want to evaluate whether a savings card should keep operating. What data do I need?",
@@ -219,7 +185,6 @@ def savings_card_case() -> ScenarioCase:
         responses=[
             tool_response(
                 tc("record_data_requirement", {"requirement_json": json.dumps(requirement)}),
-                tc("task_create", planning_task),
             ),
             text_response(
                 "Use card purchase, orders, subsidy cost, and a comparable non-card group. "
@@ -335,17 +300,13 @@ def funnel_case() -> ScenarioCase:
 
 def test_golden_savings_card_effect_evaluation_current_author(tmp_path):
     case = savings_card_case()
-    assert_method_templates(case)
     result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
 
     assert_state(result, has_requirement=True)
-    assert_task_workflow(result, min_tasks=1, node_types={"analysis"})
     assert not result.state.pending_confirmations
-    assert not any(t.get("node_type")=="confirmation" for t in result.tasks)
-    assert_tool_trace(result, includes={"record_data_requirement", "task_create"})
-    assert {t.name for t in result.traces}<={'record_data_requirement','task_create','tool_search'}
-    assert not result.state.active_business_requirement_id and not result.state.analysis_plan
-    assert all(not t.get('dataset_inputs') and not t.get('analysis_plan_id') and not t.get('step_id') for t in result.tasks)
+    assert_tool_trace(result, includes={"record_data_requirement"})
+    assert {t.name for t in result.traces}<={'record_data_requirement','tool_search'}
+    assert not hasattr(result.state,"analysis_plan")
     requirement_text = json.dumps(result.state.data_requirements, ensure_ascii=False).lower()
     for term in ("control", "cost", "retention", "causal"):
         assert term in requirement_text
@@ -356,7 +317,6 @@ def test_golden_revenue_decline_attribution_current_author(tmp_path):
     case = revenue_decline_case()
     case.user_input += "；请记录本次描述性证据作为研究备注，不授予因果结论。"
     case.research_note = True
-    assert_method_templates(case)
     result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
 
     assert_state(result, has_spec=True, min_evidence=1)
@@ -381,7 +341,6 @@ def test_golden_funnel_conversion_analysis_current_author(tmp_path):
     case = funnel_case()
     case.user_input += "；请记录本次描述性证据作为研究备注，不授予因果结论。"
     case.research_note = True
-    assert_method_templates(case)
     result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
 
     assert_state(result, has_spec=True, min_evidence=1)
@@ -407,9 +366,9 @@ class CurrentGoldenClient:
         text = next(r.text for r in reversed(case.responses) if not r.has_tool_calls)
         tool, args = actions[-1] if actions else (None,None)
         self.native = _NativeProductModel(case.user_input,None,tool,args,[],actions[:-1],
-            business_datasets=list(case.datasets), expected_root_kind='result' if case.datasets else 'explanation',
+             expected_root_kind='result' if case.datasets else 'explanation',
             terminal_content=[{'purpose':'interpretation' if case.datasets else 'knowledge','text':text}],
-            authorization_permissions='all' if case.datasets else ('record_data_requirement','task_create','tool_search'))
+            authorization_permissions='all' if case.datasets else ('record_data_requirement','tool_search'))
 
     def chat_once(self,messages,system='',response_format=None,**kwargs):
         assert response_format == {'type':'json_object'}

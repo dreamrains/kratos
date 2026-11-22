@@ -72,19 +72,23 @@ def test_scoped_action_matches_executable_defaults_and_rejects_changed_argument(
     save_session(loop.messages, loop.session_id, merge_protect=False)
     ensure_request_root(loop)
     assert authorization_needed(loop)
-    author = FixedAuthorizationClient(permitted=('preview_data',))
+    author = FixedAuthorizationClient(permitted=('preview_data',),business_scope={
+        'decision':'allow','businesses':[],'datasets':['orders'],'operations':['inspection'],
+        'method_limits':[{'operation':'inspection','methods':['preview_data']}],
+        'parameter_limits':[{'tool':'preview_data','parameter':'n','maximum':10}],
+        'allow_derived_datasets':False,'files':[]})
     loop.auxiliary_llm_client = author
     authorize_once(loop, proposed=[ToolCall('preview', 'preview_data', {'name': 'orders'})])
-    assert author.requests[0]['proposed_actions']['tool_0']['action']['arguments']['n'] == 10
+    assert author.requests[0]['proposed_actions']['proposal_0']['action']['arguments']['n'] == 10
     require_tool_permission(loop, 'preview_data', {'name': 'orders', 'n': 10})
-    with pytest.raises(ContractError, match='没有本次独立执行许可'):
+    with pytest.raises(ContractError, match='超出本请求'):
         require_tool_permission(loop, 'preview_data', {'name': 'orders', 'n': 11})
     from data_agent.agent.publication.turns import bind_turn_owner
     from data_agent.tools.registry import registry
     from tests.support.publication_runtime import kernel_request_frame
     frame = kernel_request_frame(loop, ['preview_data'])
     with bind_turn_owner(loop, frame):
-        with pytest.raises(ContractError, match='没有本次独立执行许可'):
+        with pytest.raises(ContractError, match='超出本请求'):
             registry.execute('preview_data', {'name': 'orders', 'n': 11})
     assert not loop.context.analysis_state.tool_receipts
 
@@ -111,6 +115,11 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
     author = _NativeProductModel('', dataset, None, None, [], actions,
         batch_actions=True, authorization_permissions=tuple(name for name, _ in actions))
     author.coalesce_tools = set(author.authorization_permissions)
+    import hashlib
+    author.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
+        'operations':['data_input','business_change','inspection'],'parameter_limits':[],
+        'allow_derived_datasets':False,'files':[{'path':str(source),
+        'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]}
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop,original=content)
     events = list(loop.stream_turn(content))
@@ -173,6 +182,12 @@ class PermissionClient:
         self.review=_NativeProductModel(EXPLANATION,None,None,None,[],
             expected_result_available=self.explanation_request,
             expected_root_kind='explanation' if self.explanation_request else 'result')
+        self.review.review_originals.add(request)
+        self.review.review_texts.update({EXPLANATION,LIMIT})
+        if main is not None:main.native.review_originals.add(request)
+        target=main.native if main is not None else self.review
+        self.fixture_review_originals=target.review_originals
+        self.fixture_review_proposals=target.review_proposals
     def for_purpose(self,**_kwargs):return self
     def chat_once(self,messages,system='',response_format=None,**kwargs):
         assert response_format=={'type':'json_object'}
@@ -188,22 +203,23 @@ class PermissionClient:
             assert request['current_request']['text']==self.request
             if self.mode=='provider_timeout':raise HardRequestTimeout('Controlled authorization deadline')
             if self.mode=='process_lost':raise LostAuthorizationCaller('Original caller lost after request dispatch')
-            response=authorization_response(request,permitted=self.permitted)
+            response=authorization_response(request,permitted=self.permitted,business_scope=getattr(self,'business_scope',None))
             if self.mode=='unknown':
-                response.tool_calls[0].arguments['allowed_slots']=[]
+                response.tool_calls[0].arguments['business_scope']={'decision':'unknown','businesses':[],'datasets':[],
+                    'operations':[],'parameter_limits':[],'allow_derived_datasets':False,'files':[]}
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             elif self.mode=='wrong_channel':response.tool_calls[0].name='submit_answer'
             elif self.mode=='raw_mismatch':
-                response.tool_calls[0].raw_arguments=json.dumps({'allowed_slots':[],'reason':'Different actual SDK original'})
+                response.tool_calls[0].raw_arguments=json.dumps({'business_scope':{},'reason':'Different actual SDK original'})
             elif self.mode=='duplicate_key':
                 raw=response.tool_calls[0].raw_arguments
                 response.tool_calls[0].raw_arguments=raw[:-1]+',"reason":"Duplicate original key"}'
-            elif self.mode=='foreign_slot':
-                response.tool_calls[0].arguments['allowed_slots'].append('another_request_slot')
+            elif self.mode=='foreign_source':
+                response.tool_calls[0].arguments['business_scope']['datasets']=['another_request_source']
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments)
-            elif self.mode=='duplicate_slot':
-                slot=next(iter(request['tool_catalog']))
-                response.tool_calls[0].arguments['allowed_slots']=[slot,slot]
+            elif self.mode=='duplicate_source':
+                source=next(iter(request['source_identities']))
+                response.tool_calls[0].arguments['business_scope']['datasets']=[source,source]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             elif self.mode=='wrong_shape':
                 response.tool_calls[0].arguments={'reason':'current_request'}
@@ -289,15 +305,15 @@ def _confirmation_author(loop):
 ])
 def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(engine,monkeypatch,route,streaming,bad):
     from data_agent.tools.registry import registry
-    loop,_=engine;original=loop.context.workspace.get('orders').copy(deep=True)
+    loop,_=engine;original=loop.context.workspace._publication_data_identity('orders')
     dispatched=[];execute=registry.execute
     def spy(name,args):dispatched.append((name,deepcopy(args)));return execute(name,args)
     monkeypatch.setattr(registry,'execute',spy)
     author=PermissionClient(bad=bad);install(loop,author,route)
     body,events=run(loop,CONCEPT,streaming)
     assert dispatched==[] and not loop.context.analysis_state.tool_receipts
-    assert not loop.context.analysis_state.analysis_plan and not loop.context.analysis_state.active_business_requirement_id
-    assert loop.context.workspace.get('orders').equals(original)
+    assert not hasattr(loop.context.analysis_state,'analysis_plan') and not loop.context.analysis_state.active_business_requirement_id
+    assert loop.context.workspace._receipt_identity_matches('orders',original)
     first_offered = bad[0] in author.offered_views[0]
     assert first_offered == (bad[0] == 'describe_dataset')
     assert len(author.authorizations) == int(first_offered) and len(author.review.audit_requests) == 1
@@ -329,14 +345,14 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
     install(loop,author,route)
     body,events=run(loop,ANALYSIS,streaming)
     answer=accepted(loop)
-    assert not author.authorizations and answer['audit_status'] == 'reviewed'
-    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis','describe_dataset']
+    assert len(author.authorizations)==1 and answer['audit_status'] == 'reviewed'
+    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['describe_dataset']
     assert body==answer['body'] and answer['requirement_outcomes'][0]['status']=='answered'
     values=[c['value'] for c in answer['source_snapshot']['claims'] if c['label']=='记录数']
     assert values==[12] and len(main.native.audit_requests)==1
     owner, = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
     assert owner['original_text'] == ANALYSIS
-    assert owner['local_analysis_sources']['orders'] == loop.context.workspace._publication_data_identity('orders')
+    assert owner['source_data_identities']['orders'] == loop.context.workspace._publication_data_identity('orders')
 
 
 @pytest.mark.parametrize('tamper', [False, True])
@@ -401,8 +417,6 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     loop.messages.append({'role':'user','request_id':'decoder_preview',
                           'content':f'请查看 {dataset} 的前两行。'})
     loop._prepare_analysis_turn(loop.messages[-1]['content'])
-    rid, registration = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets':[dataset]})
-    assert rid and not registration.get('error'), registration
     front = FixedAuthorizationClient(permitted=('preview_data',))
     loop.auxiliary_llm_client = front
     call = ToolCall('decoder_preview', 'preview_data', {'name':dataset,'n':2})
@@ -439,14 +453,16 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 @pytest.mark.parametrize('streaming',[False,True])
-@pytest.mark.parametrize('mode,status',[('unknown','decided'),('wrong_channel','rejected'),('wrong_shape','rejected'),('raw_mismatch','rejected'),('duplicate_key','rejected'),('foreign_slot','rejected'),('duplicate_slot','rejected')])
+@pytest.mark.parametrize('mode,status',[('unknown','decided'),('wrong_channel','rejected'),('wrong_shape','rejected'),('raw_mismatch','rejected'),('duplicate_key','rejected'),('foreign_source','rejected'),('duplicate_source','rejected')])
 def test_closed_unknown_or_invalid_authorization_never_grants_data_execution(engine,route,streaming,mode,status):
     loop,_=engine
     author=PermissionClient(request=ANALYSIS,mode=mode,bad=('describe_dataset',{'name':'orders'}))
     install(loop,author,route);body,events=run(loop,ANALYSIS,streaming)
     assert len(author.authorizations)==1 and not loop.context.analysis_state.tool_receipts
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert root['execution_authorization']['status']==status and root['execution_authorization']['allowed_contracts']=={}
+    assert root['execution_authorization']['status']==status
+    scope=root['execution_authorization']['business_scope']
+    assert (scope is None) if status!='decided' else scope['decision']=='unknown' and not scope['operations']
     first=accepted(loop)
     assert body==first['body'] and LIMIT in body and not first['source_snapshot']['claims']
     assert first['requirement_outcomes'][0]['status']!='answered'
@@ -478,7 +494,7 @@ def test_provider_authorization_failure_stops_before_main_and_never_falls_back(e
     assert len(author.authorizations)==1 and len(author.main_views)==1 and author.review.audit_requests==[]
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert root['execution_authorization']['status']=='unavailable' and root['execution_authorization']['allowed_contracts']=={}
+    assert root['execution_authorization']['status']=='unavailable' and root['execution_authorization']['business_scope'] is None
 
 
 @pytest.mark.parametrize('fault,route,streaming,phase',[
@@ -585,7 +601,7 @@ def test_response_original_save_failure_stops_after_one_authorization_without_re
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     before=deepcopy(root['execution_authorization'])
-    assert before['status']=='requested' and before['allowed_contracts']=={}
+    assert before['status']=='requested' and before['business_scope'] is None
     request=cfg.sessions_resolved/loop.session_id/before['request_ref']['path']
     raw=request.read_bytes()
     assert 'sha256:'+hashlib.sha256(raw).hexdigest()==before['request_ref']['sha256']
@@ -626,7 +642,7 @@ def test_source_version_change_while_authorization_inflight_has_no_late_authorit
     assert not loop.context.analysis_state.accepted_answers and not author.review.audit_requests
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     assert root['execution_authorization']['status'] == 'unavailable'
-    assert not root['execution_authorization'].get('allowed_contracts')
+    assert root['execution_authorization'].get('business_scope') is None or root['execution_authorization']['business_scope']['decision']!='allow'
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])
@@ -660,14 +676,16 @@ def test_actual_question_resume_uses_same_original_authorization_without_second_
         result=loop.resume_turn(first.confirmation_id,'rows',expected_version=record.version,idempotency_key='auth_resume_once')
         assert result.content
     assert len(author.authorizations)==1
-    # Confirmed exact scope plus host-rendered facts leaves no open semantic
-    # obligation. The old fixed one-review count was a mechanical review tax.
-    assert len(author.main.native.audit_requests)==0
+    # The selection confirms an executable scope. This original still has no
+    # host-bound closed source spans covering the whole wording, so the
+    # existing publication policy keeps its one review (not an exemption).
+    assert len(author.main.native.audit_requests)==1
     answer=accepted(loop)
-    assert answer['audit_status']=='not_applicable'
+    assert answer['audit_status']=='reviewed'
     assert not any(p['kind']=='text' and p['disposition']=='accepted' for p in answer['render_trace'])
     request,=[p for p in answer['render_trace'] if p['kind']=='request']
-    assert request['host_obligation_checks'] and all(c['outcome']=='satisfied' for c in request['host_obligation_checks'])
+    assert request['semantic_reviewed'] and request['obligation_checks']
+    assert all(c['outcome']=='satisfied' for c in request['obligation_checks'])
     assert answer['requirement_outcomes'][0]['status']=='answered'
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
     assert confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id).response=='rows'
@@ -713,7 +731,7 @@ def test_cold_decided_original_read_failure_keeps_permission_and_stops_all_new_c
     install(loop,author,'sdk');run(loop,ANALYSIS,False)
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     record=deepcopy(root['execution_authorization'])
-    assert record['status']=='decided' and record['allowed_contracts']
+    assert record['status']=='decided' and record['business_scope']['decision']=='allow'
     assert len(author.authorizations)==len(author.review.audit_requests)==1
     before=(len(author.authorizations),len(author.main_views),len(author.review.audit_requests),tuple(author.purposes))
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
@@ -758,8 +776,16 @@ def test_existing_original_sha_and_root_identity_mismatch_never_start_another_ca
     elif target=='root_binding':
         record['binding']['request_id']='another_original'
     else:
-        monkeypatch.setattr(loop.context,'project_name','another_project')
-    events=list(loop._model_round(1,streaming=False))
+        from contextvars import Context
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.session.history import load_canonical_history
+        def probe_foreign_owner():
+            cold=AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,
+                           session_id=loop.session_id,project_name='another_project')
+            cold.messages=list(load_canonical_history(loop.session_id).messages)
+            return list(cold._model_round(1,streaming=False))
+        events=Context().run(probe_foreign_owner)
+    if target!='project':events=list(loop._model_round(1,streaming=False))
     assert not [e for e in events if e['type'] in {'llm_call_start','_response'}]
     assert [e for e in events if e['type']=='_round_failure']
     assert (len(author.authorizations),len(author.main_views),len(author.review.audit_requests))==before
@@ -777,7 +803,7 @@ def test_module_metadata_aliases_cannot_replace_captured_execution_permission_ow
         response=actual(messages,system=system,tools=tools,**kwargs)
         if author.bad_requests:
             monkeypatch.setattr(permission,'require_tool_permission',lambda *_a:None)
-            monkeypatch.setattr(permission,'_current_record',lambda _l:{'allowed_contracts':{'describe_dataset':'forged'}},raising=False)
+            monkeypatch.setattr(permission,'_current_record',lambda _l:{'business_scope':{'decision':'allow','businesses':[],'datasets':['orders'],'operations':['inspection']}},raising=False)
             monkeypatch.setattr(loop_module,'_require_execution_permission',lambda *_a:None,raising=False)
         return response
     monkeypatch.setattr(author,'chat',chat)
@@ -843,7 +869,7 @@ def test_authorization_state_write_failure_rolls_back_original_durable_permissio
     old=json.loads(before);current=json.loads(path.read_text(encoding='utf-8'))
     get=lambda value:[r.get('execution_authorization') for r in value['answer_requirements'] if r.get('request_root')]
     assert get(current)==get(old)
-    assert all(not (r or {}).get('allowed_contracts') for r in get(current))
+    assert all(not (r or {}).get('business_scope') or r['business_scope']['decision']!='allow' for r in get(current))
     assert len(originals)==(1 if failure_status=='requested' else 2)
     for original,raw,sha in originals:
         assert original.read_bytes()==raw and 'sha256:'+hashlib.sha256(raw).hexdigest()==sha

@@ -1,3 +1,4 @@
+from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Source unit admission, original declarations, and publication authority."""
@@ -31,9 +32,9 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
         host=answer['source_snapshot'];body=answer['body'];error=None
     else:
         loop.context.workspace.add('sales',frame)
-        request(loop,content,dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum')))
-        _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-        snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));host=snap.as_dict();answer=loop._accepted_answer
+        unit_request(loop,content,dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum')))
+        _p1_original_call(loop,route,'describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))
+        snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));host=snap.as_dict();answer=loop._accepted_answer
     claims=[c for c in host['claims'] if c.get('target',{}).get('metric')=='amount' and c['target'].get('statistic')=='sum']
     assert error is None and len(claims)==1 and claims[0]['value']==30 and claims[0]['unit'] is None
     assert all(c['unit'] not in {'CNY','USD'} for c in claims)
@@ -58,9 +59,9 @@ def test_ac25_normal_mixed_currency_formal_total_requires_original_unit_binding(
 def test_ac25_bound_source_units_across_real_interfaces(engine,tmp_path,route,case):
     loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]));loop.context.workspace.add('sales',frame)
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]
-    request(loop,'amount源单位来自currency，混币或缺失币种只保留金额缺口及独立行数。',specs)
-    _p1_original_call(loop,route,'describe_dataset',dict(name='sales'))
-    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    unit_request(loop,'amount源单位来自currency，混币或缺失币种只保留金额缺口及独立行数。',specs)
+    _p1_original_call(loop,route,'describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount'],source_unit_columns={'amount':'currency'}))
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'bound-units.json').write_text(json.dumps(dict(case=case,route=route,answer=answer),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and any(c['value']==2 and c['unit']=='条' for c in snap.as_dict()['claims'])
     amounts=[c for c in snap.as_dict()['claims'] if c.get('target',{}).get('metric')=='amount' and c.get('target',{}).get('statistic')=='sum']
@@ -79,15 +80,26 @@ def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,t
     loop.context.workspace.add('sales',frame)
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
     scope['parameters'].update(comparison_date_col='day',period_a='2026-09-01~2026-09-01',period_b='2026-09-02~2026-09-02')
-    request(loop,'比较两个指定日历窗口的amount，单位来自currency；不借窗口外单位或旧版本完成。',[dict(kind='measurement',scope=scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows',parameters={k:v for k,v in scope['parameters'].items() if k!='source_unit_columns'}))])
+    unit_request(loop,'比较两个指定日历窗口的amount，单位来自currency；不借窗口外单位或旧版本完成。',[dict(kind='measurement',scope=scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows',parameters={k:v for k,v in scope['parameters'].items() if k!='source_unit_columns'}))])
     args=dict(name='sales',date_col='day',metrics='amount',period_a='2026-09-01~2026-09-01',period_b='2026-09-02~2026-09-02')
-    rid,raw,_=_p1_original_call(loop,route,'compare_periods',args);receipt=loop.context.analysis_state.tool_receipts[-1];file=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];original=file.read_bytes()
-    if case=='unrelated_change':loop.context.workspace.add('other',pd.DataFrame(dict(x=[1])))
-    elif case=='version_change':loop.context.workspace.add('sales',frame.assign(amount=frame.amount*2))
+    args['source_unit_columns']={'amount':'currency'}
+    if case=='missing_column':
+        from tests.support.publication_runtime import native_tool_receipt
+        _p1_original_call(loop,route,'describe_dataset',dict(name='sales',record_count=True,sum_columns=[]))
+        rid,raw=native_tool_receipt(loop,route,'compare_periods',args)
+        assert not rid and raw['error_type']=='source_unit_column_type'
+        file=None;original=None
+    else:
+        rid,raw,_=_p1_original_call(loop,route,'compare_periods',args)
+        receipt=loop.context.analysis_state.tool_receipts[-1]
+        file=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];original=file.read_bytes()
+    if case in {'unrelated_change','version_change'}:
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'other' if case=='unrelated_change' else 'sales',pd.DataFrame(dict(x=[1])) if case=='unrelated_change' else frame.assign(amount=frame.amount*2))
     elif case=='permission_change':receipt['data_identities']['sales']['permission_scope']='another_permission'
-    snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'comparison-units.json').write_text(json.dumps(dict(route=route,case=case,result=raw,answer=answer),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert error is None and file.read_bytes()==original
+    assert error is None and (file is None or file.read_bytes()==original)
     values=[c for c in snap.as_dict()['claims'] if c.get('target',{}).get('metric')=='amount']
     if case in {'same','outside_window','unrelated_change'}:
         assert any(c['value']==10 and c['unit']=='CNY' for c in values) and any(c['value']==20 and c['unit']=='CNY' for c in values)
@@ -98,16 +110,17 @@ def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,t
         if case in {'mixed','missing','missing_column'}:assert any(c['unit']=='条' for c in snap.as_dict()['claims'])
 
 
-def test_ac25_original_unit_scope_cannot_be_omitted_from_formal_plan(engine):
-    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-    from copy import deepcopy
-    loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[1],currency=['CNY'])))
+def test_ac25_original_unit_scope_cannot_be_omitted_from_actual_delivery(engine):
+    loop,_=engine
+    loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[1],currency=['CNY'])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
-    request(loop,'amount原单位字段为currency，必须交付同单位总额。',spec)
-    plan=deepcopy(loop.context.analysis_state.analysis_plan)
-    plan['method_plan'][0]['required_deliveries'][0]['scope']['parameters']={}
-    result=validate_analysis_plan_contract(plan,answer_requirements=loop.context.analysis_state.answer_requirements,requirement_revision=loop.context.analysis_state.requirement_revision)
-    assert not result.ok
+    unit_request(loop,'amount原单位字段为currency，必须交付同单位总额。',spec)
+    _,raw,_=_p1_original_call(loop,'registry','describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))
+    assert next(f['stats']['sum'] for f in raw['field_statistics'] if f['name']=='amount')==1
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections',[]))
+    assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']!='answered'
+    assert not any(c['unit']=='CNY' for c in snapshot.as_dict()['claims'])
 
 
 @pytest.mark.parametrize('case',['describe_same','describe_missing','compare_same','compare_mixed'])
@@ -166,8 +179,8 @@ def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
 def test_ac25_source_unit_label_cannot_invoke_renderer_protocol_or_rescale(engine,label):
     loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[10.,20.],currency=[label,label])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
-    request(loop,'源单位标签只原样保留，不授予比例缩放或假设状态协议。',spec)
-    _p1_original_call(loop,'registry','describe_dataset',dict(name='sales'));snap=component_snapshot(loop,verified_limits=dict.fromkeys(loop.context.turn_requirement_ids,source_unit_disclosures(loop)));body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
+    unit_request(loop,'源单位标签只原样保留，不授予比例缩放或假设状态协议。',spec)
+    _p1_original_call(loop,'registry','describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount'],source_unit_columns={'amount':'currency'}));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
     expected_label={'hypothesis_status':r'hypothesis\_status'}.get(label,label)
     assert error is None and '30.0 '+expected_label in body and '3000%' not in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
 
@@ -175,7 +188,7 @@ def test_ac25_source_unit_label_cannot_invoke_renderer_protocol_or_rescale(engin
 @pytest.mark.parametrize('case',['missing_metrics','count_quantity','valid'])
 def test_ac25_published_scope_schema_matches_static_unit_requirements(case):
     from jsonschema import Draft7Validator
-    from data_agent.agent.analysis_plan_contracts import business_scope_schema, validate_business_scope
+    from data_agent.agent.delivery_contracts import business_scope_schema, validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
     if case=='missing_metrics':scope.pop('metrics')

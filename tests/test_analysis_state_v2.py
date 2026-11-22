@@ -121,7 +121,7 @@ class TestAnalysisSessionState:
         assert state.stage == "discover"
         assert state.data_state == "unknown"
         assert state.data_requirements == []
-        assert state.analysis_plan is None
+        assert 'analysis_plan' not in state.to_dict()
         assert state.analysis_spec is None
         assert state.evidence_records == []
         assert state.insight_records == []
@@ -163,7 +163,7 @@ class TestAnalysisSessionState:
     def test_from_dict_preserves_spec_without_minting_a_method_plan(self):
         d = {"session_id": "s1", "analysis_spec": {"goal": "legacy"}}
         state = AnalysisSessionState.from_dict(d, "s1")
-        assert state.analysis_plan is None
+        assert 'analysis_plan' not in state.to_dict()
         assert state.analysis_spec == {"goal": "legacy"}
 
     def test_touch_updates_timestamp(self):
@@ -202,20 +202,14 @@ class TestAddDataRequirement:
         assert state.goal == "new goal"
 
 
-class TestSetAnalysisPlan:
-    def test_sets_plan_and_transitions_to_plan_stage(self):
-        state = AnalysisSessionState(session_id="s1", stage="scope")
-        plan = state.set_analysis_plan({"goal": "analyze", "method_plan": []})
-        assert state.stage == "plan"
-        assert state.analysis_plan == plan
-        assert state.analysis_spec is None  # display advice never gains execution authority
+class TestAnalysisResearchSpec:
 
     def test_set_analysis_spec_same_behavior(self):
         state = AnalysisSessionState(session_id="s1", stage="scope")
         spec = state.set_analysis_spec({"goal": "analyze"})
         assert state.stage == "plan"
         assert state.analysis_spec == spec
-        assert state.analysis_plan is None
+        assert 'analysis_plan' not in state.to_dict()
 
 
 class TestAddEvidenceRecord:

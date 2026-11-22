@@ -6,23 +6,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
-CANONICAL_EVIDENCE_FIELDS = (
-    "plan_id",
-    "step_id",
-    "claim_key",
-    "claim",
-    "dataset",
-    "dataset_contract_id",
-    "method",
-    "tool_calls",
-    "result_summary",
-    "sample_size",
-    "limitations",
-    "confidence",
-    "evidence_requirement",
-    "measurements",
-)
-
 DERIVED_OPERATIONS = {
     "sum", "difference", "product", "ratio", "percent_change",
     "percentage_point_change",
@@ -41,17 +24,6 @@ MEASUREMENT_FIELDS = (
     "limitations",
 )
 
-NORMALIZED_EVIDENCE_TEXT_FIELDS = (
-    "plan_id",
-    "step_id",
-    "claim_key",
-    "dataset",
-    "dataset_contract_id",
-    "method",
-    "confidence",
-    "evidence_requirement",
-)
-
 NORMALIZED_MEASUREMENT_TEXT_FIELDS = (
     "metric",
     "definition",
@@ -62,16 +34,6 @@ NORMALIZED_MEASUREMENT_TEXT_FIELDS = (
     "method",
     "denominator",
 )
-
-
-def executable_evidence_schema() -> dict[str, Any]:
-    """Expose existing canonical presence requirements from their owner."""
-    return {"required": list(CANONICAL_EVIDENCE_FIELDS), "properties": {
-        **{name: {"description": "Required by the existing executable evidence contract."}
-           for name in CANONICAL_EVIDENCE_FIELDS},
-        "measurements": {"type": "array", "minItems": 1, "items": {
-            "type": "object", "required": list(MEASUREMENT_FIELDS),
-            "properties": {name: {} for name in MEASUREMENT_FIELDS}}}}}
 
 
 @dataclass
@@ -103,22 +65,11 @@ def _missing(value: Any) -> bool:
     return False
 
 
-def _slug(value: Any) -> str:
-    text = _text(value).strip().lower()
-    text = re.sub(r"[^a-z0-9]+", "_", text)
-    text = re.sub(r"_+", "_", text).strip("_")
-    return text or "unknown"
-
-
-def evidence_id_for(plan_id: Any, step_id: Any, claim_key: Any) -> str:
-    return f"ev_{_slug(plan_id)}_{_slug(step_id)}_{_slug(claim_key)}"
-
-
 def _error(error_type: str, message: str, **details: Any) -> EvidenceValidationResult:
     return EvidenceValidationResult(False, error_type=error_type, message=message, details=details)
 
 
-def validate_stage3c0b_measurement(
+def validate_measurement(
     measurement: Any,
     *,
     index: int = 0,
@@ -150,65 +101,6 @@ def validate_stage3c0b_measurement(
     return EvidenceValidationResult(True, record=normalized)
 
 
-def validate_stage3c0b_evidence(
-    record: Any,
-    *,
-    current_plan_id: str | None = None,
-) -> EvidenceValidationResult:
-    if not isinstance(record, dict):
-        return _error("invalid_evidence", "EvidenceRecord must be a JSON object.")
-
-    plan_id = _text(record.get("plan_id"))
-    current_plan = _text(current_plan_id)
-    if not current_plan or plan_id != current_plan:
-        return _error(
-            "evidence_outside_current_plan",
-            "EvidenceRecord plan_id does not match the current analysis plan.",
-            current_plan_id=current_plan,
-            record_plan_id=plan_id,
-        )
-
-    if "measurements" not in record or _missing(record.get("measurements")):
-        return _error(
-            "missing_measurements",
-            "Stage 3C0B EvidenceRecord requires non-empty canonical measurements.",
-            has_legacy_metrics=bool(record.get("metrics")),
-        )
-
-    missing = [
-        field_name
-        for field_name in CANONICAL_EVIDENCE_FIELDS
-        if field_name not in record or _missing(record.get(field_name))
-    ]
-    if missing:
-        return _error(
-            "missing_canonical_fields",
-            "Stage 3C0B EvidenceRecord is missing canonical fields.",
-            missing=missing,
-        )
-
-    measurements = record.get("measurements")
-    if not isinstance(measurements, list) or not measurements:
-        return _error(
-            "missing_measurements",
-            "Stage 3C0B EvidenceRecord requires a non-empty measurements list.",
-        )
-
-    arithmetic = validate_evidence_arithmetic(record)
-    if not arithmetic.ok:
-        return arithmetic
-    normalized = arithmetic.record
-    for field_name in NORMALIZED_EVIDENCE_TEXT_FIELDS:
-        if field_name in normalized:
-            normalized[field_name] = _text(normalized[field_name])
-    normalized["id"] = evidence_id_for(
-        normalized.get("plan_id"),
-        normalized.get("step_id"),
-        normalized.get("claim_key"),
-    )
-    return EvidenceValidationResult(True, record=normalized)
-
-
 def validate_evidence_arithmetic(record: dict[str, Any]) -> EvidenceValidationResult:
     """Validate candidate arithmetic without making its plan or values authoritative."""
     measurements = record.get("measurements")
@@ -216,7 +108,7 @@ def validate_evidence_arithmetic(record: dict[str, Any]) -> EvidenceValidationRe
         return _error("missing_measurements", "Evidence arithmetic requires canonical measurements.")
     normalized_measurements = []
     for index, measurement in enumerate(measurements):
-        validation = validate_stage3c0b_measurement(measurement, index=index)
+        validation = validate_measurement(measurement, index=index)
         if not validation.ok:
             return validation
         normalized_measurements.append(validation.record)
@@ -329,3 +221,6 @@ def validate_derived_measurements(
         normalized_item["result"] = format(expected, "f")
         normalized.append(normalized_item)
     return EvidenceValidationResult(True, record={"derived_measurements": normalized})
+def measurement_schema():
+    return {'type':'array','minItems':1,'items':{'type':'object','required':list(MEASUREMENT_FIELDS),
+        'properties':{name:{} for name in MEASUREMENT_FIELDS}}}

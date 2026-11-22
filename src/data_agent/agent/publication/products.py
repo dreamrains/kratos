@@ -261,30 +261,17 @@ from data_agent.agent.publication.facts import _artifact_target, _registered_art
 from data_agent.agent.publication.source_archives import _product_trust_gaps
 
 def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
-                     receipt_originals=None, _read_attempt=0, _task_requirements=None,
+                     receipt_originals=None, _read_attempt=0,
                      _with_rows=False, previous_checks=None, metadata_selection=None):
-    """Rebuild current products, or finish one task projection within the same read proof."""
+    """Rebuild current products within one complete source read proof."""
     claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
     measurements, native_checks, checked_frames = {}, {}, set()
     previous_checks = previous_checks or {}
     from data_agent.agent.operation_contracts import OPERATION_TOOLS, operation_requested
     from data_agent.agent.operation_effects import _operation_effect
-    from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
-    task_receipt_ids = set(receipt_originals) if _task_requirements is not None and receipt_originals is not None else None
-    if task_receipt_ids is not None and hypothesis_refs:
-        # A formal H fragment must see the same complete current business
-        # inventory as publication, including actual earlier-plan producers.
-        # Other task deliveries still use only their admitted execution proofs.
-        from data_agent.agent.request_requirements import business_receipt_current
-        businesses = {ref.get('business_requirement_id') for ref in hypothesis_refs}
-        related = {req['id'] for req in state.answer_requirements
-                   if req.get('lifecycle_status') == 'active' and req.get('business_requirement_id') in businesses}
-        inventory_ids = task_receipt_ids | {r['id'] for r in state.tool_receipts
-            if related.intersection(r.get('requirement_ids', ())) and business_receipt_current(state, r)}
-        receipts = (r for r in state.tool_receipts if r.get('id') in inventory_ids)
-    else:
-        receipts = (state.tool_receipts if receipt_originals is None else
-                    (original[1] for original in receipt_originals.values()))
+    from data_agent.agent.delivery_contracts import RESULT_FIELDS
+    receipts = (state.tool_receipts if receipt_originals is None else
+                (original[1] for original in receipt_originals.values()))
     for receipt in receipts:
         if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
@@ -332,9 +319,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     for _, receipt, result, binding in artifact_receipts:
         try:
             artifact_targets[result['artifact_path']] = _artifact_target(
-                session_id, receipt, result, binding, producer_products=(
-                    {rid: values for rid, values in measurements.items() if rid in task_receipt_ids}
-                    if task_receipt_ids is not None and receipt['id'] in task_receipt_ids else measurements))
+                session_id, receipt, result, binding, producer_products=measurements)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             gaps.append({'receipt_id': receipt['id'], 'reason': str(exc), 'code': getattr(exc, 'code', 'receipt_unavailable')})
     from data_agent.session.history import list_artifacts
@@ -355,7 +340,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     from data_agent.agent.publication.source_archives import begin_collect_read_proof
     excluded_claims,excluded_artifacts=set(),set()
     read_proof = begin_collect_read_proof(state, session_id, reuse=_read_attempt == 0,metadata_selection=metadata_selection)
-    from data_agent.agent.publication.deliveries import catalogue, project_deliveries
+    from data_agent.agent.publication.deliveries import catalogue
     rows = catalogue(claims, artifacts, effects, state=state)
     try:
         for row, gap, scope in _product_trust_gaps(state, rows, read_proof=read_proof):
@@ -369,21 +354,6 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         claims = [c for c in claims if c['id'] not in excluded_claims]
         artifacts = [a for a in artifacts if a['id'] not in excluded_artifacts]
         rows = _restrict_catalogue(rows, claims, artifacts, effects)
-        if _task_requirements is not None:
-            task_claims, task_artifacts, task_effects, task_rows = claims, artifacts, effects, rows
-            if task_receipt_ids is not None:
-                task_claims = [c for c in claims if c['basis_refs'][0]['receipt_id'] in task_receipt_ids]
-                task_artifacts = [a for a in artifacts if a.get('target', {}).get('receipt_id') in task_receipt_ids]
-                task_effects = [e for e in effects if e['receipt_id'] in task_receipt_ids]
-                task_rows = _restrict_catalogue(rows, task_claims, task_artifacts, task_effects)
-            _, task_projection = project_deliveries(
-                _task_requirements, task_claims, task_artifacts, effects=task_effects,
-                product_gaps=gaps, _trust_read_proof=read_proof, rows=task_rows,
-                metadata_selection=metadata_selection,
-            )
-            from .accepted_answers import reviewed_hypothesis_deliveries
-            task_projection.update(reviewed_hypothesis_deliveries(
-                state, session_id, _task_requirements, claims, gaps, rows=rows))
         # The final fence covers all groups used by both read-only stages.
         stable = read_proof.finish()
     finally:
@@ -392,13 +362,11 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         # Discard ALL first-pass products and gaps. Rebuild the same original
         # interface once with ordinary reads, still followed by a fresh fence.
         # This repeats no tool, Provider call or persistence transaction.
-        if _read_attempt == 0 and _task_requirements is None:
+        if _read_attempt == 0:
             return collect_products(state, session_id, receipt_ids=receipt_ids,
                                     hypothesis_refs=hypothesis_refs, _read_attempt=1, _with_rows=_with_rows,
                                     previous_checks=previous_checks,metadata_selection=metadata_selection)
         raise ContractError('source_trust_changed', '来源证明在只读快照构造期间持续变化，未交付复用结果。')
-    if _task_requirements is not None:
-        return task_projection
     products = claims, artifacts, gaps, _product_identities(claims, artifacts, effects), effects
     return (*products, rows, native_checks) if _with_rows else products
 

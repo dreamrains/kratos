@@ -527,13 +527,6 @@ def hypothesis_text(part, decision):
 
 
 def effect_text(effect):
-    if effect['object']['kind']=='task':
-        labels={'task_create':'已创建任务','task_get':'已读取任务','task_update':'任务更新结果'}
-        text=labels[effect['action']]+'：'+'；'.join(str(t['id'])+' '+t['subject']+'（'+t['status']+'）'+
-            ('；'+(t['result_summary'] if isinstance(t['result_summary'], str) else encode(t['result_summary']))
-             if t['result_summary'] != '' else '') for t in effect['object']['identity']['tasks'])
-        if effect.get('completion_gap'):text+='；'+effect['completion_gap']['reason']
-        return text+'；'+effect['details']['boundary']
     if effect['action'] in {'record_data_requirement','record_analysis_spec','record_evidence_record'}:
         label={'record_data_requirement':'数据需求记录','record_analysis_spec':'分析说明记录',
                'record_evidence_record':'研究备注记录'}[effect['action']]

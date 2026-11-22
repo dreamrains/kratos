@@ -11,27 +11,18 @@ import pytest
 
 from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
 from data_agent.agent.loop import AgentLoop
-from data_agent.session.task_manager import TaskManager
 from data_agent.session.workspace import Workspace, workspace
 
-from tests.support.workspace_scope import (
-    _bind_manager,
-    _isolate_global_task_manager,
-    _stage3c0b_task,
-)
+from tests.support.scoped_context import scoped_context, _isolate_workspace_storage
 
 
 def test_scoped_proxy_hides_unbound_dataset_and_returns_read_copies(tmp_path, monkeypatch):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     store = Workspace()
     store.add("bound", pd.DataFrame({"value": [1]}))
     store.add("secret", pd.DataFrame({"token": [9876]}))
     ctx = AgentContext(session_id="s1", workspace=store)
 
-    with use_agent_context(ctx):
-        ctx.refresh_workspace_scope()
+    with scoped_context(ctx,phase="execution"):
         assert set(workspace.list_datasets()) == {"bound"}
         assert workspace.exists("bound") is True
         assert workspace.exists("secret") is False
@@ -43,27 +34,9 @@ def test_scoped_proxy_hides_unbound_dataset_and_returns_read_copies(tmp_path, mo
         assert workspace.get("bound").loc[0, "value"] == 1
 
 
-def test_synthesis_hides_all_raw_details_and_blocks_writes(tmp_path, monkeypatch):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"], mode="synthesis")
-    _bind_manager(monkeypatch, manager)
-    store = Workspace()
-    store.add("bound", pd.DataFrame({"secret_column": [9876]}))
-
-    with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        ctx.refresh_workspace_scope()
-        assert workspace.list_datasets() == {}
-        assert workspace.get("bound") is None
-        assert workspace.get_metadata("bound") == {}
-        assert workspace.get_transform_log() == []
-        assert workspace.add("new", pd.DataFrame({"x": [1]})) == "Error: synthesis_cannot_mutate_raw_data"
-        assert store.get("new") is None
-
-
 @pytest.mark.parametrize(
     ("mode", "status", "write_error"),
     [
-        ("synthesis", "in_progress", "Error: synthesis_cannot_mutate_raw_data"),
         ("single", "pending", "Error: error_cannot_mutate_raw_data"),
     ],
 )
@@ -74,15 +47,11 @@ def test_public_context_workspace_cannot_bypass_synthesis_or_error_scope(
     status,
     write_error,
 ):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["secret"], mode=mode, status=status)
-    _bind_manager(monkeypatch, manager)
     store = Workspace()
     store.add("secret", pd.DataFrame({"secret_column": [9876]}))
     store.set_metadata("secret", "context", "private context")
 
-    with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        ctx.refresh_workspace_scope()
+    with scoped_context(AgentContext(session_id="s1", workspace=store),phase="error") as ctx:
         public_workspace = get_current_context().workspace
         assert not isinstance(public_workspace, Workspace)
         assert public_workspace.get("secret") is None
@@ -120,7 +89,6 @@ def test_receipt_identity_check_survives_narrower_task_scope_without_exposing_da
 @pytest.mark.parametrize(
     ("mode", "status", "write_error"),
     [
-        ("synthesis", "in_progress", "Error: synthesis_cannot_mutate_raw_data"),
         ("single", "pending", "Error: error_cannot_mutate_raw_data"),
     ],
 )
@@ -133,14 +101,10 @@ def test_opaque_workspace_capability_operations_still_enforce_scope(
 ):
     import data_agent.session.workspace as workspace_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["secret"], mode=mode, status=status)
-    _bind_manager(monkeypatch, manager)
     store = Workspace()
     store.add("secret", pd.DataFrame({"secret_column": [9876]}))
 
-    with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        ctx.refresh_workspace_scope()
+    with scoped_context(AgentContext(session_id="s1", workspace=store),phase="error") as ctx:
         token = workspace_module._bind_workspace_store(None, None)
         get_operation = getattr(workspace_module, "_workspace_get_operation", None)
         add_operation = getattr(workspace_module, "_workspace_add_operation", None)
@@ -176,7 +140,7 @@ def test_planning_exposes_schema_quality_and_bounded_preview_only(monkeypatch):
 
 
 @pytest.mark.parametrize("surface", ["public", "opaque"])
-@pytest.mark.parametrize("phase", ["planning", "synthesis", "error"])
+@pytest.mark.parametrize("phase", ["planning", "error"])
 def test_restricted_scope_blocks_every_workspace_mutator_and_persistence(
     tmp_path,
     monkeypatch,
@@ -261,9 +225,6 @@ def test_execution_scope_blocks_project_identity_mutations(
     import data_agent.object_manager as object_manager_module
     import data_agent.session.workspace as workspace_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     monkeypatch.setattr(
         object_manager_module,
         "get_object_manager",
@@ -273,8 +234,7 @@ def test_execution_scope_blocks_project_identity_mutations(
     store.add("bound", pd.DataFrame({"visible": [1]}))
     store.add("secret", pd.DataFrame({"token": [9876]}))
 
-    with use_agent_context(AgentContext(session_id="s1", project_name="", workspace=store)) as ctx:
-        ctx.refresh_workspace_scope()
+    with scoped_context(AgentContext(session_id="s1", project_name="", workspace=store)) as ctx:
         if surface == "public":
             result = (
                 workspace.set_project("other-project")
@@ -382,16 +342,22 @@ def test_execution_save_meta_serializes_only_scope_approved_dataset_details(
 
 
 def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     loop = AgentLoop(client=object(), session_id="s1")
     monkeypatch.setattr(loop, "_build_retrieval_query", lambda messages: "")
     loop.context.workspace.add("bound", pd.DataFrame({"visible": [1]}))
     loop.context.workspace.add("secret", pd.DataFrame({"hidden_column": [9876]}))
 
+    from tests.support.publication_runtime import kernel_request_frame
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
+    from data_agent.llm.client import ToolCall
     with use_agent_context(loop.context):
-        loop.context.refresh_workspace_scope()
+        kernel_request_frame(loop,['preview_data'],'仅读取 bound 的一行预览。')
+        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted="all",business_scope={
+            'decision':'allow','businesses':[],'datasets':['bound'],'operations':['inspection'],'parameter_limits':[],
+            'allow_derived_datasets':False,'files':[]})
+        authorize_once(loop,proposed=[ToolCall('preview','preview_data',{'name':'bound','n':1})])
+        require_tool_permission(loop,'preview_data',{'name':'bound','n':1})
         profile = loop._build_system_prompt()
         meta = loop._build_session_meta()
 
@@ -401,36 +367,52 @@ def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
 
 
 def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundary(tmp_path,monkeypatch):
-    manager=TaskManager(tasks_dir=tmp_path/"tasks")
-    _stage3c0b_task(manager,datasets=["left","right"],mode="independent")
-    _bind_manager(monkeypatch,manager)
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
+    from data_agent.tools.data_io import _record_trust_workflow
     store=Workspace()
-    for name in ["left","right","secret"]:store.add(name,pd.DataFrame({"value":[1]}))
-    store.derive_multi(["left","secret"],"foreign",pd.DataFrame({"value":[9876]}),expression="foreign join")
-    loop=AgentLoop(client=object(),session_id="s1");loop.context.workspace=store
-    with loop._AgentLoop__context_operation("use"):
-        loop._AgentLoop__context_operation("refresh")
-        assert not workspace.derive_multi(["left","right"],"joined",pd.DataFrame({"value":[2]}),expression="left + right").startswith("Error:")
-        assert not workspace.derive("joined","child",pd.DataFrame({"value":[3]}),expression="joined + 1").startswith("Error:")
-        assert workspace.get("child")["value"].tolist()==[3]
-        assert workspace.get("foreign") is None and workspace.get("secret") is None
-        assert workspace.derive_multi(["left","secret"],"forged",pd.DataFrame({"value":[9876]}),expression="unauthorized").startswith("Error:")
-        workspace.set_metadata("child","quality",{"checked":True})
-        assert workspace.get_metadata("child","quality")=={"checked":True}
-        store.add("right",pd.DataFrame({"value":[99]}))
-        assert workspace.get("joined") is None and workspace.get("child") is None
+    for name in ['left','right','secret']:store.add(name,pd.DataFrame({'key':[1],'value':[1]}))
+    store.derive_multi(['left','secret'],'foreign',pd.DataFrame({'value':[9876]}),expression='foreign join')
+    loop=AgentLoop(client=object(),session_id='s1');loop.context.workspace=store
+    with use_agent_context(loop.context):
+        kernel_request_frame(loop,['transform_data','derive_field'])
+        for name in ['left','right']:
+            _record_trust_workflow(session_id='s1',state=loop.context.analysis_state,dataset=name,
+                df=store.get(name),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        permission={'decision':'allow','businesses':[],'datasets':['left','right'],'operations':['transformation','inspection'],
+            'parameter_limits':[],'allow_derived_datasets':True,'files':[]}
+        author=FixedAuthorizationClient(permitted='all',business_scope=permission)
+        loop.auxiliary_llm_client=author
+        merge={'name':'left','other_name':'right','operation':'merge','merge_on':'key','save_as':'joined'}
+        authorize_once(loop,proposed=[ToolCall('join','transform_data',merge)])
+        rid,result=native_tool_receipt(loop,'automatic','transform_data',merge)
+        assert rid and 'error' not in result,result
+        rid,result=native_tool_receipt(loop,'automatic','derive_field',
+            {'name':'joined','field_name':'value','expression':'value_x + value_y + 1'})
+        assert rid and 'error' not in result,result
+        require_tool_permission(loop,'describe_dataset',{'name':'joined_value'})
+        assert workspace.get('joined_value')['value'].tolist()==[3]
+        assert workspace.get('foreign') is None and workspace.get('secret') is None
+        assert workspace.derive_multi(['left','secret'],'forged',pd.DataFrame({'value':[9876]}),expression='unauthorized').startswith('Error:')
+        workspace.set_metadata('joined_value','quality',{'checked':True})
+        assert workspace.get_metadata('joined_value','quality')=={'checked':True}
+        assert len(author.requests)==1
+    store.add('right',pd.DataFrame({'key':[1],'value':[99]}))
+    with use_agent_context(loop.context):
+        with pytest.raises(ContractError):require_tool_permission(loop,'describe_dataset',{'name':'joined_value'})
 
 
 @pytest.mark.parametrize("surface", ["public", "opaque"])
 def test_execution_cannot_call_file_installation_to_replace_or_widen_datasets(tmp_path, monkeypatch, surface):
     import data_agent.session.workspace as module
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"]); _bind_manager(monkeypatch, manager)
     store = Workspace(); frame = pd.DataFrame({"amount": [1]})
     store.add("bound", frame); store.add("unrelated", pd.DataFrame({"secret": [999]}))
     before = copy.deepcopy(store.list_datasets())
-    with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        ctx.refresh_workspace_scope(); assert ctx.workspace_scope.phase == "execution"
+    with scoped_context(AgentContext(session_id="s1", workspace=store),phase="execution") as ctx:
+        assert ctx.workspace_scope.phase == "execution"
         with pytest.raises(ValueError, match="file_ingestion_requires_ingestion_scope"):
             if surface == "public": workspace.install_loaded_data("bound", frame, frame, {"kind": "file_input"}, "copy", True)
             else: module._workspace_operation(module._bind_workspace_store(None, None), "install_loaded_data", "bound", frame, frame, {"kind": "file_input"}, "copy", True)
@@ -443,8 +425,6 @@ def test_host_snapshot_rehydration_keeps_scope_and_rejects_unowned_or_changed_da
     from data_agent.config import get_config
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"]); _bind_manager(monkeypatch, manager)
     producer = Workspace(); frame = pd.DataFrame({"amount": [7, 13, 22]})
     target = "bound" if case == "overwrite" else "saved"
     producer.add(target, frame, source_origin={"kind": "sql_query", "source_id": "frozen", "query_sha256": "frozen"})
@@ -467,8 +447,8 @@ def test_host_snapshot_rehydration_keeps_scope_and_rejects_unowned_or_changed_da
             original(*a, **kw)
             raise RuntimeError("injected restore metadata failure")
         monkeypatch.setattr(Workspace, "set_metadata", fail)
-    with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        ctx.refresh_workspace_scope(); scope = ctx.workspace_scope
+    with scoped_context(AgentContext(session_id="s1", workspace=store),phase="execution") as ctx:
+        scope = ctx.workspace_scope
         assert scope.phase == "execution"
         assert workspace.get("saved") is None
         if case == "rollback":

@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_necessary_scope import scope_request, effective, answer
+from tests.test_necessary_scope import scope_request, effective, answer, withdraw_original
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt, kernel_request_frame
 from data_agent.agent.confirmation.models import UserConfirmationRequired
 from data_agent.agent.publication.contracts import ContractError
@@ -21,6 +21,13 @@ _ORIGINAL='计算orders全部记录数及amount均值；同时说明原数据和
 _BEFORE={'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}
 _AFTER={**_BEFORE,'parameters':{'start_date':'2026-09-07','end_date':'2026-09-12','filters':{'date_column':'day'}}}
 _CHANGE='将原amount均值改为2026-09-07至2026-09-12；撤回全表记录数，其他原义务和历史保持。'
+
+
+def _original_business(loop):
+    rows=[r['id'] for r in loop.context.analysis_state.answer_requirements
+        if r.get('request_root') and r['original_text']==_ORIGINAL]
+    assert len(rows)==1
+    return rows[0]
 
 
 def _offer(loop, before=None, after=None):
@@ -44,8 +51,7 @@ def _setup(engine):
     loop,cfg,_,_,_=scope_request(engine,content=_ORIGINAL)
     initial=deepcopy(loop.context.analysis_state.answer_requirements)
     native_operation_request(loop,_CHANGE,['withdraw_current_analysis','ask_user_question'])
-    rid,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{
-        'scope':{'datasets':['orders'],'quantity':'rows'}})
+    rid,result=withdraw_original(loop,_original_business(loop),{'datasets':['orders'],'quantity':'rows'})
     assert rid and result['status']=='withdrawn',result
     frame,proposal=_offer(loop)
     return loop,cfg,frame,proposal,initial
@@ -187,7 +193,7 @@ def test_same_card_reuses_once_and_later_change_must_name_latest_selected_before
     assert len(confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records)==1
     native_operation_request(loop,'只将已选9月7日至12日均值改为9月1日至6日；其他原义务和历史保持。',
         ['continue_analysis','ask_user_question'])
-    rid,result=native_tool_receipt(loop,'registry','continue_analysis',{})
+    rid,result=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':_original_business(loop)})
     assert rid and result['status']=='continued'
     after={**_BEFORE,'parameters':{'start_date':'2026-09-01','end_date':'2026-09-06','filters':{'date_column':'day'}}}
     frame,bad=_offer(loop,before=_BEFORE,after=after)
@@ -239,29 +245,25 @@ def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_
     # No prior scope card exists here. Preserve the whole original text and
     # the real interpretation execution declaration without promoting it to
     # a necessary scope. True typed v2 siblings remain in their full matrix.
-    sibling,=declare_goal_deliveries(loop,[(old['id'],'interpretation',{})])
-    original_execution_plan=deepcopy(loop.context.analysis_state.analysis_plan)
-    assert sibling in [d for step in original_execution_plan['method_plan'] for d in step['required_deliveries']]
+    original_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     import hashlib
-    from data_agent.session.history import list_artifacts
-    own=(cfg.sessions_resolved/loop.session_id).resolve();prefix='sessions/'+loop.session_id+'/'
+    own=(cfg.sessions_resolved/loop.session_id).resolve()
     originals=[]
-    for registered in list_artifacts(loop.session_id):
-        if registered['type']!='analysis_plan':continue
-        assert registered['path'].startswith(prefix)
-        path=(own/registered['path'][len(prefix):]).resolve()
-        assert path.is_relative_to(own/'analysis_flow')
-        plan_raw=path.read_bytes()
-        assert 'sha256:'+hashlib.sha256(plan_raw).hexdigest()==registered['sha256']
-        if json.loads(plan_raw)==original_execution_plan:originals.append((deepcopy(registered),path,plan_raw))
-    assert len(originals)==1
-    registered_plan,plan_path,registered_raw=originals[0]
+    for receipt in original_receipts:
+        ref=receipt['execution_binding_ref'];path=(own/ref['path']).resolve()
+        assert path.is_relative_to(own/'tool_outputs')
+        raw=path.read_bytes()
+        assert ref['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+        value=json.loads(raw)
+        assert value['method']==receipt['tool_name'] and value['method_parameters']==receipt['arguments']
+        originals.append((path,raw))
+    assert originals and len(originals)==len(original_receipts)
     native_operation_request(loop,'只撤回orders的amount均值（2026-09-07至2026-09-12）；保留orders的amount均值（2026-09-01至2026-09-06）及原解释义务。',
         ['withdraw_current_analysis'])
-    rid,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{'scope':deepcopy(_AFTER)})
+    rid,result=withdraw_original(loop,_original_business(loop),deepcopy(_AFTER))
     assert rid and result['status']=='withdrawn',result
     from data_agent.agent.request_context import current_request_root
-    assert current_request_root(loop.context.analysis_state,loop.messages)['execution_authorization']['allowed_contracts']
+    assert current_request_root(loop.context.analysis_state,loop.messages)['execution_authorization']['business_scope']['decision']=='allow'
     history=load_canonical_history(loop.session_id)
     projected=effective(loop)
     entry=next(e for r in projected for e in r.get('recorded_scope_amendments',[])
@@ -281,11 +283,8 @@ def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_
         assert not any(d['id']==derived[0]['id'] for r in result for d in r.get('necessary_deliveries',[]))
         original=next(r for r in result if r['id']==old['id'])
         assert original['original_text']==_ORIGINAL
-        assert not any(d['id']==sibling['id'] for d in original.get('necessary_deliveries',[]))
-        assert loop.context.analysis_state.analysis_plan==original_execution_plan
-        assert registered_plan in list_artifacts(loop.session_id)
-        assert plan_path.read_bytes()==registered_raw
-        assert 'sha256:'+hashlib.sha256(registered_raw).hexdigest()==registered_plan['sha256']
+        assert loop.context.analysis_state.tool_receipts[:len(original_receipts)]==original_receipts
+        assert all(path.read_bytes()==raw for path,raw in originals)
         assert not any(r.get('recorded_scope_amendments') or r.get('confirmed_necessary_scope') for r in result)
     malformed=deepcopy(projected)
     next(r for r in malformed if r['id']==owner['id'])['recorded_scope_amendments']=[{'unknown_cache':True}]
@@ -347,7 +346,7 @@ def _selected_amendment_native_mean(engine):
     selected=answer(loop,active,'confirm_amendment')
     root, ((_, continued), (produced, result), (described, detail)) = _run_filter_actions(loop,
         '继续同一orders业务，按已选日期范围生成子表，并报告子表amount均值。', [
-            ('continue_analysis', {}),
+            ('continue_analysis', {'task_id':_original_business(loop)}),
             ('transform_data', {'name':'orders','operation':'filter',
                 'condition':"day >= '2026-09-07' and day <= '2026-09-12'",'save_as':'orders_selected_window'}),
             ('describe_dataset', {'name':'orders_selected_window','record_count':True,'sum_columns':['amount']})])
@@ -392,7 +391,6 @@ def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope
         result=original_matches(delivery,row,expected,explicit=explicit)
         calls.append({'delivery_id':delivery['id'],'delivery':deepcopy(delivery),
             'row_id':row['id'],'row_kind':row['kind'],'declared_delivery_ids':deepcopy(row['declared_delivery_ids']),
-            'requires_execution_binding':row.get('requires_execution_binding',False),
             'explicit':explicit,'matched':result})
         return result
     with monkeypatch.context() as patch:
@@ -417,7 +415,7 @@ def test_selected_amendment_need_ownership_comes_from_real_store_not_cached_scop
     assert cold==proof  # Own-session Store replay only, not a cold-frame grant.
     store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     before_events=store.events_path.read_bytes();before_snapshot=store.snapshot_path.read_bytes()
-    before_requirements=deepcopy(state.answer_requirements);before_receipts=deepcopy(state.tool_receipts);before_plan=deepcopy(state.analysis_plan)
+    before_requirements=deepcopy(state.answer_requirements);before_receipts=deepcopy(state.tool_receipts)
     positive=_observe_amendment_projection(monkeypatch,state,owner,mean)
     (tmp_path/'selected-amendment-positive.json').write_text(json.dumps(positive,ensure_ascii=False,indent=2),encoding='utf-8')
     assert positive['owner_proof_reads'] and len(positive['owner_proof_reads'])==1
@@ -451,7 +449,7 @@ def test_selected_amendment_need_ownership_comes_from_real_store_not_cached_scop
             else:absent.rename(store.events_path)
     assert _read_amendment_ownership(state,history)==proof
     assert store.events_path.read_bytes()==before_events and store.snapshot_path.read_bytes()==before_snapshot
-    assert state.answer_requirements==before_requirements and state.tool_receipts==before_receipts and state.analysis_plan==before_plan
+    assert state.answer_requirements==before_requirements and state.tool_receipts==before_receipts
 
 
 def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_subject(engine,monkeypatch,tmp_path):
@@ -469,7 +467,7 @@ def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_
     assert positive['projection'][delivery['id']]['claim_ids']==[mean['id']]
     store=confirmation_runtime.confirmation_service(loop)._store(loop.session_id)
     before_events=store.events_path.read_bytes();before_snapshot=store.snapshot_path.read_bytes()
-    before_requirements=deepcopy(state.answer_requirements);before_receipts=deepcopy(state.tool_receipts);before_plan=deepcopy(state.analysis_plan)
+    before_requirements=deepcopy(state.answer_requirements);before_receipts=deepcopy(state.tool_receipts)
     evidence={'positive':positive,'negative_cases':[]}
     for fault in ('sibling','different_window','full_parent','business','current_identity','delivery_owner','label'):
         changed=deepcopy(owner);changed_delivery=deepcopy(delivery)
@@ -513,18 +511,6 @@ def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_
     assert ordinary_observation['matches'] and all(row['explicit'] is False and row['matched'] is False
         for row in ordinary_observation['matches'])
     assert not ordinary_observation['projection'][ordinary_delivery['id']]['claim_ids']
-    # Narrow pure row controls preserve the old declaration gate. They make no
-    # claim about executing an operation or proving an arbitrary Python method.
-    python_row=deepcopy(original_row);python_row['requires_execution_binding']=True
-    python_accepted=matches(delivery,python_row,expected,explicit=True)
-    operation_row=deepcopy(original_row);operation_row['kind']='operation'
-    operation_delivery=deepcopy(delivery);operation_delivery['kind']='operation'
-    operation_delivery['scope']={'datasets':['orders'],'operation':{'action':effect['action'],'arguments':effect['arguments']}}
-    operation_accepted=matches(operation_delivery,operation_row,expected,explicit=True)
-    evidence['old_declaration_controls']={'python_requires_execution_binding':python_accepted,
-        'operation_requires_original_declaration':operation_accepted,'scope':'Pure original matches declaration gate only; no native method claim'}
-    (tmp_path/'selected-amendment-boundaries.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
-    assert not python_accepted and not operation_accepted
     assert _read_amendment_ownership(state,load_canonical_history(loop.session_id))==proof
     assert store.events_path.read_bytes()==before_events and store.snapshot_path.read_bytes()==before_snapshot
-    assert state.answer_requirements==before_requirements and state.tool_receipts==before_receipts and state.analysis_plan==before_plan
+    assert state.answer_requirements==before_requirements and state.tool_receipts==before_receipts

@@ -25,33 +25,31 @@ def source(tmp_path, monkeypatch):
     cfg = get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    from data_agent.session.task_manager import task_manager
-    monkeypatch.setattr(task_manager,"_dir",cfg.workspace_resolved/"tasks")
-    monkeypatch.setattr(task_manager,"_next_id_val",0)
-    workspace = Workspace()
-    workspace.add("orders",pd.DataFrame({"amount":[10]*12}))
-    state = AnalysisSessionState("s1")
-    payload = {"rows":12,"total":120,"groups":[{"name":"D","amount":999}]}
-    path = cfg.sessions_resolved/"s1"/"tool_outputs"/"tr1_detail.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
-    receipt = {"id":"tr1","tool_name":"describe_dataset","tool_call_id":"call1",
-               "dataset_refs":["orders"],"data_identities":{"orders":workspace.get_data_identity("orders")},
-               "detail_ref":{"path":"tool_outputs/tr1_detail.json","sha256":_sha(path.read_text(encoding="utf-8"))},
-               "structured_result_sha256":_sha(json.dumps(payload,sort_keys=True,ensure_ascii=False,default=str))}
-    state.tool_receipts = [receipt]
-    ctx = AgentContext(session_id="s1",workspace=workspace,analysis_state=state)
-    with use_agent_context(ctx):
-        yield ctx,receipt,payload,path
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.tools import discover_tools
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    discover_tools()
+    loop=AgentLoop(client=object(),session_id='s1')
+    loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12,'group_amount':[999]*12}))
+    with use_agent_context(loop.context):
+        loop.context.workspace.persist_dataset('s1','orders')
+        loop.context.workspace.save_meta('s1')
+        native_operation_request(loop,'报告 orders 的 amount 合计与 group_amount 当前原值。',['describe_dataset'])
+        rid,payload=native_tool_receipt(loop,'registry','describe_dataset',
+            {'name':'orders','record_count':True,'sum_columns':['amount','group_amount']})
+        assert rid,payload
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+        path=cfg.sessions_resolved/'s1'/receipt['detail_ref']['path']
+        yield loop.context,receipt,payload,path
 
 
-def resolve(*, path=("total",), session_id="s1", receipt_id="tr1"):
+def resolve(*, path=("field_statistics",0,"stats","sum"), session_id="s1", receipt_id=None):
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.native import _claim
 
+    from data_agent.agent.context import get_current_context
+    if receipt_id is None:receipt_id=get_current_context().analysis_state.tool_receipts[0]['id']
     _, receipt, value, binding = load_receipt_result(session_id=session_id, receipt_id=receipt_id)
-    # The saved fixture predates native product contracts. Select its known
-    # output for the component witness after the actual original reader runs.
     for key in path:
         value = value[key]
     return _claim(receipt, dict(binding, session_id=session_id), path, value, "当前金额合计")
@@ -60,10 +58,10 @@ def resolve(*, path=("total",), session_id="s1", receipt_id="tr1"):
 def test_fact_resolver_reloads_exact_scalar_and_group_from_receipt(source):
     ctx,receipt,_,_ = source
     scalar = resolve()
-    grouped = resolve(path=("groups",0,"amount"))
+    grouped = resolve(path=("field_statistics",1,"stats","min"))
     assert scalar["value"] == 120 and scalar["unit"] is None
     assert grouped["value"] == 999
-    assert scalar["basis_refs"][0]["receipt_id"] == "tr1"
+    assert scalar["basis_refs"][0]["receipt_id"] == receipt["id"]
     assert scalar["basis_refs"][0]["result_sha256"] == receipt["structured_result_sha256"]
     assert scalar["basis_refs"][0]["data_identities"] == {"orders":ctx.workspace.get_data_identity("orders")}
 
@@ -85,7 +83,7 @@ def test_fact_resolver_rejects_unbound_or_stale_sources(source,fault):
     if fault == "foreign_path": receipt["detail_ref"]["path"] = "sessions/other/tool_outputs/tr1_detail.json"
     if fault == "missing_field": kwargs["path"] = ("cost",)
     if fault == "nonfinite":
-        payload["total"] = float("nan")
+        payload["field_statistics"][0]["stats"]["sum"] = float("nan")
         path.write_text(json.dumps(payload),encoding="utf-8")
         receipt["detail_ref"]["sha256"] = _sha(path.read_text(encoding="utf-8"))
         receipt["structured_result_sha256"] = _sha(json.dumps(payload,sort_keys=True,ensure_ascii=False,default=str))
@@ -96,10 +94,10 @@ def test_fact_resolver_rejects_unbound_or_stale_sources(source,fault):
 def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.service import PublicationService
-    ctx,_,_,_ = source
+    ctx,receipt,_,_ = source
     fact = resolve()
     snap = freeze_host_snapshot(session_id="s1",turn_id="t1",history_revision=1,requirement_revision=1,
-        mode="analysis",plan_id="plan1",uses_result_context=True,
+        mode="analysis",uses_result_context=True,
         claims=[fact],artifacts=[],data_identities={"orders":ctx.workspace.get_data_identity("orders")},
         requirements=[{"id":"r1","text":"当前金额合计","source_turn":"user1","claim_ids":[fact['id']],
                        "open_purposes":[],"artifact_ids":[],"gap":None,"withdrawn":False}])
@@ -107,17 +105,17 @@ def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
                     "sections":[{"requirement_ids":["r1"],"parts":[{"kind":"claim","ref":fact['id']}]}]})
     answer=compose_component(PublicationService(snap), sections=_component_json.loads(raw).get('sections', [])).as_dict()
     assert "120" in answer["body"] and "单位未知" in answer["body"]
-    assert answer["source_snapshot"]["claims"][0]["basis_refs"][0]["receipt_id"] == "tr1"
+    assert answer["source_snapshot"]["claims"][0]["basis_refs"][0]["receipt_id"] == receipt["id"]
     assert answer["requirement_outcomes"][0]["status"] == "answered"
 
 
 @pytest.mark.parametrize("fault", ["wrong_digest","missing","other_session","foreign_path","traversal","symlink"])
 def test_artifact_resolver_checks_exact_owned_file_before_publication(source, fault):
     from data_agent.agent.publication.facts import resolve_artifact
-    ctx,_,_,_ = source
+    ctx,receipt,_,_ = source
     cfg = get_config()
     path = cfg.sessions_resolved/"s1"/"charts"/"current chart.json"
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"data":[]}',encoding="utf-8")
     reference = "charts/current chart.json"
     sha = "sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()
@@ -139,7 +137,7 @@ def test_artifact_resolver_checks_exact_owned_file_before_publication(source, fa
         resolve_artifact(**kwargs)
 
 
-@pytest.mark.parametrize("phase", ["planning","execution","synthesis"])
+@pytest.mark.parametrize("phase", ["planning","execution","error"])
 def test_current_receipt_resolves_under_restricted_scope_without_raw_data_access(source, phase):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     ctx,receipt,_,_ = source

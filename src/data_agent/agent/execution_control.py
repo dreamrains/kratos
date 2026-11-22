@@ -22,15 +22,12 @@ class BudgetExceeded(RuntimeError):
         return self.code in {"tool_calls", "elapsed_time", "fallback_calls", "repeated_nonblocking_permission"}
 
 
-# Meta tools: record intermediate analysis artifacts, manage tasks, interact with user.
+# Meta tools: record intermediate analysis artifacts and interact with user.
 # These are overhead, not data analysis — exempt from tool_calls budget.
 _META_TOOLS: set[str] = {
     "record_evidence_record",
     "record_analysis_spec",
     "record_data_requirement",
-    "task_create",
-    "task_update",
-    "task_list",
     "ask_user_question",
 }
 

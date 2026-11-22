@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """App publication of file, skill, allocation, and data transformation effects."""
 
 import json
@@ -76,6 +77,8 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
 
     model=AllocationReviewModel(content,dataset,tool,args,specs,
         expected_result_available=(case != "optimize_not_found") if case.startswith("optimize") else None)
+    if case.startswith('optimize'):
+        model.product_filters=[{'kind':'claim','tool':'what_if_simulation','parameters':{'simulation_mode':'optimize'}}]
     if case.startswith("optimize"):
         from copy import deepcopy
         auxiliary=AllocationReviewModel(content,dataset,tool,deepcopy(args),deepcopy(specs),expected_result_available=case!="optimize_not_found")
@@ -99,7 +102,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     assert answer["requirement_outcomes"][0]["status"]==("partial" if case=="optimize_not_found" else "answered"),answer
     req=answer["source_snapshot"]["requirements"][0]
     if case.startswith("optimize"):
-        c=next(c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim'))
+        c=next(c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim') and c["target"].get("business_product",{}).get("kind")=="scenario")
         assert not auxiliary.review_failures, auxiliary.review_failures
         assert answer["audit_status"] == "reviewed" and len(auxiliary.audit_requests) == 1
         if case=="optimize_not_found":
@@ -108,7 +111,10 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
             coverage = [t for t in answer["render_trace"] if t["kind"] == "request"]
             assert len(coverage) == 1 and coverage[0]["disposition"] == "reject"
             missing=coverage[0]['obligation_checks']
-            assert missing and all(c['outcome']=='missing' and c['support_refs']==[] for c in missing)
+            assert missing and all(c['outcome']=='missing' for c in missing)
+            assert set(ref for check in missing for ref in check['support_refs'])<=set(published_refs(answer,'claim'))
+            known={c['basis_refs'][0]['result_path'][0]:c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim') and c['target'].get('business_product',{}).get('kind')=='measurement'}
+            assert known=={'baseline':200,'target':400,'gap':200}
             cursor=0
             for check in sorted(missing,key=lambda c:c['source']['start']):
                 assert check['source']['start']==cursor
@@ -137,56 +143,28 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         assert result["baseline"] == 200 and result["target"] == 400 and result["gap"] == 200
         assert result["projected"] is None and result["actual_pct"] is None and result["breakdown"] == []
         assert result["constraints"] == {"A": {"max": 5}} and result["default_bounds"] == {"min": -100, "max": 100}
-    from data_agent.agent.operation_contracts import direct_operation
     assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
     assert receipt['required_delivery_ids'] and receipt['request_requirement_id'] in receipt['requirement_ids']
-    if direct_operation(tool,args):
-        assert not receipt['plan_id'] and not receipt['step_id'] and receipt['operation_binding']['session_id']==sid
-    else:
-        assert receipt['plan_id'] and receipt['step_id'].startswith('step_')
+    assert all(k not in receipt for k in ('plan_id','step_id','task_id'))
+    assert receipt['execution_binding_ref']['path'].startswith('tool_outputs/')
 
     if case.startswith("optimize"):
         from copy import deepcopy
         from data_agent.agent.context import use_agent_context
-        from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+        from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
         from data_agent.session.history import list_artifacts
         from tests.support.rendered_text import has_number,has_record,has_pair,visible_text,table_rows
-        plan_originals=[]
+        dispatch_originals=[]
         def inspect_receipt(actual_receipt):
             loop=manager.get(sid)
             with use_agent_context(loop.context):
                 _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt["id"])
-                plan=load_execution_plan(loop.context,actual_receipt)
-            assert loaded==actual_receipt and plan["id"]==actual_receipt["plan_id"] and plan["plan_sha256"]==actual_receipt["plan_sha256"]
-            step=next(s for s in plan["method_plan"] if s["step_id"]==actual_receipt["step_id"])
-            assert step["method"]==actual_receipt["tool_name"] and step["method_parameters"]==actual_receipt["arguments"]
-            def execution_payload(document):
-                payload=deepcopy(document)
-                for key in ("id","created_at","review_status","plan_sha256","requirement_revision"):payload.pop(key,None)
-                for actual_step in payload["method_plan"]:actual_step.pop("plan_id",None)
-                return payload
-            expected_payload=execution_payload(plan)
-            expected_digest="sha256:"+hashlib.sha256(json.dumps(expected_payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
-            assert expected_digest==plan["plan_sha256"]==actual_receipt["plan_sha256"]
-            matched=[];prefix="sessions/"+sid+"/"
-            with use_agent_context(loop.context):artifacts=list_artifacts(sid)
-            for artifact in artifacts:
-                reference=str(artifact.get("path","")).replace("\\","/")
-                if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
-                path=cfg.sessions_resolved/sid/reference[len(prefix):];raw_bytes=path.read_bytes();candidate=json.loads(raw_bytes)
-                if candidate.get("id")!=actual_receipt["plan_id"] or candidate.get("plan_sha256")!=actual_receipt["plan_sha256"]:continue
-                assert "sha256:"+hashlib.sha256(raw_bytes).hexdigest()==artifact["sha256"]
-                actual_payload=execution_payload(candidate)
-                assert actual_payload==expected_payload
-                assert "sha256:"+hashlib.sha256(json.dumps(actual_payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()==candidate["plan_sha256"]==actual_receipt["plan_sha256"]
-                matched.append(dict(artifact=artifact,path=str(path),bytes_hex=raw_bytes.hex(),raw_sha256=hashlib.sha256(raw_bytes).hexdigest(),plan=candidate))
-            assert matched;plan_originals.extend(matched)
+                dispatch,proof=verified_dispatch_original(loop,actual_receipt)
+            assert loaded==actual_receipt
+            dispatch_originals.append(proof)
             detail=cfg.sessions_resolved/sid/actual_receipt["detail_ref"]["path"];detail_bytes=detail.read_bytes()
             assert "sha256:"+hashlib.sha256(detail_bytes).hexdigest()==actual_receipt["detail_ref"]["sha256"] and json.loads(detail_bytes)==result
-            identity=actual_receipt["data_identities"]["experiment"]
-            assert binding["data_identities"]["experiment"]==identity
-            assert any(origin.get("file_sha256")==ticket["sha256"] and origin.get("session_id")==sid for origin in identity.get("source_origins",[]))
-            return result,binding,plan,dict(path=str(detail),raw_sha256=hashlib.sha256(detail_bytes).hexdigest(),bytes_hex=detail_bytes.hex())
+            return result,binding,dispatch,dict(path=str(detail),raw_sha256=hashlib.sha256(detail_bytes).hexdigest(),bytes_hex=detail_bytes.hex())
         def inspect_product(claim,path,expected,result_receipt):
             basis=claim["basis_refs"][0]
             assert basis["receipt_id"]==result_receipt["id"] and basis["result_path"]==[path] and basis["data_identities"]==result_receipt["data_identities"]
@@ -206,8 +184,8 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
                 elif expected is None:assert "未知" in visible_text(text)
                 else:assert has_number(text,path,expected)
             return dict(product_id=claim["id"],path=path,traces=traces)
-        raw,binding,plan,detail=inspect_receipt(receipt)
-        _s3_distribution_id_save("simulation_allocation_"+case+"_raw",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,plan=plan,detail=detail,plan_originals=plan_originals,answer=answer,saved=saved,refreshed=refreshed))
+        raw,binding,dispatch,detail=inspect_receipt(receipt)
+        _s3_distribution_id_save("simulation_allocation_"+case+"_raw",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,dispatch=dispatch,detail=detail,dispatch_originals=dispatch_originals,answer=answer,saved=saved,refreshed=refreshed))
         assert receipt["arguments"]==args and raw["method"]=="share_allocation_sequential_clipping"
         source=pd.read_csv(io.BytesIO(data));assert source["group"].tolist()==["A","B"] and source["amount"].tolist()==[100.,100.]
         assert raw["basis_by_dimension"]=={"A":100.,"B":100.} and raw["baseline"]==200 and raw["default_bounds"]=={"min":-100,"max":100}
@@ -240,7 +218,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         markdown=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert markdown.is_file()
         markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
         assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
-        _s3_distribution_id_save("simulation_allocation_"+case+"_complete",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,plan=plan,detail=detail,plan_originals=plan_originals,visible_product=visible_product,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))
+        _s3_distribution_id_save("simulation_allocation_"+case+"_complete",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,dispatch=dispatch,detail=detail,dispatch_originals=dispatch_originals,visible_product=visible_product,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))
 
 
 
@@ -290,7 +268,7 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="clean_data")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]
+    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]
 
 
 @pytest.mark.parametrize("kind",["numeric","datetime","bool","numeric_with_suffix","category"])
@@ -338,7 +316,7 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="apply_type_conversion")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]
+    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]
 
 
 @pytest.mark.parametrize("wire",["structured","legacy"])
@@ -355,7 +333,7 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(e
     if wire=="legacy":args["params"]='{"other_name":"second","on":"key","how":"outer"}'
     else:args.update(other_name="second",merge_on="key",merge_how="outer")
     content="加载两份输入，分别将其命名为experiment和将其命名为second；仅按key外连接并保留真实新表。"
-    model=_NativeProductModel(content,"experiment","transform_data",args,[_operation_spec("transform_data",args,["experiment","second"])],business_datasets=["experiment","second"]);model.tickets={}
+    model=_NativeProductModel(content,"experiment","transform_data",args,[_operation_spec("transform_data",args,["experiment","second"])]);model.tickets={}
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app = app_with_manager(manager)
     sid="s3_transform_merge_"+wire
@@ -427,4 +405,4 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]
+    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]

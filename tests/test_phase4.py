@@ -15,7 +15,7 @@ from tests.test_trusted_publication_semantics import engine
 
 
 class TestSessionRestoreSync:
-    """Test that restore_object_context reloads analysis_state with correct project."""
+    """Test that restore_project_context reloads analysis_state with correct project."""
 
     def test_restore_reloads_analysis_state(self):
         from data_agent.agent.analysis_state import AnalysisSessionState, _state_path
@@ -43,8 +43,8 @@ class TestSessionRestoreSync:
         # Cleanup
         _state_path(session_id).unlink(missing_ok=True)
 
-    def test_restore_object_context_updates_state(self):
-        """Verify the actual restore_object_context code path reloads analysis_state."""
+    def test_restore_project_context_updates_state(self):
+        """Verify the actual restore_project_context code path reloads analysis_state."""
         from data_agent.agent.loop import AgentLoop
         from data_agent.agent.analysis_state import AnalysisSessionState, _state_path
 
@@ -56,8 +56,7 @@ class TestSessionRestoreSync:
         state.save()
 
         try:
-            with patch("data_agent.agent.loop.AgentLoop._ensure_mcp_initialized"):
-                loop = AgentLoop(session_id=session_id, project_name=project)
+            loop = AgentLoop(session_id=session_id, project_name=project)
 
             # Verify initial state loaded
             assert loop.context.analysis_state is not None
@@ -273,8 +272,7 @@ class TestParallelToolExecution:
         """Test that sequential execution works for mixed tool types."""
         from data_agent.agent.loop import AgentLoop, FinalResponse
 
-        with patch("data_agent.agent.loop.AgentLoop._ensure_mcp_initialized"):
-            loop = AgentLoop(session_id="test_seq_001")
+        loop = AgentLoop(session_id="test_seq_001")
 
         # Create a write tool call (should go sequential)
         mock_tc = MagicMock()

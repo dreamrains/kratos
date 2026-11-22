@@ -143,5 +143,5 @@ def test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registrat
     assert any(e['type']=='tool_result' and e['name']=='tool_search' for e in events)
     issue=next(e['issue'] for e in events if e['type']=='tool_issue')
     assert issue['code']=='tool_not_offered' and issue['recoverability']=='correct_proposal'
-    assert not loop.context.analysis_state.analysis_plan
+    assert 'analysis_plan' not in loop.context.analysis_state.to_dict()
     assert not current_request_root(loop.context.analysis_state,loop.messages).get('execution_authorization')

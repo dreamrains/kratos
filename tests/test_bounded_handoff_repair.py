@@ -116,14 +116,6 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=True)
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True)
     app, manager = _app(main, reviewer)
-    original_collect = _owner_data_agent_agent_publication_products.collect_products
-    counts = {'task_collect': 0, 'other_collect': 0}
-    def observed(*args, **kwargs):
-        import sys
-        parent = sys._getframe(1).f_code.co_name
-        counts['task_collect' if parent == '_task_delivery_projection' else 'other_collect'] += 1
-        return original_collect(*args, **kwargs)
-    monkeypatch.setattr(_owner_data_agent_agent_publication_products, 'collect_products', observed)
     sid = 'bounded_native_continuation'
     with app.test_client() as http:
         main.ticket = _upload(http)
@@ -142,40 +134,6 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         first_outcome = next(o for o in first_answer['requirement_outcomes'] if o['requirement_id'] == owner)
         assert first_outcome['status'] == 'answered' and first_answer['audit_status'] == 'reviewed'
         assert first_requirement['source_request'] == '加载附件为orders；给出记录数和amount合计，保留未知单位与限制。'
-        # Replay the exact old method on the same real state. A task with no
-        # owning receipt must still be {}, but need not reconstruct all other
-        # products before proving that refusal. Successful tasks remain fresh.
-        from data_agent.agent.context import use_agent_context
-        from data_agent.session.task_manager import task_manager
-        import importlib
-        task_module = importlib.import_module('data_agent.session.task_manager')
-        import time
-        receipt = next(r for r in active.context.analysis_state.tool_receipts
-                       if r.get('tool_name') == 'describe_dataset')
-        task = task_manager.get(receipt['task_id'])
-        assert task and task['status'] == 'completed' and task['completed_by'] == 'verified_deliveries'
-        assert task['analysis_plan_id'] == receipt['plan_id'] and task['step_id'] == receipt['step_id']
-        assert task['plan_sha256'] == receipt['plan_sha256'] and task['id'] == receipt['task_id']
-        assert counts['task_collect'] >= 1
-        unowned = dict(deepcopy(task), id=task['id'] + 1000000)
-        baseline = (FIXTURE / 'task_projection.before.py.txt').read_bytes()
-        manifest = json.loads((FIXTURE / 'manifest.json').read_text('utf-8'))
-        assert 'sha256:' + hashlib.sha256(baseline).hexdigest() == manifest['task_projection_before_fixture_sha256']
-        namespace = dict(vars(task_module))
-        exec(compile(baseline, 'exact-before-task-projection', 'exec'), namespace)
-        costs = {}
-        with use_agent_context(active.context):
-            for name, method in [('before', namespace['_task_delivery_projection']),
-                                 ('current', type(task_manager)._task_delivery_projection)]:
-                count = counts['task_collect']
-                started = time.perf_counter()
-                value = method(task_manager, unowned)
-                costs[name] = {'seconds': time.perf_counter() - started,
-                               'actual_full_collect_calls': counts['task_collect'] - count}
-                assert value == {}
-        assert costs['before']['actual_full_collect_calls'] == 1
-        assert costs['current']['actual_full_collect_calls'] == 0
-        (tmp_path / 'task-projection-same-input-cost.json').write_text(json.dumps(costs), 'utf-8')
         follow = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
             expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})])
         active.client = follow
@@ -221,10 +179,6 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]
     assert len(first_refreshed) == 1 and first_refreshed[0]['content'] == first_answer['body']
     assert first_path.read_bytes() == first_bytes
-    assert counts['task_collect'] >= 2  # Includes the exact old shadow read above; not two current-owner reads.
-    (tmp_path / 'actual-task-collect-baseline.json').write_text(json.dumps(counts), 'utf-8')
-
-
 from data_agent.agent.publication.contracts import digest
 
 

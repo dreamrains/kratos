@@ -31,8 +31,9 @@ class ReturnAuthor(_NativeProductModel):
     def __init__(self, original, actions, permitted, content, *, select=A, statistic=None):
         super().__init__('', None, None, None, [], actions,
                          terminal_content=content, authorization_permissions=permitted,review_original=original)
-        self.bind_new_business = False
         self.original = original
+        for declared in (A, B, C, AMOUNT):
+            declare_review_original(self, original=declared)
         self.select = select
         self.authored_business_batch = ({name for name, _ in actions} if actions and
             (actions[0][0] == 'start_analysis' or select and actions[0][0] == 'continue_analysis') else set())
@@ -51,15 +52,28 @@ class ReturnAuthor(_NativeProductModel):
                 self.actions[0][1]['task_id'] = selected['id']
         result = super().chat(messages, system=system, tools=tools, **kwargs)
         for call in result.tool_calls:
+            if call.name == 'submit_authorization' and hasattr(self, 'scope_datasets'):
+                doc = json.loads(messages[-1]['content'])
+                scope = call.arguments['business_scope']
+                scope['datasets'] = [name for name in self.scope_datasets if name in doc['source_identities']]
+                scope['businesses'] = list(getattr(self, 'scope_businesses', ()))
+                scope['files'] = [{'path':'upload:'+row['upload_id'],
+                    'sha256':'sha256:'+row['sha256'].removeprefix('sha256:')}
+                    for row in doc.get('current_uploads', {}).get('uploads', ())
+                    if row['filename'] in getattr(self, 'scope_upload_names', ())]
+                scope['parameter_limits'] = deepcopy(getattr(self, 'scope_limits', []))
+                call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
             if call.name == 'submit_authorization' and self.select:
                 doc = json.loads(messages[-1]['content'])
-                if doc.get('history_selection'):
+                if call.arguments['business_scope']['operations']:
                     from data_agent.agent.publication.contracts import digest
 
                     rows = [row for row in doc['prior_business'] if row.get('text') == self.select
                             or row.get('text_excerpt', {}).get('sha256') == digest(self.select)]
                     if len(rows) == 1:
-                        call.arguments['history_business_id'] = rows[0]['business_id']
+                        call.arguments['business_scope']['businesses'] = [rows[0]['business_id']]
+                        if doc.get('history_selection'):
+                            call.arguments['history_business_id'] = rows[0]['business_id']
                         call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
             if call.name == 'describe_dataset':
                 result.reasoning_content = REASONING
@@ -72,14 +86,15 @@ class ReturnAuthor(_NativeProductModel):
 class UnresolvedReferenceAuthor(ReturnAuthor):
     """Propose a wrong continuation despite an incomplete C14 history."""
     def __init__(self, original, other, *, independent=None, vote_describe=True):
-        quote = '请计算本轮独立附件 independent.csv 的记录数。'
-        actions = [('start_analysis', {'datasets':[independent], 'obligations':[{
-                        'dataset':independent,'source_text':quote}]}),
-                   ('describe_dataset', {'name':independent, 'record_count':True})] if independent else []
-        permissions = ('continue_analysis', *(('describe_dataset',) if vote_describe else ()))
+        actions = [('describe_dataset', {'name':independent, 'record_count':True,'sum_columns':[]})] if independent else []
+        permissions = ('continue_analysis', *(('describe_dataset',) if vote_describe or independent else ()),
+                       )
         super().__init__(original, actions, permissions,
             [{'purpose':'limitation','text':'所指的历史业务尚未确认，本轮未计算该业务的记录数。'}],
-            statistic='rows')
+            statistic='rows', select=None)
+        self.scope_datasets = (independent,) if independent else ()
+        self.scope_upload_names = ('independent.csv',) if independent else ()
+        self.scope_limits = [{'tool':'describe_dataset','parameter':'sum_columns','values':[[]]}]
         self.other = other
         self.attempted = False
         self.untrusted_measurements = []
@@ -94,6 +109,12 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
 
         if '</accepted_answer_contract>\n' in system:
             if not self.attempted:
+                offered = {(tool.get('function') or tool)['name'] for tool in tools or []}
+                needed = {name for name, _ in self.actions} | {'continue_analysis', 'describe_dataset'}
+                needed.update(name for name, _ in self.untrusted_measurements)
+                if missing := needed - offered:
+                    return Response(tool_calls=[ToolCall('discover_reference_actions','tool_search',
+                        {'keyword':' '.join(sorted(missing))})])
                 self.attempted = True
                 view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 independent = [ToolCall(f'independent_{i}', name, args)
@@ -107,8 +128,10 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
                         ToolCall('wrong_measurement', 'describe_dataset', {'name':'refund_other','record_count':True}),
                     ])
                 calls.extend(independent[1:])
-                calls.extend(ToolCall(f'untrusted_{i}', name, args)
-                             for i, (name, args) in enumerate(self.untrusted_measurements))
+                for i, (name, args) in enumerate(self.untrusted_measurements):
+                    if i and i % 2 == 0:
+                        calls.append(ToolCall('recheck_method_contract','tool_search',{'keyword':'describe_dataset'}))
+                    calls.append(ToolCall(f'untrusted_{i}', name, args))
                 return Response(tool_calls=calls)
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
@@ -140,6 +163,10 @@ def fixed_client(author, requests, *, model_id='private/context-test'):
 
 
 def run(loop, author, requests, *, streaming):
+    for declared in getattr(loop.client, 'review_originals',
+                            getattr(loop.client, 'fixture_review_originals', ())) or ():
+        declare_review_original(author, original=declared)
+    prior = {row['answer_id'] for row in loop.context.analysis_state.accepted_answers}
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     if streaming:
         declare_review_original(loop,original=author.original)
@@ -147,8 +174,12 @@ def run(loop, author, requests, *, streaming):
         assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     else:
         declare_review_original(loop,original=author.original)
-        loop.run_turn_structured(author.original)
+        result = loop.run_turn_structured(author.original)
+        assert not result.execution_notice, result
     assert loop._accepted_answer is not None, loop.messages[-3:]
+    fresh = [row for row in loop.context.analysis_state.accepted_answers if row['answer_id'] not in prior]
+    assert len(fresh) == 1, 'The current original must commit its own AcceptedAnswer.'
+    assert loop._accepted_answer['turn_id'] == loop._publication_turn_id
     return deepcopy(loop._accepted_answer)
 
 
@@ -205,18 +236,22 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     ], ('continue_analysis', 'describe_dataset'), []), requests, streaming=streaming)
     c14, = [row for row in requests[offset:] if row['purpose'] == 'execution_authorization']
     grant = json.loads(c14['messages'][-1]['content'])
-    assert grant['schema'] == 'request_execution_authorization.v3'
+    assert grant['schema'] == 'request_execution_authorization.v4'
     assert sorted(slot['name'] for slot in grant['proposed_actions'].values()) == [
         'continue_analysis', 'describe_dataset', 'describe_dataset']
-    denied, = [m for m in loop.messages if m.get('tool_call_id') == 'changed_after_c14']
-    assert denied['tool_issue']['code'] == 'execution_not_authorized'
+    corrected, = [m for m in loop.messages if m.get('tool_call_id') == 'changed_after_c14']
+    assert 'tool_issue' not in corrected
+    assert json.loads(corrected['content'].split(' [detail:', 1)[0])['field_statistics'][0]['stats']['sum'] == 180
     assert read_answer(loop.session_id, ref) == original
     assert any(c['value'] == 180 and c['target'].get('statistic') == 'sum'
                for c in returned['source_snapshot']['claims'])
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
-    assert len(receipts) == 2 and receipts[0]['arguments']['record_count']
+    assert len(receipts) == 3 and receipts[0]['arguments']['record_count']
     assert any('calculation_already_delivered' in m.get('content', '') for m in loop.messages if m.get('role') == 'tool')
     assert receipts[1]['arguments']['sum_columns'] == ['amount']
+
+    assert receipts[2]['arguments'] == {'name':'orders', 'sum_columns':['amount'], 'record_count':False}
+    assert receipts[1]['execution_authorization_ref'] == receipts[2]['execution_authorization_ref']
 
     main = [r for r in requests if r['purpose'] == 'main']
     following = next(r for r in main if any(m.get('reasoning_content') == REASONING for m in r['messages']))
@@ -413,10 +448,10 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
     document = json.loads(c14['messages'][-1]['content'])
     proposal, = document['proposed_actions'].values()
     assert proposal['name'] == 'continue_analysis'
-    assert (proposal['business_target'] is None) == ambiguous
+    assert (proposal['action']['arguments'].get('task_id') is None) == ambiguous
     if not ambiguous:
         owner, = [row for row in state.answer_requirements if row.get('original_text') == A]
-        assert proposal['business_target']['task_id'] == owner['id']
+        assert proposal['action']['arguments']['task_id'] == owner['id']
     (tmp_path / 'c05-actual-sdk.json').write_text(json.dumps({
         'sdk':requests[offset:], 'events':events, 'receipts':fresh,
         'expected':older, 'answer':answer, 'older_answer':older_answer,
@@ -481,6 +516,47 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     assert resumed_answer(loop, card['confirmation_id']) == {
         'body': answer['body'], 'reply_id': loop.messages[-1]['reply_id'],
     }
+
+
+def test_distinct_originals_do_not_reuse_a_business_choice(engine, tmp_path):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    for question, action, statistic in ((A, COUNT, 'rows'), (AMOUNT, SUM, 'sum')):
+        run(loop, ReturnAuthor(question, [('start_analysis', {'datasets':['orders']}), action],
+            ('start_analysis','describe_dataset'), [], statistic=statistic), requests, streaming=True)
+    state = loop.context.analysis_state
+    originals = deepcopy(state.accepted_answers)
+    old_answers = [read_answer(loop.session_id, ref) for ref in originals]
+    measurements = [r['id'] for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    card_ids = []
+    for question, selected, expected in (('继续那个业务。', A, originals[0]),
+                                         ('再继续那个业务。', AMOUNT, originals[1])):
+        offset = len(requests)
+        author = ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [], select=None)
+        loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        declare_review_original(loop, original=question)
+        events = list(loop.stream_turn(question))
+        card, = [e for e in events if e['type']=='suspended']
+        assert {row['label'] for row in card['options']} == {A, AMOUNT}
+        card_ids.append(card['confirmation_id'])
+        owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==selected]
+        author.actions.insert(0, ('continue_analysis', {}))
+        resumed = list(loop.resume_turn_streaming(card['confirmation_id'], owner['id'],
+            expected_version=card['version'], idempotency_key='select-'+str(len(card_ids))))
+        assert not [e for e in resumed if e['type'] in {'error','suspended'}], resumed
+        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        assert [r['answer_ref'] for r in answer['render_trace'] if r['kind']=='continuation'] == [expected]
+        assert len([r for r in requests[offset:] if r['purpose']=='execution_authorization']) == 1
+        assert len([r for r in requests[offset:] if r['purpose']=='publication_review']) == 1
+    assert len(set(card_ids)) == 2
+    assert measurements == [r['id'] for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert [read_answer(loop.session_id, ref) for ref in originals] == old_answers
+    (tmp_path/'distinct-business-choices.json').write_text(json.dumps(
+        {'cards':card_ids,'sdk':requests,'originals':originals}, ensure_ascii=False), encoding='utf-8')
 
 
 def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, tmp_path):
@@ -734,10 +810,10 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     assert len(document['prior_requests']) == 8
     assert all(row['request_id'] != candidate['request_id'] for row in document['prior_requests'])
     assert new_requests[0]['purpose'] == 'main' and new_requests.index(authorization) > 0
-    assert document['schema'] == 'request_execution_authorization.v3'
-    target, = [slot['business_target'] for slot in document['proposed_actions'].values()
+    assert document['schema'] == 'request_execution_authorization.v4'
+    target, = [slot['action']['arguments'] for slot in document['proposed_actions'].values()
                if slot['name'] == 'continue_analysis']
-    assert target['task_id'] == a_root['id'] and set(target['source_data_identities']) == {'orders'}
+    assert target['task_id'] == a_root['id'] and set(candidate['source_identities']) == {'orders'}
     (tmp_path / 'c14-actual-sdk.json').write_text(json.dumps(new_requests, ensure_ascii=False), encoding='utf-8')
     (tmp_path / 'archive-readback.json').write_text(json.dumps(
         {'original':a_root['source_message_ref'], 'all_archive_reads':len(archive_reads),
@@ -1002,20 +1078,20 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                 return super().chat(messages, system, tools, **kwargs)
 
         executes = position=='rewrite-then-independent'
-        actions = [('start_analysis',{'datasets':['spare'],'obligations':[{
-                        'dataset':'spare','source_text':'请计算本轮独立附件 spare.csv 的记录数。'}]}),
-                   ('describe_dataset',{'name':'spare','record_count':True})] if executes else []
-        author = PrematureAuthor(question, actions, (), [{'purpose':'limitation','text':'历史原答尚未确定。'}],
+        actions = [('describe_dataset',{'name':'spare','record_count':True,'sum_columns':[]})] if executes else []
+        author = PrematureAuthor(question, actions, ('describe_dataset',) if executes else (), [{'purpose':'limitation','text':'历史原答尚未确定。'}],
                                  statistic='rows' if executes else None)
+        author.scope_datasets = ('spare',) if executes else ()
+        author.scope_upload_names = ('spare.csv',) if executes else ()
         state = loop.context.analysis_state
         before = len(state.accepted_answers), len(state.tool_receipts)
         loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
         declare_review_original(loop,original=question)
         events = list(loop.stream_turn(question))
         (tmp_path/'obligation-binding-sdk.json').write_text(json.dumps(requests,ensure_ascii=False),encoding='utf-8')
-        assert not [r for r in requests if r['purpose']=='execution_authorization']
+        assert len([r for r in requests if r['purpose']=='execution_authorization']) == int(executes)
         fresh_receipts = state.tool_receipts[before[1]:]
-        assert [r['tool_name'] for r in fresh_receipts]==(['start_analysis','describe_dataset'] if executes else [])
+        assert [r['tool_name'] for r in fresh_receipts if r['tool_name']!='tool_search']==(['describe_dataset'] if executes else [])
         root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==question]
         assert not root.get('source_answer_id')
         if position == 'rewrite-first':
@@ -1069,14 +1145,15 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         declare_review_original(loop,original=question)
         events = list(loop.stream_turn(question))
         (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+        (tmp_path/'literal-reference-events.json').write_text(json.dumps(events, ensure_ascii=False), encoding='utf-8')
         assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
         answer = loop._accepted_answer
         assert answer is not None
         state = loop.context.analysis_state
         if position == 'reserve-upload':
-            # The model never proposes the named history; only the standby
-            # registration remains, and it is rejected before C14.
-            assert not [r for r in requests if r['purpose']=='execution_authorization']
+            # C14 records no permitted source; every actual standby access
+            # is refused, without treating visibility as permission.
+            assert len([r for r in requests if r['purpose']=='execution_authorization']) == 1
             root, = [r for r in state.answer_requirements if r.get('request_root')
                      and r['original_text']==question]
             assert not [r for r in state.tool_receipts if r.get('request_requirement_id')==root['id']
@@ -1100,26 +1177,24 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         doc = json.loads(c14['messages'][-1]['content'])
         assert doc['history_candidates_incomplete'] is True
         assert 'prior_reference_incomplete' not in doc
-        assert doc['schema'] == 'request_execution_authorization.v3'
+        assert doc['schema'] == 'request_execution_authorization.v4'
         state = loop.context.analysis_state
         root, = [r for r in state.answer_requirements if r.get('request_root')
                  and r.get('source_message_ref')==doc['binding']['request_id']]
         record = root['execution_authorization']
         raw = json.loads((cfg.sessions_resolved/loop.session_id/record['response_ref']['path']).read_bytes())
         response, = raw['tool_calls']
-        expected_votes = {'continue_analysis', 'describe_dataset'} if position == 'wrong-vote' else {'continue_analysis'}
-        if position == 'reserve-upload':
-            expected_votes = {'start_analysis'}
-        if position == 'mixed-with-reserve':
-            # The standby registration is rejected at admission; it does not
-            # take a slot in the one SDK decision.
-            expected_votes = {'continue_analysis'}
-        assert {doc['tool_catalog'][slot]['name'] for slot in response['arguments']['allowed_slots']} == expected_votes
-        assert set(record['allowed_contracts']) == set(response['arguments']['allowed_slots'])
-        assert set(root.get('local_analysis_sources', {})) == ({'independent'} if mixed else set())
+        granted = response['arguments']['business_scope']
+        assert granted['businesses'] == []
+        assert granted['datasets'] == (['independent'] if mixed else [])
+        assert all(row['path'].startswith('upload:') for row in granted['files'])
+        assert len(granted['files']) == int(mixed)
+        assert record['business_scope'] == granted
+        assert granted['parameter_limits'] == [{'tool':'describe_dataset','parameter':'sum_columns','values':[[]]}]
+        assert set(root.get('source_data_identities', {})) == ({'independent'} if mixed else set())
         measurements = [r for r in state.tool_receipts if r.get('request_requirement_id')==root['id']
                         and r['tool_name']!='tool_search']
-        assert [r['tool_name'] for r in measurements] == (['start_analysis','describe_dataset'] if mixed else [])
+        assert [r['tool_name'] for r in measurements] == (['describe_dataset'] if mixed else [])
         assert not root.get('business_request') or root['business_request']['action']=='start_analysis'
         accepted = {part['ref'] for part in answer['render_trace']
                     if part['kind']=='claim' and part['disposition']=='accepted'}
@@ -1134,7 +1209,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         assert '历史业务义务尚无本轮已核交付' not in answer['body']
         issues = {e['tool_call_id']:e['issue']['code'] for e in events if e['type']=='tool_issue'}
         if mixed:
-            assert issues['wrong_business'] == 'execution_reference_unresolved'
+            assert issues['wrong_business'] == 'execution_not_authorized'
             assert issues['wrong_measurement'] == 'execution_not_authorized'
         if reserve:
             # The unified admission rebuilds the standby registration's duties
@@ -1214,7 +1289,6 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             _single_business_upload(loop, amount, name + '.csv')
             model = DirectMain('describe_dataset', {'name':name, 'record_count':False,
                                                      'sum_columns':['amount']}, dataset=name)
-            model.bind_new_business = False
             model.actions.insert(0, ('start_analysis', {'datasets':[name]}))
             loop.client = loop.auxiliary_llm_client = model
             declare_review_original(loop,original=f'{title}，分析 {name}.csv。统计 {name}.csv 的 amount 合计。{extra}')
@@ -1231,7 +1305,6 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             _single_business_upload(loop, 300, 'refund_current.csv', dated=True)
             model = DirectMain('describe_dataset', {'name':'refund_current', 'record_count':False,
                 'sum_columns':['amount']}, dataset='refund_current')
-            model.bind_new_business = False
             model.batch_actions = True
             model.coalesce_tools = {'replace_current_analysis_source', 'describe_dataset'}
             model.actions.insert(0, ('replace_current_analysis_source',
@@ -1338,7 +1411,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                             'save_as':'whole_source_total'}))
         else:
             actions.append(('describe_dataset',{'name':dataset,**args}))
-        permitted = ('tool_search', *(name for name, _ in actions)) if window else ()
+        permitted = ('tool_search', *(name for name, _ in actions))
         class MeasurementAuthor(ReturnAuthor):
             def review_live(self, view):
                 result = super().review_live(view)
@@ -1349,6 +1422,11 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                 return result
 
         author = MeasurementAuthor(question, actions, permitted, [], select=None, statistic=statistic)
+
+        author.scope_datasets = ('independent',)
+        author.scope_upload_names = ('independent.csv',)
+        if window or case in {'exact-sum','implicit-sum','wrong-metric','implicit-wrong-metric'}:
+            author.scope_limits = [{'tool':'describe_dataset','parameter':'sum_columns','values':[['amount']]}]
 
     before = len(state.accepted_answers), len(state.tool_receipts)
     captured = []
@@ -1372,13 +1450,9 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             return
         assert root['source_answer_id']==target
     else:
-        # A mismatched or unparsed scope is rejected at admission; it never
-        # consumes the request's one C14. Legitimate exact windows still get
-        # their one bounded authorization for the filter.
-        if window and not exact_window:
-            assert not authorization
-        else:
-            assert len(authorization)==int(window)
+        # The one business authorization precedes actual operation guards;
+        # its proposal list does not register or whitelist the later rounds.
+        assert len(authorization)==1
         expected = ['start_analysis']
         if exact_window:
             expected += ['transform_data']
@@ -1387,7 +1461,8 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                         'unknown-restriction','unknown-alternate-result',
                         'whole-for-column-wording','opaque-restriction','opaque-alternate-result','reuse-as-restriction'}:
             expected += ['describe_dataset']
-        assert [r['tool_name'] for r in fresh if r['tool_name']!='tool_search']==expected
+        assert [r['tool_name'] for r in fresh if r['tool_name'] not in {'tool_search','start_analysis'}] == [
+            name for name in expected if name!='start_analysis']
     assert len(state.accepted_answers)==before[0]+1
     answer = read_answer(loop.session_id,state.accepted_answers[-1])
     outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id']==root['id']]
@@ -1436,7 +1511,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}
     elif new_business:
         assert values=={('independent','rows',2)} and outcome['status']=='answered'
-        assert root['business_requirement_id']==root['id'] and root['business_request']['action']=='start_analysis'
+        assert root['business_requirement_id']==root['id']
         assert not any(r['kind'] in {'continuation','gap'} for r in answer['render_trace'])
         assert '记录数：2 条' in answer['body'] and '历史业务义务' not in answer['body']
         assert not any(ref['answer_id'] == state.accepted_answers[-1]['answer_id'] for ref in refs.values())
@@ -1465,8 +1540,7 @@ def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
     _single_business_upload(loop, 400, 'independent.csv', dated=True)
     question = f'请计算本轮独立附件 independent.csv 的 {measurement}，只取 2026-01-01 对应的业务日记录。'
     parameters = {'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}
-    actions = [('start_analysis', {'datasets':['independent']}),
-               ('ask_user_question', {'question':'业务日是否按附件 date 列选择 2026-01-01？'}),
+    actions = [('ask_user_question', {'question':'业务日是否按附件 date 列选择 2026-01-01？'}),
                ('transform_data', {'name':'independent','operation':'filter','save_as':'selected_day',
                                    'condition':"date >= '2026-01-01' and date <= '2026-01-01'"}),
                ('describe_dataset', {'name':'selected_day','sum_columns':['amount'],'record_count':False})]
@@ -1556,7 +1630,7 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     document = json.loads(authorization['messages'][-1]['content'])
     (tmp_path / 'c14-budget-sdk.json').write_text(json.dumps(dispatched, ensure_ascii=False), encoding='utf-8')
     assert dispatched[0]['purpose']=='main' and dispatched.index(authorization) > 0
-    assert document['schema']=='request_execution_authorization.v3'
+    assert document['schema']=='request_execution_authorization.v4'
     assert any(m.get('content')==original for m in dispatched[0]['messages'] if m['role']=='user')
     candidate = next((r for r in document['prior_business'] if r['business_id']==owner['id']), None)
     assert candidate is not None, [r['text'][:15] for r in document['prior_business']]
@@ -1704,9 +1778,7 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     question = independent + continued if independent_first else continued + '另' + independent
     business, = [req['id'] for req in loop.context.analysis_state.answer_requirements
                  if req.get('request_root') and req['original_text'] == original]
-    local = [('start_analysis', {'datasets':['independent'], 'obligations':[{
-                'dataset':'independent','source_text':'请计算本轮独立附件 independent.csv 的记录数。'}]}),
-             ('describe_dataset', {'name':'independent','record_count':True})]
+    local = [('describe_dataset', {'name':'independent','record_count':True,'sum_columns':[]})]
     history = [('continue_analysis', {'task_id':business, 'obligations':[{
                    'dataset':'refund_current','source_text':continued,
                    'scope':{'datasets':['refund_current'],'quantity':'rows'}}]}),
@@ -1721,6 +1793,9 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and self.phase < len(rounds):
                 actions = rounds[self.phase]
+                offered={(tool.get('function') or tool)['name'] for tool in tools or []}
+                if missing := {name for name,_ in actions} - offered:
+                    return Response(tool_calls=[ToolCall('discover_mixed_methods','tool_search',{'keyword':' '.join(sorted(missing))})])
                 self.phase += 1
                 return Response(tool_calls=[ToolCall(f'mixed_{self.phase}_{i}', name, args)
                                             for i, (name,args) in enumerate(actions)])
@@ -1728,6 +1803,9 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
 
     author = Author(question, [], ('start_analysis','continue_analysis','describe_dataset'), [],
                     select=original, statistic='rows')
+    author.scope_datasets=('independent','refund_current')
+    author.scope_businesses=(business,)
+    author.scope_upload_names=('independent.csv',)
     before = len(loop.context.analysis_state.tool_receipts)
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author,sdk)
@@ -1760,17 +1838,20 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     assert root['business_continuation']['owner_id']==business
     calls = {r['arguments']['name']:r for r in receipts if r['tool_name']=='describe_dataset'}
     assert set(calls)=={'independent','refund_current'}
-    assert continuation['business_target'] == {'task_id':business,
-        'source_data_identities':calls['refund_current']['data_identities']}
+    assert continuation['action']['arguments']['task_id'] == business
+    assert any(row['business_id']==business and row.get('effective_source_identities') == {
+        name:{key:identity[key] for key in ('version_id','fingerprint','role')}
+        for name,identity in calls['refund_current']['data_identities'].items()}
+        for row in wire['prior_business'])
     assert all({d['requirement_id'] for d in r['execution_deliveries']}=={owner}
                for r, owner in ((calls['independent'],root['id']), (calls['refund_current'],business)))
-    # A same-batch proposal may settle the continuation's child measurement
-    # locally; only a genuinely independent computation needs a C14 slot.
+    # C14 describes the first actual proposal round; later source-safe
+    # operations continue under that same business scope.
     wire_describes = [row for row in wire['proposed_actions'].values() if row['name']=='describe_dataset']
-    assert all(row['action']['arguments'].get('name')=='refund_current'
+    assert all(row['action']['arguments'].get('name') in {'independent','refund_current'}
                and row['action']['arguments'].get('record_count') is True for row in wire_describes)
     if not batched:
-        assert [row['name'] for row in wire['proposed_actions'].values()] == ['continue_analysis']
+        assert [row['name'] for row in wire['proposed_actions'].values()] == [ordered[0][0]]
     # The actual receipt is canonicalized and owner-bound whether it ran
     # locally after the continuation or from the same C14.
     assert calls['refund_current']['arguments'] == {
@@ -1859,6 +1940,10 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
     author = Author(question, actions, ('start_analysis', 'describe_dataset', 'load_data'), [], select=None, statistic='sum')
+    author.scope_datasets = ('orders',) if case in {'standby-load','standby-equivalent-load',
+        'standby-equivalent-compute'} else ('independent',) if case!='standby-reference-only' else ()
+    author.scope_upload_names = () if case in {'standby-load','standby-equivalent-load',
+        'standby-equivalent-compute','standby-reference-only'} else ('independent.csv',)
     author.expected_result_available = case in {'requested', 'sibling-omitted'}
     before = len(loop.context.analysis_state.tool_receipts)
     sdk = []
@@ -1892,18 +1977,18 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
     elif case.endswith('-load'):
         # A standby load is not an original input action; it is rejected at
         # admission and never consumes the request's C14.
-        assert not [request for request in sdk if request['purpose'] == 'execution_authorization']
+        assert len([request for request in sdk if request['purpose'] == 'execution_authorization']) == 1
         assert not receipts and not values
         assert not loop.context.workspace._publication_dataset_exists('standby_alias')
     elif case in {'standby-equivalent-compute', 'standby-reference-only'}:
-        assert not [request for request in sdk if request['purpose'] == 'execution_authorization']
+        assert len([request for request in sdk if request['purpose'] == 'execution_authorization']) == 1
         assert not receipts and not values
         assert not root.get('local_analysis_sources')
     else:
         assert not values
         assert not any(r['tool_name'] == 'describe_dataset' or 'spare' in r['arguments'].get('datasets', [])
                        for r in receipts)
-        assert not [request for request in sdk if request['purpose'] == 'execution_authorization']
+        assert len([request for request in sdk if request['purpose'] == 'execution_authorization']) == 1
         assert '2026-01-01' in answer['body']
 
 
@@ -1923,7 +2008,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     }.get(case, '请按日期拟合 amount 并报告拟合度。') + '\n分析文件: independent.csv'
     start = ('start_analysis', {'datasets':['independent']})
     fit = ('curve_fitting', {'name':'independent', 'x_col':'date', 'y_col':'amount'})
-    proposed_fit = fit if case != 'other-source' else (fit[0], dict(fit[1], name='orders'))
+    proposed_fit = fit
     batches = [[start, proposed_fit]]
     sdk = []
 
@@ -1933,8 +2018,18 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
                 doc = json.loads(messages[-1]['content'])
                 permitted = {'standby':(), 'one-slot':('start_analysis',)}.get(
                     case, ('start_analysis', 'curve_fitting'))
-                return authorization_response(doc, permitted=permitted)
+                response = authorization_response(doc, permitted=permitted)
+                grant = response.tool_calls[0].arguments['business_scope']
+                grant['datasets'] = [name for name in ('orders',) if name in doc['source_identities']] if case=='other-source' else grant['datasets']
+                if case=='other-source': grant['files'] = []
+                if case=='changed-arguments':
+                    grant['parameter_limits'] = [{'tool':'curve_fitting','parameter':'scenario_points','values':[None]}]
+                response.tool_calls[0].raw_arguments = json.dumps(response.tool_calls[0].arguments, ensure_ascii=False)
+                return response
             if '</accepted_answer_contract>\n' in system and batches:
+                offered = {(tool.get('function') or tool)['name'] for tool in tools or []}
+                if missing := {name for name, _ in batches[-1]} - offered:
+                    return Response(tool_calls=[ToolCall('discover_fit','tool_search',{'keyword':' '.join(sorted(missing))})])
                 batch = batches.pop()
                 return Response(tool_calls=[ToolCall(f'fit_{i}', name, args)
                                             for i, (name, args) in enumerate(batch)])
@@ -1988,32 +2083,26 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     if case == 'changed-before-c14':
         assert any(e.get('code') == 'stale_request_source' for e in events), events
         assert not [r for r in sdk if r['purpose'] == 'execution_authorization']
-        registration, = receipts
-        assert registration['tool_name'] == 'start_analysis'
-        assert registration['arguments']['datasets'] == ['independent'] and not registration['data_identities']
+        assert not receipts
         assert not any(r.get('execution_authorization') for r in state.answer_requirements)
         return
     if case in {'standby', 'other-source'}:
-        # A standby attachment or a source that is not the requested input is
-        # rejected at admission; neither consumes the request's C14.
-        assert not [r for r in sdk if r['purpose'] == 'execution_authorization']
+        # The original C14 scope is still consumed once; actual unauthorized
+        # source reads and calculations never execute.
+        assert len([r for r in sdk if r['purpose'] == 'execution_authorization']) == 1
         assert not receipts
         assert answer and '拟合' in answer['body']
         return
     c14, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     doc = json.loads(c14['messages'][-1]['content'])
     assert 'attachment_analysis' not in doc
-    # The unified admission settles a bindable registration on the local host
-    # path, so only the computation needs an independent slot. Unattributed
-    # questions still send both to the one SDK decision.
-    locally_registered = case in {'changed-arguments', 'changed-source', 'one-slot'}
-    assert {action['name'] for action in doc['proposed_actions'].values()} == (
-        {'curve_fitting'} if locally_registered else {'start_analysis', 'curve_fitting'})
+    assert {action['name'] for action in doc['proposed_actions'].values()} == {'start_analysis', 'curve_fitting'}
     fit_action, = [action['action']['arguments'] for action in doc['proposed_actions'].values()
                    if action['name'] == 'curve_fitting']
-    assert fit_action['name'] == ('orders' if case == 'other-source' else 'independent')
+    assert fit_action['name'] == 'independent'
     assert all(r['tool_name'] != 'curve_fitting' for r in receipts)
-    assert bool(receipts) == locally_registered
+    assert all(r['tool_name']=='start_analysis' and r['arguments']['datasets']==['independent'] for r in receipts)
+    assert any(e['type']=='tool_issue' and e['name']=='curve_fitting' for e in events), events
     if case == 'changed-source':
         assert any(e['type'] == 'tool_issue' and e['name'] == 'curve_fitting'
                    and e['issue']['code'] == 'stale_request_source'
@@ -2039,7 +2128,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
         measure = {'name': 'orders', 'record_count': True}
     elif mode == 'changed-object':
         measure['name'] = 'independent'
-    actions = [ToolCall('register', 'start_analysis', {'datasets': ['orders']}),
+    actions = [ToolCall('preview', 'preview_data', {'name':'orders','n':3}),
                ToolCall('compute', 'describe_dataset', measure)]
     rounds = [actions] if mode == 'same-batch' else [[action] for action in actions]
     previews = []
@@ -2064,14 +2153,17 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
             return response
 
     sdk = []
-    author = Author(question, [], ('start_analysis', 'describe_dataset'), [], select=None, statistic='sum')
+    author = Author(question, [], ('preview_data', 'describe_dataset'), [], select=None, statistic='sum')
+    author.scope_datasets = ('orders',)
+    author.scope_limits = [{'tool':'describe_dataset','parameter':'sum_columns','values':[['amount']]}]
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
     declare_review_original(loop,original=question)
     events = list(loop.stream_turn(question))
     state, answer = loop.context.analysis_state, loop._accepted_answer
     receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     refs = {row['ref'] for row in answer['render_trace'] if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
-    values = {(c['target']['dataset'], c['value']) for c in answer['source_snapshot']['claims'] if c['id'] in refs}
+    values = {(c['target']['dataset'], c['value']) for c in answer['source_snapshot']['claims']
+              if c['id'] in refs and c['target'].get('tool')=='describe_dataset'}
     (tmp_path / 'original-action-rounds.json').write_text(json.dumps(dict(question=question, sdk=sdk, events=events,
         receipts=receipts, answer=answer), ensure_ascii=False), encoding='utf-8')
     permissions = [json.loads(r['messages'][-1]['content']) for r in sdk if r['purpose'] == 'execution_authorization']
@@ -2081,6 +2173,6 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
         assert any(e.get('issue', {}).get('code') == 'execution_not_authorized' for e in events)
     else:
         assert len(receipts) == 1 and values == {('orders', 180)}
-        assert not permissions
+        assert len(permissions) == 1
         live = '\n'.join(row.get('reply_content', '') for row in previews)
         assert '180' in live and '记录数：12' not in live

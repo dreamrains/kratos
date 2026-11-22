@@ -325,7 +325,7 @@ def test_actual_source_metadata_changes_still_stop_same_response(engine, monkeyp
     monkeypatch.setattr(cls, '_publication_source_identities', changed)
     with pytest.raises(ContractError, match='来源'):
         frame.validate_admission(loop)
-    assert not loop.context.analysis_state.analysis_plan and not loop.context.analysis_state.tool_receipts
+    assert 'analysis_plan' not in loop.context.analysis_state.to_dict() and not loop.context.analysis_state.tool_receipts
 
 
 @pytest.mark.parametrize('input_kind', ['file', 'sql'])

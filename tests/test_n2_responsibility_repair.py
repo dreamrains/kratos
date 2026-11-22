@@ -99,7 +99,6 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
     model = _NativeProductModel('', 'orders', 'create_chart',
         {**args, 'purpose': 'exploratory', 'evidence_ids': '', 'title': 'Independent actual chart'}, [],
         preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('create_chart', args)], batch_actions=True)
-    model.bind_new_business = False
     model.coalesce_tools = {'start_analysis', 'create_chart'}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='为orders交付两个独立图表。')
@@ -341,7 +340,7 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     original = '只报告orders记录数。'
     # The earlier explicitly requested SUM remains an actual historical
     # product. A retired projection cannot authorize it in this rows request.
-    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True}, only_count=True)
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, only_count=True)
     review = ProjectionReview(original)
     loop.client, loop.auxiliary_llm_client = author, review
     declare_review_original(loop,original=original)
@@ -401,7 +400,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     request(loop, old_text)
     old = deepcopy(loop.context.analysis_state.answer_requirements[-1])
     old_id = old['id']
-    assert not old.get('request_root')
+    assert old.get('request_root') is True
     author, reviewer = RepairMain('fixed'), RemainingReview()
     loop.client, loop.auxiliary_llm_client = author, reviewer
     from data_agent.agent.request_context import ensure_request_root
@@ -571,14 +570,17 @@ def test_shared_reference_table_preserves_all_opaque_cells_and_independent_decod
 
 @pytest.mark.parametrize('fault',['boolean_slot','duplicate_slot','foreign_claim','boolean_field',
     'duplicate_field','row_width','duplicate_column','boolean_value','unknown_value','infinite_value',
-    'boolean_role','negative_role','string_role','both_roles'])
+    'boolean_role','negative_role','string_role','both_roles','foreign_path','boolean_path','missing_coordinate'])
 def test_shared_reference_table_strict_contract_rejects_forged_cells(fault):
     from data_agent.agent.publication.answer_references import expand_reference_tables
     from data_agent.agent.publication.contracts import ContractError
     view,_=_shared_reference_fixture()
     family=view['answer_reference_tables'][0]
     columns=family['columns']
-    if fault=='boolean_slot':family['row_slots'][0][0]=True
+    if fault=='foreign_path':family['path']=['absent']
+    elif fault=='boolean_path':family['path']=[True]
+    elif fault=='missing_coordinate':columns[0]['coordinate_from_row']=True
+    elif fault=='boolean_slot':family['row_slots'][0][0]=True
     elif fault=='duplicate_slot':family['row_slots'][1][0]=family['row_slots'][0][0]
     elif fault=='foreign_claim':family['claim_id']='c-foreign'
     elif fault=='boolean_field':view['claim_fields'][0]=True

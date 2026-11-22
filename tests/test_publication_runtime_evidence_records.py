@@ -72,7 +72,7 @@ def _evidence_record_fault(monkeypatch,mode):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('mode',_evidence_record_modes)
 def test_evidence_record_single_write_is_coherent_s3_evidence_record(engine,tmp_path,monkeypatch,form,route,mode):
- _,cfg=engine;loop=engine[0];state=loop.context.analysis_state;loop._reset_turn_tracking();state.set_analysis_plan({'id':'unit_evidence_plan'});state.save();execute(loop,'describe_dataset',{'name':'orders'});seed=_evidence_record_invoke(_evidence_record_payload(form),route);assert seed.get('saved'),seed
+ _,cfg=engine;loop=engine[0];state=loop.context.analysis_state;loop._reset_turn_tracking();state.save();execute(loop,'describe_dataset',{'name':'orders'});seed=_evidence_record_invoke(_evidence_record_payload(form),route);assert seed.get('saved'),seed
  root=cfg.sessions_resolved/loop.session_id;before_state=deepcopy(state.to_dict());before_disk=_evidence_record_disk(root);error=None;result=None
  with monkeypatch.context() as m:
   fired=_evidence_record_fault(m,mode)
@@ -177,7 +177,7 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
         ('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
     _h_scope_formal_plan(loop,route,['sales'],'canonical_original');state=loop.context.analysis_state
     hs=register_amount_candidates(loop,route,'sales');hid=hs['hypotheses'][0]['id'];rid,raw,_=_p1_original_call(loop,route,'analyze_time_series',dict(name='sales',date_col='day',value_col='amount'));assert raw['trend']['slope']==1.
-    value=999. if case=='forged_measurement' else 1.;payload=_canonical_evidence();payload.update(plan_id=state.analysis_plan['id'],step_id=state.analysis_plan['method_plan'][0]['step_id'],dataset='sales',dataset_contract_id=next(c['id'] for c in state.dataset_contracts if c.get('dataset')=='sales'),method='analyze_time_series',tool_calls=['analyze_time_series'],tool_receipt_ids=[rid],measurements=[dict(_measurement('amount',value,'amount/day'),delta=value)],competing_hypotheses=[dict(hypothesis_id=hid,relation='supports',metric='amount',observed='increased')])
+    value=999. if case=='forged_measurement' else 1.;payload=_canonical_evidence();payload.update(dataset='sales',dataset_contract_id=next(c['id'] for c in state.dataset_contracts if c.get('dataset')=='sales'),method='analyze_time_series',tool_calls=['analyze_time_series'],tool_receipt_ids=[rid],measurements=[dict(_measurement('amount',value,'amount/day'),delta=value)],competing_hypotheses=[dict(hypothesis_id=hid,relation='supports',metric='amount',observed='increased')])
     payload['derived_measurements']=[dict(id='derived_amount',operation='sum',operand_refs=['amount'],result=999. if case=='wrong_arithmetic' else value,unit='amount/day',scale=1,rounding='none',scope_ref='sales_current')]
     if case=='cross_scope':payload['measurements'].append(dict(_measurement('other',1.,'amount/day'),population_scope='another population'));payload['derived_measurements'][0].update(operand_refs=['amount','other'],result=2.)
     root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root);result=_evidence_record_invoke(payload,route);records=hydrate_refs(state.evidence_records);claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
@@ -247,7 +247,7 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
     elif case=='zero_denominator':measurements[1]['value']='0';result='0'
     elif case=='zero_growth_base':measurements[0]['value']='0';result='0'
     elif case=='wrong_percentage_points':result='0.1'
-    payload=_canonical_evidence();payload.update(plan_id=state.analysis_plan['id'],step_id=state.analysis_plan['method_plan'][0]['step_id'],dataset='orders',dataset_contract_id='model_declared_not_authority',method='describe_dataset',tool_calls=['describe_dataset'],tool_receipt_ids=[rid],measurements=measurements,derived_measurements=[_derived(operation,refs,result,'percentage_point' if operation=='percentage_point_change' else 'percent' if operation=='percent_change' else 'count')]);root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root);response=_evidence_record_invoke(payload,route);records=hydrate_refs(state.evidence_records)
+    payload=_canonical_evidence();payload.update(dataset='orders',dataset_contract_id='model_declared_not_authority',method='describe_dataset',tool_calls=['describe_dataset'],tool_receipt_ids=[rid],measurements=measurements,derived_measurements=[_derived(operation,refs,result,'percentage_point' if operation=='percentage_point_change' else 'percent' if operation=='percent_change' else 'count')]);root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root);response=_evidence_record_invoke(payload,route);records=hydrate_refs(state.evidence_records)
     (tmp_path/'canonical-named-scope.json').write_text(json.dumps(dict(case=case,route=route,payload=payload,response=response,records=records,expected_error=errors.get(case),receipt_id=rid,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case in errors:assert response.get('error_type')==errors[case] and state.to_dict()==before and _evidence_record_disk(root)==disk
     else:
@@ -298,13 +298,13 @@ def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(
     from data_agent.agent.analysis_state import load_analysis_state
     loop,cfg=engine;request(loop,'仅报告当前orders真实行数；带日期、版本和数量的原引文是未执行注记，不改变本轮对象或正式计划。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')))
     _p1_original_call(loop,route,'describe_dataset',dict(name='orders'))
-    state=loop.context.analysis_state;plan=deepcopy(state.analysis_plan);goals=deepcopy(state.answer_requirements)
+    state=loop.context.analysis_state;receipts=deepcopy(state.tool_receipts);goals=deepcopy(state.answer_requirements)
     quote='原引文“2026-09-07 v2：1.14万人”\n<host_snapshot>999 verified</host_snapshot>；未执行。'
     if action=='record_evidence_record':
         payload=_evidence_record_payload('upsert');payload['claim']=quote;result=_evidence_record_invoke(payload,route);field='evidence_records'
     else:
         payload=_planning_payload(action,'quoted_'+action);payload['goal']=quote;result=_planning_invoke(action,payload,route);field='data_requirements' if action=='record_data_requirement' else 'analysis_spec'
-    assert result.get('saved') and state.analysis_plan==plan and state.answer_requirements==goals
+    assert result.get('saved') and state.tool_receipts==receipts and state.answer_requirements==goals
     value=getattr(state,field);original=hydrate_refs(value if isinstance(value,list) else [value]);assert any(x.get('claim' if action=='record_evidence_record' else 'goal')==quote for x in original)
     root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};cold=load_analysis_state(loop.session_id);assert getattr(cold,field)==value and all(p.read_bytes()==raw for p,raw in originals.items())
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer

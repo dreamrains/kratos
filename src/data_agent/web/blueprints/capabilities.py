@@ -25,16 +25,15 @@ def get_capabilities():
         },
         "terminology": {
             "primary_entity": "project",
-            "legacy_aliases": [],
-            "session_project_relationship": "session may be unbound or optionally bound to a project",
+            "session_project_relationship": "choose a project when creating a session; sessions stay in their original space",
         },
         "commands": [
             {
                 "name": "project",
-                "cli": ["/project", "/project bind", "/project unbind"],
-                "api": ["/api/projects", "/api/projects/bind", "/api/projects/unbind"],
-                "ui": ["project sidebar", "session project binding"],
-                "variants": ["create", "bind", "unbind", "rename", "delete"],
+                "cli": ["/project create", "/project list", "/project select"],
+                "api": ["/api/projects", "/api/sessions"],
+                "ui": ["project sidebar", "new session in selected project", "session groups"],
+                "variants": ["create", "list", "select"],
             },
             {
                 "name": "capabilities",
@@ -49,13 +48,6 @@ def get_capabilities():
                 "api": ["/api/sessions/<session_id>/analysis", "/api/sessions/<session_id>/analysis/reset"],
                 "ui": ["analysis state panel"],
                 "variants": ["status", "requirements", "spec", "evidence", "reset"],
-            },
-            {
-                "name": "tasks",
-                "cli": ["/tasks"],
-                "api": ["/api/tasks", "/api/tasks/<task_id>"],
-                "ui": ["workflow task panel"],
-                "variants": ["list", "create", "update", "delete"],
             },
             {
                 "name": "export",
@@ -76,7 +68,6 @@ def get_capabilities():
             {"id": "analysis.causal", "category": "high_risk_analysis", "requires_confirmation": True},
             {"id": "analysis.forecast", "category": "high_risk_analysis", "requires_confirmation": True},
             {"id": "fallback.python", "category": "fallback", "preferred": False},
-            {"id": "workflow.task_create", "category": "workflow", "web_visible": True},
             {"id": "artifact.evidence_record", "category": "artifact", "web_visible": True},
             {"id": "artifact.conversation_export", "category": "artifact", "web_visible": True},
             {"id": "interaction.confirmation", "category": "interaction", "web_visible": True},
@@ -88,7 +79,6 @@ def get_capabilities():
             "/api/sessions/<session_id>",
             "/api/sessions/<session_id>/analysis",
             "/api/sessions/<session_id>/export",
-            "/api/tasks",
             "/api/projects",
             "/api/skills",
             "/api/uploads",

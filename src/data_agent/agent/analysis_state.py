@@ -124,7 +124,6 @@ class AnalysisSessionState:
     dataset_bundles: list[dict[str, Any]] = field(default_factory=list)
     file_relationships: list[dict[str, Any]] = field(default_factory=list)
     active_bundle_id: str = ""
-    analysis_plan: dict[str, Any] | None = None
     analysis_spec: dict[str, Any] | None = None
     evidence_records: list[dict[str, Any]] = field(default_factory=list)
     tool_receipts: list[dict[str, Any]] = field(default_factory=list)
@@ -162,7 +161,6 @@ class AnalysisSessionState:
             dataset_bundles=list(data.get("dataset_bundles") or []),
             file_relationships=list(data.get("file_relationships") or []),
             active_bundle_id=data.get("active_bundle_id") or "",
-            analysis_plan=data.get("analysis_plan"),
             analysis_spec=data.get("analysis_spec"),
             evidence_records=list(data.get("evidence_records") or []),
             tool_receipts=list(data.get("tool_receipts") or []),
@@ -198,7 +196,6 @@ class AnalysisSessionState:
             "dataset_bundles": self.dataset_bundles,
             "file_relationships": self.file_relationships,
             "active_bundle_id": self.active_bundle_id,
-            "analysis_plan": self.analysis_plan,
             "analysis_spec": self.analysis_spec,
             "evidence_records": self.evidence_records,
             "tool_receipts": self.tool_receipts,
@@ -298,15 +295,6 @@ class AnalysisSessionState:
         self.stage = "plan"
         return item
 
-    def set_analysis_plan(self, plan: dict[str, Any]) -> dict[str, Any]:
-        item = dict(plan)
-        item.setdefault("id", uuid.uuid4().hex[:10])
-        item.setdefault("created_at", _now())
-        self.analysis_plan = item
-        self.goal = item.get("goal") or self.goal
-        self.stage = "plan"
-        return item
-
     def add_evidence_record(self, record: dict[str, Any]) -> dict[str, Any]:
         item = dict(record)
         item.setdefault("id", uuid.uuid4().hex[:10])
@@ -325,14 +313,6 @@ class AnalysisSessionState:
 
     def upsert_evidence_record(self, record: dict[str, Any]) -> dict[str, Any]:
         item = dict(record)
-        if not item.get("id"):
-            try:
-                from data_agent.agent.evidence_contracts import evidence_id_for
-
-                if item.get("plan_id") and item.get("step_id") and item.get("claim_key"):
-                    item["id"] = evidence_id_for(item.get("plan_id"), item.get("step_id"), item.get("claim_key"))
-            except Exception:
-                pass
         item.setdefault("id", uuid.uuid4().hex[:10])
         item_id = item.get("id")
         for index, existing in enumerate(self.evidence_records):
@@ -639,12 +619,6 @@ def analysis_state_summary(state: AnalysisSessionState | None) -> str:
         if is_actionable_pending_confirmation(item)
     ]
     active_scope = _normalize_active_scope(state.active_scope)
-    try:
-        from data_agent.agent.route_capabilities import build_route_capabilities
-    except ImportError:
-        recommendation_counts = {}
-    else:
-        recommendation_counts = build_route_capabilities(state).get("counts") or {}
     lines = [
         f"- session_id: {state.session_id}",
         f"- project_name: {state.project_name or '-'}",
@@ -656,12 +630,7 @@ def analysis_state_summary(state: AnalysisSessionState | None) -> str:
             f"dataset={active_scope.get('active_dataset') or '-'}, "
             f"route={active_scope.get('active_route') or '-'}"
         ),
-        (
-            f"- recommendation_tracks: executable={recommendation_counts.get('executable', 0)}, "
-            f"exploratory={recommendation_counts.get('exploratory', 0)}"
-        ),
         f"- data_requirements: {len(state.data_requirements)}",
-        f"- has_analysis_plan: {bool(state.analysis_plan)}",
         f"- has_analysis_spec: {bool(state.analysis_spec)}",
         f"- evidence_records: {len(state.evidence_records)}",
         f"- insight_records: {len(state.insight_records)}",
@@ -675,24 +644,6 @@ def analysis_state_summary(state: AnalysisSessionState | None) -> str:
         f"- hypothesis_sets: {len(state.hypothesis_sets)}",
         f"- pending_confirmations: {len(pending)}",
     ]
-    try:
-        from data_agent.agent.execution_scope import current_execution_scope
-        from data_agent.session.task_manager import task_manager
-
-        execution_scope = current_execution_scope(
-            task_manager,
-            state.session_id,
-            state.project_name,
-        )
-        if execution_scope.active:
-            datasets = ",".join(sorted(execution_scope.allowed_datasets)) or "-"
-            lines.append(
-                f"- current_task_scope: task_id={execution_scope.task_id}, "
-                f"step_id={execution_scope.step_id or '-'}, "
-                f"mode={execution_scope.combination_mode or '-'}, datasets={datasets}"
-            )
-    except Exception:
-        pass
     contract_refs = _compact_trust_refs(
         state.dataset_contracts,
         ("id", "dataset", "quality_status"),

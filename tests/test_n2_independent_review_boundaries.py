@@ -71,20 +71,20 @@ def test_python_output_correction_never_skips_post_execution_source_check(engine
     assert len(probes)>=3
 
 
-def test_same_method_progress_names_identify_each_real_source_and_parameter(engine):
-    from data_agent.agent.workflow_projection import _step_subject
-    names=[]
+def test_same_method_progress_identifies_each_real_source_and_parameter(engine):
+    from data_agent.llm.client import ToolCall
+    loop,_=engine
+    events=[]
+    goal='完整原问不应重复到每张卡'
     for method in ('compare_periods','create_chart'):
         for number in range(1,7):
             source=f'M03-source-{number}'
-            step={'method':method,'dataset_inputs':[source],
-                'method_parameters':{'name':source,'metrics':['amount'],'x_col':'date','y_col':'amount'},
-                'goal':'完整原问不应重复到每张卡'}
-            title=_step_subject(step,number)
-            assert source in title and 'amount' in title
-            assert step['goal'] not in title
-            names.append(title)
-    assert len(set(names))==12
+            args={'name':source,'metrics':['amount']} if method=='compare_periods' else {'data':source,'x_col':'date','y_col':'amount'}
+            event=loop._tool_progress_event(ToolCall('original_'+str(number)+method,method,args),number)
+            assert source in json.dumps(event['arguments']) and 'amount' in json.dumps(event['arguments'])
+            assert goal not in event['progress_label']
+            events.append((event['name'],json.dumps(event['arguments'],sort_keys=True)))
+    assert len(set(events))==12
 
 
 @pytest.mark.parametrize('streaming',[False,True])

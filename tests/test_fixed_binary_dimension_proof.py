@@ -40,6 +40,8 @@ def _source(engine, frame=None):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(frame.to_csv(index=False).encode('utf-8'))
     native_operation_request(loop, '读取原binary-original.csv为experiment，保留原数据。', ['load_data'])
+    from tests.support.execution_authorization import authorize_existing_request
+    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('authored-input','load_data',{'source':str(source),'name':'experiment'})],files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}])
     receipt, loaded = native_tool_receipt(loop, 'registry', 'load_data',
                                          {'source': str(source), 'name': 'experiment'})
     assert receipt and loaded['status'] == 'loaded', loaded
@@ -57,7 +59,7 @@ def _admit(loop, arguments=ARGS):
     definition = registry.get('causal_analysis')
     admitted = admit_native_call(loop, frame, ToolCall('fixed_binary_declare', 'causal_analysis', dict(arguments)),
                                  definition, dict(arguments))
-    assert admitted is True, admitted
+    assert admitted['method']==definition.name and admitted['method_parameters']==dict(arguments),admitted
     raw = definition.input_fields(loop.context, dict(arguments))
     assert any(type(atom) is FixedBinaryDimensionUse
                for values in raw['experiment'].values() for atom in values)
@@ -177,22 +179,13 @@ def test_changed_source_version_rejects_old_proof_before_reading_new_rows(engine
 
 
 def test_original_permission_revocation_rejects_old_proof_without_source_reads(engine, monkeypatch):
-    from data_agent.session.task_manager import task_manager
     loop, _ = _source(engine)
     _begin(loop)
     definition, raw, decisions = _admit(loop)
-    task_id = loop.context.workspace_scope.task_id
-    # A failed task may legitimately project to synthesis with the same
-    # dataset domain; failure is not a source-read revocation. Revoke the
-    # actual current task's source input, then use the original guard.
-    previous = task_manager.get(task_id)
-    assert task_id and previous and 'experiment' in previous['dataset_inputs']
-    revoked = task_manager.update(task_id, dataset_inputs=[])
-    assert revoked and revoked['status'] == previous['status']
-    assert revoked['dataset_inputs'] == []
-    guard_error = loop._current_task_scope_guard('causal_analysis', dict(ARGS))
-    assert guard_error
-    assert 'experiment' not in loop.context.workspace_scope.allowed_datasets
+    from tests.support.workspace_scope import authorize_scope
+    native_operation_request(loop,'仅咨询方法；此请求不读取任何数据。',['ask_user_question'])
+    authorize_scope(loop,datasets=())
+    assert loop.context.workspace_scope.allowed_datasets==frozenset()
     def forbidden_raw_read(*args, **kwargs):
         raise AssertionError('Revoked proof must not read source rows.')
     monkeypatch.setattr(type(loop.context.workspace), 'get', forbidden_raw_read)
@@ -231,13 +224,15 @@ def test_unproved_same_column_use_is_not_swallowed_by_one_fixed_binary_use(engin
 
 def test_other_typed_risks_still_use_the_actual_original_card(engine):
     from data_agent.tools.data_io import _record_trust_workflow
+    from tests.support.publication_inputs import read_original_frame
     loop, _ = _source(engine)
+    _begin(loop)
+    _admit(loop)
     _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
-        dataset='experiment', df=loop.context.workspace.get('experiment'), applied=[],
+        dataset='experiment', df=read_original_frame(loop,'experiment'), applied=[],
         needs_confirm=[{'column': 'treat', 'suggested_type': 'ambiguous_numeric',
                         'reason': 'Authored typed risk; prose is not a policy input.'}],
         quality={}, interpretation_data={}, detail_path='')
-    _begin(loop)
     receipt, result = native_tool_receipt(loop, 'registry', 'causal_analysis', dict(ARGS))
     assert not receipt and result['status'] == 'suspended', result
     records = _records(loop)

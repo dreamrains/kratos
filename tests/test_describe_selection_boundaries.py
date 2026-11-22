@@ -118,7 +118,7 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
     actual = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt)
     assert actual['arguments'] == arguments and 'sum_columns' not in actual['arguments']
     if not count:
-        assert actual.get('exploration_only') is True
+        assert not actual.get('exploration_only') and actual.get('request_requirement_id')
         assert not actual.get('required_delivery_ids') and not actual.get('product_ref')
         assert not actual.get('plan_id') and not actual.get('step_id')
     for result in [result]:
@@ -139,28 +139,14 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
         _observed_date_only(result)
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     if count:
-        from data_agent.agent.execution_scope import resolve_workspace_scope
-        from data_agent.session.task_manager import task_manager
         state=loop.context.analysis_state
-        scope=resolve_workspace_scope(task_manager,loop.session_id,loop.context.project_name)
-        assert scope.phase=='synthesis' and scope.combination_mode=='independent'
-        assert task_manager.get(scope.task_id)['status']=='completed'
-        before_receipts=json.dumps(state.tool_receipts,sort_keys=True,default=str)
-        before_plan=json.dumps(state.analysis_plan,sort_keys=True,default=str)
-        empty_arguments={'name':'field_source','record_count':False}
-        with monkeypatch.context() as blocked:
-            def forbidden_raw_read(*args,**kwargs):
-                raise AssertionError('Completed/synthesis profile must stop before Workspace.get, not borrow the completed step.')
-            blocked.setattr(type(loop.context.workspace),'get',forbidden_raw_read)
-            failed,result=native_tool_receipt(loop,route,'describe_dataset',empty_arguments)
-        assert not failed and result['error_type']=='synthesis_cannot_read_raw_dataset',result
-        assert json.dumps(state.tool_receipts,sort_keys=True,default=str)==before_receipts
-        assert json.dumps(state.analysis_plan,sort_keys=True,default=str)==before_plan
-        invocation=loop._native_admission_state[2]
-        assert invocation['method']=='describe_dataset' and invocation['method_parameters']==empty_arguments
-        assert invocation['execution_deliveries']==[] and invocation['required_delivery_ids']==[]
-        assert not invocation.get('plan_id') and not invocation.get('step_id')
-        assert task_manager.get(scope.task_id)['status']=='completed'
+        before=json.dumps(state.tool_receipts,sort_keys=True,default=str)
+        # Full profile in a later legal round remains an actual computation;
+        # completion of the earlier count creates no phase-level read denial.
+        following,again=native_tool_receipt(loop,route,'describe_dataset',{'name':'field_source','record_count':False})
+        assert following and again['shape']['rows']==12
+        assert next(field for field in again['field_statistics'] if field['name']=='Amount')['stats']['sum']==1278
+        assert not hasattr(state,'analysis_plan') and len(state.tool_receipts)>=2
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])

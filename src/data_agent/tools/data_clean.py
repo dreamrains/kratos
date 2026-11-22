@@ -14,7 +14,7 @@ import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools.registry import registry
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.utils.column_semantics import is_identifier_name, is_monetary_name
 
 

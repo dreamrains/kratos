@@ -92,7 +92,7 @@ def test_storage_replays_complete_native_frame_instead_of_count_minmax_or_mean(e
     original_derive = Workspace.derive
     fired = []
 
-    def producer_write(storage, source, name, frame, expression=''):
+    def producer_write(storage, source, name, frame, expression='', *, column_algebra=None):
         actual = frame.copy(deep=True)
         if fault and name == 'actual_child':
             fired.append(fault)
@@ -106,7 +106,7 @@ def test_storage_replays_complete_native_frame_instead_of_count_minmax_or_mean(e
                 actual = actual[['amount', 'day', 'row_id']]
             else:
                 actual['amount'] = actual['amount'].astype('float64')
-        return original_derive(storage, source, name, actual, expression)
+        return original_derive(storage, source, name, actual, expression, column_algebra=column_algebra)
 
     monkeypatch.setattr(Workspace, 'derive', producer_write)
     ws, args, source, child = _storage_filter(engine, _frame())
@@ -179,7 +179,11 @@ def _run_filter_actions(loop, prompt, actions):
          'function': {'name': call.name, 'arguments': json.dumps(call.arguments, ensure_ascii=False)}} for call in calls]})
     auxiliary = loop.auxiliary_llm_client
     try:
-        loop.auxiliary_llm_client = FixedAuthorizationClient(permitted='all')
+        from pathlib import Path
+        from hashlib import sha256
+        files=[{'path':str(Path(args['source']).resolve()),'sha256':'sha256:'+sha256(Path(args['source']).read_bytes()).hexdigest()}
+               for name,args in actions if name in {'load_data','reload_data'} and not args['source'].startswith('upload:')]
+        loop.auxiliary_llm_client = FixedAuthorizationClient(permitted='all',files=files)
         events = list(loop._process_tool_calls(response, 0))
     finally:
         loop.auxiliary_llm_client = auxiliary
@@ -309,15 +313,6 @@ def test_actual_filter_proof_fresh_fence_rejects_original_changes(engine, fault)
         from data_agent.agent.context import get_current_context
         original_owner=get_current_context()
         original_scope=loop.context.workspace_scope
-        from data_agent.session.task_manager import task_manager
-        completed_plan_tasks = [t for t in task_manager.list_all(include_stale=True)
-            if t.get('session_id') == loop.session_id
-            and (t.get('project_name') or '') == (loop.context.project_name or '')
-            and t.get('plan_id') == original_scope.plan_id
-            and (t.get('analysis_plan_id') or t.get('step_id'))
-            and t.get('status') not in {'deleted', 'archived', 'superseded'}]
-        assert completed_plan_tasks and all(t.get('status') == 'completed'
-            and t.get('completed_by') == 'verified_deliveries' for t in completed_plan_tasks)
         original_identity=loop.context.workspace._publication_data_identity('original')
         def foreign_read():
             other=AgentLoop(client=object(),auxiliary_llm_client=object(),session_id='foreign_filter_scope')
@@ -326,7 +321,7 @@ def test_actual_filter_proof_fresh_fence_rejects_original_changes(engine, fault)
             return rejected.value,other.context
         refused,foreign_owner=Context().run(foreign_read)
         assert get_current_context() is original_owner is loop.context
-        assert loop.context.workspace_scope==original_scope and original_scope.phase=='synthesis'
+        assert loop.context.workspace_scope==original_scope and original_scope.phase=='execution'
         assert loop.context.workspace._publication_data_identity('original')==original_identity
         # Independent host invocation does not weaken the original hot guard.
         with pytest.raises(PermissionError,match='workspace_context_mutation'):
@@ -457,7 +452,6 @@ class _ProductViewEvidence:
         from data_agent.agent.publication import native, runtime, facts, turns
         from data_agent.agent.publication import deliveries
         from data_agent.agent import artifact_refs
-        from data_agent.session.task_manager import TaskManager
         from contextlib import contextmanager
         from contextvars import Context
         from data_agent.agent.context import get_current_context, use_agent_context
@@ -531,20 +525,6 @@ class _ProductViewEvidence:
                     assert proof._metadata_selection is None
                 return result
             monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives._CollectTrustReadProof, proof_method, proof_call)
-
-        original_projection = TaskManager._task_delivery_projection
-        def step_projection(manager, task):
-            ctx = get_current_context()
-            try:
-                result = original_projection(manager, task)
-            except Exception as error:
-                self.save('actual-task-delivery-refusal', task=task,
-                          code=getattr(error, 'code', type(error).__name__), detail=str(error))
-                raise
-            self.save('actual-task-delivery-projection', task=task, result=result,
-                      original_requirements=ctx.analysis_state.answer_requirements if ctx else None)
-            return result
-        monkeypatch.setattr(TaskManager, '_task_delivery_projection', step_projection)
 
         capture = turns.RequestFrame.capture.__func__
 
@@ -645,7 +625,7 @@ class _LiteralProductViewMain:
             else:
                 wanted = (target.get('dataset') == self.dataset and target.get('statistic') == 'mean'
                           and target.get('metric') == 'amount'
-                          and target.get('business_product', {}).get('parameters') == self.parameters)
+                          and target.get('source_scope', {}).get('parameters') == self.parameters)
             if wanted:
                 selected.append(slot)
         assert len(selected) == 1, ('One exact public product is required', selected, view['product_slots'])
@@ -790,7 +770,7 @@ def _confirm_real_product_scope(loop, scope, observations):
         registry.get('ask_user_question').func(necessary_scope=json.dumps(proposal, ensure_ascii=False))
     observations.save('actual-card-before-binding', workspace_scope=vars(loop.context.workspace_scope),
                       requirements=loop.context.analysis_state.answer_requirements,
-                      analysis_plan=loop.context.analysis_state.analysis_plan)
+                      actual_receipts=loop.context.analysis_state.tool_receipts)
     active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id=frame.turn_id, frame=frame)
     service = confirmation_runtime.confirmation_service(loop)
     record = service.respond(session_id=loop.session_id, confirmation_id=active.confirmation_id,
@@ -854,7 +834,7 @@ def _real_dual_subject_baselines(engine, observations):
     parent = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='original', parameters=WINDOW),
                                        reviewer_b, observations, expected_audit='reviewed')
     reviewed,=reviewer_b.audit_requests
-    assert {p['text'] for p in reviewed['parts'].values() if p['kind']=='request'}=={_VIEW_CHILD_ORIGINAL}
+    assert {p['text'] for p in reviewed['parts'].values() if p['kind']=='request'}=={_VIEW_CHILD_ORIGINAL,_VIEW_PARENT_ORIGINAL}
     assert all(row['status'] == 'answered' for row in parent[1]['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts == before, 'Parent view cannot reexecute the original mean.'
     host = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
@@ -1070,26 +1050,25 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
             before_events = len(observations.events)
             path = {'source_bytes': source, 'producer_bytes': producer, 'baseline_bytes': baseline}.get(fault)
             raw = path.read_bytes() if path else None
-            old_plan = deepcopy(loop.context.analysis_state.analysis_plan)
+            old_receipts = deepcopy(loop.context.analysis_state.tool_receipts)
             try:
                 if path:
                     path.write_bytes(raw + b'\n')
                 elif fault == 'new_current_turn':
                     native_operation_request(loop, '新的规范请求：旧响应不得认领本次请求。', [])
                 else:
-                    actual_step = [step for step in loop.context.analysis_state.analysis_plan['method_plan']
-                                   if step['method'] == 'describe_dataset' and step['method_parameters'].get('record_count') is True]
+                    actual_step = [row for row in loop.context.analysis_state.tool_receipts
+                                   if row['tool_name']=='describe_dataset' and row['arguments'].get('record_count') is True]
                     assert len(actual_step) == 1, 'Use an actual retained current step, never restore the pruned historical filter plan.'
-                    actual_step[0]['method_parameters']['record_count'] = False
-                observations.save('fault-' + fault, frame=vars(frame), original_plan=old_plan,
-                                  current_plan=loop.context.analysis_state.analysis_plan,
+                    actual_step[0]['arguments']['record_count'] = False
+                observations.save('fault-' + fault, frame=vars(frame), original_receipts=old_receipts,
+                                  current_receipts=loop.context.analysis_state.tool_receipts,
                                   current_requirements=loop.context.analysis_state.answer_requirements,
                                   mutation_path=str(path) if path else None)
                 state_before_admission = deepcopy(loop.context.analysis_state.answer_requirements)
                 revision_before_admission = loop.context.analysis_state.requirement_revision
                 receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
                 answers_before = deepcopy(loop.context.analysis_state.accepted_answers)
-                plan_at_admission = deepcopy(loop.context.analysis_state.analysis_plan)
                 history_at_admission = load_canonical_history(loop.session_id).sha256
                 with pytest.raises(ContractError) as rejected:
                     turns.prepare_terminal_draft(loop, response)
@@ -1102,7 +1081,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     after_root, = [r for r in state.answer_requirements if r['id'] == before_root['id']]
                     record = after_root['execution_authorization']
                     assert record == before_root['execution_authorization']
-                    assert record['status'] == 'decided' and record['allowed_contracts'] == {}
+                    assert record['status'] == 'decided' and record['business_scope']['operations']==[]
                     assert record['binding']['request_id'] == frame.request_id
                     assert record['binding']['source_sha256'] == digest(text)
                     requested, = reviewer.authorization_requests
@@ -1129,7 +1108,6 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 assert state.answer_requirements == state_before_admission
                 assert state.requirement_revision == expected_revision
                 assert state.tool_receipts == receipts_before and state.accepted_answers == answers_before
-                assert state.analysis_plan == plan_at_admission
                 assert load_canonical_history(loop.session_id).sha256 == history_at_admission
                 durable = load_analysis_state(loop.session_id, loop.context.project_name)
                 assert durable.answer_requirements == state_before_admission
@@ -1138,7 +1116,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 events = observations.events[before_events:]
                 observations.save('refused-' + fault, code=rejected.value.code, path=rejected.value.path, delegated_events=events)
                 expected = ('request_frame' if fault == 'new_current_turn' else
-                            'stale_request_plan' if fault == 'actual_method_parameters' else 'stale_answer_baseline')
+                            'stale_answer_baseline')
                 assert rejected.value.code == expected
                 if fault in {'source_bytes', 'producer_bytes'}:
                     _assert_selected_metadata_cleanup(events, require_proof=False)
@@ -1154,7 +1132,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 if path:
                     path.write_bytes(raw)
                 if fault == 'actual_method_parameters':
-                    loop.context.analysis_state.analysis_plan = old_plan
+                    loop.context.analysis_state.tool_receipts = old_receipts
         except Exception as error:
             failures.append({'case': fault, 'error_type': type(error).__name__, 'error': str(error)})
             observations.save('case-failed-' + fault, target='NOT_QUALIFIED', error_type=type(error).__name__, error=str(error))
@@ -1185,7 +1163,6 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
         identities_before = loop.context.workspace._publication_source_identities()
         revision_before = loop.context.analysis_state.requirement_revision
         requirements_before = deepcopy(loop.context.analysis_state.answer_requirements)
-        plan_before = deepcopy(loop.context.analysis_state.analysis_plan)
         history_before = load_canonical_history(loop.session_id).sha256
         confirmations_before = _owner_data_agent_agent_publication_snapshots.current_confirmation_refs(loop)
         receipt_bytes = {r['detail_ref']['path']: (cfg.sessions_resolved / loop.session_id / r['detail_ref']['path']).read_bytes()
@@ -1198,7 +1175,6 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
             assert loop.context.workspace._publication_source_identities() == identities_before
             assert loop.context.analysis_state.requirement_revision == revision_before
             assert loop.context.analysis_state.answer_requirements == requirements_before
-            assert loop.context.analysis_state.analysis_plan == plan_before
             assert load_canonical_history(loop.session_id).sha256 == history_before
             assert _owner_data_agent_agent_publication_snapshots.current_confirmation_refs(loop) == confirmations_before
             assert all((cfg.sessions_resolved / loop.session_id / p).read_bytes() == b for p, b in receipt_bytes.items())
@@ -1266,9 +1242,6 @@ def _assert_selected_metadata_cleanup(events, *, require_proof=True):
         allowed=[identity(e['selection']) for e in begins]
         assert all(identity(scope) in allowed for scope in projections)
         assert {e['consumer'] for e in events if e['stage']=='scope-mismatch-refused'}=={'hydrate','member'}
-        for event in events:
-            if event['stage']=='collect_products-return' and event['kwargs'].get('_task_requirements'):
-                assert event['kwargs']['metadata_selection'] is None, 'Task completion cannot borrow an answer selection.'
     pending={}
     for event in events:
         if event['stage']=='proof-begin':pending[event['proof_id']]=event['selection']

@@ -277,7 +277,7 @@ def build_workbench_view(state, *, current_request=None):
                     pending.append({"id": rid, "claim": req["text"], "status": outcome["status"],
                         "status_label": STATUS_LABELS.get(outcome["status"],outcome["status"]), "basis": basis,
                         "gap": outcome["reason"], "gap_explanation": "\n".join(explanations),
-                        "next_step": "\n".join(actions) if actions else "该原接受答案没有可核的同需求已审条件性建议。",
+                        "next_step": "\n".join(actions) if actions else "该原接受答案没有可核的同需求已审分析或条件性行动建议。",
                         "next_step_status": "reviewed" if actions else "unassessed", "guidance_refs": guidance})
         except (ValueError, OSError, KeyError, TypeError):
             pending.append({"id": reference.get("answer_id", ""), "claim": "接受答案来源不可核实", "status": "unassessed", "status_label": "未核实", "basis": "", "gap": "原答案身份或产物不完整", "next_step": "保留历史正文，重新计算当前需求"})
@@ -364,7 +364,7 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 fresh_receipts.clear()
     active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
     from data_agent.agent.request_requirements import business_receipt_current
-    from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
+    from data_agent.agent.delivery_contracts import RESULT_FIELDS
     for receipt in state.tool_receipts:
         if receipt['id'] in completed_receipts:
             continue

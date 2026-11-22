@@ -27,24 +27,15 @@ def test_management_can_reindex_session_and_global_search(tmp_path: Path, monkey
     assert index_resp.status_code == 200
     assert index_resp.get_json()["indexed"] >= 1
 
-    knowledge_resp = client.post(
-        "/api/management/knowledge",
-        json={"title": "GMV 口径", "domain": "ecommerce", "content": "GMV excludes canceled orders."},
-    )
-    assert knowledge_resp.status_code == 200
-
-    memory_resp = client.post(
-        "/api/management/memory",
-        json={"text": "GMV excludes canceled orders.", "domain": "ecommerce"},
-    )
-    memory_id = memory_resp.get_json()["id"]
-    client.post(f"/api/management/memory/{memory_id}/confirm")
+    from tests.support.reference_materials import reference_item
+    from data_agent.knowledge.library import KnowledgeLibrary
+    reference_item(KnowledgeLibrary(cfg.knowledge_dir),'GMV 口径','ecommerce','GMV excludes canceled orders.')
 
     search = client.get("/api/management/search?q=GMV&project_id=ecommerce")
     assert search.status_code == 200
     payload = search.get_json()
     assert payload["knowledge"]
-    assert payload["memory"]
+    assert 'memory' not in payload
     assert payload["evidence"]
 
 
@@ -54,10 +45,9 @@ def test_management_domains_lists_known_domains(tmp_path: Path, monkeypatch):
     app = create_app()
     client = app.test_client()
 
-    client.post(
-        "/api/management/knowledge",
-        json={"title": "留存率", "domain": "game", "content": "留存率定义"},
-    )
+    from tests.support.reference_materials import reference_item
+    from data_agent.knowledge.library import KnowledgeLibrary
+    reference_item(KnowledgeLibrary(cfg.knowledge_dir),'留存率','game','留存率定义')
 
     resp = client.get("/api/management/domains")
 

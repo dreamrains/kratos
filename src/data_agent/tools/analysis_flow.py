@@ -67,8 +67,15 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     state=loop.context.analysis_state
     current=ensure_request_root(loop)
     binding=business_task_binding(loop.context,unfinished=unfinished,data=data)
-    roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids']]
+    from data_agent.agent.execution_authorization import authorized_business_ids
+    permitted=authorized_business_ids(loop)
+    roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids'] and r['id'] in permitted]
     selected_id, confirmed = selected_business_task(current, binding, task_id)
+    from data_agent.agent.execution_authorization import require_historical_business
+    if selected_id is not None:
+        require_historical_business(loop, selected_id, confirmed=confirmed)
+    elif len(roots)==1:
+        selected_id=roots[0]['id']
     if not roots:
         raise ContractError('business_task_missing','没有当前可继续或变更的原业务任务。',recoverability='finalize')
     if selected_id is None:
@@ -88,7 +95,6 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
         request.business_candidate=candidate
         raise request
     selected=next(r for r in roots if r['id']==selected_id)
-    from data_agent.agent.execution_authorization import require_historical_business
     require_historical_business(loop, selected['id'], confirmed=confirmed)
     return loop,frame,selected
 
@@ -96,36 +102,34 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
 def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, continuation=False,
                             measurement_binding=None):
     from copy import deepcopy
-    from data_agent.session.task_manager import task_manager
     from data_agent.agent.request_context import ensure_request_root
     state=loop.context.analysis_state
     frame.validate_admission(loop)
     before=deepcopy(state.__dict__)
     context_before=(list(loop.context.turn_requirement_ids),loop.context.requirement_revision)
     try:
-        with task_manager.plan_transaction():
-            current=ensure_request_root(loop)
-            result=mutate(current)
-            result['source_message_ref']=frame.request_id
-            if action:
-                selected={'action':action,'arguments':deepcopy(arguments or {}),
-                    'owner_id':result['business_requirement_id'],'source_message_ref':frame.request_id}
-                admission = getattr(loop, '_native_admission_state', None)
-                key = 'business_continuation' if continuation else 'business_request'
-                expected = (admission[2].get('_business_continuation') if continuation
-                            and admission and admission[0] is frame and len(admission) == 3
-                            else current.get('business_request') if not continuation else None)
-                if continuation and measurement_binding is not None:
-                    selected = dict(selected, measurement_binding=measurement_binding)
-                    expected = dict(expected, measurement_binding=measurement_binding) if expected else None
-                if (continuation and expected != selected) or current.get(key) not in (None, selected):
-                    from data_agent.agent.publication.contracts import ContractError
-                    raise ContractError('business_request_changed','实际业务变更不属于执行前固定的原请求事务。')
-                current[key]=selected
-            state.requirement_revision+=1
-            loop.context.requirement_revision=state.requirement_revision
-            frame._validate_owner(loop)
-            state.save()
+        current=ensure_request_root(loop)
+        result=mutate(current)
+        result['source_message_ref']=frame.request_id
+        if action:
+            selected={'action':action,'arguments':deepcopy(arguments or {}),
+                'owner_id':result['business_requirement_id'],'source_message_ref':frame.request_id}
+            admission = getattr(loop, '_native_admission_state', None)
+            key = 'business_continuation' if continuation else 'business_request'
+            expected = (admission[2].get('_business_continuation') if continuation
+                        and admission and admission[0] is frame and len(admission) == 3
+                        else current.get('business_request') if not continuation else None)
+            if continuation and measurement_binding is not None:
+                selected = dict(selected, measurement_binding=measurement_binding)
+                expected = dict(expected, measurement_binding=measurement_binding) if expected else None
+            if (continuation and expected != selected) or current.get(key) not in (None, selected):
+                from data_agent.agent.publication.contracts import ContractError
+                raise ContractError('business_request_changed','实际业务变更不属于执行前固定的原请求事务。')
+            current[key]=selected
+        state.requirement_revision+=1
+        loop.context.requirement_revision=state.requirement_revision
+        frame._validate_owner(loop)
+        state.save()
     except Exception:
         state.__dict__.clear();state.__dict__.update(before)
         loop.context.turn_requirement_ids,loop.context.requirement_revision=context_before
@@ -150,7 +154,7 @@ def _bind_business_request(loop,current,owner, *, continuation=False):
 
 
 def _business_obligations_schema(*, scope_required=False):
-    from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS, business_scope_schema
+    from data_agent.agent.delivery_contracts import DELIVERY_KINDS, business_scope_schema
     properties = {'dataset': {'type':'string', 'minLength':1, 'maxLength':128},
                   'source_text': {'type':'string', 'minLength':1, 'maxLength':128000},
                   'kind': {'enum':sorted(DELIVERY_KINDS)},
@@ -192,7 +196,7 @@ def _start_analysis_parameters():
                 'report_export_text':{'type':'null'}}}}]}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务。仅不涉及数据的纯操作可用 datasets=[]，此时 obligations 每项须以 kind=operation/action_index 引用本次完整响应中的真实操作，不建数据分析计划。用 obligations 定位原问片段，comparison_charts 只在需要定位制图语义时提交真实 chart_text；比较范围由宿主绑定，不重复抄写比较原句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
+@registry.register(name='start_analysis',description='按需明确本原问的业务范围或交付约束。普通明确计算直接调用原生工具，由宿主归属到原问。仅不涉及数据的纯操作可用 datasets=[]，此时 obligations 每项须以 kind=operation/action_index 引用本次完整响应中的真实操作，不建数据分析计划。用 obligations 定位原问片段，comparison_charts 只在需要定位制图语义时提交真实 chart_text；比较范围由宿主绑定，不重复抄写比较原句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
     declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
     parameters=_start_analysis_parameters(),
     capability={'capability_id':'business.start','category':'analysis_control'})
@@ -208,11 +212,16 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
     if missing_source is not None:
         from data_agent.agent.request_requirements import check_missing_source_proposal
         check_missing_source_proposal(loop, root, datasets, missing_source)
-    if root.get('business_requirement_id') or root.get('business_request',{}).get('action') not in {None,'start_analysis'}:
+    if (root.get('business_requirement_id') not in {None,root['id']}
+            or root.get('business_request',{}).get('action') not in {None,'start_analysis'}
+            or any(r.get('tool_name')=='start_analysis' and r.get('request_requirement_id')==root['id']
+                   for r in loop.context.analysis_state.tool_receipts)):
         raise ContractError('business_already_bound','本原请求已登记业务关系，不能再次新建。')
     identities={n:loop.context.workspace._publication_data_identity(n) for n in datasets}
     if any(not v for v in identities.values()):
         raise ContractError('business_source_missing','新业务须绑定明确、真实加载的当前来源。')
+    if any(identities.get(name)!=identity for name,identity in root.get('source_data_identities',{}).items()):
+        raise ContractError('business_source_binding','明确业务范围不能丢弃或改写本原问已经使用的来源版本。')
     if not datasets:
         from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
         _, _, proposed = bind_proposed_analysis_obligations(loop, root, {
@@ -286,7 +295,7 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
 def _withdrawal(loop,frame,owner,scope):
     """Resolve only original obligations or an offered whole continuation."""
     from copy import deepcopy
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.request_requirements import withdrawal_directive
     roots=loop.context.analysis_state.answer_requirements
@@ -334,7 +343,6 @@ def _withdrawal(loop,frame,owner,scope):
     declare=lambda context,args:operation_deliveries(context,args,'withdraw_current_analysis'),
     capability={'capability_id':'business.withdraw','category':'analysis_control'})
 def withdraw_current_analysis(scope: dict | None = None) -> str:
-    from data_agent.session.task_manager import task_manager
     loop,frame,owner=_business_owner()
     selected,change=_withdrawal(loop,frame,owner,scope)
     ids={r['id'] for r in selected};fully=set(change['requirement_ids'])
@@ -343,9 +351,6 @@ def withdraw_current_analysis(scope: dict | None = None) -> str:
         owner.setdefault('business_changes',[]).append(change)
         for req in selected:
             if req['id'] in fully:req.update(lifecycle_status='withdrawn',retired_by={'source_message_ref':current['source_message_ref']})
-        for task in task_manager.list_active_for_scope(session_id=loop.session_id,project_name=loop.context.project_name or ''):
-            if ids.intersection(task.get('requirement_ids',[])):task_manager.update(task['id'],status='superseded')
-        task_manager.release_idle_execution_cursor(loop.session_id,loop.context.project_name or '')
         if owner['id'] in fully:loop.context.analysis_state.active_business_requirement_id=''
         if scope is not None:_bind_business_request(loop,current,owner)
         current.update(uses_data=False,business_withdrawal=change)
@@ -362,7 +367,6 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.request_requirements import target_datasets
-    from data_agent.session.task_manager import task_manager
     loop,frame,owner=_business_owner(data=data)
     from data_agent.session.uploads import guard_upload_object_business_replacement
     guard_upload_object_business_replacement(loop.context,data=data,replacement=replacement,
@@ -428,10 +432,6 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
                        and r.get('business_requirement_id')==owner['id']
                     for r in state.answer_requirements) for n in receipt.get('data_identities',{}) if n in descendants}),
             'invalidated_requirement_ids':[owner['id']] if affected else []})
-        for task in task_manager.list_active_for_scope(session_id=loop.session_id,project_name=loop.context.project_name or ''):
-            if affected and owner['id'] in task.get('requirement_ids', []):
-                task_manager.update(task['id'], status='superseded')
-        task_manager.release_idle_execution_cursor(loop.session_id,loop.context.project_name or '')
         _bind_business_request(loop,current,owner)
         if not affected:
             from data_agent.agent.request_requirements import bind_loaded_replacement_measurement
@@ -518,7 +518,7 @@ def _tool_names(tool_calls) -> set[str]:
     return names
 
 
-def _write_analysis_artifact(kind: str, payload: dict, *, _include_plan_locator: bool = False) -> dict:
+def _write_analysis_artifact(kind: str, payload: dict) -> dict:
     from data_agent.config import get_config
     from data_agent.session.history import register_artifact
 
@@ -545,16 +545,8 @@ def _write_analysis_artifact(kind: str, payload: dict, *, _include_plan_locator:
 
     artifact_path = f"sessions/{sid}/analysis_flow/{path.name}"
     description = payload.get("goal") or payload.get("claim") or kind
-    registered = None
-    if _include_plan_locator and kind == "analysis_plan":
-        registered = register_artifact(sid, artifact_path, kind, description,
-                                       _return_registered_entry=True)
-    else:
-        register_artifact(sid, artifact_path, kind, description)
-    result = {"saved": artifact_path, "type": kind, "payload": payload}
-    if type(registered) is dict:
-        result["_plan_artifact_locator"] = registered
-    return result
+    register_artifact(sid, artifact_path, kind, description)
+    return {"saved": artifact_path, "type": kind, "payload": payload}
 
 
 def _persist_analysis_record(kind: str, payload: dict) -> dict:
@@ -578,9 +570,7 @@ def _persist_analysis_record(kind: str, payload: dict) -> dict:
                 elif kind == "analysis_spec":
                     payload = state.set_analysis_spec(payload)
                 elif kind == "evidence_record":
-                    payload = (state.upsert_evidence_record(payload)
-                               if payload.get("plan_id") and "measurements" in payload
-                               else state.add_evidence_record(payload))
+                    payload = state.add_evidence_record(payload)
                 else:
                     raise ValueError("Unsupported analysis record kind")
             result = _write_analysis_artifact(kind, payload)
@@ -689,100 +679,6 @@ def record_analysis_spec(spec_json: str) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
-                         _return_plan_locator: bool = False) -> dict:
-    """Commit original domain plan, requirements and workflow in one transaction."""
-    state = _current_state()
-    if state is None: raise ValueError("Analysis admission requires its current session.")
-    if "scope_resolutions" in payload:
-        from data_agent.agent.publication.contracts import ContractError
-        raise ContractError("scope_resolution", "新计划只采用原问或已生效的原范围确认。")
-    if payload.get("contract_version"):
-        from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-
-        dataset_contracts = None
-        if state is not None:
-            from data_agent.agent.publication.source_archives import hydrate_refs
-            dataset_contracts = hydrate_refs(list(getattr(state, "dataset_contracts", []) or []),metadata_selection=None)
-        from data_agent.session.history import load_canonical_history
-        from data_agent.agent.context import get_current_context
-        from data_agent.agent.request_requirements import plan_business_inputs
-        ctx=get_current_context()
-        validation = validate_analysis_plan_contract(
-            payload, dataset_contracts=dataset_contracts,
-            answer_requirements=state.answer_requirements if state is not None else None,
-            requirement_revision=state.requirement_revision if state is not None else None,
-            canonical_history=load_canonical_history(state.session_id) if state is not None else None,
-            business_inputs=plan_business_inputs(state, payload, ctx.workspace),
-        )
-        if not validation.ok:
-            from data_agent.agent.publication.contracts import ContractError
-            raise ContractError(validation.error_type, validation.message,
-                path=validation.details.get('path',[]), fault_scope=validation.fault_scope, recoverability=validation.recoverability)
-        payload = validation.plan
-    else:
-        raise ValueError('Formal plan must carry the original executable domain version.')
-
-    if state is not None:
-        from copy import deepcopy
-        before = deepcopy((state.answer_requirements, state.requirement_revision, state.analysis_plan, state.analysis_spec, state.goal, state.stage))
-        try:
-            from data_agent.session.workspace import workspace
-            from data_agent.agent.request_requirements import target_datasets
-            planned_requirements={d["requirement_id"] for step in payload["method_plan"] for d in step["required_deliveries"]}
-            for req in validation.requirements:
-                if req.get("lifecycle_status") != "active" or req["id"] not in planned_requirements: continue
-                expected=req.setdefault("source_data_identities",{})
-                for name in target_datasets(req):
-                    identity=workspace._publication_data_identity(name)
-                    pending=req.get("source_binding",{})
-                    if pending.get("status")=="pending" and (name in pending.get("required_load_datasets", []) or identity!=pending.get("initial_data_identities",{}).get(name)):
-                        receipt_id=pending.get("verified_load_receipts",{}).get(name)
-                        loaded=next((r for r in state.tool_receipts if r.get("id")==receipt_id),None)
-                        if not loaded or not workspace._receipt_identity_matches(name,loaded.get("data_identities",{}).get(name,{})):
-                            from data_agent.agent.publication.contracts import ContractError
-                            raise ContractError("replacement_source_unverified","替换目标的新来源尚无成功加载核验。")
-                    if name in expected and identity!=expected[name]:
-                        from data_agent.agent.publication.contracts import ContractError
-                        raise ContractError("requirement_version","Original business source version changed; replace the original requirement first.")
-                    if identity: expected[name]=identity
-                if req.get("source_binding",{}).get("status")=="pending":
-                    if not target_datasets(req) or any(n not in expected for n in target_datasets(req)):
-                        from data_agent.agent.publication.contracts import ContractError
-                        raise ContractError("replacement_source_unverified","替换目标的来源尚未加载。")
-                    req["source_binding"]["status"]="frozen"
-            if state.answer_requirements != validation.requirements:
-                state.answer_requirements = validation.requirements
-                state.requirement_revision += 1
-            from data_agent.session.task_manager import task_manager
-            from data_agent.agent.workflow_projection import project_plan_to_workflow_tasks
-            with task_manager.plan_transaction():
-                payload = state.set_analysis_plan(payload)
-                workflow = project_plan_to_workflow_tasks(
-                    task_manager, payload, session_id=state.session_id,
-                    project_name=ctx.project_name or "", source="analysis_plan",
-                )
-                if workflow.get("error"):raise ValueError(workflow["error"])
-                if dispatch_step_id is not None:
-                    task_manager.activate_registered_step(state,dispatch_step_id)
-                if _return_plan_locator:
-                    result = _write_analysis_artifact("analysis_plan", payload,
-                                                       _include_plan_locator=True)
-                else:
-                    result = _write_analysis_artifact("analysis_plan", payload)
-                state.save()
-        except Exception as exc:
-            (state.answer_requirements, state.requirement_revision, state.analysis_plan, state.analysis_spec, state.goal, state.stage) = before
-            from data_agent.agent.publication.contracts import ContractError
-            raise
-
-    committed = {"plan": payload, "workflow": workflow}
-    if (_return_plan_locator and type(result) is dict
-            and type(result.get("_plan_artifact_locator")) is dict):
-        committed["_plan_artifact_locator"] = result["_plan_artifact_locator"]
-    return committed
-
-
 @registry.register(
     name="record_evidence_record",
     declare=lambda context,args:_record_save_outputs(context,args,'record_evidence_record'),
@@ -798,7 +694,7 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
     schema_overrides={"record_json": {
         **EVIDENCE_INPUT_SCHEMA,
         "type": ["object", "string"],
-        "description": "Evidence object, or a JSON-encoded object for compatibility. Ordinary evidence uses the base required fields. Candidate derived_measurements require complete canonical operands and the declared arithmetic. Explicit legacy plan_id/step_id select the existing executable contract. Saved annotations never grant fact or obligation authority.",
+        "description": "Research annotation with original receipts. Candidate derived_measurements require complete canonical operands and declared arithmetic. Saved annotations never grant fact or obligation authority.",
         "properties": EVIDENCE_INPUT_SCHEMA["properties"],
     }},
 )
@@ -825,39 +721,13 @@ def record_evidence_record(record_json: str | dict) -> str:
             return json.dumps(input_error, ensure_ascii=False)
 
     state = _current_state()
-    current_plan_id = ""
-    if state is not None and isinstance(getattr(state, "analysis_plan", None), dict):
-        current_plan_id = str(state.analysis_plan.get("id") or "")
-
-    # Plan identity belongs to the host. Candidate arithmetic shares the
-    # original operand/scope validator without requiring a retired public plan.
-    is_stage3c0b_evidence = (
-        "plan_id" in payload
-        or "step_id" in payload
-    )
-    if is_stage3c0b_evidence:
-        from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-        validation = validate_stage3c0b_evidence(
-            payload,
-            current_plan_id=current_plan_id,
-        )
-        if not validation.ok:
-            return json.dumps({
-                "error": validation.message,
-                "error_type": validation.error_type,
-                "phase": "admission", "fault_scope": "call", "recoverability": "correct_proposal",
-                "details": validation.details,
-            }, ensure_ascii=False)
-        payload = validation.record
-    elif payload.get("derived_measurements") is not None:
+    if payload.get('derived_measurements') is not None:
         from data_agent.agent.evidence_contracts import validate_evidence_arithmetic
-        validation = validate_evidence_arithmetic(payload)
+        validation=validate_evidence_arithmetic(payload)
         if not validation.ok:
-            return json.dumps({"error": validation.message, "error_type": validation.error_type,
-                               "phase": "admission", "fault_scope": "call", "recoverability": "correct_proposal",
-                               "details": validation.details}, ensure_ascii=False)
-        payload = validation.record
+            return json.dumps({'error':validation.message,'error_type':validation.error_type,
+                'phase':'admission','fault_scope':'call','recoverability':'correct_proposal','details':validation.details},ensure_ascii=False)
+        payload=validation.record
 
     required = ["claim", "dataset", "method", "tool_calls", "result_summary", "limitations", "confidence"]
     missing = [k for k in required if k not in payload]
@@ -868,11 +738,6 @@ def record_evidence_record(record_json: str | dict) -> str:
     input_error = validate_input(payload)
     if input_error:
         return json.dumps(input_error, ensure_ascii=False)
-
-    # This is host ownership metadata, added only after validating the original
-    # proposal. It must not opt ordinary evidence into the executable contract.
-    if not is_stage3c0b_evidence and current_plan_id and not payload.get("plan_id"):
-        payload["plan_id"] = current_plan_id
 
     # Bind model-selected tool names to receipts made by this exact execution
     # turn.  The model cannot promote a tool it did not run into evidence.
@@ -937,6 +802,10 @@ def record_evidence_record(record_json: str | dict) -> str:
              "data_identities": receipt.get("data_identities", {})}
             for receipt in bound_receipts
         ]
+        by_id={r['id']:r for r in state.answer_requirements}
+        businesses={by_id[rid].get('business_requirement_id',rid) for receipt in bound_receipts
+                    for rid in receipt.get('requirement_ids',[]) if rid in by_id}
+        if len(businesses)==1:payload['business_requirement_id']=next(iter(businesses))
         from data_agent.tools.evidence_statistics import bind_computed_statistics
         try:
             bind_computed_statistics(payload, bound_receipts)
@@ -994,18 +863,16 @@ def record_evidence_record(record_json: str | dict) -> str:
             }, ensure_ascii=False)
         payload["insight_type"] = insight_type
 
-    if not is_stage3c0b_evidence:
-        _mark_statistical_detail_status(payload)
+    _mark_statistical_detail_status(payload)
 
     result = _persist_analysis_record("evidence_record", payload)
     payload = result.pop("payload", payload)
     if state is not None:
         result["state_stage"] = state.stage
         result["evidence_id"] = payload.get("id")
-    if not is_stage3c0b_evidence:
-        result["statistical_detail_status"] = payload.get("statistical_detail_status")
-        result["statistical_detail_gaps"] = payload.get("statistical_detail_gaps", [])
-        result["statistical_projection_gaps"] = payload.get("statistical_projection_gaps", [])
+    result["statistical_detail_status"] = payload.get("statistical_detail_status")
+    result["statistical_detail_gaps"] = payload.get("statistical_detail_gaps", [])
+    result["statistical_projection_gaps"] = payload.get("statistical_projection_gaps", [])
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -1057,10 +924,5 @@ def get_analysis_summary() -> str:
     # Regression history
     if state.regression_history:
         summary_parts["last_regression"] = state.regression_history[-1]
-
-    # Plan info
-    if state.analysis_plan:
-        summary_parts["has_plan"] = True
-        summary_parts["plan_goal"] = state.analysis_plan.get("goal", "")
 
     return json.dumps(summary_parts, ensure_ascii=False)

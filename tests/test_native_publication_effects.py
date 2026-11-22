@@ -63,29 +63,28 @@ def test_operation_effect_rejects_mismatched_parameters_parent_object_and_author
     loop,_=engine;args={"name":"orders","feature_type":"lag_features","columns":"amount","save_as":"features"}
     declared=dict(args,feature_type="rolling_features") if fault=="parameters" else args
     _s1_register(loop,"只创建指定派生对象",[_operation_spec("derive_features",declared,["orders"])])
-    if fault=="parameters":
-        assert json.loads(loop._current_task_scope_guard("derive_features",args))["error_type"]=="operation_plan_required"
-        assert not loop.context.workspace._publication_dataset_exists("features");return
     rid,result=execute(loop,"derive_features",args)
+    if fault=="parameters":
+        row=component_snapshot(loop).as_dict()['requirements'][0]
+        assert row['gap'] and not row['effect_ids'],row
+        assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)['arguments']==dict(args,params='')
+        return
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     if fault=="parent":receipt["operation_binding"]["source_data_identities"]["orders"]["version_id"]="foreign_parent"
     if fault=="missing_predispatch":receipt.pop("operation_binding",None)
     if fault=="changed_object":
-        loop.prepare_for_bound_upload()
+        from data_agent.agent.execution_authorization import require_tool_permission
+        require_tool_permission(loop,'preview_data',{'name':'features'})
         loop.context.workspace.add("features",pd.DataFrame({"amount":[1]}))
     with pytest.raises(ValueError):resolve_operation_effect(session_id="other" if fault=="foreign_session" else loop.session_id,receipt_id=rid)
 
 
-def test_operation_plan_allows_no_dataset_only_for_exact_nondata_operation(engine):
-    from data_agent.agent.analysis_plan_contracts import analysis_plan_schema
-    from jsonschema import Draft7Validator
-    loop,_=engine
-    _s1_register(loop,"导出指定会话",[_operation_spec("export_conversation",{"title":"original","format":"markdown"})])
-    step=loop.context.analysis_state.analysis_plan["method_plan"][0]
-    assert step["dataset_inputs"]==[]
-    bad=dict(loop.context.analysis_state.analysis_plan)
-    bad["method_plan"]=[dict(step,required_deliveries=[dict(step["required_deliveries"][0],kind="table",scope={"datasets":["orders"]})])]
-    assert not Draft7Validator(analysis_plan_schema()).is_valid(bad)
+def test_nondata_operation_delivery_does_not_require_an_invented_dataset(engine):
+    from data_agent.agent.delivery_contracts import normalize_delivery
+    delivery=normalize_delivery({'requirement_id':'original','kind':'operation','label':'export',
+        'scope':{'operation':{'action':'export_conversation','arguments':{'title':'original','format':'markdown'}}}})
+    assert not delivery['scope'].get('datasets')
+    assert delivery['scope']['operation']['action']=='export_conversation'
 
 
 
@@ -126,30 +125,9 @@ def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     assert not any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in answer["render_trace"])
 
 
-def test_operation_plan_id_reuse_empty_dataset_input_keeps_existing_delivery(engine):
-    from copy import deepcopy
-    from data_agent.tools.registry import registry
-    loop,_=engine
-    _s1_register(loop,"只导出当前会话",[_operation_spec("export_conversation",{"title":"original","format":"markdown"})])
-    plan=deepcopy(loop.context.analysis_state.analysis_plan)
-    plan["requirement_revision"]=loop.context.analysis_state.requirement_revision
-    plan["method_plan"][0]["required_deliveries"]=[{"id":d["id"]} for d in plan["method_plan"][0]["required_deliveries"]]
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    result=commit_analysis_plan(plan)
-    assert not result.get("error"),result
-    assert loop.context.analysis_state.analysis_plan["method_plan"][0]["dataset_inputs"]==[]
-
-
-def test_nonoperation_delivery_id_still_requires_actual_dataset_inputs(engine):
-    from copy import deepcopy
-    from data_agent.tools.registry import registry
-    loop,_=engine
-    _s1_register(loop,"计算当前记录数",[{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}}])
-    plan=deepcopy(loop.context.analysis_state.analysis_plan)
-    plan["requirement_revision"]=loop.context.analysis_state.requirement_revision
-    step=plan["method_plan"][0];step["dataset_inputs"]=[]
-    step["required_deliveries"]=[{"id":d["id"]} for d in step["required_deliveries"]]
-    from data_agent.tools.analysis_flow import commit_analysis_plan
+def test_measurement_delivery_requires_its_actual_dataset(engine):
+    from data_agent.agent.delivery_contracts import normalize_delivery
     from data_agent.agent.publication.contracts import ContractError
-    with pytest.raises(ContractError) as rejected:commit_analysis_plan(plan)
-    assert rejected.value.code=='invalid_independent_binding'
+    with pytest.raises(ContractError):
+        normalize_delivery({'requirement_id':'original','kind':'measurement','label':'count',
+            'scope':{'quantity':'rows'}})

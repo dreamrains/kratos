@@ -139,23 +139,14 @@ class Workspace:
         })
 
     @property
-    def active_object(self) -> Optional[str]:
-        """Backward-compatible alias for active_project."""
-        return self._active_project
-
-    @property
     def active_project(self) -> Optional[str]:
         return self._active_project
 
-    def set_object(self, name: str) -> str:
-        """Backward-compatible alias for set_project."""
-        return self.set_project(name)
-
     def set_project(self, name: str) -> str:
         """绑定到分析项目。"""
-        from data_agent.object_manager import get_object_manager
+        from data_agent.project_manager import get_project_manager
 
-        mgr = get_object_manager()
+        mgr = get_project_manager()
         meta = mgr.get(name)
         if meta is None:
             return f"Error: 项目 '{name}' 不存在。"
@@ -167,10 +158,6 @@ class Workspace:
             pass
         logger.info("Project activated", extra={"extra_data": {"project": name}})
         return f"已切换到项目 '{name}'"
-
-    def clear_object(self) -> str:
-        """Backward-compatible alias for clear_project."""
-        return self.clear_project()
 
     def clear_project(self) -> str:
         """解除项目绑定，切回 inbox 模式。"""
@@ -235,6 +222,8 @@ class Workspace:
                 "context": self._metadata.get(name, {}).get("context", ""),
                 "upload_binding": {key:self._metadata.get(name,{}).get(key,"")
                     for key in ("_upload_id","_original_filename","_source_sha256")},
+                **({"column_algebra":copy.deepcopy(self._metadata[name]["_column_algebra"])}
+                   if "_column_algebra" in self._metadata.get(name,{}) else {}),
                 "version_archive": {key:self._metadata.get(name,{}).get(key,"")
                     for key in ("archived_from","archived_version_id")},
             }
@@ -304,7 +293,7 @@ class Workspace:
         path = data_dir / f"{name}.parquet"
         payload = BytesIO()
         try:
-            df.to_parquet(payload, index=True)
+            df.to_parquet(payload, index=None)
         except (ImportError, ValueError, TypeError, OverflowError, NotImplementedError):
             # Valid original mixed object columns need not be representable by
             # Arrow. Preserve their exact values/dtypes using the existing
@@ -335,6 +324,8 @@ class Workspace:
                                ("_source_path", info.get("source_path", "")),
                                ("_source_fmt", info.get("source_fmt", ""))):
                 self.set_metadata(name, key, value)
+            if "column_algebra" in info:
+                self.set_metadata(name,"_column_algebra",copy.deepcopy(info["column_algebra"]))
             for group in ("upload_binding", "version_archive"):
                 for key, value in (info.get(group) or {}).items():
                     if key in {"_upload_id", "_original_filename", "_source_sha256", "archived_from", "archived_version_id"}:
@@ -379,7 +370,7 @@ class Workspace:
             index += 1
         return candidate
 
-    def derive(self, source: str, name: str, df: pd.DataFrame, expression: str = "") -> str:
+    def derive(self, source: str, name: str, df: pd.DataFrame, expression: str = "", *, column_algebra: dict | None = None) -> str:
         """从源数据派生新数据集。"""
         source_identity = self.get_data_identity(source)
         if not source_identity:
@@ -401,6 +392,12 @@ class Workspace:
             source_origins=source_identity.get("source_origins"),
             ancestor_version_ids=source_identity.get("ancestor_version_ids"),
         )
+        if column_algebra is None:
+            inherited=self.get_metadata(source,"_column_algebra")
+            if inherited is not None:
+                column_algebra={key:value for key,value in inherited.items() if key in df.columns}
+        if column_algebra is not None:
+            self.set_metadata(name, "_column_algebra", copy.deepcopy(column_algebra))
         self._log_transform(source, "derive", name, {"expression": expression})
         return f"派生数据集 '{name}' 已创建: {df.shape[0]} 行 x {df.shape[1]} 列"
 
@@ -588,6 +585,21 @@ def _create_workspace_registry(
     stores = weakref.WeakKeyDictionary()
     owners = weakref.WeakKeyDictionary()
     default_bindings = weakref.WeakKeyDictionary()
+    from contextvars import ContextVar
+    input_transaction=ContextVar('data_agent_input_transaction',default=None)
+
+    def native_input(owner):
+        from data_agent.agent.publication.turns import current_turn_owner
+        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
+        from data_agent.tools.data_io import _validate_native_input_commit
+        loop,frame=current_turn_owner()
+        admission=getattr(loop,'_native_admission_state',None)
+        binding=admission[2] if admission and len(admission)==3 and admission[0] is frame else None
+        if owner is not loop.context or not binding or binding.get('method') not in INPUT_OPERATIONS:
+            raise PermissionError('file_ingestion_requires_native_input_dispatch')
+        _validate_native_input_commit(binding['method'],binding['method_parameters'])
+        return binding
+
     mutating_operations = frozenset({
         "add",
         "derive",
@@ -635,24 +647,17 @@ def _create_workspace_registry(
             scope = ensure_context_scope(owner)
         return storage, owner, scope
 
-    def readable(scope, name, storage):
-        if scope.phase=="legacy":return True
-        if scope.phase not in {"execution","planning"}:return False
+    def readable(scope,name,storage):
+        if scope.phase=='legacy':return True
+        if scope.phase not in {'execution','planning'}:return False
         if name in scope.allowed_datasets:return True
-        if scope.phase!="execution":return False
-        identities={n:storage.get_data_identity(n) for n in storage._datasets}
-        authorized={identities[n].get("version_id") for n in scope.allowed_datasets if n in identities}
-        roots={json.dumps(o,sort_keys=True) for n in scope.allowed_datasets for o in identities.get(n,{}).get("source_origins",[])}
-        pending=list(identities.values())
-        while pending:
-            accepted=[i for i in pending if i.get("parent_version_ids") and set(i["parent_version_ids"]).issubset(authorized) and i.get("source_origins") and {json.dumps(o,sort_keys=True) for o in i["source_origins"]}.issubset(roots)]
-            if not accepted:break
-            authorized.update(i["version_id"] for i in accepted)
-            pending=[i for i in pending if i not in accepted]
-        return identities.get(name,{}).get("version_id") in authorized
+        current=input_transaction.get()
+        return bool(current is not None and current['storage'] is storage
+            and name in current['identities']
+            and storage.get_data_identity(name)==current['identities'][name])
 
     def visible_datasets(storage, scope):
-        if scope.phase in {"synthesis", "error"}:
+        if scope.phase in {"error"}:
             return {}
         visible = storage.list_datasets()
         if scope.phase == "legacy":
@@ -674,7 +679,7 @@ def _create_workspace_registry(
         return result
 
     def visible_history(storage, scope):
-        if scope.phase in {"synthesis", "error", "planning"}:
+        if scope.phase in {"error", "planning"}:
             return []
         log = storage.get_transform_log()
         if scope.phase == "legacy":
@@ -691,7 +696,6 @@ def _create_workspace_registry(
         raw=asdict(scope)
         raw["session_id"]=owner.session_id if owner is not None else scope.session_id
         raw["allowed_datasets"]=sorted(raw["allowed_datasets"])
-        raw["dataset_contract_ids"]=sorted(raw["dataset_contract_ids"])
         from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
         captured=WorkspaceScopeSnapshot(**raw)
         visible=visible_datasets(storage,captured)
@@ -700,7 +704,7 @@ def _create_workspace_registry(
                 "result":result,"data_identities":{n:storage.get_data_identity(n) for n in visible}}
 
     def write_error(scope, name, derived=False):
-        if scope.phase in {"synthesis", "error"}:
+        if scope.phase in {"error"}:
             return f"Error: {scope.phase}_cannot_mutate_raw_data"
         if scope.phase == "execution" and name not in scope.allowed_datasets:
             return "Error: derived_scope_not_registered" if derived else "Error: dataset_outside_current_task_scope"
@@ -727,7 +731,7 @@ def _create_workspace_registry(
             return "Error: execution_cannot_change_project_identity"
         if (
             operation in mutating_operations
-            and scope.phase in {"planning", "synthesis", "error"}
+            and scope.phase in {"planning", "error"}
         ):
             return f"Error: {scope.phase}_cannot_mutate_raw_data"
         if operation == "restore_persisted_snapshot":
@@ -751,7 +755,7 @@ def _create_workspace_registry(
             return visible_datasets(storage, scope)
         if operation == "metadata":
             name, key = args
-            if not readable(scope, name, storage) or scope.phase in {"synthesis", "error"}:
+            if not readable(scope, name, storage) or scope.phase in {"error"}:
                 return None if key else {}
             meta = copy.deepcopy(storage.get_metadata(name))
             if scope.phase == "planning":
@@ -760,7 +764,7 @@ def _create_workspace_registry(
             return meta.get(key) if key else meta
         if operation == "data_identity":
             name = args[0]
-            if not readable(scope, name, storage) or scope.phase in {"synthesis", "error", "planning"}:
+            if not readable(scope, name, storage) or scope.phase in {"error", "planning"}:
                 return {}
             return storage.get_data_identity(name)
         if operation == "publication_measurement":
@@ -960,17 +964,38 @@ def _create_workspace_registry(
                         'parameters': copy.deepcopy(parameters)}
             except (AssertionError, ValueError, TypeError, KeyError, OSError, PermissionError):
                 return None
-        if operation == "register_child_contract":
-            if owner is None or scope.phase in {"planning","synthesis","error"}:return False
+        if operation == "register_dataset_contract":
+            if owner is None or scope.phase in {"planning","error"}:return False
             receipt_id=args[0];receipt=next((r for r in owner.analysis_state.tool_receipts if r.get("id")==receipt_id),{})
-            from data_agent.agent.publication.source_archives import verified_child_contract_producer
-            effect=verified_child_contract_producer(owner,None,receipt_id)
+            from data_agent.agent.publication.source_archives import verified_dataset_contract_producer
+            effect=verified_dataset_contract_producer(owner,None,receipt_id)
             target=effect["object"]["name"] if effect else None
             snapshot=_read_persisted_snapshot(owner.session_id,target) if effect else None
             if (snapshot is None or snapshot[0].get("data_identity")!=effect["object"]["identity"]
                     or not snapshot[1].equals(storage.get(target))):return False
-            from data_agent.tools.data_io import _record_trust_workflow
+            from data_agent.tools.data_io import (_record_trust_workflow, _record_dataset_contract,
+                _record_data_understanding_bundle, _save_trust_state)
             from data_agent.utils.data_features import scan_data_quality
+            if effect['action'] == 'interpret_dataset':
+                from data_agent.agent.publication.source_archives import hydrate_refs
+                from data_agent.agent.publication.facts import load_receipt_result
+                _, actual, payload, _ = load_receipt_result(session_id=owner.session_id, receipt_id=receipt_id)
+                previous = [view for view in hydrate_refs(owner.analysis_state.dataset_contracts, trust_records=True)
+                    if view.get('dataset') == target and view.get('trust_resolution', {}).get('status') == 'current']
+                if len(previous) != 1: return False
+                contract = previous[0]
+                quality = dict(contract['quality'], quality_score=contract['quality'].get('score'))
+                def record_interpretation():
+                    _, _, updated = _record_dataset_contract(session_id=owner.session_id,
+                        state=owner.analysis_state, dataset=target, df=snapshot[1], quality=quality,
+                        interpretation_data=payload, cleaning_log_ids=contract['cleaning_log_ids'],
+                        preview_digest_id=contract['preview_digest_id'], detail_path=actual['detail_ref']['path'],
+                        producer_receipt_id=receipt_id)
+                    _record_data_understanding_bundle(state=owner.analysis_state, session_id=owner.session_id,
+                        dataset=target, df=snapshot[1], contract=updated, quality=quality)
+                    _save_trust_state(owner.analysis_state, owner.session_id)
+                    return True
+                return storage.commit_ingestion(record_interpretation, owner.analysis_state)
             def register_child():
                 _record_trust_workflow(session_id=owner.session_id,state=owner.analysis_state,
                     dataset=target,df=snapshot[1],applied=[],needs_confirm=[],
@@ -1060,21 +1085,27 @@ def _create_workspace_registry(
             return (frame is not None and storage.get_data_identity(name) == expected
                     and storage._frame_fingerprint(frame) == expected["fingerprint"])
         if operation == "receipt_identity_matches":
-            # Evidence validation compares an already captured host receipt
-            # with current storage. A later task may have a narrower raw-data
-            # scope, but that must not turn an unchanged receipt into a false
-            # stale_data_binding. Return only equality, never the identity or
-            # dataset content outside the current task scope.
+            # Equality grants no raw access. A durable input must still match
+            # its owned bytes, including while a hot agent holds older RAM.
             name, expected = args
-            return bool(
-                isinstance(expected, dict)
-                and expected.get("version_id")
-                and expected.get("fingerprint")
-                and storage.get_data_identity(name) == expected
-            )
+            if (not isinstance(expected,dict) or not expected.get('version_id')
+                    or not expected.get('fingerprint') or storage.get_data_identity(name)!=expected):
+                return False
+            if owner is not None:
+                from data_agent.config import get_config
+                meta=get_config().sessions_resolved/owner.session_id/'workspace_meta.json'
+                try:
+                    persisted_names=json.loads(meta.read_bytes()).get('datasets',{}) if meta.exists() else {}
+                    if name in persisted_names:
+                        snapshot=_read_persisted_snapshot(owner.session_id,name)
+                        return bool(snapshot is not None and snapshot[0].get('data_identity')==expected
+                            and snapshot[1].equals(storage.get(name)))
+                except (ValueError,OSError,TypeError):
+                    return False
+            return True
         if operation == "next_analysis_name":
             source, label = args
-            if not readable(scope, source, storage) or scope.phase in {"synthesis", "error", "planning"}:
+            if not readable(scope, source, storage) or scope.phase in {"error", "planning"}:
                 return ""
             return storage.next_analysis_name(source, label)
         if operation == "planning_schema":
@@ -1099,37 +1130,53 @@ def _create_workspace_registry(
             name, frame, origin = args
             return write_error(scope, name) or storage.add(name, frame, source_origin=origin)
         if operation in {"derive","derive_multi"}:
-            source_arg,name,frame,expression=args
+            if operation=="derive":source_arg,name,frame,expression,column_algebra=args
+            else:source_arg,name,frame,expression=args;column_algebra=None
             sources=[source_arg] if operation=="derive" else source_arg
-            if scope.phase in {"synthesis","error","planning"}:return f"Error: {scope.phase}_cannot_mutate_raw_data"
+            if scope.phase in {"error","planning"}:return f"Error: {scope.phase}_cannot_mutate_raw_data"
             if not sources or any(not readable(scope,n,storage) for n in sources):return "Error: dataset_outside_current_task_scope"
             if name in storage._datasets and not readable(scope,name,storage):return "Error: dataset_outside_current_task_scope"
             if owner is not None and owner.session_id:
                 def commit_derived():
-                    message=(storage.derive(sources[0],name,frame,expression) if operation=="derive"
+                    message=(storage.derive(sources[0],name,frame,expression,column_algebra=column_algebra) if operation=="derive"
                              else storage.derive_multi(sources,name,frame,expression))
                     if message.startswith("Error:"):return message
                     storage.persist_dataset(owner.session_id,name)
+                    # This transaction just wrote and persisted exactly this
+                    # child from readable parents. Its metadata may extend the
+                    # known namespace without granting a later model read.
                     storage.save_meta(owner.session_id,[name], permitted_names=tuple(
-                        n for n in storage._datasets if readable(scope,n,storage)))
+                        {name}|{n for n in storage._datasets if readable(scope,n,storage)}))
                     snapshot=_read_persisted_snapshot(owner.session_id,name)
                     if (snapshot is None or not snapshot[1].equals(storage.get(name))
                             or snapshot[0].get("data_identity")!=storage.get_data_identity(name)):
                         raise ValueError("派生对象的实际快照、元数据或身份读回不一致。")
                     return message
                 return storage.commit_ingestion(commit_derived,getattr(owner,"analysis_state",None))
-            return storage.derive(sources[0],name,frame,expression) if operation=="derive" else storage.derive_multi(sources,name,frame,expression)
+            return storage.derive(sources[0],name,frame,expression,column_algebra=column_algebra) if operation=="derive" else storage.derive_multi(sources,name,frame,expression)
         if operation == "remove":
             name = args[0]
             return write_error(scope, name) or storage.remove(name)
-        if operation == "commit_ingestion":
-            if scope.phase != "legacy":
-                raise ValueError("file_ingestion_requires_ingestion_scope")
-            return storage.commit_ingestion(args[0], getattr(owner, "analysis_state", None))
-        if operation == "install_loaded_data":
-            if scope.phase != "legacy":
-                raise ValueError("file_ingestion_requires_ingestion_scope")
-            return storage.install_loaded_data(*args)
+        if operation == 'commit_ingestion':
+            if scope.phase=='legacy':
+                return storage.commit_ingestion(args[0],getattr(owner,'analysis_state',None))
+            if scope.phase!='execution':raise ValueError('file_ingestion_requires_ingestion_scope')
+            binding=native_input(owner)
+            marker=input_transaction.set({'storage':storage,'binding':binding,'identities':{}})
+            try:return storage.commit_ingestion(args[0],getattr(owner,'analysis_state',None))
+            finally:input_transaction.reset(marker)
+        if operation == 'install_loaded_data':
+            current=input_transaction.get()
+            if scope.phase!='legacy':
+                if current is None or current['storage'] is not storage:
+                    raise ValueError('file_ingestion_requires_ingestion_scope')
+                binding=native_input(owner)
+                if current['binding']!=binding or args[0]!=binding['method_parameters'].get('name','main'):
+                    raise PermissionError('input_dispatch_target_changed')
+            result=storage.install_loaded_data(*args)
+            if current is not None and current['storage'] is storage:
+                current['identities'].update(copy.deepcopy(result['source_writes']))
+            return result
         if operation == "rebind_uploaded_objects":
             if scope.phase != "legacy":
                 raise ValueError("upload_object_binding_requires_ingestion_scope")
@@ -1153,7 +1200,7 @@ def _create_workspace_registry(
             return visible_history(storage, scope)
         if operation == "save_meta":
             names = None if scope.phase == "legacy" else tuple(name for name in storage._datasets if readable(scope,name,storage))
-            if scope.phase in {"synthesis", "error"}:
+            if scope.phase in {"error"}:
                 names = ()
             return storage.save_meta(args[0], names, namespace_authorized=(
                 scope.phase in {"legacy", "execution"}
@@ -1263,7 +1310,7 @@ class WorkspaceProxy:
 
     def _write_error(self, name: str, *, derived: bool = False) -> str:
         scope = self._scope()
-        if scope.phase in {"synthesis", "error"}:
+        if scope.phase in {"error"}:
             return f"Error: {scope.phase}_cannot_mutate_raw_data"
         if scope.phase == "execution" and name not in scope.allowed_datasets:
             return "Error: derived_scope_not_registered" if derived else "Error: dataset_outside_current_task_scope"
@@ -1372,9 +1419,9 @@ class WorkspaceProxy:
         """Host-only full native filter proof; no raw-frame or tool grant."""
         return self.__operate("publication_filter_scope", source, child, arguments, source_identity, child_identity)
 
-    def _register_child_contract(self, receipt_id):
-        """Host checks the real child through its exact successful operation receipt."""
-        return self.__operate("register_child_contract", receipt_id)
+    def _register_dataset_contract(self, receipt_id):
+        """Host binds source metadata through its exact successful producer receipt."""
+        return self.__operate("register_dataset_contract", receipt_id)
 
     def _publication_top_n_result(self, arguments):
         """Host verifies selected records and actual child without exposing a frame."""
@@ -1435,8 +1482,8 @@ class WorkspaceProxy:
     def add(self, name: str, df: pd.DataFrame, *, source_origin: dict[str, Any] | None = None) -> str:
         return self.__operate("add", name, df, source_origin)
 
-    def derive(self, source: str, name: str, df: pd.DataFrame, expression: str = "") -> str:
-        return self.__operate("derive", source, name, df, expression)
+    def derive(self, source: str, name: str, df: pd.DataFrame, expression: str = "", *, column_algebra: dict | None = None) -> str:
+        return self.__operate("derive", source, name, df, expression, column_algebra)
 
     def derive_multi(self, sources: list[str], name: str, df: pd.DataFrame, expression: str = "") -> str:
         return self.__operate("derive_multi", sources, name, df, expression)
@@ -1475,14 +1522,8 @@ class WorkspaceProxy:
     def persist_dataset(self, session_id: str, name: str) -> str | None:
         return self.__operate("persist", session_id, name)
 
-    def set_object(self, name: str) -> str:
-        return self.set_project(name)
-
     def set_project(self, name: str) -> str:
         return self.__operate("set_project", name)
-
-    def clear_object(self) -> str:
-        return self.clear_project()
 
     def clear_project(self) -> str:
         return self.__operate("clear_project")
@@ -1497,10 +1538,6 @@ class WorkspaceProxy:
     @property
     def _metadata(self):
         return self.__operate("metadata_view")
-
-    @property
-    def active_object(self) -> Optional[str]:
-        return self.__operate("active_project")
 
     @property
     def active_project(self) -> Optional[str]:

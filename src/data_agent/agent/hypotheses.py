@@ -58,7 +58,7 @@ def build_candidate_set(context, data, candidates, owner, source_message_ref):
                 decision_rule=c['decision_rule'],status='proposed',limitations=[],related_evidence_ids=[],
                 evidence_relations=[],supporting_evidence_ids=[],conflicting_evidence_ids=[],
                 evidence_requirements=[],distinguishing_test={},tags=[]) for i,c in enumerate(clean)]
-    payload={'id':hid,'dataset':data,'route':'explicit_candidates','plan_id':'',
+    payload={'id':hid,'dataset':data,'route':'explicit_candidates',
         'business_requirement_id':owner['id'],'source_data_identity':identity,
         'source_message_ref':source_message_ref,'registration':'post_observation' if old else 'pre_analysis',
         'user_input':owner['original_text'],'hypotheses':items,'status_summary':_status_summary(items)}
@@ -114,7 +114,7 @@ def persist_hypothesis_set(session_id: str, hypothesis_set: dict[str, Any]) -> d
         "id": hypothesis_set_id,
         "dataset": _text(hypothesis_set.get("dataset")),
         "route": _text(hypothesis_set.get("route")),
-        "plan_id": _text(hypothesis_set.get("plan_id")),
+        "business_requirement_id": _text(hypothesis_set.get("business_requirement_id")),
         "count": len(hypotheses),
         "status_summary": _status_summary(hypotheses),
         "artifact_path": str(path),
@@ -209,10 +209,9 @@ def _current_bound_hypothesis_results(state: Any, evidence_records: list[dict[st
             receipt = receipts.get(receipt_id)
             if not receipt or receipt.get("tool_name") not in {"compare_periods", "analyze_time_series"}:
                 continue
-            # A newly recorded candidate cannot grant a previous plan's
-            # successful result authority over this plan's hypothesis.
-            if not record.get("plan_id") or receipt.get("plan_id") != record["plan_id"]:
-                continue
+            from data_agent.agent.request_requirements import business_receipt_current
+            business=record.get('business_requirement_id')
+            if not isinstance(business,str) or not business or not business_receipt_current(state,receipt,business_id=business):continue
             identity = receipt.get("structured_result_sha256")
             binding = binding_by_id[receipt_id]
             args = receipt.get("arguments")
@@ -225,6 +224,10 @@ def _current_bound_hypothesis_results(state: Any, evidence_records: list[dict[st
                 continue
             try:
                 result, loaded = load_result_reference(reference, expected_receipt_id=receipt_id)
+                from data_agent.agent.publication.products import read_products
+                products,gaps=read_products(state,receipt)
+                if not products:
+                    continue
             except (ValueError, OSError, KeyError, TypeError, json.JSONDecodeError):
                 continue
             if (not isinstance(result, dict) or loaded.get("result_sha256") != identity
@@ -347,7 +350,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
     from copy import deepcopy
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import encode, ContractError
-    from data_agent.agent.publication.facts import load_execution_plan
+    from data_agent.agent.publication.facts import load_execution_binding
     from data_agent.agent.publication.contracts import hypothesis_execution_context
     meta = hypothesis_execution_context(candidate, execution_contexts)
     if meta is None:
@@ -402,9 +405,9 @@ def candidate_execution_scope(state, candidate, execution_contexts):
                     raise ContractError('hypothesis_execution_context','冷读来源原件或权限尚未核定。')
                 return candidate_execution_scope(state,candidate,execution_contexts)
         except (ValueError,OSError,KeyError,TypeError):
-            return {'state':'unassessed','reason':'原会话、计划、来源原件或权限不能完成冷核。'}
+            return {'state':'unassessed','reason':'原会话、业务、来源原件或权限不能完成冷核。'}
     live = context.analysis_state
-    before_plan = encode(live.analysis_plan or {})
+    before_receipts = encode(live.tool_receipts)
     before_active = live.active_business_requirement_id
     owner_id = candidate['business_requirement_id']
     owners = [r for r in live.answer_requirements if r.get('id') == owner_id
@@ -417,8 +420,8 @@ def candidate_execution_scope(state, candidate, execution_contexts):
     if (len(owners) != 1 or len(stored_owners) != 1 or len(active) != 1
             or encode(owners[0]) != encode(stored_owners[0])
             or state.active_business_requirement_id != live.active_business_requirement_id
-            or encode(state.analysis_plan or {}) != encode(live.analysis_plan or {})):
-        return {'state':'unassessed','reason':'当前业务或计划没有同一真实所有者。'}
+            or encode(state.tool_receipts) != encode(live.tool_receipts)):
+        return {'state':'unassessed','reason':'当前业务没有同一真实所有者。'}
     try:
         # Re-read the same original plan authority; old checksums are not a
         # permission grant. No fake cold workspace/context is constructed.
@@ -435,51 +438,28 @@ def candidate_execution_scope(state, candidate, execution_contexts):
                 raise ContractError('hypothesis_execution_context','原回执没有同一持久及实际所有者。')
             for field, key in [('tool_name','method'),('arguments','arguments'),
                                ('structured_result_sha256','result_sha256'),
-                               ('data_identities','data_identities'),('plan_id','plan_id'),
-                               ('plan_sha256','plan_sha256')]:
+                               ('data_identities','data_identities'),('execution_binding_ref','execution_binding_ref')]:
                 if encode(receipt.get(field)) != encode(original[key]):
                     raise ContractError('hypothesis_execution_context','原回执执行归属已变化。')
-            plan = load_execution_plan(context,receipt)
-            steps = [step for step in plan.get('method_plan', [])
-                     if step.get('step_id') == receipt.get('step_id')]
-            if len(steps) != 1 or encode(steps[0]) != encode(original['step']):
-                raise ContractError('hypothesis_execution_context','原不可变整步骤不能复核。')
-        header = meta['current_plan']
-        reviewed = load_execution_plan(context,dict(plan_id=header['id'],
-                                                  plan_sha256=header['plan_sha256']))
-        reviewed_steps = {step['step_id']:step for step in reviewed.get('method_plan', [])}
-        if not reviewed or any(encode(step) != encode(reviewed_steps.get(step['step_id']))
-                               for step in header['steps']):
-            raise ContractError('hypothesis_execution_context','原审核计划或步骤不能复核。')
-        # An unrelated selected business cannot expire this business's reviewed
-        # plan. Its own original plan/receipts were still fully revalidated above.
-        if live.active_business_requirement_id == owner_id:
-            current = live.analysis_plan or {}
-            from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-            from data_agent.agent.request_requirements import plan_business_inputs
-            checked = validate_analysis_plan_contract(deepcopy(current),
-                answer_requirements=live.answer_requirements,
-                requirement_revision=current.get('requirement_revision'),
-                business_inputs=plan_business_inputs(live, current, context.workspace))
-            if not checked.ok or encode(checked.plan) != encode(current):
-                raise ContractError('hypothesis_execution_context','当前计划合同不能复核。')
-            current_steps = {step['step_id']:step for step in current.get('method_plan', [])}
-            if (current.get('id') != header['id'] or any(
-                    encode(step) != encode(current_steps.get(step['step_id']))
-                    for step in header['steps'])):
-                return {'state':'unassessed','reason':'同业务当前计划或原整步骤已变化，关系待原一次审核。'}
+            load_execution_binding(context,receipt)
+            for name,identity in receipt.get('data_identities',{}).items():
+                if not context.workspace._receipt_identity_matches(name,identity):
+                    raise ContractError('hypothesis_execution_context','候选测量的实际来源版本已变化。')
+        if (meta['business_requirement_id']!=owner_id
+                or owners[0].get('source_data_identities',{}).get(candidate['dataset'])!=meta['source_data_identity']):
+            raise ContractError('hypothesis_execution_context','候选的当前业务和来源不再适用。')
         if (context.analysis_state is not live
-                or encode(live.analysis_plan or {}) != before_plan
+                or encode(live.tool_receipts) != before_receipts
                 or live.active_business_requirement_id != before_active):
-            raise ContractError('hypothesis_execution_context','读取期间当前计划或业务所有者变化。')
+            raise ContractError('hypothesis_execution_context','读取期间当前业务所有者变化。')
         return {'state':'current'}
     except (ValueError,OSError,KeyError,TypeError):
-        return {'state':'unassessed','reason':'原计划、步骤或执行权限不能复核。'}
+        return {'state':'unassessed','reason':'原派发、来源或执行权限不能复核。'}
 
 
 def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
     """Identity of current measurements offered to one semantic decision."""
-    from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
+    from data_agent.agent.delivery_contracts import RESULT_FIELDS
     tools = set(RESULT_FIELDS) | {'describe_dataset', 'compare_periods'}
     business = candidate.get('business_requirement_id')
     owners = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
@@ -499,9 +479,7 @@ def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
         # Historical accepted semantic parts stay readable, but their absent
         # execution applicability is not reconstructed from a latest plan.
         result.append({'execution_scope': {'state':'unassessed',
-            'reason':('当前执行计划尚未建立，保留历史测量而不授当前执行关系。'
-                      if state.analysis_plan is None else
-                      '原已审关系缺少可核执行适用元数据，保留历史正文而不授当前关系。')}})
+            'reason':'原已审关系缺少可核执行适用元数据，保留历史正文而不授当前关系。'}})
     return result
 
 
@@ -516,7 +494,7 @@ def update_hypotheses_from_evidence(hypothesis_set, evidence_records, *,
     from copy import deepcopy
     updated = deepcopy(hypothesis_set)
     scoped = [r for r in evidence_records if isinstance(r, dict)
-              and _evidence_in_scope(r, _text(hypothesis_set.get('plan_id')), _text(hypothesis_set.get('dataset')))]
+              and _evidence_in_scope(r, _text(hypothesis_set.get('business_requirement_id')), _text(hypothesis_set.get('dataset')))]
     for item in updated.get('hypotheses', []):
         item['related_evidence_ids'] = [r['id'] for r in scoped if r.get('id') and any(
             p.get('hypothesis_id') == item['id'] for p in _relation_proposals(r))]
@@ -582,7 +560,7 @@ def hypotheses_prompt_brief(state: Any, hydrated: list[dict[str, Any]] | None = 
                         record for record in _list_attr(state, "evidence_records")
                         if isinstance(record, dict)
                         and _text(record.get("id")) == _text(candidate.get("evidence_id"))
-                        and _text(record.get("plan_id")) == _text(hypothesis_set.get("plan_id"))
+                        and _text(record.get("business_requirement_id")) == _text(hypothesis_set.get("business_requirement_id"))
                         and _text(record.get("dataset")) == _text(hypothesis_set.get("dataset"))
                     ), None)
                     if record is None:
@@ -645,13 +623,13 @@ def _artifact_path(session_id: str, hypothesis_set_id: str) -> Path:
     return get_config().sessions_resolved / session_id / "tool_outputs" / f"{hypothesis_set_id}.json"
 
 
-def _evidence_in_scope(record: dict[str, Any], set_plan: str, set_dataset: str) -> bool:
-    """Evidence must belong to this hypothesis set's plan and dataset.
+def _evidence_in_scope(record: dict[str, Any], business_id: str, set_dataset: str) -> bool:
+    """Evidence must belong to this hypothesis set's business and dataset.
 
-    Records from another plan or dataset stay untouched by this set, even when
+    Records from another business or dataset stay untouched by this set, even when
     their text matches a hypothesis claim verbatim.
     """
-    if set_plan and _text(record.get("plan_id")) != set_plan:
+    if business_id and _text(record.get("business_requirement_id")) != business_id:
         return False
     evidence_dataset = _text(record.get("dataset"))
     if set_dataset and evidence_dataset and evidence_dataset != set_dataset:

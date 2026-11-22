@@ -12,6 +12,8 @@ from data_agent.tools.registry import registry
 def _joint_trust_original(loop, dataset, frame, blocked=False):
     from data_agent.tools.data_io import _record_trust_workflow
     loop.context.workspace.add(dataset,frame)
+    loop.context.workspace.persist_dataset(loop.session_id,dataset)
+    loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,
         dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],
         quality={"quality_score":0 if blocked else 100,
@@ -92,12 +94,8 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
 
 
 def _p1_original_call(loop,route,tool,args):
-    assert route in {"direct","registry"}, "Receipt kernels use direct/registry;normal AgentLoop is verified separately."
-    binding=operation_effects.capture_execution_binding(loop, tool,args);plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
-    binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
-    call=registry.get(tool).func(**args) if route=="direct" else registry.execute(tool,args)
-    summary=call if isinstance(call,str) else call.summary
-    try:raw=(getattr(call,"data",None) or json.loads(summary))
-    except ValueError:raw=None
-    rid=loop._record_turn_tool_result(tool,summary,args,"p1_actual_"+str(len(loop.context.analysis_state.tool_receipts)),raw,execution_binding=binding)
-    return rid,raw,summary
+    from tests.support.publication_runtime import native_tool_receipt
+    assert route in {'direct','registry'}
+    rid,raw=native_tool_receipt(loop,route,tool,args)
+    assert rid,raw
+    return rid,raw,json.dumps(raw,ensure_ascii=False)

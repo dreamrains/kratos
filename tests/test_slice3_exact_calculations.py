@@ -162,7 +162,7 @@ def test_original_compact_normal_stdout_tail_and_colliding_summary_precise_origi
         ('derive_field',{'name':'sales','field_name':'weighted_delta','expression':'(ordinary - weighted) / 100000'}),('preview_data',{'name':'sales_weighted_delta','n':1})]
     class Model(_NativeProductModel):
         def __init__(self):
-            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],business_datasets=['sales'])
+            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1])
             self.reads=0;self.pages=[];self.references=[];self.reading_done=False;self.computation_ids=set()
         def chat(self,messages,system='',tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response

@@ -500,7 +500,7 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
 @pytest.mark.parametrize('original',[
     '新附件对应的旧对象尚未明确，请先选择分别替换哪个旧对象，再继续原请求。',
     '本轮附件请先加载为新别名，再用它更新原业务；尚未选择对应的旧对象。'])
-def test_unnamed_input_cannot_authorize_an_arbitrary_alias_or_choose_old_object(engine,tmp_path,original):
+def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(engine,tmp_path,original):
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
     loop,cfg,_,_,tickets=binding_case(engine,tmp_path,user=original,build_card=False)
@@ -517,13 +517,17 @@ def test_unnamed_input_cannot_authorize_an_arbitrary_alias_or_choose_old_object(
         proposed=[ToolCall('unnamed_input','load_data',load),
                   ToolCall('unselected_object','replace_current_analysis_source',relation)])
     assert len(author.requests)==1 and author.requests[0]['current_request']['text']==original
-    for tool,args in [('load_data',load),('replace_current_analysis_source',relation)]:
-        receipt,result=native_tool_receipt(loop,'automatic',tool,args)
-        assert not receipt and result['code']==('execution_not_authorized' if tool=='load_data'
-                                                else 'upload_object_identity'),result
-    assert not loop.context.workspace._publication_dataset_exists('arbitrary_alias')
-    assert loop.context.workspace._publication_source_identities()==identities
-    assert state.tool_receipts==receipts
+    from tests.support.publication_inputs import read_original_frame
+    receipt,loaded=native_tool_receipt(loop,'automatic','load_data',load)
+    assert receipt and loaded['status']=='loaded'
+    assert read_original_frame(loop,'arbitrary_alias')['amount'].tolist()==[100]
+    assert loop.context.workspace._publication_data_identity('arbitrary_alias')==loaded['data_identity']
+    replacement,result=native_tool_receipt(loop,'automatic','replace_current_analysis_source',relation)
+    assert not replacement and result['code']=='upload_object_selection',result
+    assert len(author.requests)==1
+    assert all(loop.context.workspace._publication_data_identity(n)==identity for n,identity in identities.items())
+    assert all(next(r for r in state.tool_receipts if r['id']==old['id'])==old for old in receipts)
+    assert len(state.tool_receipts)==len(receipts)+1
     assert next(r for r in state.answer_requirements if r['id']==owner_id)==owner
     assert all(path.read_bytes()==raw for path,raw in originals.items())
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
@@ -544,7 +548,7 @@ def _single_business_upload(loop, amount, filename, *, dated=False):
 
 
 def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, complete=True, pending_history=False,
-                             alias='m06_promo', previous_alias='m06_promo'):
+                             alias='m06_promo', previous_alias='m06_promo', original_inputs=()):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     input_tool = 'load_data' if initial or previous_alias != alias else 'reload_data'
@@ -561,7 +565,25 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     permitted = ('tool_search', *(name for name, _ in actions))
     class Author(_NativeProductModel):
         def chat(self, messages, system='', tools=None, **kwargs):
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(tools):
+                request=json.loads(messages[-1]['content'])
+                from data_agent.tools.registry import EXECUTION_DOMAINS
+                domains=sorted({EXECUTION_DOMAINS[name] for name in permitted if name in EXECUTION_DOMAINS})
+                selected={row['business_id'] for row in request.get('prior_business',())
+                    if previous_alias in row.get('effective_source_identities',row.get('source_identities',{}))} if not initial else set()
+                if not initial:assert len(selected)==1
+                self.authorization_scope={'decision':'allow','businesses':sorted(selected),
+                    'datasets':[n for n in dict.fromkeys([previous_alias,alias]) if not initial and n in request['source_identities']],
+                    'operations':domains,'parameter_limits':[],'allow_derived_datasets':True,
+                    'files':[{'path':'upload:'+ticket.upload_id,'sha256':'sha256:'+ticket.sha256.removeprefix('sha256:')}],
+                    'method_limits':[{'operation':domain,'methods':[name for name in permitted if EXECUTION_DOMAINS.get(name)==domain]} for domain in domains]}
             if '</accepted_answer_contract>\n' in system and self.actions and not self.authorization_requests:
+                offered = {(tool.get('function', tool))['name'] for tool in tools}
+                missing={name for name,_ in self.actions}-offered
+                if missing:
+                    self.calls.append('tool_search')
+                    return Response(tool_calls=[ToolCall('discover_business_actions','tool_search',{'keyword':' '.join(sorted(missing))})])
                 batch, self.actions = self.actions, []
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 if not initial:
@@ -579,6 +601,12 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         expected_result_available=None if complete else False,
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=permitted)
+    prior_author=loop.auxiliary_llm_client
+    for declared in [*original_inputs,*getattr(prior_author,'review_originals',
+            getattr(prior_author,'fixture_review_originals',())),
+            '请将本轮附件加载为 m06_promo，并报告 amount 原合计。',
+            '本轮附件是同一业务数据的新版，请继续报告原合计。']:
+        declare_review_original(model,original=declared)
     loop.client = loop.auxiliary_llm_client = model
     user = user or ('请将本轮附件加载为 m06_promo，并报告 amount 原合计。' if initial else
                     '本轮附件是同一业务数据的新版，请继续报告原合计。')
@@ -612,9 +640,9 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
                   if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == alias
                   and r.get('request_requirement_id') == roots[0]['id'])
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
-    # The first original-upload sum has an existing exact local licence.  A
-    # later replacement still needs the request's independent C14 decision.
-    assert len(model.authorization_requests) == (0 if initial else 1)
+    # Every original has one independent C14 business decision, including a
+    # new upload. No registration or local literal-sum licence supplies it.
+    assert len(model.authorization_requests) == 1
     if model.authorization_requests and 'proposed_actions' in model.authorization_requests[0]:
         # Locally checked input/measurement actions do not consume C14; the
         # proposal can only carry the actions that genuinely need the vote.
@@ -988,7 +1016,8 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
             originals[third.path] = third.path.read_bytes()
             prior = list(cold._current_uploads['prior_objects'])
             assert {'version-one', 'version-two', 'm06_promo'}.issubset(prior)
-            _single_business_publish(cold, third, 300)
+            _single_business_publish(cold, third, 300,original_inputs=[
+                '请将 version-one.csv 恢复到 m06_promo，再报告 amount 原合计。'])
             assert len([r for r in cold.context.analysis_state.tool_receipts if r['tool_name'] == 'reload_data']) == 3
             assert len([r for r in cold.context.analysis_state.tool_receipts if r['tool_name'] == 'replace_current_analysis_source']) == 3
             owner = next(r for r in cold.context.analysis_state.answer_requirements if r['id'] ==
@@ -1078,7 +1107,6 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
 def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_path, fault):
     from collections import Counter
     from data_agent.llm.client import Response, ToolCall
-    from data_agent.session.task_manager import task_manager
     from tests.test_n2_multiturn_context import fixed_client
     from tests.support.execution_authorization import is_authorization_request
 
@@ -1095,8 +1123,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     counts = Counter(r['tool_name'] for r in state.tool_receipts)
     original_answers = {ref['path']: (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes()
                         for ref in state.accepted_answers}
-    active_plan = task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '')
-    assert active_plan
+    original_receipts=deepcopy(state.tool_receipts)
     if fault == 'ticket_bytes':
         first.path.write_bytes(b'amount\n999\n')
     permitted = ('tool_search',) if fault == 'denied' else ('tool_search', 'reload_data')
@@ -1116,6 +1143,8 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
             return Response(tool_calls=[ToolCall('bad_old_reload', 'reload_data', arguments)])
 
     author = RejectedReload('', None, None, None, [], terminal_content=[], authorization_permissions=permitted)
+    author.authorization_files=[{'path':'upload:'+first.upload_id,'sha256':'sha256:'+first.sha256.removeprefix('sha256:')}]
+    if fault=='unrelated_request':author.authorization_permissions='none'
     requests = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     prompt = ('只解释右偏分布。' if fault == 'unrelated_request' else
@@ -1135,7 +1164,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     assert author.dispatched
     main = [r for r in requests if r['purpose'] == 'main']
     offers = [t['function'] for r in main for t in r.get('tools', []) if t['function']['name'] == 'reload_data']
-    if fault in {'wrong_target', 'wrong_format', 'ticket_bytes'}:
+    if fault in {'wrong_target', 'wrong_format'}:
         assert offers
         for offer in offers:
             props = offer['parameters']['properties']
@@ -1146,12 +1175,19 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
         # Registry discovery keeps the current metadata visible. The actual
         # resource/action grant, rather than hiding the tool, owns refusal.
         assert offers
-        expected = 'execution_not_authorized' if fault == 'denied' else 'upload_object_origin'
+        expected = 'execution_not_authorized' if fault in {'denied','unrelated_request','ticket_bytes'} else 'upload_object_origin'
         assert any(m.get('tool_issue', {}).get('code') == expected for m in loop.messages)
+    if fault=='ticket_bytes':
+        from data_agent.session.uploads import resolve_upload_source_reference
+        from data_agent.agent.publication.contracts import ContractError
+        assert first.path.read_bytes()!=b'amount\n100\n'
+        with pytest.raises(ContractError) as refused:resolve_upload_source_reference(loop.context,first.upload_id)
+        assert refused.value.code=='upload_object_ticket'
     assert Counter(r['tool_name'] for r in state.tool_receipts)['reload_data'] == counts['reload_data']
     assert loop.context.workspace._publication_source_identities() == identities
     assert next(r for r in state.answer_requirements if r['id'] == owner['id'])['business_changes'] == changes
-    assert task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '') == active_plan
+    assert all(next(r for r in state.tool_receipts if r['id']==old['id'])==old for old in original_receipts)
+    assert all(r['tool_name']=='tool_search' for r in state.tool_receipts if r['id'] not in {old['id'] for old in original_receipts})
     assert all((cfg.sessions_resolved / loop.session_id / path).read_bytes() == raw
                for path, raw in original_answers.items())
     (tmp_path / 'historical-reload-refusal-sdk.json').write_text(
@@ -1159,10 +1195,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
 
 
 def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
-    from data_agent.agent.execution_scope import resolve_workspace_scope
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.session.task_manager import task_manager
-
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
     _single_business_publish(loop, first, 100, initial=True)
@@ -1175,6 +1208,10 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
         expected_root_kind='result', terminal_content=[],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
+    model.authorization_scope={'decision':'allow','businesses':[],'datasets':['independent'],
+        'operations':['business_change','inspection'],'parameter_limits':[],'allow_derived_datasets':False,'files':[],
+        'method_limits':[{'operation':'business_change','methods':['start_analysis']},
+            {'operation':'inspection','methods':['describe_dataset']}]}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='新建独立业务，只报告 independent 的 amount 合计。')
     assert not loop.run_turn_structured('新建独立业务，只报告 independent 的 amount 合计。').execution_notice
@@ -1183,8 +1220,8 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     latest = state.accepted_answers[-1]
     path = cfg.sessions_resolved / loop.session_id / latest['path']
     original_b = path.read_bytes()
-    scope = resolve_workspace_scope(task_manager, loop.session_id, loop.context.project_name or '')
-    assert scope.phase == 'synthesis' and 'm06_promo' not in scope.allowed_datasets
+    scope = loop.context.workspace_scope
+    assert scope.phase == 'execution' and 'm06_promo' not in scope.allowed_datasets
     assert scope.allowed_datasets == {'independent'}
     receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
                 and r.get('request_requirement_id') == b]
@@ -1435,6 +1472,7 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
 
 
 def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_reload(engine, tmp_path):
+    import hashlib
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
@@ -1456,7 +1494,8 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
         permitted=('reload_data', 'replace_current_analysis_source'),
         proposed=[ToolCall('ordinary_reload', 'reload_data', {'source': ordinary.name, 'name': alias}),
                   ToolCall('ticket_relation', 'replace_current_analysis_source',
-                           {'data': 'm06_promo', 'replacement': alias})])
+                           {'data': 'm06_promo', 'replacement': alias})],
+        files=[{'path':str(ordinary),'sha256':'sha256:'+hashlib.sha256(ordinary.read_bytes()).hexdigest()}])
     loaded, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': ordinary.name, 'name': alias})
     assert loaded and result['status'] == 'loaded', result
     actual = next(r for r in state.tool_receipts if r['id'] == loaded)

@@ -22,6 +22,20 @@ from tests.support.rendered_text import has_matrix_cell, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
 
 
+def _declared_delivery_gap(loop):
+    # Check the precise original delivery failure, before the request root's
+    # combined evidence summary. No result or expected status is synthesized.
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.deliveries import project_deliveries
+    state=loop.context.analysis_state
+    claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id)
+    _,projection=project_deliveries(state.answer_requirements,claims,artifacts,
+        effects=effects,product_gaps=gaps,state=state)
+    statuses={p['gap']['status'] for p in projection.values() if p['gap']}
+    assert len(statuses)==1,projection
+    return statuses.pop()
+
+
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
 @pytest.mark.parametrize("columns",["","x,y,weak,constant,sparse,category,missing"])
 def test_correlation_all_public_methods_preserve_full_matrix_and_undefined_cells(engine,method,columns):
@@ -47,11 +61,11 @@ def test_correlation_all_public_methods_preserve_full_matrix_and_undefined_cells
 
 
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
-def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_and_method(engine,method):
+def test_correlation_dispatch_receipt_matrix_answer_and_reload_keep_metrics_and_method(engine,method):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
-    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
     loop,_=engine;frame=_correlation_frame();loop.context.workspace.add("orders",frame)
     from tests.support.publication_runtime import _NativeProductModel
@@ -60,7 +74,7 @@ def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_a
     plan=_s1_register(loop,"交付x、weak和constant完整相关矩阵",[{"kind":"table","scope":scope}])
     rid,result=execute(loop,"correlation_analysis",{"name":"orders","columns":"x,weak,constant","method":method})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert receipt['execution_binding_ref'] and set(plan['requirement_ids'])<=set(receipt['requirement_ids'])
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert req["gap"] is None,req
     claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
@@ -90,7 +104,7 @@ def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_go
     if fault=="coefficient_range":result["correlation_matrix"]["x"]["y"]=2
     if fault not in {"method","metric"}:_tamper(loop,cfg,rid,result)
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert req["gap"]["status"]==("not_computed" if fault=="metric" else "failed") and not req["claim_ids"],req
+    assert req["gap"] and _declared_delivery_gap(loop)==("not_computed" if fault=="metric" else "failed") and not req["claim_ids"],req
     if fault!="metric":assert ("product_scope_mismatch" if fault=="method" else "result_contract_mismatch") in req["gap"]["reason"]
 
 
@@ -206,14 +220,14 @@ def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(
     if fault=="singleton_interval":result["ci_95"]=[4,4]
     _tamper(loop,cfg,rid,result)
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert not req["claim_ids"] and req["gap"]["status"]=="failed",req
+    assert not req["claim_ids"] and req["gap"] and _declared_delivery_gap(loop)=="failed",req
     assert "result_contract_mismatch" in req["gap"]["reason"]
 
 
 @pytest.mark.parametrize("tool",["correlation_analysis","causal_analysis","compare_periods"])
 def test_method_capability_evidence_fields_exist_in_actual_result_and_contract(engine,tool):
     from data_agent.tools.registry import registry
-    from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+    from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
     loop,_=engine
     if tool=="correlation_analysis":
         loop.context.workspace.add("orders",_correlation_frame());args={"name":"orders"}
@@ -349,7 +363,7 @@ def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(en
     if fault=="degenerate_p":result["test"]["p_value"]=0
     if not fault.startswith("wrong_goal"):_tamper(loop,cfg,rid,result)
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert not req["claim_ids"] and req["gap"]["status"]==("not_computed" if fault=="wrong_goal_metric" else "failed"),req
+    assert not req["claim_ids"] and req["gap"] and _declared_delivery_gap(loop)==("not_computed" if fault=="wrong_goal_metric" else "failed"),req
 
 
 @pytest.mark.parametrize("values",[[1,2,4,5],[1,1,2,2],[1,1,1,1]])
@@ -549,7 +563,7 @@ def test_factor_closed_adapter_rejects_forged_inference_scope_or_method(engine,m
 
 
 @pytest.mark.parametrize("fault",[None,"features","unit","time","metric","kind"])
-def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault):
+def test_factor_exact_dispatch_and_business_parameters(engine,tmp_path,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
@@ -572,7 +586,7 @@ def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault)
     if fault is not None:
         assert not row["claim_ids"], "Mismatched required scope must not claim this result; other host products remain inspectable."
         return
-    assert receipt["arguments"]==_factor_args(unit_col="unit",time_col="time") and receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert receipt["arguments"]==_factor_args(unit_col="unit",time_col="time") and receipt['execution_binding_ref'] and set(plan['requirement_ids'])<=set(receipt['requirement_ids'])
     assert receipt["data_identities"]["orders"]==source_identity
     import math
     from scipy.stats import norm
@@ -599,6 +613,8 @@ def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault)
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
     loop.auxiliary_llm_client=_NativeProductModel("explicit factor formal mechanism review",None,None,{},[])
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original=plan['original_text'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_record(body,{"feature":feature,**{key:value for key,value in values.items() if key!="confidence_interval_95"}}) for feature,values in expected.items())
@@ -667,7 +683,7 @@ def test_quick_profile_quality_counts_all_missing_columns_not_only_threshold_fai
 
 @pytest.mark.parametrize("tool,compact",[("quick_profile",False),("quick_profile",True),("assess_readiness",False)])
 @pytest.mark.parametrize("fault",[None,"parameter","output"])
-def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tmp_path,tool,compact,fault):
+def test_diagnostic_dispatch_preserves_actual_parameters_and_output(engine,tmp_path,tool,compact,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
@@ -687,7 +703,7 @@ def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tm
     if fault is not None:
         assert not row["claim_ids"], "Wrong diagnostic parameters/output cannot gain delivery credit."
         return
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert receipt['execution_binding_ref'] and set(plan['requirement_ids'])<=set(receipt['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==source_identity
     expected={"day":{"source_rows":12,"observed_count":12,"missing_count":0,"unique_values":12,"finite_count":None,"nonfinite_count":0},
         "amount":{"source_rows":12,"observed_count":12,"missing_count":0,"unique_values":2,"finite_count":12,"nonfinite_count":0}}
@@ -701,6 +717,8 @@ def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tm
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
     loop.auxiliary_llm_client=_NativeProductModel('explicit diagnostic fact mechanism review',None,None,{},[])
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original=plan['original_text'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_record(body,dict({"条目":name},**values)) for name,values in expected.items())

@@ -14,7 +14,7 @@ def test_projection_preserves_original_obligations_and_does_not_register_a_plan(
     before=deepcopy(state.__dict__)
     prompt=_publication_owner.publication_prompt(loop)
     assert _publication_owner.publication_prompt(loop)==prompt and state.__dict__==before
-    assert not state.analysis_plan and state.hypothesis_sets==[] and state.evidence_records==[]
+    assert 'analysis_plan' not in state.to_dict() and state.hypothesis_sets==[] and state.evidence_records==[]
     assert len(state.answer_requirements)==1
     assert state.answer_requirements[0]['original_text']==loop.messages[-1]['content']
     tools={t['name'] for t in loop._tools_for_current_round()}

@@ -1,7 +1,7 @@
 """Closed adapters for original descriptive measurements; no prose parsing."""
 import data_agent.agent.operation_contracts as _owner_data_agent_agent_operation_contracts
 import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
-import data_agent.agent.analysis_plan_contracts as _owned_analysis_plan_contracts
+import data_agent.agent.delivery_contracts as _owned_delivery_contracts
 from copy import deepcopy
 from datetime import datetime
 import math
@@ -188,7 +188,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             labels = {key: '基础质量诊断：' + key for key in ('issues', 'total_issues', 'column_diagnostics', 'observation', 'rows')}
         else:
             prefix = '数据解释候选与观测：' if tool == 'interpret_dataset' else '列级基础诊断：'
-            labels = {key: prefix + key for key in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]}
+            labels = {key: prefix + key for key in _owned_delivery_contracts.RESULT_FIELDS[tool]}
         for key, label in labels.items():
             if tool in {'quick_profile', 'assess_readiness'} and key not in result:
                 continue
@@ -224,8 +224,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 # Legacy incidental detail never expands this explicit call.
                 # New executions use the same producer selection above.
                 continue
-            measured={key:field[key] for key in _owned_analysis_plan_contracts.DESCRIBE_FIELD_STATISTICS if key in field}
-            measured.update({key:value for key,value in field.get("stats",{}).items() if key in _owned_analysis_plan_contracts.DESCRIBE_NUMERIC_STATISTICS})
+            measured={key:field[key] for key in _owned_delivery_contracts.DESCRIBE_FIELD_STATISTICS if key in field}
+            measured.update({key:value for key,value in field.get("stats",{}).items() if key in _owned_delivery_contracts.DESCRIBE_NUMERIC_STATISTICS})
             for statistic,value in measured.items():
                 # Undefined statistics are local gaps, never a reason to lose row/date facts.
                 if value is None or (type(value) is float and not math.isfinite(value)): continue
@@ -312,7 +312,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             elif item:claim["target"].pop("completion_gap",None)
 
     else:
-        selected=_owned_analysis_plan_contracts.RESULT_FIELDS.get(receipt["tool_name"])
+        selected=_owned_delivery_contracts.RESULT_FIELDS.get(receipt["tool_name"])
         if selected is None:
             raise ContractError("native_unsupported", "该工具没有公开测量适配；原产物仍可保留，不能自动提升任意字段。")
         if result.get("method_contract"):
@@ -950,7 +950,7 @@ def _validate_correlation_result(receipt,result):
 def _minimal_business_product(claim,receipt,result):
     """Unique closed adapter for declared producers; no type inference from values."""
     tool=receipt["tool_name"]; target=claim["target"]
-    if tool not in _owned_analysis_plan_contracts.MINIMAL_PRODUCT_CONTRACTS: return None
+    if tool not in _owned_delivery_contracts.MINIMAL_PRODUCT_CONTRACTS: return None
     path=claim["basis_refs"][0]["result_path"]
     parameters={}; metrics=[target["metric"]] if target.get("metric") else []
     quantity=target.get("statistic","value");kind=None
@@ -982,6 +982,9 @@ def _minimal_business_product(claim,receipt,result):
             if path==["breakdown"]:
                 kind="scenario";metrics=[result["metric"]]
                 parameters={"simulation_mode":"optimize","goal_pct":result["goal_pct"],"allocation_constraints":result["constraints"]}
+            elif path in (["baseline"],["target"],["gap"]):
+                kind="measurement";metrics=[result["metric"]];quantity="value"
+                parameters={"simulation_mode":"optimize","simulation_output":path[0]}
         elif result["mode"]=="predict":
             if len(path)==1 and path[0] in {"baseline","projected","impact"}:
                 kind="scenario";metrics=[result["target_col"]]
@@ -1004,7 +1007,7 @@ def _minimal_business_product(claim,receipt,result):
             quantity="count" if kind=="measurement" else "value";metrics=list(dict.fromkeys(result["parameters"]["metric_map"].values()))
             parameters={"synthesis_date_col":result["parameters"]["date_col"],"synthesis_metrics":deepcopy(result["parameters"]["metric_map"]),"synthesis_output":path[0]}
     elif tool in {'interpret_dataset', 'suggest_column_types'}:
-        if len(path) == 1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
+        if len(path) == 1 and path[0] in _owned_delivery_contracts.RESULT_FIELDS[tool]:
             kind = 'table'
             parameters = {('interpret_output' if tool == 'interpret_dataset' else 'type_advice_output'): path[0]}
     elif tool=="detect_data_quality":
@@ -1017,7 +1020,7 @@ def _minimal_business_product(claim,receipt,result):
         if tool=="quick_profile":parameters["profile_compact"]=receipt["arguments"].get("compact",False)
         else:parameters["readiness_intent"]=receipt["arguments"].get("intent","")
     elif tool in METADATA_RECEIPT_BINDINGS:
-        if len(path) == 1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
+        if len(path) == 1 and path[0] in _owned_delivery_contracts.RESULT_FIELDS[tool]:
             kind = 'table'
             parameters = (deepcopy(receipt['file_binding']['parameters']) if METADATA_RECEIPT_BINDINGS[tool] == 'file_binding'
                           else {'catalog_scope': 'current_visible',
@@ -1026,7 +1029,7 @@ def _minimal_business_product(claim,receipt,result):
         kind="measurement"
         # Date derivations retain their separate original operand proof.
         if claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
-            _owned_analysis_plan_contracts.validate_producer_scope(_owned_analysis_plan_contracts.MINIMAL_PRODUCT_CONTRACTS[tool], kind,
+            _owned_delivery_contracts.validate_producer_scope(_owned_delivery_contracts.MINIMAL_PRODUCT_CONTRACTS[tool], kind,
                 {'datasets':[receipt['arguments']['name']], 'metrics':metrics,
                  'quantity':quantity, 'parameters':parameters})
     elif tool in {"classification","regression_analysis"}:
@@ -1066,12 +1069,12 @@ def _minimal_business_product(claim,receipt,result):
     elif tool=="analyze_time_series":
         args=result["parameters"];metrics=[args["value_col"]]
         parameters={"time_series_date_col":args["date_col"],"time_series_value_col":args["value_col"]}
-        if len(path)==1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
+        if len(path)==1 and path[0] in _owned_delivery_contracts.RESULT_FIELDS[tool]:
             kind="measurement" if path==["data_points"] else "table";quantity="count" if path==["data_points"] else "value";parameters["time_series_output"]=path[0]
     elif tool=="attribution_analysis":
         args=result["parameters"];metrics=[args["target"]]
         parameters={"factor_features":args["features"],"factor_unit_col":args["analysis_unit"],"factor_time_col":args["time_col"]}
-        if len(path)==1 and path[0] in _owned_analysis_plan_contracts.RESULT_FIELDS[tool]:
+        if len(path)==1 and path[0] in _owned_delivery_contracts.RESULT_FIELDS[tool]:
             kind="measurement" if path==["effective_n"] else "table";quantity="count" if path==["effective_n"] else "value";parameters["factor_output"]=path[0]
     elif tool=="contribute_decomposition":
         args=result["parameters"];metrics=[args["metric"]]
@@ -1288,23 +1291,16 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
         owner=next((r for r in state.answer_requirements if r['id']==business_id and r.get('lifecycle_status')=='active'),None)
         business_source_current=bool(owner and owner.get('source_data_identities',{}).get(hypothesis_set['dataset'])==hypothesis_set.get('source_data_identity')
             and ctx.workspace._receipt_identity_matches(hypothesis_set['dataset'],hypothesis_set.get('source_data_identity',{})))
-    elif not hypothesis_set.get('plan_id') or (state.analysis_plan or {}).get('id') != hypothesis_set['plan_id']:
-        raise ContractError('hypothesis_plan', '历史计划候选不能参与当前正式答复。')
     hypotheses=hypothesis_set.get("hypotheses",[])
     if len({h.get("id") for h in hypotheses})!=len(hypotheses):
         raise ContractError("hypothesis_identity", "假设身份重复。")
     if not business_source_current:
         return [],[{'hypothesis_id':h['id'],'business_requirement_id':business_id,'dataset':hypothesis_set['dataset'],
-            'plan_id':(state.analysis_plan or {}).get('id',''),'status':'evidence_insufficient',
+            'status':'evidence_insufficient',
             'reason':'原候选已失效：'+h['claim']+'；持续业务任务已撤回或改用其他来源，旧关系不作当前结论。',
             'public_context':{'kind':'hypothesis_pending','hypothesis_id':h['id'],'dataset':hypothesis_set['dataset'],
                 'claim':'','source_current':False,'roles_current':False,'candidate_action':''}} for h in hypotheses]
-    contract_ids = {cid for step in (state.analysis_plan or {}).get('method_plan', [])
-                    if hypothesis_set['dataset'] in step.get('dataset_inputs', [])
-                    and any(delivery.get('kind') == 'hypothesis'
-                            and hypothesis_set['dataset'] in delivery.get('scope', {}).get('datasets', [])
-                            for delivery in step.get('required_deliveries', []))
-                    for cid in step.get('dataset_contract_ids', [])}
+    contract_ids=set()
     source_roles = (_hypothesis_source_roles(state, hypothesis_set['dataset'], contract_ids,metadata_selection=metadata_selection)
                     if business_id or contract_ids else {'source_current':False,'field_roles':{}})
     valid=[]
@@ -1357,10 +1353,9 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
             'source_artifact': source_artifact, 'text': item['claim'],
             'claim_type': item.get('claim_type', 'descriptive'), 'claim_refs': refs,
             'decision_rule': deepcopy(item.get('decision_rule', {})), 'evidence_snapshot': evidence_snapshot,
-            'candidate_plan_id': hypothesis_set.get('plan_id', ''),
             'evidence_records': deepcopy(valid), 'limitations': list(item.get('limitations', []))}
         gaps.append({'hypothesis_id': item['id'], 'business_requirement_id': business_id,
-            'dataset': hypothesis_set['dataset'], 'plan_id': (state.analysis_plan or {}).get('id', ''),
+            'dataset': hypothesis_set['dataset'],
             'status': 'evidence_insufficient', 'reason': '候选关系等待原一次语义审核。',
             'semantic_part': part,
             'public_context': {'kind': 'hypothesis_pending', 'hypothesis_id': item['id'],

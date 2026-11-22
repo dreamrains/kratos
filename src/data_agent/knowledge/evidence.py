@@ -81,9 +81,6 @@ class EvidenceStore:
                         value["tags"],
                     ),
                 )
-        # Always retry the original extractor, including after an earlier
-        # caught extraction failure with otherwise unchanged evidence rows.
-        self._try_extract_memory_candidates(session_id)
         return len(indexed)
 
     def search(self, query: str, project_id: str = "", limit: int = 10) -> list[EvidenceRecord]:
@@ -201,14 +198,6 @@ class EvidenceStore:
             return json.loads(path.read_text(encoding="utf-8-sig"))
         except (json.JSONDecodeError, OSError):
             return default
-
-    def _try_extract_memory_candidates(self, session_id: str) -> None:
-        try:
-            from data_agent.knowledge.candidates import MemoryCandidateExtractor
-
-            MemoryCandidateExtractor(root=self.root, sessions_dir=self.sessions_dir).extract_for_session(session_id)
-        except Exception:
-            return
 
     def _message_content(self, message: dict[str, Any]) -> str:
         content = message.get("content", "")

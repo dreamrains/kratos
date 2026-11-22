@@ -51,7 +51,7 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
   if case=='unknown':record['sample_size']=None
   state.add_evidence_record(record);state.save()
  elif case=='plan_insights_history':
-  state.set_analysis_plan({'id':'context_plan','goal':'历史规划'})
+  state.set_analysis_spec({'id':'context_spec','goal':'历史规划'})
   for i in range(13):state.add_insight_record({'output':'历史备注 '+str(i),'output_type':'finding'})
   state.regression_history=[{'id':'older','r_squared':.25},{'id':'latest','r_squared':.5}];state.save()
  root=cfg.sessions_resolved/loop.session_id;before_state=deepcopy(state.to_dict());before_disk=_analysis_summary_disk(root)
@@ -134,12 +134,12 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine
     before=[(a,_planning_args(a,_planning_payload(a,'normal_'+a))) for a in _planning_actions]
     actions=before+[('describe_dataset',dict(name='orders')),('record_evidence_record',dict(record_json=_evidence_record_payload('upsert'))),
         ('record_evidence_record',dict(record_json=_evidence_record_payload('upsert',True)))]
-    model=_NativeProductModel(content,'orders','get_analysis_summary',{},[spec],preparatory_calls=actions,business_datasets=['orders'])
+    model=_NativeProductModel(content,'orders','get_analysis_summary',{},[spec],preparatory_calls=actions)
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame(dict(amount=[10.,20.,30.]))],'six_records_normal')
     _,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};state=deepcopy(loop.context.analysis_state.to_dict())
     manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object());restored=manager.get_or_create(session_id=loop.session_id)
     with use_agent_context(restored.context):summary=_analysis_summary_invoke('registry')
-    for field in ['data_requirements','analysis_spec','analysis_plan','evidence_records','tool_receipts','answer_requirements','accepted_answers']:assert restored.context.analysis_state.to_dict()[field]==state[field]
+    for field in ['data_requirements','analysis_spec','evidence_records','tool_receipts','answer_requirements','accepted_answers']:assert restored.context.analysis_state.to_dict()[field]==state[field]
     assert all(p.read_bytes()==raw for p,raw in originals.items()) and summary['evidence_count']==1
     calls=[n for n in model.calls if n!='tool_search']
     assert calls==['start_analysis','record_data_requirement','record_analysis_spec','describe_dataset','record_evidence_record','record_evidence_record','get_analysis_summary']

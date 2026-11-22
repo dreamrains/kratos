@@ -4,10 +4,10 @@ from data_agent.session.artifact_paths import ARTIFACT_DIRS
 from data_agent.agent.publication.contracts import ContractError, GAP_STATUSES, HostSnapshot, PURPOSES, _require_digest, _unique, _validate_gap, encode, fields, prior_delivery_records, refs, source_gap_id, text
 from data_agent.agent.publication.source_scope import retained_use_claims, validate_catalog_binding, validate_file_binding, validate_skills_binding
 
-def validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_sha256):
+def validate_hypothesis_execution_context(part, claims, contexts):
     """Check the host projection shape and its exact same-snapshot claim bases.
 
-    Original plan authenticity remains the existing native plan loader's duty.
+    Actual dispatch authenticity remains the existing receipt loader's duty.
     """
     from .contracts import hypothesis_execution_context
     value = hypothesis_execution_context(part, contexts)
@@ -15,28 +15,10 @@ def validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_
         if part['claim_refs']:
             raise ContractError('hypothesis_execution_context', '当前候选测量缺少同一快照的执行上下文。')
         return
-    from data_agent.agent.analysis_plan_contracts import MAX_EXECUTABLE_STEPS_PER_BATCH
-    fields(value, {'current_plan', 'candidate_plan_id', 'executions', 'claim_bases'})
-    if not isinstance(value['candidate_plan_id'], str):
-        raise ContractError('hypothesis_execution_context', '原候选计划身份类型无效。')
-    if value['candidate_plan_id'] != part.get('candidate_plan_id', ''):
-        raise ContractError('hypothesis_execution_context', '共享执行上下文不属于本候选的原计划。')
-    if value['candidate_plan_id']:
-        text(value['candidate_plan_id'])
-    current = value['current_plan']
-    fields(current, {'id', 'plan_sha256', 'steps'})
-    if current['id'] != plan_id or current['plan_sha256'] != plan_sha256:
-        raise ContractError('hypothesis_execution_context', '当前计划投影不属于同一冻结快照。')
-    text(current['id']);text(current['plan_sha256'])
-    _require_digest(current['plan_sha256'], 'hypothesis_execution_context', '当前计划摘要无效。')
-    if (not isinstance(current['steps'], list)
-            or len(current['steps']) > MAX_EXECUTABLE_STEPS_PER_BATCH):
-        raise ContractError('hypothesis_execution_context', '当前步骤投影必须沿原计划上限。')
-    _unique([{'id': step.get('step_id')} for step in current['steps'] if isinstance(step,dict)])
-    for step in current['steps']:
-        if not isinstance(step,dict) or not isinstance(step.get('step_id'),str):
-            raise ContractError('hypothesis_execution_context', '当前整步骤投影结构无效。')
-        text(step['step_id'])
+    fields(value,{'business_requirement_id','source_data_identity','executions','claim_bases'})
+    if (value['business_requirement_id']!=part['business_requirement_id']
+            or value['source_data_identity']!=part['source_data_identity']):
+        raise ContractError('hypothesis_execution_context','执行上下文不属于同一当前业务和来源。')
     if not isinstance(value['executions'], list) or not isinstance(value['claim_bases'], list):
         raise ContractError('hypothesis_execution_context', '原执行及事实依据必须为实际清单。')
     # The basis rows are bounded by the existing candidate refs and original
@@ -46,17 +28,13 @@ def validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_
     _unique([{'id': row.get('claim_id')} for row in value['claim_bases'] if isinstance(row,dict)])
     executions = {}
     for row in value['executions']:
-        fields(row, {'receipt_id','plan_id','plan_sha256','step','method','arguments','result_sha256','data_identities'})
-        for key in ('receipt_id','plan_id','plan_sha256','method','result_sha256'):text(row[key])
-        for key in ('plan_sha256', 'result_sha256'):
-            _require_digest(row[key], 'hypothesis_execution_context', '原执行摘要无效。')
-        if row['receipt_id'] in executions or not isinstance(row['step'],dict):
-            raise ContractError('hypothesis_execution_context', '原执行身份重复或缺整步骤。')
-        if not isinstance(row['step'].get('step_id'),str) or not isinstance(row['arguments'],dict) or not isinstance(row['data_identities'],dict):
-            raise ContractError('hypothesis_execution_context', '原执行方法或来源结构无效。')
-        if (row['plan_id'] == current['id'] and row['plan_sha256'] == current['plan_sha256']
-                and row['step'] not in current['steps']):
-            raise ContractError('hypothesis_execution_context', '同一计划的摘要或原整步骤不一致。')
+        fields(row,{'receipt_id','execution_binding_ref','method','arguments','result_sha256','data_identities'})
+        for key in ('receipt_id','method','result_sha256'):text(row[key])
+        _require_digest(row['result_sha256'],'hypothesis_execution_context','原结果摘要无效。')
+        fields(row['execution_binding_ref'],{'path','sha256'})
+        _require_digest(row['execution_binding_ref']['sha256'],'hypothesis_execution_context','实际派发摘要无效。')
+        if row['receipt_id'] in executions or not isinstance(row['arguments'],dict) or not isinstance(row['data_identities'],dict):
+            raise ContractError('hypothesis_execution_context','原执行身份重复或实际方法、来源结构无效。')
         executions[row['receipt_id']] = row
     host = {claim['id']: claim for claim in claims}
     used = set()
@@ -80,9 +58,9 @@ def validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_
         raise ContractError('hypothesis_execution_context', '执行投影不能夹带未引用的其他回执。')
 
 def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_revision,
-           mode, requirements, claims, artifacts, data_identities, plan_id="",
+           mode, requirements, claims, artifacts, data_identities,
            uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(), current_use_views=(),
-           current_use_requirements=None, hypothesis_execution_contexts=None, plan_sha256=''):
+           current_use_requirements=None, hypothesis_execution_contexts=None):
     if effects is None:effects=[]
     contexts = {} if hypothesis_execution_contexts is None else hypothesis_execution_contexts
     if (not isinstance(contexts, dict) or len(contexts) > 128
@@ -103,9 +81,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if len(items) > limit:
             raise ContractError("manifest_size", "宿主清单超过上限。")
     for req in requirements:
-        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins","unresolved_business_obligations"})
-        if 'unresolved_business_obligations' in req and (req['unresolved_business_obligations'] is not True or not req.get('request_root') or not req.get('gap')):
-            raise ContractError('business_obligations','未决业务语义须保原请求及准确缺口。')
+        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins"})
         origins=req.get('obligation_origins',[])
         if not isinstance(origins,list) or len(origins)>128:
             raise ContractError('business_obligations','原业务义务出处须有界。')
@@ -115,7 +91,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 raise ContractError('business_obligations','仅宿主已绑定封闭原量可持机械原文覆盖证明。')
             refs(origin.get('products',[]),limit=128)
             if 'proposed_delivery' in origin:
-                from data_agent.agent.analysis_plan_contracts import normalize_delivery
+                from data_agent.agent.delivery_contracts import normalize_delivery
                 delivery=origin['proposed_delivery']
                 fields(delivery,{'id','kind','requirement_id','label','scope'})
                 if delivery.get('requirement_id')!=req['id'] or normalize_delivery(delivery)!=delivery:
@@ -207,8 +183,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         _unique(required)
         for delivery in required:
             fields(delivery, {'id','requirement_id','kind','label','scope'})
-            from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
-            from data_agent.agent.analysis_plan_contracts import OPEN_KINDS, validate_business_scope
+            from data_agent.agent.delivery_contracts import DELIVERY_KINDS
+            from data_agent.agent.delivery_contracts import OPEN_KINDS, validate_business_scope
             if delivery['requirement_id'] != req['id'] or delivery['kind'] not in DELIVERY_KINDS:
                 raise ContractError('required_delivery_contracts', '原必要交付定义不属于该原义务。')
             text(delivery['label'], limit=512)
@@ -328,7 +304,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     or gap_context['code'] != 'dataset_missing' or len(gap_context['datasets']) != 1):
                 raise ContractError('public_gap', '下一步须绑定单个已核缺失数据集。')
             if 'products' in req['gap_context']:
-                from data_agent.agent.analysis_plan_contracts import validate_business_scope
+                from data_agent.agent.delivery_contracts import validate_business_scope
                 products=req['gap_context']['products']
                 if (req['gap_context']['code']!='source_trust_unavailable' or not req.get('request_root')
                         or not isinstance(products,list) or len(products)>2048):
@@ -386,7 +362,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             for delivery in pending:
                 fields(delivery,{"id","kind","datasets","metrics","quantity","status","hypothesis_ids"},
                        {"day", "restriction_unverified", "restriction_text", "measurement_unverified"})
-                from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
+                from data_agent.agent.delivery_contracts import DELIVERY_KINDS
                 if delivery["kind"] not in DELIVERY_KINDS or delivery["status"] not in GAP_STATUSES: raise ContractError("public_gap","缺口类型未知。")
                 text(delivery["id"],limit=128);refs(delivery["datasets"]);refs(delivery["metrics"])
                 refs(delivery["hypothesis_ids"])
@@ -472,8 +448,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 product=claim["target"]["business_product"]
                 if product.get("kind") is None: fields(product,{"kind"})
                 else:
-                    from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
-                    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+                    from data_agent.agent.delivery_contracts import DELIVERY_KINDS
+                    from data_agent.agent.delivery_contracts import validate_business_scope
                     fields(product,{"kind","metrics","quantity","parameters"})
                     if product["kind"] not in DELIVERY_KINDS: raise ContractError("invalid_product","Unknown product type.")
                     validate_business_scope({k:v for k,v in product.items() if k in {"quantity","parameters"} or k=="metrics" and v})
@@ -521,15 +497,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     raise ContractError("invalid_derivation","业务名称没有当前原用户确认。")
                 if not derivation["operand_paths"] or derivation["operand_paths"] != [p["result_path"] for p in claim["basis_refs"]] or claim["unit"] is not None:
                     raise ContractError("invalid_derivation","业务名称缺少完整原聚合输入或擅自授予单位。")
-            elif derivation.get("operator") == "hypothesis_relation":
-                fields(derivation, {"operator","hypothesis_id","plan_id","evidence_ids","predicate","source_artifact"},{'business_requirement_id'})
-                source=derivation["source_artifact"]
-                fields(source,{"id","session_id","path","type","description","sha256"})
-                if source["session_id"]!=session_id or source["type"]!="hypothesis_set":
-                    raise ContractError("invalid_derivation","假设原产物没有同会话身份。")
-                for key in ("id","path","description","sha256"): text(source[key])
-                if derivation["plan_id"] != plan_id or not refs(derivation["evidence_ids"]):
-                    raise ContractError("invalid_derivation", "假设派生没有当前计划及证据身份。")
             else:
                 raise ContractError("invalid_derivation", "未知派生运算。")
         text(claim["label"])
@@ -662,8 +629,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             raise ContractError("confirmation_scope", "确认引用缺少当前身份。")
     payload = dict(session_id=session_id,turn_id=turn_id,history_revision=history_revision,
         requirement_revision=requirement_revision,mode=mode,requirements=requirements,claims=claims,
-        artifacts=artifacts,effects=list(effects),data_identities=data_identities,plan_id=plan_id,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs),
-        current_use_views=list(current_use_views), hypothesis_execution_contexts=contexts, plan_sha256=plan_sha256)
+        artifacts=artifacts,effects=list(effects),data_identities=data_identities,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs),
+        current_use_views=list(current_use_views), hypothesis_execution_contexts=contexts)
     if current_use_views:
         use_claims = retained_use_claims(claims, current_use_views)
         requirements_by_id = {r['id']: r for r in requirements}
@@ -693,7 +660,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 raise ContractError('hypothesis_binding', '候选必须引用同一快照的当前测量。')
             if part.get('source_artifact', {}).get('session_id') != session_id:
                 raise ContractError('hypothesis_binding', '候选原件不属于当前会话。')
-            validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_sha256)
+            validate_hypothesis_execution_context(part, claims, contexts)
         payload['hypotheses'] = list(hypotheses)
     if set(contexts) != {p['execution_context_ref'] for p in hypotheses if p.get('execution_context_ref') is not None}:
         raise ContractError('hypothesis_execution_context', '共享映射不能夹带无当前候选引用的其他执行。')
@@ -716,11 +683,9 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
     This grants no relation and changes no candidate or receipt. Only actual
     current candidate claim bases and their owned, visible original steps enter.
     """
-    from data_agent.agent.publication.facts import load_execution_plan
-    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+    from data_agent.agent.publication.facts import load_execution_binding
     state = context.analysis_state
-    before = encode(state.analysis_plan)
-    current = deepcopy(state.analysis_plan or {})
+    before=encode(state.tool_receipts)
     owner = hypothesis_set.get('business_requirement_id')
     owned = {r['id'] for r in state.answer_requirements
              if r.get('lifecycle_status') == 'active'
@@ -740,16 +705,13 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
     sources = business.get('source_data_identities', {})
     if not isinstance(sources, dict):sources = {}
     from data_agent.agent.request_requirements import business_input_current, business_receipt_current, receipt_input_identities
-    from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current, verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current, verified_dataset_contract_producer
     # Candidate aliases come only from actual retained claim bases and current
     # immutable plan inputs, never from all workspace names or model labels.
     needed = set(sources)
     for claim in measured:
         for basis in claim.get('basis_refs', []):
             needed.update(basis.get('data_identities', {}))
-    for step in current.get('method_plan', []):
-        if owned.intersection(step.get('requirement_ids', [])):
-            needed.update(step.get('dataset_inputs', []))
     metadata_names = set()
     if getattr(context.workspace_scope, 'phase', None) != 'error':
         for name in needed:
@@ -765,22 +727,12 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
                     and r.get('data_identities', {}).get(name) == identity
                     and receipt_input_identities(r).get(name) != identity
                     and business_receipt_current(state,r)]
-                if not any(verified_child_contract_producer(context,name,r.get('id')) for r in producers):
+                if not any(verified_dataset_contract_producer(context,name,r.get('id')) for r in producers):
                     continue
             metadata_names.add(name)
     if (not owner or not owned or hypothesis_set['dataset'] not in metadata_names
             or sources.get(hypothesis_set['dataset']) != hypothesis_set.get('source_data_identity')):
         raise ContractError('hypothesis_execution_context', '候选执行适用范围没有当前真实业务或可见来源。')
-    # None is the original pre-plan/retired-plan state, not a broken claimed
-    # plan. All owned source and immutable receipt checks below still apply.
-    if state.analysis_plan is not None:
-        from data_agent.agent.request_requirements import plan_business_inputs
-        checked = validate_analysis_plan_contract(deepcopy(current),
-            answer_requirements=state.answer_requirements,
-            requirement_revision=current.get('requirement_revision'),
-            business_inputs=plan_business_inputs(state, current, context.workspace))
-        if not checked.ok or encode(checked.plan) != before:
-            raise ContractError('hypothesis_execution_context', '当前原执行计划没有同一可核合同。')
     receipts = {}
     for receipt in state.tool_receipts:
         rid = receipt.get('id')
@@ -802,51 +754,18 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
                     or receipt.get('data_identities') != basis.get('data_identities')):
                 raise ContractError('hypothesis_execution_context', '测量原回执的业务、来源或结果身份不符。')
             if rid not in execution:
-                original = load_execution_plan(context, receipt)
-                steps = [s for s in original.get('method_plan', [])
-                         if s.get('step_id') == receipt.get('step_id')]
-                if (not original or len(steps) != 1
-                        or original.get('id') != receipt.get('plan_id')
-                        or original.get('plan_sha256') != receipt.get('plan_sha256')
-                        or not owned.intersection(steps[0].get('requirement_ids', []))
-                        # The complete original step may declare peers not read
-                        # by this one receipt. Verify the actual pre-execution
-                        # footprint; produced children are not original inputs.
-                        or not set(receipt_input_identities(receipt)).issubset(
-                            steps[0].get('dataset_inputs', []))):
-                    raise ContractError('hypothesis_execution_context', '原回执不属于可核且获准的唯一原计划步骤。')
-                step = steps[0]
-                if ('method' in step and step['method'] != receipt.get('tool_name')
-                        or 'method_parameters' in step and any(
-                            key not in receipt.get('arguments', {})
-                            or encode(value) != encode(receipt['arguments'][key])
-                            for key, value in step['method_parameters'].items())):
-                    raise ContractError('hypothesis_execution_context', '执行方法或参数与原不可变步骤不符。')
-                execution[rid] = dict(receipt_id=rid,
-                    plan_id=original['id'], plan_sha256=original['plan_sha256'],
-                    step=deepcopy(step), method=receipt['tool_name'],
-                    arguments=deepcopy(receipt.get('arguments', {})),
-                    result_sha256=receipt['structured_result_sha256'],
-                    data_identities=deepcopy(receipt['data_identities']))
+                load_execution_binding(context,receipt)
+                execution[rid]=dict(receipt_id=rid,execution_binding_ref=deepcopy(receipt['execution_binding_ref']),
+                    method=receipt['tool_name'],arguments=deepcopy(receipt['arguments']),
+                    result_sha256=receipt['structured_result_sha256'],data_identities=deepcopy(receipt['data_identities']))
             bindings.append(dict(receipt_id=rid, result_path=deepcopy(basis['result_path'])))
         if not bindings:
             raise ContractError('hypothesis_execution_context', '候选测量没有原回执依据。')
         claim_bases.append(dict(claim_id=claim['id'], bases=bindings))
-    if context.analysis_state is not state or encode(state.analysis_plan) != before:
-        raise ContractError('hypothesis_execution_context', '投影期间当前原计划发生变化。')
-    if state.analysis_plan is None:
-        return None  # Historical measurements grant no current execution relation.
-    support_steps = {row['step']['step_id'] for row in execution.values()}
-    current_steps = [deepcopy(step) for step in current.get('method_plan', [])
-                     if owned.intersection(step.get('requirement_ids', []))
-                     and (step['step_id'] in support_steps or any(
-                         delivery.get('kind') == 'hypothesis'
-                         and hypothesis_set['dataset'] in delivery.get('scope', {}).get('datasets', [])
-                         for delivery in step.get('required_deliveries', [])))]
-    return dict(current_plan=dict(id=current['id'], plan_sha256=current['plan_sha256'],
-                                  steps=current_steps),
-                candidate_plan_id=hypothesis_set.get('plan_id', ''),
-                executions=list(execution.values()), claim_bases=claim_bases)
+    if context.analysis_state is not state or encode(state.tool_receipts)!=before:
+        raise ContractError('hypothesis_execution_context','投影期间实际回执所有者发生变化。')
+    return dict(business_requirement_id=owner,source_data_identity=deepcopy(hypothesis_set['source_data_identity']),
+                executions=list(execution.values()),claim_bases=claim_bases)
 
 
 from contextlib import contextmanager
@@ -878,7 +797,6 @@ class _PublicationRead(NamedTuple):
     gaps: list
     review_context: dict
     messages: list
-    plan_sha: str | None
     receipt_digests: dict
     rows: list
     read_sources: list
@@ -1079,7 +997,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             and (r['id'] in current or r['id'] in shared_rewrite_needs or
                  r.get('lifecycle_status') == 'active' and r.get('business_requirement_id') in owners)],
         hypothesis_sets=deepcopy(state.hypothesis_sets), business_roots=state.answer_requirements,
-        tool_receipts=state.tool_receipts, analysis_plan=state.analysis_plan,
+        tool_receipts=state.tool_receipts,
     )
     answer_ids = {r['source_answer_id'] for r in scoped.answer_requirements if r.get('source_answer_id')}
     members = {r['source_message_ref'] for r in scoped.answer_requirements}
@@ -1306,7 +1224,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 if not item:continue
                 unit=item["kind"]=="source_unit" and d["id"] in gap.get("delivery_ids",[])
                 hypothesis=(item["kind"]=="hypothesis_pending" and d["kind"]=="hypothesis"
-                    and gap.get("plan_id")== (state.analysis_plan or {}).get("id")
+                    and gap.get("business_requirement_id")==req.get("business_requirement_id",req["id"])
                     and item["dataset"] in d["scope"].get("datasets",[])
                     and (not d["scope"].get("hypothesis_ids") or item["hypothesis_id"] in d["scope"]["hypothesis_ids"]))
                 if (unit or hypothesis) and item not in req["verified_limits"]:req["verified_limits"].append(deepcopy(item))
@@ -1319,7 +1237,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     from data_agent.agent.context import get_current_context
     from data_agent.agent.hypotheses import candidate_evidence_snapshot
     host_claims = {claim['id']: claim for claim in claims}
-    execution_plan = encode(state.analysis_plan) if hypothesis_parts else None
+    execution_receipts=encode(state.tool_receipts) if hypothesis_parts else None
     execution_contexts, context_refs = {}, {}
     for part in hypothesis_parts:
         part['claim_refs'] = [cid for cid in part['claim_refs'] if cid in host_claims]
@@ -1328,7 +1246,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             context = get_current_context()
             if context is None or context.session_id != loop.session_id or context.analysis_state is not state:
                 raise ContractError('hypothesis_execution_context', '冻结前没有同一真实执行所有者。')
-            candidate = dict(part, plan_id=part.get('candidate_plan_id', ''))
+            candidate = part
             execution = _hypothesis_execution_context(context, candidate,
                 [host_claims[cid] for cid in part['claim_refs']],metadata_selection=metadata_selection)
             if execution is not None:
@@ -1338,8 +1256,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                     context_refs[key] = reference
                     execution_contexts[reference] = execution
                 part['execution_context_ref'] = context_refs[key]
-        if execution is not None and encode(state.analysis_plan) != execution_plan:
-            raise ContractError('hypothesis_execution_context', '冻结前当前计划或整步骤已变化。')
+        if execution is not None and encode(state.tool_receipts) != execution_receipts:
+            raise ContractError('hypothesis_execution_context', '冻结前实际执行回执已变化。')
         part['evidence_snapshot'] = candidate_evidence_snapshot(state, part, execution_contexts=execution_contexts)
         if part['claim_refs']:
             if execution is None:
@@ -1348,9 +1266,9 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 # The existing audit_hypothesis_evidence guard still owns refusal.
                 part['claim_refs'] = []
             elif part['evidence_snapshot'][-1].get('execution_scope', {}).get('state') != 'current':
-                raise ContractError('hypothesis_execution_context', '冻结前原计划执行适用性未核。')
-    if execution_contexts and encode(state.analysis_plan) != execution_plan:
-        raise ContractError('hypothesis_execution_context', '冻结前当前计划或整步骤已变化。')
+                raise ContractError('hypothesis_execution_context', '冻结前原执行适用性未核。')
+    if execution_contexts and encode(state.tool_receipts) != execution_receipts:
+        raise ContractError('hypothesis_execution_context', '冻结前实际执行回执已变化。')
     from data_agent.agent.publication.continuation_view import bare_continuation_without_readback, explicit_cumulative_readback, partial_delivery_refs, prior_measurement_operand
     delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
                                reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
@@ -1429,20 +1347,82 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         history_revision=history.revision,requirement_revision=state.requirement_revision,mode=mode,
         requirements=projected, claims=claims, artifacts=artifacts, effects=effects,
         data_identities=_product_identities(claims, artifacts, effects),
-        plan_id=(state.analysis_plan or {}).get("id", ""),uses_result_context=mode=="result_followup",confirmation_refs=confirmations,
-        plan_sha256=(state.analysis_plan or {}).get('plan_sha256', ''),
+        uses_result_context=mode=="result_followup",confirmation_refs=confirmations,
         current_use_views=current_use_views, current_use_requirements=scoped.answer_requirements,
         hypotheses=hypothesis_parts, hypothesis_execution_contexts=execution_contexts)
     receipt_ids = _snapshot_receipt_ids({'claims': claims, 'artifacts': artifacts, 'effects': effects})
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
     admissions = product_admissions(projected, available)
+    # Default actual primary products when the model supplies no product
+    # selection. These are presentation choices, never new original duties.
+    from .deliveries import matches
+    from data_agent.agent.operation_contracts import DATASET_OPERATIONS, PROGRAM_OPERATIONS
+    business_effects={'withdraw_current_analysis','replace_current_analysis_source'}
+    primary_rows = {}
+    for row in rows:
+        if len(row['receipt_ids'])==1:
+            primary_rows.setdefault(row['receipt_ids'][0],[]).append(row)
+    for req in projected:
+        if (not req.get('request_root') or (req['source_turn']!=root['source_message_ref']
+                and req['id']!=root.get('business_requirement_id'))
+                or req.get('required_delivery_contracts') or req.get('necessary_scope')
+                or req.get('required_delivery_refs')):
+            continue
+        original = next(r for r in scoped.answer_requirements if r['id']==req['id'])
+        expected = req.get('business_context',{}).get('source_data_identities',
+            original.get('source_data_identities',{}))
+        authored=[delivery for origin in req.get('obligation_origins',())
+            if (delivery:=origin.get('proposed_delivery'))]
+        for receipt in state.tool_receipts:
+            if receipt.get('request_requirement_id')!=root['id']:
+                continue
+            # Native product collection above has verified these same dispatch
+            # and result identities. Legal derived inputs belong to the real
+            # calculation too; original named-source limits still take priority.
+            actual_sources={**receipt.get('input_data_identities',{}),
+                **receipt.get('data_identities',{}),**expected}
+            if (not receipt.get('execution_deliveries') and receipt['tool_name']=='describe_dataset'
+                    and receipt['arguments'].get('sum_columns') is None):
+                # A real full profile has no mandatory output declaration.
+                # Preserve its proved original products without registration or
+                # a second model selection. Existing narrow originals still bind.
+                name=receipt['arguments']['name']
+                direct=set(req.get('direct_product_refs',()))
+                for row in primary_rows.get(receipt['id'],()):
+                    if row['data_identities']!={name:actual_sources.get(name)}:continue
+                    if authored and not any(matches(d,row,expected,explicit=True) for d in authored):continue
+                    for ref in row.get('claim_ids',()):
+                        if direct and ref not in direct:continue
+                        roles=admissions.get(('claim',ref),{}).get(req['id'],set())
+                        if {'candidate','selected','declared'}<=roles:
+                            roles.update({'default','automatic'})
+            for declaration in receipt.get('execution_deliveries',()):
+                action=declaration['scope'].get('operation',{}).get('action')
+                from data_agent.agent.delivery_contracts import is_catalog_scope,is_file_scope
+                metadata=is_catalog_scope(declaration['scope']) or is_file_scope(declaration['scope'])
+                if ((not declaration['scope'].get('datasets') and not metadata and action not in PROGRAM_OPERATIONS|business_effects)
+                        or declaration['kind']=='operation' and action not in DATASET_OPERATIONS|PROGRAM_OPERATIONS|business_effects):
+                    continue
+                for row in primary_rows.get(receipt['id'],()):
+                    if not matches(declaration,row,actual_sources,explicit=True):
+                        continue
+                    if (authored and (receipt['tool_name']=='preview_data' or all(
+                            delivery['kind'] not in {'knowledge','interpretation','limitation','conditional_action'}
+                            for delivery in authored))
+                            and not any(matches(delivery,row,expected,explicit=True) for delivery in authored)):
+                        continue
+                    for kind in ('claim','artifact','effect'):
+                        for ref in row.get(kind+'_ids',()):
+                            roles=admissions.get((kind,ref),{}).get(req['id'],set())
+                            if {'candidate','selected','declared'}<=roles and 'default' not in roles:
+                                roles.update({'default','automatic'})
     if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
         _review_context(root, headers, prior_requests, read_relevant, read_sources), expanded,
-        (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
+        receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
@@ -1503,9 +1483,6 @@ def _verify_publication_state(loop, host, read):
             or read.active_requirements != encode([req for req in state.answer_requirements
                                                    if req.get('lifecycle_status') == 'active'])):
         raise ContractError('publication_revision', '终局生成后原需求内容已变化。')
-    plan = state.analysis_plan or {}
-    if plan.get('id', '') != host['plan_id'] or plan.get('plan_sha256') != read.plan_sha:
-        raise ContractError('publication_plan', '终局生成后原计划身份已变化。')
     if current_confirmation_refs(loop, current_request=True,
                                  requirements=host['requirements']) != host['confirmation_refs']:
         raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')

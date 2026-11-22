@@ -69,7 +69,6 @@ class ReceiptAuthor(_NativeProductModel):
     def __init__(self, actions, choose, content=()):
         super().__init__('', None, None, None, [], actions, terminal_content=list(content),
                          product_filters=[], batch_actions=True)
-        self.bind_new_business = False
         self.choose = choose
         self.views, self.submissions, self.errors = [], [], []
 

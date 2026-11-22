@@ -11,8 +11,8 @@ from scipy import stats as sp_stats
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df, safe_jsonify, resolve_date_col, parse_period_range, inclusive_date_period_mask, analyze_period_structure, compare_period_structures
 from data_agent.tools.registry import ToolResult
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
-from data_agent.agent.analysis_plan_contracts import business_scope_schema
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import business_scope_schema
 from data_agent.tools.registry import registry, field_uses
 
 

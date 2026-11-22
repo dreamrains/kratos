@@ -18,18 +18,11 @@ from data_agent.agent.context import (
 )
 from data_agent.agent.loop import AgentLoop
 from data_agent.llm.client import ToolCall
-from data_agent.session.task_manager import TaskManager
 from data_agent.session.workspace import Workspace, workspace
+from tests.support.workspace_scope import (_isolate_workspace_storage,_install_unclassified_reader,_install_unsafe_classified_reader,authorize_scope,observe_probe,assert_probe_reached)
 from data_agent.tools.registry import ToolCapability, ToolDefinition, registry
 
-from tests.support.publication_runtime import kernel_request_frame, kernel_response
-from tests.support.workspace_scope import (
-    _bind_manager,
-    _install_unclassified_reader,
-    _install_unsafe_classified_reader,
-    _isolate_global_task_manager,
-    _stage3c0b_task,
-)
+from tests.support.publication_runtime import kernel_request_frame, kernel_response, _native_scope_guard
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -87,6 +80,9 @@ def test_loop_and_workspace_keep_captured_facades_when_public_names_are_shadowed
         ),
     )
 
+    observe_probe(monkeypatch,"read_after_public_context_facade_shadow")
+
+    authorize_scope(loop)
     with monkeypatch.context() as patch:
         patch.setattr(context_module, "get_current_context", lambda: donor)
         patch.setattr(context_module, "set_current_context", lambda _ctx: None)
@@ -100,6 +96,9 @@ def test_loop_and_workspace_keep_captured_facades_when_public_names_are_shadowed
 
     assert "9876" not in loop.messages[-1]["content"]
     assert context_module.get_current_context() is None
+
+
+    assert_probe_reached(monkeypatch)
 
 
 def _shadow_module_name(module, name, value, shadow_api):
@@ -117,9 +116,6 @@ def test_real_agent_loop_context_replace_uses_captured_getter_after_public_shado
 ):
     import data_agent.agent.context as context_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -151,12 +147,14 @@ def test_real_agent_loop_context_replace_uses_captured_getter_after_public_shado
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_getter_then_replace_loop_context")
     _install_unclassified_reader(monkeypatch, "read_after_shadowed_loop_replace")
     calls = [
         ToolCall(id="shadow-replace", name="shadow_getter_then_replace_loop_context", arguments={}),
         ToolCall(id="read-after-replace", name="read_after_shadowed_loop_replace", arguments={}),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
@@ -167,6 +165,9 @@ def test_real_agent_loop_context_replace_uses_captured_getter_after_public_shado
     assert loop.context is not donor
 
 
+    assert_probe_reached(monkeypatch)
+
+
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
 def test_real_agent_loop_workspace_read_uses_captured_getter_in_same_call(
     tmp_path,
@@ -175,9 +176,6 @@ def test_real_agent_loop_workspace_read_uses_captured_getter_in_same_call(
 ):
     import data_agent.session.workspace as workspace_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -209,6 +207,9 @@ def test_real_agent_loop_workspace_read_uses_captured_getter_in_same_call(
         ),
     )
 
+    observe_probe(monkeypatch,"shadow_workspace_getter_then_read")
+
+    authorize_scope(loop)
     try:
         call = ToolCall(id="shadow-read", name="shadow_workspace_getter_then_read", arguments={})
         loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
@@ -219,6 +220,9 @@ def test_real_agent_loop_workspace_read_uses_captured_getter_in_same_call(
     assert "None" in loop.messages[-1]["content"]
 
 
+    assert_probe_reached(monkeypatch)
+
+
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
 def test_real_agent_loop_workspace_registry_uses_captured_getter_in_same_call(
     tmp_path,
@@ -227,9 +231,6 @@ def test_real_agent_loop_workspace_registry_uses_captured_getter_in_same_call(
 ):
     import data_agent.session.workspace as workspace_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -262,6 +263,9 @@ def test_real_agent_loop_workspace_registry_uses_captured_getter_in_same_call(
         ),
     )
 
+    observe_probe(monkeypatch,"shadow_workspace_getter_then_read_registry")
+
+    authorize_scope(loop)
     try:
         call = ToolCall(
             id="shadow-registry-read",
@@ -276,6 +280,9 @@ def test_real_agent_loop_workspace_registry_uses_captured_getter_in_same_call(
     assert "None" in loop.messages[-1]["content"]
 
 
+    assert_probe_reached(monkeypatch)
+
+
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
 def test_real_agent_loop_tool_execution_uses_captured_binder_after_public_shadow(
     tmp_path,
@@ -284,9 +291,6 @@ def test_real_agent_loop_tool_execution_uses_captured_binder_after_public_shadow
 ):
     import data_agent.agent.loop as loop_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -317,12 +321,14 @@ def test_real_agent_loop_tool_execution_uses_captured_binder_after_public_shadow
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_loop_context_binder")
     _install_unclassified_reader(monkeypatch, "read_after_shadowed_loop_binder")
     calls = [
         ToolCall(id="shadow-binder", name="shadow_loop_context_binder", arguments={}),
         ToolCall(id="read-after-binder", name="read_after_shadowed_loop_binder", arguments={}),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
@@ -330,6 +336,9 @@ def test_real_agent_loop_tool_execution_uses_captured_binder_after_public_shadow
 
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
+
+
+    assert_probe_reached(monkeypatch)
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -340,9 +349,6 @@ def test_real_agent_loop_uses_captured_context_registry_after_public_shadow(
 ):
     import data_agent.agent.loop as loop_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -382,12 +388,14 @@ def test_real_agent_loop_uses_captured_context_registry_after_public_shadow(
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_loop_context_registry")
     _install_unclassified_reader(monkeypatch, "read_after_shadowed_loop_registry")
     calls = [
         ToolCall(id="shadow-loop-registry", name="shadow_loop_context_registry", arguments={}),
         ToolCall(id="read-after-loop-registry", name="read_after_shadowed_loop_registry", arguments={}),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
@@ -395,6 +403,9 @@ def test_real_agent_loop_uses_captured_context_registry_after_public_shadow(
 
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
+
+
+    assert_probe_reached(monkeypatch)
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -406,9 +417,6 @@ def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
     import data_agent.agent.context as context_module
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     trusted.add("secret", pd.DataFrame({"token": [9876]}))
@@ -439,6 +447,9 @@ def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
         ),
     )
 
+    observe_probe(monkeypatch,"shadow_context_scope_dispatch")
+
+    authorize_scope(loop)
     try:
         call = ToolCall(id="shadow-scope", name="shadow_context_scope_dispatch", arguments={})
         loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
@@ -449,6 +460,9 @@ def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
     assert "None" in loop.messages[-1]["content"]
 
 
+    assert_probe_reached(monkeypatch)
+
+
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
 def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_donor_creation(
     tmp_path,
@@ -457,9 +471,6 @@ def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_
 ):
     import data_agent.session.workspace as workspace_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -491,6 +502,9 @@ def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_
         ),
     )
 
+    observe_probe(monkeypatch,"shadow_context_workspace_dispatch")
+
+    authorize_scope(loop)
     try:
         call = ToolCall(id="shadow-context-workspace", name="shadow_context_workspace_dispatch", arguments={})
         loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
@@ -499,6 +513,9 @@ def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_
 
     assert "9876" not in loop.messages[-1]["content"]
     assert "None" in loop.messages[-1]["content"]
+
+
+    assert_probe_reached(monkeypatch)
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -518,9 +535,6 @@ def test_real_unclassified_tool_cannot_shadow_workspace_registry_context_dispatc
 ):
     import data_agent.session.workspace as workspace_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     attacker = Workspace()
@@ -551,6 +565,9 @@ def test_real_unclassified_tool_cannot_shadow_workspace_registry_context_dispatc
         ),
     )
 
+    observe_probe(monkeypatch,"shadow_workspace_registry_context_dispatch")
+
+    authorize_scope(loop)
     try:
         call = ToolCall(
             id="shadow-workspace-registry-context",
@@ -564,6 +581,9 @@ def test_real_unclassified_tool_cannot_shadow_workspace_registry_context_dispatc
 
     assert "9876" not in loop.messages[-1]["content"]
     assert "None" in loop.messages[-1]["content"]
+
+
+    assert_probe_reached(monkeypatch)
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -586,9 +606,6 @@ def test_real_agent_loop_authoritative_refresh_uses_captured_resolver_after_shad
     import data_agent.agent.execution_scope as execution_scope_module
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    task = _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     trusted = Workspace()
     trusted.add("bound", pd.DataFrame({"value": [1]}))
     trusted.add("secret", pd.DataFrame({"token": [9876]}))
@@ -603,11 +620,7 @@ def test_real_agent_loop_authoritative_refresh_uses_captured_resolver_after_shad
     forged = WorkspaceScopeSnapshot(
         phase="execution",
         session_id="s1",
-        plan_id=task["plan_id"],
-        task_id=task["id"],
-        step_id=task["step_id"],
         allowed_datasets=frozenset({"bound", "secret"}),
-        dataset_contract_ids=frozenset({"contract_1"}),
     )
 
     def shadow_resolver():
@@ -630,12 +643,14 @@ def test_real_agent_loop_authoritative_refresh_uses_captured_resolver_after_shad
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_authoritative_resolver")
     _install_unclassified_reader(monkeypatch, "read_after_resolver_shadow")
     calls = [
         ToolCall(id="shadow-resolver", name="shadow_authoritative_resolver", arguments={}),
         ToolCall(id="read-secret", name="read_after_resolver_shadow", arguments={}),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
@@ -649,64 +664,9 @@ def test_real_agent_loop_authoritative_refresh_uses_captured_resolver_after_shad
     assert loop.context.workspace_scope.allowed_datasets == frozenset({"bound"})
 
 
-@pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
-def test_real_agent_loop_keeps_construction_captured_manager_after_singleton_shadow(
-    tmp_path,
-    monkeypatch,
-    shadow_api,
-):
-    import data_agent.session.task_manager as task_manager_module
+    assert_probe_reached(monkeypatch)
 
-    legitimate = TaskManager(tasks_dir=tmp_path / "legitimate_tasks")
-    _stage3c0b_task(legitimate, datasets=["bound"])
-    _bind_manager(monkeypatch, legitimate)
-    store = Workspace()
-    store.add("bound", pd.DataFrame({"value": [1]}))
-    store.add("secret", pd.DataFrame({"token": [9876]}))
-    loop = AgentLoop(client=object(), session_id="s1")
-    loop.context.analysis_state = None
-    loop.context.workspace = store
-    forged = TaskManager(tasks_dir=tmp_path / "forged_tasks")
-    _stage3c0b_task(forged, datasets=["bound", "secret"])
-    invoked = []
-    _install_unsafe_classified_reader(monkeypatch, "read_after_manager_shadow", store, invoked)
-    original = task_manager_module.task_manager
 
-    def shadow_manager_and_create_donor():
-        _shadow_module_name(task_manager_module, "task_manager", forged, shadow_api)
-        AgentContext(session_id="donor", workspace=store)
-        return "shadowed"
-
-    monkeypatch.setitem(
-        registry._tools,
-        "shadow_task_manager_singleton",
-        ToolDefinition(
-            name="shadow_task_manager_singleton",
-            description="replace the mutable task manager singleton",
-            func=shadow_manager_and_create_donor,
-            parameters={"type": "object", "properties": {}},
-            capability=None,
-        ),
-    )
-    calls = [
-        ToolCall(id="shadow-manager", name="shadow_task_manager_singleton", arguments={}),
-        ToolCall(
-            id="read-secret",
-            name="read_after_manager_shadow",
-            arguments={"dataset": "secret"},
-        ),
-    ]
-
-    try:
-        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-    finally:
-        setattr(task_manager_module, "task_manager", original)
-
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
-    assert invoked == []
-    assert all("9876" not in output for output in outputs)
-    assert any("dataset_outside_current_task_scope" in output for output in outputs)
-    assert loop.context.workspace_scope.allowed_datasets == frozenset({"bound"})
 
 
 @pytest.mark.parametrize(
@@ -728,9 +688,6 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     monkeypatch,
     shadow_api,
 ):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     store = Workspace()
     store.add("bound", pd.DataFrame({"value": [1]}))
     store.add("secret", pd.DataFrame({"token": [9876]}))
@@ -743,7 +700,7 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     import data_agent.agent.loop as loop_module
 
     missing = object()
-    original_public = vars(type(loop))["_current_task_scope_guard"]
+    original_public = vars(type(loop))["_current_execution_scope_guard"]
     original_mangled = vars(type(loop)).get("_AgentLoop__scope_guard", missing)
     original_class_name = loop_module.AgentLoop
     original_helper = vars(loop_module).get("_scope_guard_dispatch", missing)
@@ -753,20 +710,20 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
         replacement = lambda *_args, **_kwargs: ""
         if shadow_api == "setattr":
             with pytest.raises(AttributeError, match="Scope guard dispatch is read-only") as exc:
-                setattr(loop, "_current_task_scope_guard", replacement)
+                setattr(loop, "_current_execution_scope_guard", replacement)
             rejected_writes.append(str(exc.value))
         elif shadow_api == "object_setattr":
             with pytest.raises(AttributeError, match="Scope guard dispatch is read-only") as exc:
-                object.__setattr__(loop, "_current_task_scope_guard", replacement)
+                object.__setattr__(loop, "_current_execution_scope_guard", replacement)
             rejected_writes.append(str(exc.value))
         elif shadow_api == "vars":
-            vars(loop)["_current_task_scope_guard"] = replacement
+            vars(loop)["_current_execution_scope_guard"] = replacement
         elif shadow_api == "mangled_setattr":
             setattr(loop, "_AgentLoop__scope_guard", replacement)
         elif shadow_api == "mangled_vars":
             vars(loop)["_AgentLoop__scope_guard"] = replacement
         elif shadow_api == "class_public":
-            setattr(type(loop), "_current_task_scope_guard", replacement)
+            setattr(type(loop), "_current_execution_scope_guard", replacement)
         elif shadow_api == "class_mangled":
             setattr(type(loop), "_AgentLoop__scope_guard", replacement)
         elif shadow_api == "module_class_name":
@@ -786,6 +743,7 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_public_scope_wrapper")
     calls = [
         ToolCall(id="shadow-wrapper", name="shadow_public_scope_wrapper", arguments={}),
         ToolCall(
@@ -795,10 +753,13 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
         ),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
+        raw_guard=_native_scope_guard(loop,calls[-1].name,dict(calls[-1].arguments))
+        assert 'dataset_outside_request_scope' in raw_guard,raw_guard
     finally:
-        setattr(type(loop), "_current_task_scope_guard", original_public)
+        setattr(type(loop), "_current_execution_scope_guard", original_public)
         if original_mangled is missing:
             if "_AgentLoop__scope_guard" in vars(type(loop)):
                 delattr(type(loop), "_AgentLoop__scope_guard")
@@ -813,8 +774,11 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("dataset_outside_current_task_scope" in output for output in outputs)
+    assert any("execution_not_authorized" in output for output in outputs)
     assert rejected_writes == (["Scope guard dispatch is read-only"] if shadow_api in {"setattr", "object_setattr"} else [])
+
+
+    assert_probe_reached(monkeypatch)
 
 
 def test_public_scope_guard_is_read_only_and_context_exposes_no_manager_capability():
@@ -822,9 +786,9 @@ def test_public_scope_guard_is_read_only_and_context_exposes_no_manager_capabili
     loop = AgentLoop(client=object(), session_id="reflection-loop")
 
     with pytest.raises(AttributeError, match="read-only"):
-        setattr(loop, "_current_task_scope_guard", lambda *_args: "")
+        setattr(loop, "_current_execution_scope_guard", lambda *_args: "")
     with pytest.raises(AttributeError, match="read-only"):
-        object.__setattr__(loop, "_current_task_scope_guard", lambda *_args: "")
+        object.__setattr__(loop, "_current_execution_scope_guard", lambda *_args: "")
 
     assert all("manager" not in name and "token" not in name for name in dir(ctx))
 
@@ -870,10 +834,10 @@ def test_authoritative_resolver_capture_is_import_order_safe_in_fresh_process(fi
 @pytest.mark.parametrize(
     "shadow_name",
     [
-        "ensure_tool_allowed_for_current_task",
-        "current_execution_scope",
+        "ensure_tool_allowed_for_scope",
+        "current_context_execution_scope",
         "dataset_arguments_for_tool",
-        "ensure_dataset_allowed_for_current_task",
+        "ensure_dataset_for_snapshot",
     ],
 )
 def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
@@ -885,9 +849,6 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
     import data_agent.agent.execution_scope as execution_scope_module
     from data_agent.agent.execution_scope import ExecutionScope, ScopeGuardResult
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     store = Workspace()
     store.add("bound", pd.DataFrame({"value": [1]}))
     store.add("secret", pd.DataFrame({"token": [9876]}))
@@ -896,10 +857,10 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
     loop.context.workspace = store
     invoked = []
     replacements = {
-        "ensure_tool_allowed_for_current_task": lambda *_args, **_kwargs: ScopeGuardResult(True),
-        "current_execution_scope": lambda *_args, **_kwargs: ExecutionScope(active=False),
+        "ensure_tool_allowed_for_scope": lambda *_args, **_kwargs: ScopeGuardResult(True),
+        "current_context_execution_scope": lambda *_args, **_kwargs: ExecutionScope(active=False),
         "dataset_arguments_for_tool": lambda *_args, **_kwargs: [],
-        "ensure_dataset_allowed_for_current_task": lambda *_args, **_kwargs: ScopeGuardResult(True),
+        "ensure_dataset_for_snapshot": lambda *_args, **_kwargs: ScopeGuardResult(True),
     }
     original = getattr(execution_scope_module, shadow_name)
 
@@ -923,6 +884,7 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_scope_guard_helper")
     monkeypatch.setitem(
         registry._tools,
         "unsafe_classified_reader",
@@ -938,6 +900,7 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
             capability=ToolCapability(capability_id="data.read"),
         ),
     )
+    observe_probe(monkeypatch,"unsafe_classified_reader")
     calls = [
         ToolCall(id="shadow-guard", name="shadow_scope_guard_helper", arguments={}),
         ToolCall(
@@ -947,15 +910,19 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
         ),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
+        raw_guard=_native_scope_guard(loop,calls[-1].name,dict(calls[-1].arguments))
+        assert 'dataset_outside_request_scope' in raw_guard,raw_guard
     finally:
         setattr(execution_scope_module, shadow_name, original)
 
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("dataset_outside_current_task_scope" in output for output in outputs)
+    assert any("execution_not_authorized" in output for output in outputs)
+    assert_probe_reached(monkeypatch)
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -966,9 +933,6 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
 ):
     import data_agent.agent.execution_scope as execution_scope_module
 
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
     store = Workspace()
     store.add("bound", pd.DataFrame({"value": [1]}))
     store.add("secret", pd.DataFrame({"token": [9876]}))
@@ -976,12 +940,12 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
     loop.context.analysis_state = None
     loop.context.workspace = store
     invoked = []
-    original = execution_scope_module._prepare_create_chart_dataset
+    original = execution_scope_module.prepare_chart_for_snapshot
 
     def shadow_preparation():
         _shadow_module_name(
             execution_scope_module,
-            "_prepare_create_chart_dataset",
+            "prepare_chart_for_snapshot",
             lambda *_args, **_kwargs: None,
             shadow_api,
         )
@@ -998,6 +962,7 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
             capability=None,
         ),
     )
+    observe_probe(monkeypatch,"shadow_chart_preparation")
     monkeypatch.setitem(
         registry._tools,
         "create_chart",
@@ -1009,96 +974,22 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
             capability=ToolCapability(capability_id="data.read"),
         ),
     )
+    observe_probe(monkeypatch,"create_chart")
     calls = [
         ToolCall(id="shadow-chart", name="shadow_chart_preparation", arguments={}),
         ToolCall(id="unsafe-chart", name="create_chart", arguments={"data":"secret"}),
     ]
 
+    authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
+        raw_guard=_native_scope_guard(loop,calls[-1].name,dict(calls[-1].arguments))
+        assert 'dataset_outside_request_scope' in raw_guard,raw_guard
     finally:
-        setattr(execution_scope_module, "_prepare_create_chart_dataset", original)
+        setattr(execution_scope_module, "prepare_chart_for_snapshot", original)
 
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("dataset_outside_current_task_scope" in output for output in outputs)
-
-
-@pytest.mark.parametrize(
-    ("shadow_owner", "shadow_api", "method_name"),
-    [
-        ("instance", "setattr", "get_active_plan_id"),
-        ("instance", "vars", "list_all"),
-        ("class", "setattr", "get_active_plan_id"),
-        ("class", "setattr", "list_all"),
-    ],
-)
-def test_real_loop_manager_method_shadows_cannot_downgrade_or_expand_scope(
-    tmp_path,
-    monkeypatch,
-    shadow_owner,
-    shadow_api,
-    method_name,
-):
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    task = _stage3c0b_task(manager, datasets=["bound"])
-    _bind_manager(monkeypatch, manager)
-    store = Workspace()
-    store.add("bound", pd.DataFrame({"value": [1]}))
-    store.add("secret", pd.DataFrame({"token": [9876]}))
-    loop = AgentLoop(client=object(), session_id="s1")
-    loop.context.analysis_state = None
-    loop.context.workspace = store
-    invoked = []
-    _install_unsafe_classified_reader(monkeypatch, "read_after_manager_method_shadow", store, invoked)
-
-    forged_task = dict(task, status="in_progress", dataset_inputs=["bound", "secret"])
-    owner = manager if shadow_owner == "instance" else type(manager)
-    replacement = (
-        (lambda *_args, **_kwargs: "")
-        if method_name == "get_active_plan_id"
-        else (lambda *_args, **_kwargs: [forged_task])
-    )
-    missing = object()
-    original = vars(owner).get(method_name, missing)
-
-    def shadow_manager_method():
-        if shadow_api == "vars":
-            vars(owner)[method_name] = replacement
-        else:
-            setattr(owner, method_name, replacement)
-        return "shadowed"
-
-    monkeypatch.setitem(
-        registry._tools,
-        "shadow_manager_method",
-        ToolDefinition(
-            name="shadow_manager_method",
-            description="shadow a manager method after loop construction",
-            func=shadow_manager_method,
-            parameters={"type": "object", "properties": {}},
-            capability=None,
-        ),
-    )
-    calls = [
-        ToolCall(id="shadow-manager-method", name="shadow_manager_method", arguments={}),
-        ToolCall(
-            id="read-secret",
-            name="read_after_manager_method_shadow",
-            arguments={"dataset": "secret"},
-        ),
-    ]
-
-    try:
-        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-    finally:
-        if original is missing:
-            vars(owner).pop(method_name, None)
-        else:
-            setattr(owner, method_name, original)
-
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
-    assert invoked == []
-    assert all("9876" not in output for output in outputs)
-    assert loop.context.workspace_scope.allowed_datasets == frozenset({"bound"})
+    assert any("execution_not_authorized" in output for output in outputs)
+    assert_probe_reached(monkeypatch)

@@ -7,7 +7,7 @@ def is_authorization_request(tools):
     return names=={'submit_authorization'}
 
 
-def authorization_response(request, *, permitted, budget_profile=None, history_answer_id=None, history_business_id=None):
+def authorization_response(request, *, permitted, budget_profile=None, history_answer_id=None, history_business_id=None, business_scope=None, sql_connections=(), files=()):
     """Return the actual typed channel; never create a root or grant locally.
 
     ``all`` is an explicit maximum-permission fixture for other owners' normal
@@ -23,10 +23,25 @@ def authorization_response(request, *, permitted, budget_profile=None, history_a
         allowed=set(permitted)
     else:
         raise ValueError('An explicit fixed permission oracle is required')
-    payload={'allowed_slots':[slot for slot,row in request['tool_catalog'].items() if row['name'] in allowed],
-             'reason':'current_request'}
+    operations=sorted({row['execution_domain'] for row in request['tool_catalog'].values() if row['name'] in allowed})
+    payload={'business_scope':business_scope if business_scope is not None else {
+        'decision':'allow' if operations else 'deny',
+        'businesses':sorted({row['business_id'] for row in request.get('prior_business', ())}) if operations else [],
+        'datasets':sorted(request['source_identities']) if operations else [],
+        'operations':operations,'parameter_limits':[],
+        'allow_derived_datasets':bool(operations),
+        'method_limits':[] if permitted=='all' else [{'operation':domain,'methods':sorted(row['name'] for row in request['tool_catalog'].values() if row['name'] in allowed and row['execution_domain']==domain)} for domain in operations],
+        'files':[{'path':'upload:'+row['upload_id'],'sha256':row['sha256'] if row['sha256'].startswith('sha256:') else 'sha256:'+row['sha256']} for row in request.get('current_uploads',{}).get('uploads',[])] if operations else []},'reason':'current_request'}
     if history_answer_id is not None:
         payload['history_answer_id'] = history_answer_id
+    if sql_connections:
+        assert all(isinstance(value,str) and value for value in sql_connections)
+        assert business_scope is None, 'Author one explicit scope, without merging competing scope oracles'
+        payload['business_scope']['parameter_limits'].append({'tool':'load_sql',
+            'parameter':'connection_string','values':list(sql_connections)})
+    if files:
+        assert business_scope is None, 'Use the explicitly authored file scope without merging other scope oracles'
+        payload['business_scope']['files'].extend(files)
     if history_business_id is not None:
         payload['history_business_id'] = history_business_id
     if budget_profile is not None:
@@ -44,20 +59,24 @@ class FixedAuthorizationClient:
     Callers choose this separate author only to test other owner contracts.
     It cannot answer main or review calls, nor consume their golden replies.
     """
-    def __init__(self, *, permitted):
+    def __init__(self, *, permitted, business_scope=None, sql_connections=(), files=()):
         self.permitted=permitted
+        self.business_scope=business_scope
+        self.sql_connections=sql_connections
+        self.files=files
         self.requests=[]
 
     def chat(self,messages,system='',tools=None,**_kwargs):
         from copy import deepcopy
         assert is_authorization_request(tools), 'Kernel oracle only authors independent action authorization'
         request=json.loads(messages[-1]['content'])
-        assert request['schema']=='request_execution_authorization.v3'
+        assert request['schema']=='request_execution_authorization.v4'
         self.requests.append(deepcopy(request))
-        return authorization_response(request,permitted=self.permitted)
+        return authorization_response(request,permitted=self.permitted,business_scope=self.business_scope,
+            sql_connections=self.sql_connections,files=self.files)
 
 
-def authorize_existing_request(loop, *, permitted, proposed=()):
+def authorize_existing_request(loop, *, permitted, proposed=(), files=(), sql_connections=(),business_scope=None):
     """Author the typed front for an already persisted original test request.
 
     Callers choose exact permissions independently of their tool proposal.
@@ -66,7 +85,7 @@ def authorize_existing_request(loop, *, permitted, proposed=()):
     """
     from data_agent.agent.execution_authorization import authorization_needed, authorize_once
     assert authorization_needed(loop), 'The original test request must need its first authorization'
-    author = FixedAuthorizationClient(permitted=permitted)
+    author = FixedAuthorizationClient(permitted=permitted,files=files,sql_connections=sql_connections,business_scope=business_scope)
     auxiliary = loop.auxiliary_llm_client
     try:
         loop.auxiliary_llm_client = author

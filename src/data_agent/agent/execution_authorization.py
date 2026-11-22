@@ -21,8 +21,8 @@ def _create_execution_authorization_owner():
 
     from .publication.contracts import ContractError, digest, encode, fields, strict_loads
     from .execution_control import ToolExecutionBudget as BudgetDefinition
-    from .local_analysis_permission import bound_analysis_sources
-    from .authorization_contracts import SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _allowed
+    from .execution_scope import dataset_arguments_for_tool
+    from .authorization_contracts import SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _business_scope
     from .publication.facts import authorization_session_root as _session_root, read_authorization_original as _read_original, read_authorization_record
 
 
@@ -38,7 +38,7 @@ def _create_execution_authorization_owner():
         state = getattr(loop.context, 'turn_state', None)
         if state is None:
             # A direct host/kernel permission check has no turn budget owner.
-            # Keep its original v1 protocol; normal model dispatch requires the
+            # Normal model dispatch requires the
             # real host-created execution state before any physical call.
             return None
         origin = getattr(state, '_budget_policy_origin', None)
@@ -80,7 +80,7 @@ def _create_execution_authorization_owner():
 
     def _apply_budget(loop, record, *, state=None, initial=False):
         if record is None or record['status'] != 'decided' or 'budget_selection' not in record:
-            return  # Original v1 checkpoints keep their exact original limits.
+            return  # A direct host check has no model-selected budget.
         state = state if state is not None else getattr(loop.context, 'turn_state', None)
         if state is None or getattr(state, 'budget', None) is None:
             raise ContractError('execution_authorization_budget_state', '已核预算缺少原执行对象。')
@@ -184,7 +184,7 @@ def _create_execution_authorization_owner():
             return fingerprint
 
 
-    def _tool_contract(definition, *, exact=True):
+    def _tool_contract(definition):
         def owner(callable_value):
             if callable_value is None:
                 return None
@@ -198,19 +198,19 @@ def _create_execution_authorization_owner():
         capability = definition.capability
         contract = {'definition': definition.to_llm_schema(), 'origin': definition.origin,
                 'capability': capability.to_dict() if capability is not None else None,
+                'execution_domain': definition.execution_domain,
                 'owners': {name: owner(getattr(definition, name)) for name in ('func', 'declare', 'input_fields')}}
-        if exact:
-            from inspect import Parameter, signature
-            contract['defaults'] = {name: param.default for name, param in signature(definition.func).parameters.items()
-                                    if param.default is not Parameter.empty}
-            contract['requires'] = definition.requires
+        from inspect import Parameter, signature
+        contract['defaults'] = {name: param.default for name, param in signature(definition.func).parameters.items()
+                                if param.default is not Parameter.empty}
+        contract['requires'] = definition.requires
         return contract
 
 
     def _catalog(names):
         from data_agent.tools.registry import registry
         rows = {}
-        for index, name in enumerate(names):
+        for index, name in enumerate(sorted(set(names))):
             contract = _tool_contract(registry.get(name))
             rows['tool_' + str(index)] = {'name': name, 'contract': contract,
                                          'contract_sha256': digest(encode(contract))}
@@ -365,7 +365,7 @@ def _create_execution_authorization_owner():
         return packed
 
 
-    def _prior_business(loop, messages, root, remaining, sources, read_prior):
+    def _prior_business(loop, messages, root, remaining, sources, read_prior, proposed=()):
         """Offer verified old business candidates independently of conversational recency."""
         selected = root.get('business_requirement_id')
         if selected == root['id']:
@@ -374,6 +374,8 @@ def _create_execution_authorization_owner():
         members = [r for r in state.answer_requirements if r.get('request_root')
                    and r.get('lifecycle_status') == 'active' and r['id'] != root['id']]
         owners = {r['id'] for r in members if r.get('business_requirement_id') == r['id']}
+        proposed_owners = {row.get('action', {}).get('arguments', {}).get('task_id')
+            for row in proposed if row.get('name') == 'continue_analysis'} & owners
         if selected:
             owners.intersection_update({selected})
         by_request = {r['source_message_ref']: r for r in members
@@ -448,7 +450,8 @@ def _create_execution_authorization_owner():
         incomplete = False
         remaining -= 2  # Array brackets for prior_business.
         for (kind, key), request_ids in groups.items():
-            is_referenced = kind == 'business' and ranked_owners.get(key, (0, 0))[0] > 0
+            is_referenced = kind == 'business' and (ranked_owners.get(key, (0, 0))[0] > 0
+                                                   or key in proposed_owners)
             if kind == 'business':
                 request_ids.sort(key=lambda rid: by_request[rid]['id'] != key)
                 has_original = by_request[request_ids[0]]['id'] == key
@@ -586,8 +589,7 @@ def _create_execution_authorization_owner():
             from data_agent.session.history import verify_canonical_transcript
 
             request = json.loads(self.request_json)
-            names = [request['proposed_actions']['tool_' + str(i)]['name']
-                     for i in range(len(request['proposed_actions']))]
+            names = [row['name'] for row in request['tool_catalog'].values()]
             history, root, _, binding = _canonical(loop)
             state = loop.context.analysis_state
             if (loop._interrupt_event.is_set() or self.session_id != loop.session_id
@@ -617,16 +619,14 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _check_action_scope(loop, root, source, name, arguments, *, staged_inputs=(), pending=(),
-                            authorized_sources=None):
-        from .local_analysis_permission import (approved_preview_reservation, approved_preview_scope,
-            check_scoped_analysis_proposal, check_unit_proposal, deny_action,
-            replacement_analysis_sources, scoped_child_permission)
+    def _check_action_scope(loop, root, source, name, arguments):
+        from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
+            scoped_child_permission)
+        from .local_analysis_permission import deny_action
         from .publication.continuation_view import prior_measurement_operand
         from .request_language import keyword_group_state
 
         if root.get('business_request', {}).get('arguments', {}).get('readback') and arguments:
-            from .execution_scope import dataset_arguments_for_tool
             from data_agent.tools.registry import registry
 
             if dataset_arguments_for_tool(registry, name, arguments) and prior_measurement_operand(root):
@@ -654,50 +654,6 @@ def _create_execution_authorization_owner():
                 raise ContractError('input_effect_pending', '该对象须等待本轮明确要求的附件实际载入。',
                                     fault_scope='call', recoverability='correct_proposal')
 
-        approval = approved_preview_scope(root) if name in {'preview_data', 'describe_dataset'} else None
-        if name == 'preview_data' and approval:
-            approved_preview_reservation(loop, root, arguments, approval)
-            return True, {}
-        if (name == 'describe_dataset' and approval and approval['before_c14']
-                and isinstance(arguments, dict) and arguments.get('name') == approval['source']['dataset']):
-            identity = root.get('source_data_identities', {}).get(arguments['name'])
-            registered = any(ref.get('business_requirement_id') == root['id']
-                       and ref.get('dataset') == arguments['name']
-                       and ref.get('source_data_identity') == identity
-                       for ref in loop.context.analysis_state.hypothesis_sets)
-            # A candidate proposed for this request is a real dependency even
-            # before it is registered: the one C14 may carry it with the test,
-            # and dispatch runs the candidate first.
-            proposed = bool(_pending_study_candidates(pending, arguments['name']))
-            if not (registered or proposed):
-                raise ContractError('study_candidates_pending',
-                    '限定预览仅支持确定检验方案。请先提出本轮竞争假设及其实际检验，再请求所需统计。',
-                    fault_scope='call', recoverability='correct_proposal')
-        if name == 'preview_data':
-            from data_agent.agent.request_requirements import analysis_obligation_sources, bound_comparison_preview, original_analysis_clauses, original_comparison_windows
-
-            sources = analysis_obligation_sources(root)
-            dataset = arguments.get('name')
-            if (dataset in sources and len(sources) > 1 and sources.keys() == root.get('request_upload_sources', {}).keys()
-                    and original_comparison_windows(set.intersection(*(set(original_analysis_clauses(root, name))
-                                                                         for name in sources)))
-                    and loop.context.workspace._receipt_identity_matches(dataset, sources[dataset])):
-                previews = bound_comparison_preview(root)
-                if dataset not in previews:
-                    schema = loop.context.workspace._native_input_schema(dataset) or {}
-                    fields = '、'.join(f'{column} ({dtype})' for column, dtype in schema.items())
-                    raise ContractError('comparison_preview_unneeded',
-                        f'当前逐源比较可直接提议 compare_periods。来源 {dataset} 的当前字段：{fields}。',
-                        fault_scope='call', recoverability='correct_proposal')
-                if arguments.get('n', 10) != previews[dataset]:
-                    raise ContractError('comparison_preview_scope', '逐源预览须使用原问指定的行数。',
-                                        fault_scope='call', recoverability='correct_proposal')
-                if root.get('business_requirement_id') != root['id']:
-                    raise ContractError('business_binding_required', '逐源预览须在本轮原来源登记后执行。',
-                                        fault_scope='call', recoverability='correct_proposal')
-
-        # Keep explicit prohibitions at execution admission. C14 judges the
-        # meaning of the actual proposal, including requests in other wording.
         prohibited_terms = {
             'propose_hypotheses': ('竞争假设', '竞争性假设', '竞争原因', '竞争性原因', '竞争解释',
                                    '竞争性解释', '区分性检验', 'competing hypotheses', 'competing causes',
@@ -712,43 +668,12 @@ def _create_execution_authorization_owner():
             if preview_forbidden(root):
                 raise ContractError('exploration_forbidden', '原问明确不要预览。请直接提出已核对象上的实际检验。',
                                     fault_scope='call', recoverability='correct_proposal')
-        replacement = replacement_analysis_sources(loop, root)
-        child = scoped_child_permission(loop, root, name, arguments)
+        child=scoped_child_permission(loop,root,name,arguments)
         if child is False:
-            deny_action()
-        planned_sources = set()
-        for proposal in pending:
-            producer, args = proposal['name'], proposal['action']['arguments']
-            target = None
-            if producer == 'transform_data':
-                target = args.get('save_as')
-            elif producer == 'derive_field':
-                from data_agent.tools.data_understand import derived_field_output_name
-                target = derived_field_output_name(args['name'], args['field_name'])
-            if target and not loop.context.workspace._publication_dataset_exists(target):
-                planned_sources.add(target)
-        check_scoped_analysis_proposal(loop, root, name, arguments, replacement,
-            child_permission=child, staged_inputs=staged_inputs, authorized_sources=authorized_sources,
-            planned_sources=planned_sources,planned_registration={dataset for row in pending
-                if row['name']=='start_analysis' for dataset in row['action']['arguments']['datasets']})
-        if name in {'start_analysis', 'preview_data', 'describe_dataset'}:
-            # Explicit ordering belongs to the original request. A proposed
-            # card or a quoted reply cannot stand in for a resolved card.
-            from .local_analysis_permission import (awaiting_explicit_scope_selection,
-                current_analysis_sources, local_action_allowed)
-            from data_agent.agent.request_requirements import analysis_obligation_sources
-
-            if (awaiting_explicit_scope_selection(loop, root)
-                    and not local_action_allowed(loop, root, name, arguments,
-                        current_analysis_sources(loop, analysis_obligation_sources(root)), replacement)):
-                raise ContractError('confirmation_pending', '原问要求先确认口径；当前动作须等待有效选择。',
-                                    fault_scope='call', recoverability='correct_proposal')
-        if isinstance(arguments, dict):
-            check_unit_proposal(loop, name, arguments)
-            if name == 'start_analysis' and arguments.get('missing_source') is not None:
-                from data_agent.agent.request_requirements import check_missing_source_proposal
-                check_missing_source_proposal(loop, root, arguments['datasets'], arguments['missing_source'])
-        return child, replacement
+            raise ContractError('execution_not_authorized','真实子来源不能证明本次所需范围。',fault_scope='call',recoverability='correct_proposal')
+        check_scoped_analysis_proposal(loop,root,name,arguments,
+            child_permission=child)
+        check_unit_proposal(loop,name,arguments)
 
 
     def _action(name, arguments, *, canonical=False):
@@ -769,29 +694,7 @@ def _create_execution_authorization_owner():
         return {'name': name, 'arguments': deepcopy(arguments)}
 
 
-    def _continuation_target(loop, root, arguments, *, history=None, verified_history=None):
-        from data_agent.agent.publication.answer_source import business_task_binding
-        from data_agent.agent.request_requirements import selected_business_task
-
-        binding = business_task_binding(loop.context, history=history, verified_history=verified_history)
-        task, confirmed = selected_business_task(root, binding, arguments.get('task_id'))
-        if task is None:
-            if binding['task_ids']:
-                return None, False  # Only the original record-only choice can proceed.
-            raise ContractError('business_task_missing','没有当前可继续的原业务任务。',recoverability='finalize')
-        owner = next(r for r in binding['tasks'] if r['id'] == task)
-        sources = owner['source_data_identities'] or {}
-        if not sources or any(binding['sources'].get(name) != identity for name, identity in sources.items()):
-            raise ContractError('business_source_changed','原业务当前来源版本不可核。',recoverability='correct_proposal')
-        if arguments.get('readback') is not None:
-            from .publication.continuation_view import qualify_prior_readback
-            qualify_prior_readback(root, owner, arguments)
-        return {'task_id':task, 'source_data_identities':sources}, confirmed
-
     def canonical_action_arguments(loop, name, arguments):
-        if name=='task_update' and isinstance(arguments,dict) and arguments.get('updates'):
-            try:return {**arguments,'updates':encode(json.loads(arguments['updates']))}
-            except (ValueError,TypeError):return arguments
         if name == 'create_chart':
             from data_agent.tools.visualization import chart_input_arguments
             return chart_input_arguments(loop.context, arguments)
@@ -815,190 +718,76 @@ def _create_execution_authorization_owner():
         return arguments
 
 
-    def _proposal(loop, root, name, arguments, *, history=None, verified_history=None):
-        result = {'name': name, 'action': _action(name, arguments, canonical=True)}
-        confirmed = False
-        if name == 'continue_analysis':
-            result['business_target'], confirmed = _continuation_target(
-                loop, root, arguments, history=history, verified_history=verified_history)
-        return result, confirmed
-
-    from data_agent.agent.authorization_contracts import task_result_references
-    from data_agent.agent.operation_contracts import resolve_task_result_bindings
-
-    def _task_proposal_metadata(frame, call, arguments):
-        actions=frame.proposed_actions
-        positions=[i for i,row in enumerate(actions) if row['id']==call.id and row['name']==call.name]
-        if len(positions)!=1:
-            raise ContractError('task_result_reference','任务提议不属于本次完整响应。',fault_scope='call',recoverability='correct_proposal')
-        index=positions[0]
-        metadata={'call_id':call.id,'response_index':index,'response_actions_sha256':digest(encode(actions))}
-        bindings=[]
-        for path,ref in task_result_references(call.name,arguments):
-            producer=ref['producer_index']
-            if producer>=index or producer>=len(actions) or actions[producer]['name']!='task_create':
-                raise ContractError('task_result_reference','引用必须指向本响应准确前序task_create，不能后向、越界或跨帧。',path=path,
-                                    fault_scope='call',recoverability='correct_proposal')
-            bindings.append({'argument_path':path,'producer_index':producer,'producer_call_id':actions[producer]['id'],
-                             'result_path':['task','id']})
-        if bindings:metadata['task_result_bindings']=bindings
-        return metadata
-
-    def _resolved_task_action(loop, root, record, slot):
-        """Recheck live scope after the shared immutable original restoration."""
+    def _scoped_permitted(loop, root, tool, arguments, record, *, sources=None):
+        scope=record['business_scope']
+        if scope['decision']!='allow' or tool.execution_domain not in scope['operations']:
+            return False
+        if any(limit['operation']==tool.execution_domain and tool.name not in limit['methods']
+               for limit in scope.get('method_limits',[])):
+            return False
+        original=record['request_original']
+        rows=[row for row in original['tool_catalog_original'].values() if row['name']==tool.name]
+        if len(rows)!=1 or not _same_tool_contract(tool,rows[0]):
+            raise ContractError('tool_contract_changed','原 C14 所见真实工具合同或执行者已变化。')
+        args=tool.effective_arguments(arguments)
+        if args.get('task_id') not in (None, root['id']) and args['task_id'] not in scope['businesses']:
+            return False
         from data_agent.tools.registry import registry
-        from data_agent.agent.publication.facts import load_receipt_result
-        from data_agent.agent.operation_effects import _operation_effect
-        from data_agent.session.task_manager import task_manager
-        frozen = record['request_original']['input']['proposed_actions'][slot]
-        if not frozen.get('task_result_bindings') or slot not in record['allowed_contracts'] or record['status'] != 'decided':
-            raise ContractError('task_result_reference', '本请求没有准确已批任务依赖。', fault_scope='call', recoverability='correct_proposal')
-        actions = record['request_original']['input']['proposed_actions']
-        wanted = {b['producer_call_id'] for b in frozen['task_result_bindings']}
-        originals = {}
-        for receipt in loop.context.analysis_state.tool_receipts:
-            proof = receipt.get('task_action_binding', {})
-            if (receipt.get('request_requirement_id') != root['id']
-                    or proof.get('approved_call_id') not in wanted
-                    or proof.get('authorization_digest') != record['input_digest']):
-                continue
-            producer_slot = proof.get('slot')
-            if (producer_slot not in actions or producer_slot not in record['allowed_contracts']
-                    or not _same_tool_contract(registry.get('task_create'), record['request_original']['tool_catalog_original'][producer_slot])):
-                raise ContractError('tool_contract_changed', '任务前序合同已变化。')
-            original = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'], operation=True)
-            _operation_effect(*original)
-            originals.setdefault(proof['approved_call_id'], []).append((original[1], original[2]))
-        args, proofs = resolve_task_result_bindings(record, frozen, originals)
-        for proof in proofs:
-            current = task_manager.get_for_scope(proof['task_id'], loop.session_id, loop.context.project_name or '')
-            if current is None or current.get('instance_id') != proof['task_instance_id']:
-                raise ContractError('task_result_dependency', '前序实例已删除、复用或超出当前作用域。', fault_scope='call', recoverability='correct_proposal')
-        return args, proofs
-
-    def resolve_task_arguments(loop, frame, call, arguments):
-        """Dispatch adapter; actual task implementations receive integers only."""
-        if call.name not in {'task_create','task_get','task_update'}:return arguments,{}
-        canonical=_canonical(loop);root=canonical[1];record=_current_record(loop,canonical)
-        refs=task_result_references(call.name,arguments)
-        if record is None or record['status']!='decided':
-            if refs:raise ContractError('task_result_reference','任务引用没有当前已闭合C14。',fault_scope='call',recoverability='correct_proposal')
-            return arguments,{}
-        if frame.request_id!=record['binding']['request_id']:
-            raise ContractError('task_result_reference','不能跨请求解析动态任务身份。',fault_scope='call',recoverability='correct_proposal')
-        metadata=_task_proposal_metadata(frame,call,arguments) if refs else None
-        actions=record['request_original']['input']['proposed_actions']
-        fresh_dependencies={}
-        for dependency in (metadata or {}).get('task_result_bindings',()):
-            receipts=[r for r in loop.context.analysis_state.tool_receipts
-                if r.get('request_requirement_id')==root['id'] and r['tool_name']=='task_create'
-                and r.get('tool_call_id')==dependency['producer_call_id']]
-            if len(receipts)!=1:
-                raise ContractError('task_result_dependency','本响应准确前序尚无唯一成功回执。',fault_scope='call',recoverability='correct_proposal')
-            producer=receipts[0].get('task_action_binding',{})
-            if (producer.get('request_id')!=frame.request_id or producer.get('authorization_digest')!=record['input_digest']
-                    or producer.get('actual_call_id')!=dependency['producer_call_id']):
-                raise ContractError('task_result_reference','本响应前序不属于原准确C14。',fault_scope='call',recoverability='correct_proposal')
-            fresh_dependencies[tuple(dependency['argument_path'])]=producer.get('approved_call_id')
-        producer_slots={slot for slot,row in actions.items() if row['name']=='task_create' and
-            any(binding['producer_call_id']==row.get('call_id') for consumer in actions.values()
-                for binding in consumer.get('task_result_bindings',()))}
-        producers=[slot for slot in producer_slots if slot in record['allowed_contracts']
-            and _action(call.name,arguments,canonical=True)==actions[slot]['action']] if call.name=='task_create' else []
-        exact=[slot for slot in producers if actions[slot].get('call_id')==call.id]
-        if producers and not exact and len(producers)!=1:
-            raise ContractError('task_result_reference','本次恢复不能唯一定位原已批创建动作。',fault_scope='call',recoverability='correct_proposal')
-        for slot in record['allowed_contracts']:
-            frozen=actions[slot]
-            if frozen['name']!=call.name:continue
-            proofs=[]
-            if frozen.get('task_result_bindings'):
-                normalized=arguments
-                if refs:
-                    dependencies=frozen['task_result_bindings']
-                    if (len(dependencies)!=len(fresh_dependencies) or any(
-                            fresh_dependencies.get(tuple(d['argument_path']))!=d['producer_call_id'] for d in dependencies)):
-                        continue
-                    # A resumed SDK response has fresh call IDs and positions.
-                    # Map only its successful, exactly approved producer back
-                    # to the original sealed reference; all other args agree.
-                    normalized=deepcopy(arguments)
-                    updates=json.loads(normalized['updates']) if normalized.get('updates') else None
-                    for dependency in dependencies:
-                        reference={'producer_index':dependency['producer_index'],'result_path':['task','id']}
-                        path=dependency['argument_path']
-                        if path==['task_id']:normalized['task_id']=reference
-                        else:updates[path[1]]['task_id']=reference
-                    if updates is not None:normalized['updates']=encode(updates)
-                    if _action(call.name,normalized,canonical=True)!=frozen['action']:continue
-                resolved,proofs=_resolved_task_action(loop,root,record,slot)
-                expected=frozen['action'] if refs else _action(call.name,resolved,canonical=True)
-                if _action(call.name,normalized,canonical=True)!=expected:continue
-                if _task_action_completed(loop,record,slot):
-                    raise ContractError('already_executed','本次准确任务后继已结案，不重复执行。',
-                                        fault_scope='call',recoverability='finalize')
-                result=resolved if refs else arguments
-            else:
-                if refs or _action(call.name,arguments,canonical=True)!=frozen['action']:continue
-                if slot in producer_slots and slot in (exact or producers):
-                    if _task_action_completed(loop,record,slot):
-                        raise ContractError('already_executed','本次准确任务生产者已结案，不重复创建。',
-                                            fault_scope='call',recoverability='finalize')
-                elif frozen.get('call_id')!=call.id:continue
-                result=arguments
-            proof={'task_action_binding':{'request_id':record['binding']['request_id'],'authorization_digest':record['input_digest'],
-                'slot':slot,'approved_call_id':frozen['call_id'],'actual_call_id':call.id}}
-            if proofs:proof['task_result_bindings']=proofs
-            return result,proof
-        if refs:raise ContractError('task_result_reference','当前引用不是本次C14冻结的准确后继。',fault_scope='call',recoverability='correct_proposal')
-        return arguments,{}
-
-    def _task_action_completed(loop, record, slot):
-        from data_agent.agent.publication.facts import load_receipt_result
-        from data_agent.agent.operation_effects import _operation_effect
-        for receipt in loop.context.analysis_state.tool_receipts:
-            proof = receipt.get('task_action_binding', {})
-            if proof.get('authorization_digest') == record['input_digest'] and proof.get('slot') == slot:
-                original = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'], operation=True)
-                if _operation_effect(*original) is None:
-                    raise ContractError('operation_task_origin', '已执行记录没有可核的真实原动作。')
-                return True
-        return False
-
-    def _scoped_permitted(loop, root, tool, arguments, record):
-        original = record['request_original']
-        proposal, confirmed = _proposal(loop, root, tool.name, arguments)
-        targets = (proposal.get('business_target'),)
-        if targets[0] is not None and confirmed:
-            targets += (None,)
-        for slot in record['allowed_contracts']:
-            frozen = original['input']['proposed_actions'][slot]
-            row = original['tool_catalog_original'][slot]
-            if (frozen['name'] != tool.name or frozen.get('business_target') not in targets
-                    or not _same_tool_contract(tool, row)):
-                continue
-            action = frozen['action']
-            if (tool.name in {'task_create', 'task_get', 'task_update'}
-                    and encode(proposal['action']) == encode(action)
-                    and _task_action_completed(loop, record, slot)):
-                raise ContractError('already_executed', '准确已批任务动作已经执行，未重复产生副作用。',
-                                    fault_scope='call', recoverability='finalize')
-            if frozen.get('task_result_bindings'):
-                resolved,_=_resolved_task_action(loop,root,record,slot)
-                if encode(_action(tool.name,arguments,canonical=True))==encode(_action(tool.name,resolved,canonical=True)):
-                    if _task_action_completed(loop,record,slot):continue
-                    return slot
-                continue
-            if tool.name in {'read_file', 'list_files'}:
-                actual = proposal['action']['arguments']
-                offered = _action(tool.name, action['arguments'], canonical=True)['arguments']
-                if encode(actual) == encode(offered) or (tool.name == 'read_file'
-                        and actual.get('view') == 'accepted_answer' and offered['offset'] == 0
-                        and {**actual, 'offset': 0} == offered):
-                    return slot
-            elif encode(proposal['action'] if 'defaults' in row['contract'] else _action(tool.name, arguments)) == encode(action):
-                return slot
-        return None
+        from .operation_contracts import operation_sources, INPUT_OPERATIONS
+        names=set(dataset_arguments_for_tool(registry,tool.name,args))
+        names.update(operation_sources(tool.name,args))
+        if tool.name=='run_python':names.update(args.get('inputs',()))
+        if tool.name=='start_analysis':names.update(args.get('datasets',()))
+        allowed=set(scope['datasets'])
+        if sources is not None:
+            allowed.update(name for name,identity in sources.items()
+                           if original['source_identities_original'].get(name)!=identity)
+        if not names<=allowed:return False
+        if sources is not None and any(not loop.context.workspace._receipt_identity_matches(n,sources.get(n)) for n in names):
+            raise ContractError('stale_request_source','实际读取来源版本与本请求已核范围不一致。',fault_scope='call',recoverability='correct_proposal')
+        for limit in scope['parameter_limits']:
+            if limit['tool']!=tool.name:continue
+            value=args.get(limit['parameter'])
+            if ('values' in limit and not any(encode(value)==encode(v) for v in limit['values'])
+                    or 'minimum' in limit and (type(value) not in {int,float} or value<limit['minimum'])
+                    or 'maximum' in limit and (type(value) not in {int,float} or value>limit['maximum'])):
+                return False
+        if tool.name in {'read_file','load_data','reload_data'} and not (tool.name=='read_file' and args.get('view')=='accepted_answer'):
+            from .publication.contracts import digest
+            from data_agent.tools.file_ops import _safe_path
+            from data_agent.tools.data_io import _resolve_source
+            path_arg=args['path'] if tool.name=='read_file' else args['source']
+            try:
+                path=(_safe_path if tool.name=='read_file' else _resolve_source)(path_arg).resolve()
+                entries=[item for item in scope['files'] if (_safe_path if tool.name=='read_file' else _resolve_source)(item['path']).resolve()==path]
+                actual_sha='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+                permitted=len(entries)==1 and actual_sha==entries[0]['sha256']
+                if not permitted and tool.name=='read_file':
+                    # Result handles exist only after the actual producer. C14
+                    # grants the business scope, never predicts these paths or
+                    # SHA values. Reuse the existing exact receipt reader.
+                    from .publication.facts import load_receipt_result
+                    from .publication.products import verify_product_seal
+                    for receipt in loop.context.analysis_state.tool_receipts:
+                        if (receipt.get('request_requirement_id')!=root['id']
+                                or receipt.get('execution_authorization_ref')!=record['request_ref']):continue
+                        for key in ('detail_ref','product_ref'):
+                            ref=receipt.get(key) or {}
+                            if (ref.get('sha256')!=actual_sha or not ref.get('path')
+                                    or _safe_path(ref['path']).resolve()!=path):continue
+                            load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+                            if key=='product_ref' and not verify_product_seal(loop.context,receipt):continue
+                            permitted=True
+                            break
+                        if permitted:break
+                if not permitted:return False
+            except (ValueError,OSError):return False
+        if tool.name=='reload_data' and args['name'] in original['source_identities_original'] and args['name'] not in scope['datasets']:
+            return False
+        if tool.name=='load_sql' and not any(v['parameter']=='connection_string' and 'values' in v
+                for v in scope['parameter_limits'] if v['tool']==tool.name):
+            return False
+        return True
 
     def _authorization_history(loop, history):
         from data_agent.session.history import verify_canonical_transcript
@@ -1020,7 +809,7 @@ def _create_execution_authorization_owner():
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def _history_projection(loop, history, root, sources, expanded, *, rewrite=None, confirmation=None):
+    def _history_projection(loop, history, root, sources, expanded, *, rewrite=None, confirmation=None, proposed=()):
         from data_agent.session.history import request_message_owners
         from data_agent.agent.publication.answer_source import _answer_origins
         from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES, prior_request_context
@@ -1060,7 +849,7 @@ def _create_execution_authorization_owner():
                         raise ContractError('stale_answer_baseline', '同名原答的已选来源版本已变化。')
                     return [], [pinned], {}, False
             business, remaining, exclude, bindings, incomplete = _prior_business(
-                loop, messages, root, remaining, sources, read_prior)
+                loop, messages, root, remaining, sources, read_prior, proposed)
             if pinned:
                 exclude = {*exclude, pinned['request_id']}
                 if any(row.get('answer_ref', {}).get('answer_id') == pinned['answer_ref']['answer_id']
@@ -1087,6 +876,8 @@ def _create_execution_authorization_owner():
                     break
                 retained.append(row)
             return business, ([pinned] if pinned else []) + list(reversed(retained)), bindings, incomplete
+        except ContractError:
+            raise
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('execution_authorization_origin',
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
@@ -1102,11 +893,9 @@ def _create_execution_authorization_owner():
             return
         history, root, _, _ = canonical
         projection = _authorization_history(loop, history)
-        actions = {
-            f'tool_{index}':_proposal(loop, root, call.name, canonical_action_arguments(loop, call.name, call.arguments),
-                history=history, verified_history=projection[0])[0]
-            for index, call in enumerate(proposed)
-        }
+        actions = {f'proposal_{index}': {'name':call.name,
+            'action':_action(call.name, canonical_action_arguments(loop, call.name, call.arguments), canonical=True)}
+            for index, call in enumerate(proposed)}
         for _ in _authorize(loop, canonical, actions, projection, rewrite=rewrite, confirmation=confirmation):
             pass
 
@@ -1120,7 +909,8 @@ def _create_execution_authorization_owner():
         history, root, source, binding = canonical
         expanded, archive_digests = projection if projection is not None else _authorization_history(loop, history)
         sources = loop.context.workspace._publication_source_identities()
-        catalog = _catalog([row['name'] for row in actions.values()])
+        from data_agent.tools.registry import registry
+        catalog = _catalog([name for name in registry.tool_names if registry.get(name).execution_domain is not None])
         from data_agent.session.uploads import current_request_uploads
         schema = SCOPED_SCHEMA
         request = {'schema': schema, 'binding': binding,
@@ -1128,8 +918,11 @@ def _create_execution_authorization_owner():
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog)}
+        from data_agent.skills.catalogue import method_catalogue
+        request['method_materials']=method_catalogue()[0]
         business, prior_context, historical_bindings, incomplete = _history_projection(
-            loop, history, root, sources, expanded, rewrite=rewrite, confirmation=confirmation)
+            loop, history, root, sources, expanded, rewrite=rewrite, confirmation=confirmation,
+            proposed=actions.values())
         request['prior_business'] = business
         if incomplete:
             request['history_candidates_incomplete'] = True
@@ -1192,7 +985,7 @@ def _create_execution_authorization_owner():
              'historical_bindings': historical_bindings})
         record = {'schema': schema, 'binding': binding, 'status': 'requested',
                   'input_digest': digest(encode(request)), 'request_ref': request_ref,
-                  'allowed_contracts': {}}
+                  'business_scope': None}
         _save_root(loop, root, record)
         frame = replace(frame, root_json=encode(root), requirement_revision=state.requirement_revision)
         loop._execution_authorization_client = client
@@ -1230,7 +1023,7 @@ def _create_execution_authorization_owner():
             completed = dict(record, status='rejected', response_ref=response_ref, error_code=exc.code)
         else:
             completed = dict(record, status='decided', response_ref=response_ref,
-                             allowed_contracts=_allowed(request, catalog, decisions))
+                             business_scope=_business_scope(request, catalog, decisions))
             selected = _selected_budget(request, decisions)
             if selected is not None:
                 completed['budget_selection'] = selected
@@ -1241,162 +1034,34 @@ def _create_execution_authorization_owner():
 
 
     def _advance_request_sources(loop, root, record, current):
-        """Replay only successful, exactly approved source writes in receipt order."""
-        from data_agent.agent.operation_contracts import INPUT_OPERATIONS, DATASET_OPERATIONS
-        from data_agent.agent.operation_effects import resolve_operation_effect
-        from data_agent.agent.publication.source_archives import recorded_local_input_allowed
-
-        original = record['request_original']
-        expected = dict(original['source_identities_original'])
-        inputs = [original['input']['proposed_actions'][slot]['action'] for slot in record['allowed_contracts']
-                  if original['input']['proposed_actions'][slot]['name'] in INPUT_OPERATIONS | DATASET_OPERATIONS]
-        if expected == current:
-            return expected
+        """Advance only actual immutable effects produced under this same scope."""
+        from .operation_contracts import INPUT_OPERATIONS, DATASET_OPERATIONS
+        from .operation_effects import resolve_operation_effect
+        original=record['request_original']
+        expected=dict(original['source_identities_original'])
+        if expected==current:return expected
+        scope=record['business_scope']
+        if scope['decision']!='allow':return expected
+        from data_agent.tools.registry import registry
         for receipt in loop.context.analysis_state.tool_receipts:
-            binding = receipt.get('operation_binding') or {}
-            action = binding.get('operation')
-            if (receipt.get('request_requirement_id') != root['id']
-                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')
-                    or binding.get('session_id') != loop.session_id):
-                continue
-            name = receipt['tool_name']
-            if action not in inputs and not (name in INPUT_OPERATIONS
-                                            and recorded_local_input_allowed(loop, root, receipt)):
-                continue
-            try:
-                same_action = _action(name, receipt['arguments']) == action
-            except ContractError:
-                continue
-            if not same_action:
-                continue
-            if name in INPUT_OPERATIONS:
-                if expected.get(action['arguments']['name'], {}) != binding.get('target_before'):
-                    continue
-            elif (not binding.get('source_data_identities') or any(
-                    expected.get(n) != identity for n, identity in binding['source_data_identities'].items())):
-                continue
-            try:
-                effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt['id'])
-            except ContractError:
-                continue
-            if not effect:
-                continue
-            writes = (effect.get('source_writes', {}) if name in INPUT_OPERATIONS else
-                      {effect['object']['name']: effect['object']['identity']}
-                      if effect and effect['object']['kind'] == 'dataset' else {})
-            if writes and all(current.get(name) == identity for name, identity in writes.items()):
-                expected.update(writes)
+            name=receipt['tool_name'];binding=receipt.get('operation_binding') or {}
+            if (name not in INPUT_OPERATIONS|DATASET_OPERATIONS or receipt.get('request_requirement_id')!=root['id']
+                    or binding.get('session_id')!=loop.session_id
+                    or receipt.get('execution_authorization_ref')!=record['request_ref']):continue
+            tool=registry.get(name)
+            if tool is None or tool.execution_domain not in scope['operations']:continue
+            parents=binding.get('source_data_identities',{})
+            if name in DATASET_OPERATIONS and (not scope['allow_derived_datasets'] or not parents
+                    or any(expected.get(n)!=identity for n,identity in parents.items())
+                    or not set(parents)<=(set(scope['datasets'])|{n for n,v in expected.items() if original['source_identities_original'].get(n)!=v})):continue
+            try:effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=receipt['id'])
+            except (ValueError,OSError):continue
+            if not effect:continue
+            writes=(effect.get('source_writes',{}) if name in INPUT_OPERATIONS else
+                    {effect['object']['name']:effect['object']['identity']} if effect['object']['kind']=='dataset' else {})
+            if writes and all(current.get(n)==identity for n,identity in writes.items()):expected.update(writes)
         return expected
 
-
-    def _request_input_identities(loop, root, record):
-        """Inputs an approved slot may actually read: bound obligations,
-        ticket-verified input requests, proposed business targets. A plain
-        upload ticket or a pre-existing same-name object is none of these."""
-        from .local_analysis_permission import authorized_request_inputs
-        from data_agent.agent.request_requirements import analysis_obligation_sources
-        bound = analysis_obligation_sources(root)
-        inputs = authorized_request_inputs(loop, root)
-        for proposal in record['request_original']['input']['proposed_actions'].values():
-            inputs.update((proposal.get('business_target') or {}).get('source_data_identities') or {})
-        return {**inputs, **bound}
-
-
-    def _bounded_chart_license(loop, root, arguments, record):
-        """Recheck the product of the exact comparison approved in this request."""
-        from .local_analysis_permission import deny_action
-        from data_agent.agent.request_requirements import bound_comparison_charts
-        from data_agent.tools.registry import registry
-        from data_agent.tools.visualization import comparison_chart_input
-
-        if not bound_comparison_charts(root) or arguments.get('purpose') != 'evidence':
-            return False
-        if not record or record['status'] != 'decided':
-            deny_action()
-        bound = comparison_chart_input(loop.context, root, arguments)
-        if not bound or not _scoped_permitted(
-                loop, root, registry.get('compare_periods'), bound[3]['arguments'], record):
-            deny_action()
-        return True
-
-
-    def _pending_comparison_previews(loop, root, requested):
-        from .publication.facts import load_receipt_result
-        from data_agent.agent.request_requirements import analysis_obligation_sources
-
-        sources = analysis_obligation_sources(root)
-        pending = set(requested)
-        for receipt in loop.context.analysis_state.tool_receipts:
-            if receipt.get('request_requirement_id') != root['id'] or receipt['tool_name'] != 'preview_data':
-                continue
-            name = receipt['arguments'].get('name')
-            if (name not in pending or receipt['arguments'].get('n', 10) != requested[name]
-                    or receipt['data_identities'] != {name: sources[name]}):
-                continue
-            _, _, preview, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
-            if (preview['dataset'] == name and preview['observation']['requested_rows'] == requested[name]
-                    and preview['observation']['scope'] == 'first_rows'):
-                pending.remove(name)
-        return pending
-
-
-    def _order_comparison_preview_actions(loop, root, actions):
-        from data_agent.agent.request_requirements import bound_comparison_preview
-
-        requested = bound_comparison_preview(root)
-        if not requested:
-            return actions
-        pending = _pending_comparison_previews(loop, root, requested)
-        if not pending:
-            return actions
-        previewed, comparisons = set(), set()
-        for action in actions.values():
-            dataset = action['action']['arguments'].get('name')
-            if action['name'] == 'preview_data' and dataset in pending:
-                previewed.add(dataset)
-            if action['name'] == 'compare_periods' and dataset in requested and pending <= previewed:
-                comparisons.add(dataset)
-        if comparisons == requested.keys():
-            # Both proposals use already loaded, checked inputs. The actual
-            # comparison still waits for the preceding preview receipts.
-            return actions
-        independent = [action for action in actions.values()
-                       if not (action['name'] in {'preview_data', 'compare_periods'}
-                               and action['action']['arguments'].get('name') in requested)]
-        return {f'tool_{i}': action for i, action in enumerate(independent)}
-
-
-    # Proposals without any real effect.  They may be recorded for this
-    # request, but never make the permission set ready by themselves.
-    NON_EFFECT_TOOLS = frozenset({'propose_hypotheses', 'preview_data', 'tool_search'})
-    # Source operations, exports and withdrawals do have real effects, but they
-    # are not the study tests an M04-style bounded preview is waiting for.
-    # A question can persist/suspend a real confirmation, so it may need the
-    # existing C14 by itself. It is still never an empirical hypothesis test.
-    NON_TEST_TOOLS = NON_EFFECT_TOOLS | frozenset({'ask_user_question','export_conversation', 'load_data', 'reload_data',
-        'replace_current_analysis_source', 'withdraw_current_analysis', 'read_file', 'list_files'})
-
-    def _pending_store(loop):
-        store = getattr(loop, '_pending_execution_proposals', None)
-        if not isinstance(store, dict):
-            store = {}
-            loop._pending_execution_proposals = store
-        return store
-
-    def _pending_for(loop, binding):
-        rows = _pending_store(loop).get(binding['request_id'], [])
-        return deepcopy(rows) if isinstance(rows, list) else []
-
-    def _save_pending(loop, binding, rows):
-        store = _pending_store(loop)
-        if rows:
-            store[binding['request_id']] = deepcopy(rows)
-        else:
-            store.pop(binding['request_id'], None)
-
-    def _proposal_identity(row):
-        """Canonical action identity; the first proposal keeps its provenance."""
-        return digest(encode([row['name'], row['action']['arguments']]))
 
     def _provenance(frame, round_num, binding):
         return {'round': round_num,
@@ -1405,413 +1070,41 @@ def _create_execution_authorization_owner():
                           'turn_id': getattr(frame, 'turn_id', None),
                           'sources_sha256': digest(getattr(frame, 'sources_json', '{}'))}}
 
-    def _order_pending_proposals(rows):
-        """Deduplicate by identity; candidates first, bound charts last."""
-        ordered, seen = [], set()
-        for row in rows:
-            identity = _proposal_identity(row)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            ordered.append(row)
-        return ([row for row in ordered if row['name'] == 'propose_hypotheses']
-                + [row for row in ordered if row['name'] not in {'propose_hypotheses', 'create_chart'}]
-                + [row for row in ordered if row['name'] == 'create_chart'])
-
-    def _pending_study_candidates(rows, dataset):
-        return [row for row in rows if row['name'] == 'propose_hypotheses'
-                and row['action']['arguments'].get('data') == dataset
-                and len(row['action']['arguments'].get('candidates') or []) >= 2]
-
-    def _registered_study_candidates(loop, root, dataset):
-        return any(ref.get('business_requirement_id') == root['id'] and ref.get('dataset') == dataset
-                   for ref in loop.context.analysis_state.hypothesis_sets)
-
-    def _bound_chart_proposal(loop, root, arguments):
-        """Pre-receipt check for a chart proposed with its bound comparison."""
-        from data_agent.agent.request_requirements import bound_comparison_charts
-
-        name = arguments.get('data')
-        comparison = (root.get('local_analysis_binding', {}).get(name) or {}).get('comparison') or {}
-        return bool(name in bound_comparison_charts(root)
-                    and arguments.get('purpose') == 'evidence'
-                    and arguments.get('chart_type') in {'bar', 'line'}
-                    and arguments.get('scale_mode') in (None, '', 'raw')
-                    and (arguments.get('x_col'), arguments.get('y_col'))
-                        == (comparison.get('date_column'), comparison.get('metric')))
-
-    def _comparison_receipt(loop, root, name):
-        return any(receipt.get('request_requirement_id') == root['id']
-                   and receipt['tool_name'] == 'compare_periods'
-                   and not receipt.get('exploration_only')
-                   and name in (receipt.get('data_identities') or {})
-                   for receipt in loop.context.analysis_state.tool_receipts)
-
-    def _chart_dependencies_ready(loop, root, rows):
-        """A bound chart waits for its comparison receipt, in this set or earlier."""
-        for index, row in enumerate(rows):
-            if row['name'] != 'create_chart':
-                continue
-            if not _bound_chart_proposal(loop, root, row['action']['arguments']):
-                continue  # An ordinary evidence chart keeps its original path.
-            name = row['action']['arguments'].get('data')
-            produced = any(prior['name'] == 'compare_periods'
-                           and prior['action']['arguments'].get('name') == name
-                           for prior in rows[:index])
-            if not produced and not _comparison_receipt(loop, root, name):
-                return False
-        return True
-
-    def _authorization_ready(loop, root, approval, rows):
-        """At least one real test, local dependencies held, nothing waiting."""
-        from .local_analysis_permission import approved_preview_completed
-
-        if not rows or not any(row['name'] not in NON_EFFECT_TOOLS for row in rows):
-            return False
-        if approval and approval['before_c14'] and not approved_preview_completed(loop, root, approval):
-            return False
-        if approval and approval.get('requires_hypothesis_tests'):
-            dataset = approval['source']['dataset']
-            if (not any(row['name'] not in NON_TEST_TOOLS for row in rows)
-                    or (not _pending_study_candidates(rows, dataset)
-                        and not _registered_study_candidates(loop, root, dataset))):
-                return False
-        from data_agent.agent.request_requirements import bound_comparison_preview
-
-        requested = bound_comparison_preview(root)
-        if requested:
-            pending = _pending_comparison_previews(loop, root, requested)
-            offered = {row['action']['arguments'].get('name') for row in rows
-                       if row['name'] == 'preview_data'}
-            if not pending <= offered:
-                return False
-        if not _chart_dependencies_ready(loop, root, rows):
-            return False
-        return True
-
-
-    def _named_same_alias_replacement(loop, root, name, arguments):
-        from data_agent.agent.request_requirements import upload_input_requested
-
-        if name == 'reload_data':
-            target = arguments.get('name')
-        elif name == 'replace_current_analysis_source' and arguments.get('data') == arguments.get('replacement'):
-            target = arguments.get('data')
-        else:
-            return None
-        uploads = root.get('request_upload_sources', {})
-        if (isinstance(target, str) and len(uploads) == 1
-                and upload_input_requested(root, next(iter(uploads)), 'replace_current_analysis_source', target)
-                and any(r.get('request_root') and r.get('business_requirement_id') == r['id']
-                        and r.get('lifecycle_status') == 'active'
-                        and target in r.get('source_data_identities', {})
-                        for r in loop.context.analysis_state.answer_requirements)):
-            return target
-        return None
-
-
-    def _order_same_alias_replacement(loop, root, actions):
-        paired, reloaded, scoped = set(), set(), {}
-        for slot, action in actions.items():
-            name = action['name']
-            target = _named_same_alias_replacement(loop, root, name, action['action']['arguments'])
-            if target is None:
-                continue
-            scoped[slot] = target
-            if name == 'reload_data':
-                reloaded.add(target)
-            elif target in reloaded:
-                paired.add(target)
-        retained = [action for slot, action in actions.items()
-                    if slot not in scoped or scoped[slot] in paired]
-        return {f'tool_{i}': action for i, action in enumerate(retained)}
-
-
-    study_proposal_hint = (
-        '本轮竞争候选已留在本请求待许可集合，尚未执行。下一轮只补会产生实际效果的检验动作'
-        '（同一来源、具体列和窗口），宿主会把该候选与本轮检验一起提交唯一 C14；不必重述候选。'
-    )
-    study_candidates_hint = (
-        '请先在本请求提出至少两项同源竞争候选；候选只记录在待许可集合，不执行、不占 C14。'
-        '下一轮只补检验动作即可。'
-    )
-
-
     def require_tool_permission(loop, name, arguments):
         from data_agent.tools.registry import registry
-        from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
-            deny_action, approved_preview_completed, approved_preview_scope)
-        from data_agent.agent.request_requirements import analysis_obligation_sources, bound_comparison_preview
-        canonical = _canonical(loop)
-        _, root, source, binding = canonical
-        record = _current_record(loop, canonical)
-        if isinstance(arguments, dict):
-            arguments = canonical_action_arguments(loop, name, arguments)
-        _apply_budget(loop, record)
-        tool = registry.get(name)
-        current = loop.context.workspace._publication_source_identities()
-        before = _advance_request_sources(loop, root, record, current) if record and record['status'] == 'decided' else {}
-        produced = {n: identity for n, identity in before.items()
-                    if record['request_original']['source_identities_original'].get(n) != identity}
-        comparison_chart = name == 'create_chart' and isinstance(arguments, dict) and _bounded_chart_license(
-            loop, root, arguments, record)
-        bound = current_analysis_sources(loop, analysis_obligation_sources(root))
-        from .execution_scope import dataset_arguments_for_tool
-        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
-        denied = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
-        blocked = (denied.intersection(dataset_arguments_for_tool(registry, name, arguments))
-                   if name not in INPUT_OPERATIONS and isinstance(arguments, dict) else set())
-        if blocked and not current_request_local_permission(loop, root, name, arguments, bound, {}):
-            raise ContractError('registration_dependency_pending',
-                '前置业务登记未成立，本动作未派发、没有执行效果。先修正 start_analysis 的原问绑定；'
-                '待绑定来源：' + '、'.join(sorted(blocked)),
-                path=['start_analysis', *sorted(blocked)], fault_scope='call', recoverability='correct_proposal')
-        child, replacement = _check_action_scope(loop, root, source, name, arguments, authorized_sources=produced)
-        if record is None and isinstance(arguments, dict) and _named_same_alias_replacement(loop, root, name, arguments):
-            raise ContractError('source_replacement_inputs_pending',
-                '同名业务换版请在同次提议先给出本轮票据的 reload_data，再给出同名 replace_current_analysis_source。'
-                '后者只在真实重载回执和新版本成立后执行。',
-                fault_scope='call', recoverability='correct_proposal')
-        if name in {'preview_data', 'compare_periods'} and isinstance(arguments, dict):
-            requested = bound_comparison_preview(root)
-            if arguments.get('name') in requested and (record is None or name == 'compare_periods'
-                    and _pending_comparison_previews(loop, root, requested)):
-                raise ContractError('comparison_preview_pending',
-                    '原问要求先逐源预览。请在同次提议中先列限定预览，再列已明确来源、列和窗口的比较。',
-                    fault_scope='call', recoverability='correct_proposal')
-        if name == 'read_file' and record and record['status'] == 'decided':
-            from .publication.answer_source import carried_source_read
-            if carried_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
-                return
-        if child or current_request_local_permission(loop, root, name, arguments, bound, replacement) or comparison_chart:
+        if name=='tool_search':return  # local contract discovery grants no content/data reads
+        canonical=_canonical(loop);_,root,source,_=canonical
+        record=_current_record(loop,canonical);_apply_budget(loop,record)
+        tool=registry.get(name)
+        if tool is None or not isinstance(arguments,dict) or record is None or record['status']!='decided':
+            raise ContractError('execution_not_authorized','本请求没有有效业务范围许可。',fault_scope='call',recoverability='correct_proposal')
+        arguments=canonical_action_arguments(loop,name,arguments)
+        current=loop.context.workspace._publication_source_identities()
+        sources=_advance_request_sources(loop,root,record,current)
+        if _scoped_permitted(loop,root,tool,arguments,record,sources=sources):
+            _bind_workspace_scope(loop, record, sources)
+            _check_action_scope(loop,root,source,name,arguments)
             return
-        if (approval := approved_preview_scope(root)) and approval['before_c14']:
-            if not approved_preview_completed(loop, root, approval):
-                raise ContractError('exploration_pending', '先完成本轮票据上的限定预览，再提出实际检验。',
-                                    fault_scope='call', recoverability='correct_proposal')
-            if record is None and isinstance(arguments, dict):
-                proposal = {'name': name, 'action': _action(name, arguments, canonical=True)}
-                if any(_proposal_identity(row) == _proposal_identity(proposal)
-                       for row in _pending_for(loop, binding)):
-                    # The proposal is recorded but the permission set is not
-                    # ready yet (for example only candidates, no real test).
-                    raise ContractError('study_proposal_pending', study_proposal_hint,
-                                        fault_scope='call', recoverability='correct_proposal')
-                if approval.get('requires_hypothesis_tests') and name not in NON_TEST_TOOLS:
-                    raise ContractError('study_candidates_pending', study_candidates_hint,
-                                        fault_scope='call', recoverability='correct_proposal')
-        if record is not None:
-            if tool is not None and isinstance(arguments, dict):
-                if _scoped_permitted(loop, root, tool, arguments, record):
-                    original = record['request_original']
-                    if name == 'describe_dataset' and any(
-                            arguments['name'] in (proposal.get('business_target') or {}).get('source_data_identities', {})
-                            for proposal in original['input']['proposed_actions'].values()):
-                        from data_agent.agent.request_requirements import request_business_owners
-                        owners = request_business_owners(loop.context.analysis_state, root)
-                        if not any(arguments['name'] in owner.get('source_data_identities', {}) for owner in owners.values()):
-                            deny_action()
-                    before = original['source_identities_original']
-                    current = loop.context.workspace._publication_source_identities()
-                    frame = getattr(loop, '_active_request_frame', None)
-                    if (frame is not None
-                            and getattr(loop, '_late_authorization', None) == (frame, _record_identity(record))
-                            and json.loads(frame.sources_json) == before):
-                        # The admission owner advances this view only after an
-                        # actual operation effect from this same response.
-                        frame.validate_admission(loop)
-                    before = _advance_request_sources(loop, root, record, current)
-                    inputs = _request_input_identities(loop, root, record)
-                    registered = (root.get('source_data_identities', {})
-                                  if root.get('business_requirement_id') == root['id']
-                                  and root.get('business_request', {}).get('action') == 'start_analysis'
-                                  else {})
-                    denied = getattr(loop, '_registration_denied_datasets', frozenset()) - registered.keys()
-                    # Input operations own their write targets elsewhere; every
-                    # other tool's dataset arguments are read targets here.
-                    from .execution_scope import dataset_arguments_for_tool
-                    from data_agent.agent.operation_contracts import INPUT_OPERATIONS
-                    read_targets = ([value for value in dataset_arguments_for_tool(registry, name, arguments)
-                                     if isinstance(value, str)]
-                                    if name not in INPUT_OPERATIONS else [])
-                    if read_targets and not denied.intersection(read_targets):
-                        expected = before
-                        if inputs:
-                            originals = original['source_identities_original']
-                            writes = {n: identity for n, identity in before.items() if originals.get(n) != identity}
-                            expected = {**inputs, **writes}
-                        if all(expected.get(target) and current.get(target) == expected[target] for target in read_targets):
-                            return
-                        if any(target in inputs and current.get(target) != inputs[target] for target in read_targets):
-                            raise ContractError('stale_request_source',
-                                '本请求输入的当前来源版本已变化，不能按旧版本执行。',
-                                fault_scope='call', recoverability='correct_proposal')
-                        if all(target not in before and target not in current
-                               and not loop.context.workspace._publication_dataset_exists(target)
-                               for target in read_targets):
-                            raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
-                                                path=['name'], fault_scope='call', recoverability='correct_proposal')
-                    elif not read_targets and current == before:
-                        return
-        if name == 'start_analysis' and isinstance(arguments, dict):
-            datasets = arguments.get('datasets')
-            if isinstance(datasets, list) and getattr(loop, '_registration_denied_datasets', None) is not None:
-                loop._registration_denied_datasets = frozenset(
-                    set(loop._registration_denied_datasets) | {str(d) for d in datasets})
-        if record and record['status'] == 'decided' and isinstance(arguments, dict):
-            try:
-                deny_action()
-            except ContractError as exc:
-                exc.closed_denial_proof = {
-                    'request_ref': deepcopy(record['request_ref']), 'response_ref': deepcopy(record['response_ref']),
-                    'tool_name': name, 'request_id': record['binding']['request_id'],
-                    'arguments_sha256': digest(encode(arguments)), 'status': 'closed_nonpermission',
-                }
-                raise
-        deny_action()
+        error=ContractError('execution_not_authorized','实际动作超出本请求来源、参数、方法或副作用范围。',fault_scope='call',recoverability='correct_proposal')
+        error.closed_denial_proof={'request_ref':deepcopy(record['request_ref']),'response_ref':deepcopy(record['response_ref']),
+            'tool_name':name,'request_id':record['binding']['request_id'],'arguments_sha256':digest(encode(arguments)),'status':'closed_nonpermission'}
+        raise error
 
 
     def authorize_proposed_actions(loop, frame, calls, round_num):
-        from .execution_scope import dataset_arguments_for_tool
-        from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
-            approved_preview_completed, approved_preview_scope, staged_replacement_input)
-        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
-        from data_agent.agent.request_requirements import analysis_obligation_sources
+        canonical=_canonical(loop)
+        if _current_record(loop,canonical) is not None:return
         from data_agent.tools.registry import registry
-        canonical = _canonical(loop)
-        history, root, source, binding = canonical
-        if _current_record(loop, canonical) is not None:
-            # The sole decision is closed: no later proposal inherits it.
-            _save_pending(loop, binding, [])
-            return
-        approval = approved_preview_scope(root)
-        if (approval and approval['before_c14']
-                and not approved_preview_completed(loop, root, approval)):
-            return  # The real exploration receipt precedes this request's sole C14.
-        bound = current_analysis_sources(loop, analysis_obligation_sources(root))
-        rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
-        # Proposals recorded in earlier rounds of this same request stay
-        # available, but each is re-checked under the current frame: the old
-        # frame only records attribution and grants no execution right.
-        retained = []
-        for row in _pending_for(loop, binding):
-            try:
-                _check_action_scope(loop, root, source, row['name'], deepcopy(row['action']['arguments']),
-                                    pending=retained)
-            except ContractError:
-                continue  # A changed window, source or instruction withdraws it.
-            if row['name'] not in INPUT_OPERATIONS and rejected.intersection(
-                    dataset_arguments_for_tool(registry, row['name'], row['action']['arguments'])):
-                continue
-            retained.append(row)
-        proposed = []
-        projection = None
-        staged_inputs = set()
-        registration_pending = False
+        actions={}
         for call in calls:
-            tool = registry.get(call.name)
-            supplied = call.arguments
-            if (call.name == 'create_chart' and isinstance(supplied, dict)
-                    and tool is not None and not tool.argument_errors(supplied)
-                    and supplied.get('data', '') == ''
-                    and not supplied.get('data_json') and not supplied.get('result_ref')):
-                sources = None
-                for row in [*retained, *proposed]:
-                    if row['name'] == 'continue_analysis' and row.get('business_target'):
-                        sources = set(row['business_target']['source_data_identities'])
-                    elif row['name'] == 'replace_current_analysis_source':
-                        change = row['action']['arguments']
-                        if sources is None:
-                            from .publication.answer_source import business_task_binding
-                            from .request_requirements import selected_business_task
-                            try:
-                                tasks = business_task_binding(loop.context, data=change['data'], history=history)
-                                selected, _ = selected_business_task(root, tasks)
-                                if selected is not None:
-                                    target, _ = _continuation_target(loop, root, {'task_id':selected}, history=history)
-                                    if target is not None:
-                                        sources = set(target['source_data_identities'])
-                            except ContractError:
-                                pass  # Actual dispatch retains its precise target/source refusal.
-                        if sources is not None and change['data'] in sources:
-                            sources.remove(change['data']); sources.add(change['replacement'])
-                if sources is not None and len(sources) == 1:
-                    # The default after this exact proposed transition differs
-                    # from the pre-execution workspace default. Freeze that
-                    # operand in the sole authorization; dispatch still needs
-                    # the successful approved replacement and exact identity.
-                    supplied = {**supplied, 'data': next(iter(sources))}
-            arguments = canonical_action_arguments(loop, call.name, supplied)
-            if tool is None or tool.argument_errors(arguments):
-                continue
-            try:
-                if call.name == 'create_chart' and not _bound_chart_proposal(loop, root, arguments):
-                    # Keep the original path for non-evidence or unbound charts:
-                    # exploratory charts stay admissible through this C14 while
-                    # a chart with no bound duty keeps its original denial.
-                    _bounded_chart_license(loop, root, arguments, None)
-                child, replacement = _check_action_scope(loop, root, source, call.name, arguments,
-                                                         staged_inputs=staged_inputs,
-                                                         pending=[*retained, *proposed])
-                if child:
-                    continue
-                if call.name == 'continue_analysis':
-                    if projection is None:
-                        projection = _authorization_history(loop, history)
-                    target, _ = _continuation_target(loop, root, arguments, history=history, verified_history=projection[0])
-                if call.name == 'ask_user_question' and (proposal := arguments.get('necessary_scope')):
-                    from .confirmation.runtime import build_necessary_scope_candidate
-
-                    build_necessary_scope_candidate(loop, frame, proposal, turn_id=frame.turn_id)
-                if call.name == 'replace_current_analysis_source':
-                    uploaded = staged_replacement_input(loop, root, history, arguments)
-                    if uploaded is not None:
-                        staged_inputs.add(uploaded)
-                if current_request_local_permission(loop, root, call.name, arguments, bound, replacement):
-                    if (call.name == 'start_analysis' and root.get('business_requirement_id') != root['id']
-                            and not any(row['name'] not in NON_EFFECT_TOOLS for row in proposed)):
-                        registration_pending = True
-                        continue
-                    if call.name!='start_analysis':continue
-            except ContractError:
-                continue  # Dispatch will return the original scope or target fault.
-            if call.name not in INPUT_OPERATIONS and rejected.intersection(
-                    dataset_arguments_for_tool(registry, call.name, arguments)):
-                continue  # Only a real binding or independent local permission can unblock it.
-            row = {'name': call.name, 'action': _action(call.name, arguments, canonical=True),
-                   'provenance': _provenance(frame, round_num, binding)}
-            if call.name in {'task_create','task_get','task_update'}:
-                try:row.update(_task_proposal_metadata(frame,call,arguments))
-                except ContractError:continue  # Actual dispatch returns the same precise reference refusal.
-            if call.name == 'continue_analysis':
-                row['business_target'] = target
-            proposed.append(row)
-        merged = _order_pending_proposals([*retained, *proposed])
-        actions = {f'tool_{i}': row for i, row in enumerate(merged)}
-        actions = _order_same_alias_replacement(loop, root, actions)
-        actions = _order_comparison_preview_actions(loop, root, actions)
-        ordered = list(actions.values())
-        if registration_pending:
-            # The same response is reconsidered after the real local start.
-            # Only older proposals need carrying; these calls still belong to
-            # this frame and must not be replayed or reordered as old work.
-            _save_pending(loop, binding, retained)
-            return
-        if not _authorization_ready(loop, root, approval, ordered):
-            _save_pending(loop, binding, ordered)
-            return  # Keep the sole C14 available for a real, ready test set.
-        carried_ids = {_proposal_identity(row) for row in retained}
-        carried = [deepcopy(row) for row in ordered if _proposal_identity(row) in carried_ids]
-        _save_pending(loop, binding, [])
-        if ordered:
-            yield from _authorize(loop, canonical, {f'tool_{i}': row for i, row in enumerate(ordered)},
-                                  projection, response_frame=frame, round_num=round_num)
-            _accept_authorization_frame(loop, frame)
-            loop._carried_authorized_actions = carried
-            # Dispatch follows this decision's order, so a bound chart waits
-            # for its comparison receipt inside the same batch.
-            loop._authorized_action_order = [(row['name'], deepcopy(row['action']['arguments']))
-                                             for row in ordered]
+            tool=registry.get(call.name)
+            if call.name=='tool_search' or tool is None or tool.argument_errors(call.arguments):continue
+            args=canonical_action_arguments(loop,call.name,call.arguments)
+            actions['proposal_'+str(len(actions))]={'name':call.name,'action':_action(call.name,args,canonical=True),
+                'provenance':_provenance(frame,round_num,canonical[3])}
+        if actions:
+            yield from _authorize(loop,canonical,actions,None,response_frame=frame,round_num=round_num)
+            _accept_authorization_frame(loop,frame)
 
 
     def authorize_rewrite(loop, frame, arguments):
@@ -1829,7 +1122,22 @@ def _create_execution_authorization_owner():
         _accept_authorization_frame(loop, frame)
         return baseline['answer_ref']
 
+    def _bind_workspace_scope(loop, record, sources):
+        from .execution_scope import WorkspaceScopeSnapshot
+        scope=record['business_scope']
+        names=set(scope['datasets']) if scope['decision']=='allow' else set()
+        names.update(n for n,v in sources.items()
+                     if record['request_original']['source_identities_original'].get(n)!=v)
+        loop._AgentLoop__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
+            phase='execution',session_id=loop.session_id,project_name=loop.context.project_name or '',
+            allowed_datasets=frozenset(names)))
+
     def _accept_authorization_frame(loop, frame):
+        record=_current_record(loop)
+        if record is not None and record['status']=='decided':
+            sources=_advance_request_sources(loop,_canonical(loop)[1],record,
+                                            loop.context.workspace._publication_source_identities())
+            _bind_workspace_scope(loop,record,sources)
         loop._late_authorization = (frame, _record_identity(_current_record(loop)))
         # Advance only this response's admission checkpoint, just as for a
         # committed native action. No new model response or source view exists.
@@ -1840,35 +1148,23 @@ def _create_execution_authorization_owner():
 
 
     def prompt_hint(loop):
-        from .local_analysis_permission import approved_preview_completed, approved_preview_scope
+        return ('实际计算沿本轮原一次 C14 业务范围授权；范围内合法分轮与技术修正可继续。'
+                '宿主逐次核实际来源版本、字段/窗口/方法/参数、真实前序和受控副作用；目录和方案不授执行权。')
 
-        canonical = _canonical(loop)
-        record = _current_record(loop, canonical)
-        root = canonical[1]
-        if (approval := approved_preview_scope(root)) and approval['before_c14']:
-            if not approved_preview_completed(loop, root, approval):
-                dataset, rows = approval['source']['dataset'], approval['max_rows']
-                return (f'本轮先登记已验票的 {dataset}，再用 preview_data(name="{dataset}", n={rows}) '
-                        '取得限定字段。预览只用于探索。实际检验使用本轮唯一 C14。')
-            if record is None and approval.get('requires_hypothesis_tests'):
-                return study_proposal_hint
-        if approval and not approval['before_c14']:
-            dataset, rows = approval['source']['dataset'], approval['max_rows']
-            return (f'本轮原票允许一次 preview_data，限 {dataset} 分析版、'
-                    f'{"、".join(approval["columns"])} 两列和最多 {rows} 行。'
-                    '实际拟合沿本轮唯一 C14。')
-        if bound_analysis_sources(canonical[1]):
-            return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
-                    '必要结果由原回执直接交付。')
-        return ('本轮受控动作逐个核原问、对象版本及参数。目录、附件与业务登记均不授予计算权限。'
-                + ('已明确的相关动作可在同批逐项提议。用户要求先选影响结果的业务口径时，'
-                   '先用 ask_user_question 及其结构化范围合同提交原卡，再提议依赖该选择的动作。' if record is None
-                   else '本轮独立许可已使用。仅能派发获准的精确动作或宿主可独立核定的动作。'))
 
+    def authorized_business_ids(loop):
+        record = _current_record(loop)
+        if record is None or record['status'] != 'decided' or record['business_scope']['decision'] != 'allow':
+            return frozenset()
+        return frozenset(record['business_scope']['businesses'])
 
     def require_historical_business(loop, business_id, *, confirmed=False):
         record = _current_record(loop)
-        if not record or confirmed:
+        if (record is None or record['status'] != 'decided' or record['business_scope']['decision'] != 'allow'
+                or business_id not in record['business_scope']['businesses']):
+            raise ContractError('execution_not_authorized', '本动作的原业务不在本次 C14 业务范围内。',
+                                fault_scope='call', recoverability='correct_proposal')
+        if confirmed:
             return
         selected = record.get('history_business_id')
         if record['history_candidates_incomplete'] or selected not in (None, business_id):
@@ -1925,8 +1221,8 @@ def _create_execution_authorization_owner():
             if rewrite is not None:
                 permitted = rewrite == {'answer_ref': answer_ref, 'scope': arguments['scope'], 'audience': arguments['audience']}
             else:
-                selected_reads = (request['proposed_actions'][slot] for slot in record['allowed_contracts'])
-                permitted = any(action['name'] == 'read_file' and call.get('view') == 'accepted_answer'
+                selected_reads = request['proposed_actions'].values()
+                permitted = record['business_scope']['decision']=='allow' and 'file_read' in record['business_scope']['operations'] and any(action['name'] == 'read_file' and call.get('view') == 'accepted_answer'
                     and call['path'] == answer_ref['path'] and call['scope'] == arguments['scope']
                     and call['expected_sha256'].removeprefix('sha256:') == answer_ref['sha256'].removeprefix('sha256:')
                     for action in selected_reads for call in (action['action']['arguments'],))
@@ -1974,7 +1270,7 @@ def _create_execution_authorization_owner():
 
 
     def _same_tool_contract(definition, row):
-        contract = _tool_contract(definition, exact='defaults' in row['contract'])
+        contract = _tool_contract(definition)
         return digest(encode(contract)) == row['contract_sha256']
 
 
@@ -1984,21 +1280,19 @@ def _create_execution_authorization_owner():
 
     # Only immutable code identities are pinned; records/sources/contracts are
     # re-read on every inspection. Public module aliases confer no authority.
-    permission_owner_codes = tuple((fn, fn.__code__) for fn in
-        (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
-         _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
-         canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_request_sources,
-         _parse_decisions, _allowed, _request_input_identities, _record_identity,
-         read_authorization_record, _session_root, _budget_policy, _request_instructions, _reason_schema,
-         _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition,
-         _pending_for, _save_pending, _proposal_identity, _order_pending_proposals,
-         _pending_study_candidates, _registered_study_candidates, _authorization_ready,
-         _bound_chart_proposal, _comparison_receipt, _chart_dependencies_ready,
-         task_result_references,resolve_task_result_bindings,_task_proposal_metadata,_resolved_task_action,resolve_task_arguments,_task_action_completed))
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, resolve_task_arguments
+    permission_owner_codes = tuple((fn,fn.__code__) for fn in
+        (permission_identity,inspect_permission,_validate_permission_owner,require_tool_permission,
+         _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,
+         authorized_business_ids,require_historical_business,
+         canonical_action_arguments,_action,_check_action_scope,_scoped_permitted,_advance_request_sources,dataset_arguments_for_tool,
+         _parse_decisions,_business_scope,_record_identity,read_authorization_record,_session_root,
+         _budget_policy,_request_instructions,_reason_schema,_selected_budget,_catalog_view,_source_view,
+         _offered_answer_refs,tool_definition))
+
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, resolve_task_arguments) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 

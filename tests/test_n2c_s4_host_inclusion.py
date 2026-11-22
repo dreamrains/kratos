@@ -47,7 +47,6 @@ def run_difference(loop):
                       content=[{'purpose': 'limitation', 'text': '两窗口比较为描述性观察，不证明因果。'}],
                       dataset='M01-action')
     main.actions.insert(0, start)
-    main.bind_new_business = False
     main.batch_actions = True
     main.coalesce_tools = {'start_analysis', 'compare_periods'}
     reviewer = RemainingReview()
@@ -106,7 +105,6 @@ def test_sole_difference_defaults_follow_the_effective_affirmative_directive(eng
     quote='比较M01-action两个原窗口的amount'
     main.actions.insert(0,('start_analysis',{'datasets':['M01-action'],
         'obligations':[{'dataset':'M01-action','source_text':quote}]}))
-    main.bind_new_business=False
     loop.client,loop.auxiliary_llm_client=main,RemainingReview()
     loop.auxiliary_llm_client.review_originals.add(quote+'，'+directive)
     declare_review_original(loop,original=quote+'，'+directive)

@@ -1,4 +1,4 @@
-"""Runtime dataset boundary for the current Stage 3C0B workflow task."""
+"""Runtime dataset boundary for the current request business scope."""
 
 from __future__ import annotations
 
@@ -11,11 +11,7 @@ from typing import Any
 @dataclass(frozen=True)
 class ExecutionScope:
     active: bool
-    task_id: int = 0
-    step_id: str = ""
-    combination_mode: str = ""
     allowed_datasets: set[str] = field(default_factory=set)
-    dataset_contract_ids: set[str] = field(default_factory=set)
     error_type: str = ""
     message: str = ""
 
@@ -27,49 +23,33 @@ class WorkspaceScopeSnapshot:
     phase: str = "legacy"
     session_id: str = ""
     project_name: str = ""
-    plan_id: str = ""
-    task_id: int = 0
-    step_id: str = ""
     allowed_datasets: frozenset[str] = field(default_factory=frozenset)
-    dataset_contract_ids: frozenset[str] = field(default_factory=frozenset)
     error_type: str = ""
     message: str = ""
-    combination_mode: str = ""
-
     def __post_init__(self) -> None:
-        if self.phase not in {"legacy", "planning", "execution", "synthesis", "error"}:
+        if self.phase not in {"legacy", "planning", "execution", "error"}:
             raise ValueError(f"Unsupported workspace scope phase: {self.phase}")
         object.__setattr__(self, "session_id", _identity(self.session_id))
         object.__setattr__(self, "project_name", _identity(self.project_name))
-        object.__setattr__(self, "plan_id", _identity(self.plan_id))
-        object.__setattr__(self, "step_id", _text(self.step_id))
         object.__setattr__(self, "allowed_datasets", frozenset(_text_set(self.allowed_datasets)))
-        object.__setattr__(self, "dataset_contract_ids", frozenset(_text_set(self.dataset_contract_ids)))
         object.__setattr__(self, "error_type", _text(self.error_type))
         object.__setattr__(self, "message", _text(self.message))
-        object.__setattr__(self, "combination_mode", _text(self.combination_mode).casefold())
-
     @property
     def fingerprint(self) -> str:
         payload = {
             "phase": self.phase,
             "session_id": self.session_id,
             "project_name": self.project_name,
-            "plan_id": self.plan_id,
-            "task_id": self.task_id,
-            "step_id": self.step_id,
             "allowed_datasets": sorted(self.allowed_datasets),
-            "dataset_contract_ids": sorted(self.dataset_contract_ids),
             "error_type": self.error_type,
             "message": self.message,
-            "combination_mode": self.combination_mode,
         }
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     @property
     def active(self) -> bool:
-        return self.phase in {"execution", "synthesis"}
+        return self.phase == "execution"
 
 
 @dataclass(frozen=True)
@@ -125,7 +105,7 @@ def tools_for_scope(tools, scope, registry):
     Dispatch and Workspace still enforce the original scope independently.
     Business control tools remain available to resume execution explicitly.
     """
-    if scope is None or scope.phase not in {'synthesis', 'error'}:
+    if scope is None or scope.phase != 'error':
         return tools
     from copy import deepcopy
     projected = []
@@ -178,25 +158,17 @@ def _text_set(value: Any) -> set[str]:
     return {text for item in value if (text := _text(item))}
 
 
-def _is_stage3c0b_task(task: dict[str, Any]) -> bool:
-    return bool(_text(task.get("analysis_plan_id")) or _text(task.get("step_id")))
-
-
-
-
 def planning_workspace_scope_snapshot(
     session_id: str,
     project_name: str = "",
     *,
     allowed_datasets: Any = (),
-    plan_id: str = "",
 ) -> WorkspaceScopeSnapshot:
     """Create a schema/quality/preview-only scope for deterministic planning."""
     return WorkspaceScopeSnapshot(
         phase="planning",
         session_id=_identity(session_id),
         project_name=_identity(project_name),
-        plan_id=_identity(plan_id),
         allowed_datasets=frozenset(_text_set(allowed_datasets)),
     )
 
@@ -204,44 +176,22 @@ def planning_workspace_scope_snapshot(
 
 
 def current_context_execution_scope() -> ExecutionScope:
-    """Resolve execution scope from the context-local session and project."""
     from data_agent.agent.context import get_current_context
 
     context = get_current_context()
-    if context is None:
-        return ExecutionScope(active=False)
-
-    from data_agent.session.task_manager import task_manager
-
-    return current_execution_scope(
-        task_manager,
-        context.session_id,
-        context.project_name or "",
-    )
+    snapshot = context.workspace_scope if context is not None else None
+    if snapshot is None:return ExecutionScope(active=False)
+    return ExecutionScope(active=snapshot.active, allowed_datasets=set(snapshot.allowed_datasets),
+        error_type=snapshot.error_type,message=snapshot.message)
 
 
 def ensure_dataset_allowed_in_current_context(dataset: str) -> ScopeGuardResult:
-    """Guard a dataset read at a context-aware data-access boundary."""
     from data_agent.agent.context import get_current_context
 
     context = get_current_context()
-    if context is None:
-        return ScopeGuardResult(True)
-
-    from data_agent.session.task_manager import task_manager
-
-    return ensure_dataset_allowed_for_current_task(
-        task_manager,
-        context.session_id,
-        context.project_name or "",
-        dataset=dataset,
-    )
-
-
-
-def _derived_visible(name):
-    from data_agent.session.workspace import workspace
-    return workspace.exists(name)
+    if context is None:return ScopeGuardResult(True)
+    scope=context.workspace_scope or context.refresh_workspace_scope()
+    return ensure_dataset_for_snapshot(scope,dataset)
 
 
 
@@ -251,165 +201,67 @@ def _derived_visible(name):
 
 
 
-def _create_scope_enforcement_chain(
-    normalize_text,
-    normalize_identity,
-    normalize_text_set,
-    is_stage_task,
-    snapshot_type,
-    execution_type,
-    guard_result_type,
-    dataset_argument_names,
-    legacy_dataset_arguments,
-):
-    """Capture every callable link used by authoritative scope enforcement."""
 
-    def resolve_scope(manager, session_id: str, project_name: str = ""):
-        session = normalize_identity(session_id)
-        project = normalize_identity(project_name)
-        plan_id = normalize_identity(manager.get_active_plan_id(session, project))
-        if not plan_id:
-            return snapshot_type(session_id=session, project_name=project)
 
-        tasks = [
-            task
-            for task in manager.list_all(include_stale=True)
-            if normalize_identity(task.get("session_id")) == session
-            and normalize_identity(task.get("project_name")) == project
-            and normalize_identity(task.get("plan_id")) == plan_id
-            and task.get("status") not in {"deleted", "archived", "superseded"}
-        ]
-        stage_tasks = [task for task in tasks if is_stage_task(task)]
-        if not stage_tasks and tasks:
-            return snapshot_type(session_id=session, project_name=project)
 
-        active_stage_tasks = [
-            task for task in stage_tasks
-            if task.get("status") in {"pending", "blocked", "in_progress"}
-        ]
-        if stage_tasks and not active_stage_tasks:
-            last = max(stage_tasks, key=lambda item: int(item.get("id") or 0))
-            if all(task.get("status") in {"completed", "failed", "closed_by_publication"} for task in stage_tasks):
-                shared_datasets = set.intersection(*(
-                    normalize_text_set(task.get("dataset_inputs")) for task in stage_tasks
-                ))
-                shared_contracts = set.intersection(*(
-                    normalize_text_set(task.get("dataset_contract_ids")) for task in stage_tasks
-                ))
-                return snapshot_type(
-                    phase="synthesis", session_id=session, project_name=project,
-                    plan_id=plan_id, task_id=int(last.get("id") or 0),
-                    step_id=normalize_text(last.get("step_id")),
-                    allowed_datasets=frozenset(shared_datasets),
-                    dataset_contract_ids=frozenset(shared_contracts),
-                    combination_mode=normalize_text(last.get("combination_mode")).casefold(),
-                )
-            return snapshot_type(session_id=session, project_name=project)
 
-        in_progress = [
-            task for task in active_stage_tasks if task.get("status") == "in_progress"
-        ]
-        if len(in_progress) != 1:
-            multiple = len(in_progress) > 1
-            return snapshot_type(
-                phase="error",
-                session_id=session,
-                project_name=project,
-                plan_id=plan_id,
-                error_type=(
-                    "multiple_in_progress_tasks"
-                    if multiple
-                    else "stage3c0b_current_task_missing"
-                ),
-                message=(
-                    "Stage 3C0B allows only one in-progress task per session and project."
-                    if multiple
-                    else "The active Stage 3C0B plan has no unique in-progress task."
-                ),
-            )
-
-        task = in_progress[0]
-        mode = normalize_text(task.get("combination_mode")).casefold()
-        return snapshot_type(
-            phase="synthesis" if mode == "synthesis" else "execution",
-            session_id=session,
-            project_name=project,
-            plan_id=plan_id,
-            task_id=int(task.get("id") or 0),
-            step_id=normalize_text(task.get("step_id")),
-            allowed_datasets=frozenset(normalize_text_set(task.get("dataset_inputs"))),
-            dataset_contract_ids=frozenset(
-                normalize_text_set(task.get("dataset_contract_ids"))
-            ),
-            combination_mode=mode,
-        )
-
-    def current_scope(manager, session_id: str, project_name: str = ""):
-        snapshot = resolve_scope(manager, session_id, project_name)
-        return execution_type(
-            active=snapshot.active,
-            task_id=snapshot.task_id,
-            step_id=snapshot.step_id,
-            combination_mode=snapshot.combination_mode,
-            allowed_datasets=set(snapshot.allowed_datasets),
-            dataset_contract_ids=set(snapshot.dataset_contract_ids),
-            error_type=snapshot.error_type,
-            message=snapshot.message,
-        )
-
-    def ensure_dataset(manager, session_id: str, project_name: str = "", *, dataset: str):
-        scope = current_scope(manager, session_id, project_name)
-        if scope.error_type:
-            return guard_result_type(False, scope.error_type, scope.message)
-        if not scope.active:
-            return guard_result_type(True)
-        if scope.combination_mode == "synthesis":
-            return guard_result_type(
-                False,
-                "synthesis_cannot_read_raw_dataset",
-                "Synthesis tasks consume verified evidence and cannot read raw datasets.",
-            )
-        normalized_dataset = normalize_text(dataset)
-        if normalized_dataset not in scope.allowed_datasets and not _derived_visible(normalized_dataset):
-            return guard_result_type(
-                False,
-                "dataset_outside_current_task_scope",
-                f"Dataset '{normalized_dataset}' is outside the current task scope.",
-            )
-        return guard_result_type(True)
-
-    def ensure_dataset_for_snapshot(scope, dataset: str):
-        if scope.error_type:
-            return guard_result_type(False, scope.error_type, scope.message)
-        if not scope.active:
-            return guard_result_type(True)
-        # Completed independent steps resolve to the synthesis phase too.
-        # Match the physical Workspace boundary before any producer raw read;
-        # a retained allowed_datasets set is not a new execution grant.
-        if scope.phase == "synthesis" or scope.combination_mode == "synthesis":
-            return guard_result_type(
-                False,
-                "synthesis_cannot_read_raw_dataset",
-                "Synthesis tasks consume verified evidence and cannot read raw datasets.",
-            )
-        normalized_dataset = normalize_text(dataset)
-        if normalized_dataset not in scope.allowed_datasets and not _derived_visible(normalized_dataset):
-            return guard_result_type(
-                False,
-                "dataset_outside_current_task_scope",
-                f"Dataset '{normalized_dataset}' is outside the current task scope.",
-            )
-        return guard_result_type(True)
-
-    def dataset_arguments(registry, tool_name: str, arguments: dict[str, Any]):
+def _create_scope_guards(_text):
+    # The existing scope owner captures its real readers; public aliases grant no authority.
+    def dataset_arguments_for_tool(registry, tool_name: str, arguments: dict[str, Any]):
+        if tool_name=='interpret_dataset' and isinstance(arguments.get('name'),str):
+            from data_agent.tools.data_understand import _interpret_source_names
+            return _interpret_source_names(arguments['name'])
+        if tool_name=='list_data':
+            from data_agent.agent.context import get_current_context
+            context=get_current_context()
+            return list(context.workspace.list_datasets()) if context is not None else []
+        if tool_name=='create_chart' and arguments.get('result_ref'):
+            from data_agent.tools.result_reference import load_chart_result_reference
+            try:
+                _,_,name=load_chart_result_reference(arguments['result_ref'],dataset=arguments.get('data',''))
+            except (ValueError,KeyError,OSError) as exc:
+                from data_agent.agent.publication.contracts import ContractError
+                raise ContractError('chart_result_source_invalid',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+            return [name]
         tool = registry.get(tool_name)
         capability = getattr(tool, "capability", None) if tool is not None else None
-        capability_id = normalize_text(getattr(capability, "capability_id", ""))
+        capability_id = _text(getattr(capability, "capability_id", ""))
+        if tool_name=='ask_user_question':
+            from data_agent.agent.publication.contracts import strict_loads,ContractError,encode
+            structured=dict(arguments)
+            for key in ('measurement_mapping','necessary_scope'):
+                if isinstance(structured.get(key),str) and structured[key]:
+                    structured[key]=strict_loads(structured[key])
+                if structured.get(key) and not isinstance(structured[key],dict):
+                    raise ContractError('invalid_tool_arguments','确认提议必须是JSON对象。',path=[key],
+                        fault_scope='call',recoverability='correct_proposal')
+            errors=tool.argument_errors({key:structured[key] for key in ('measurement_mapping','necessary_scope')
+                if structured.get(key)},partial=True)
+            if errors:
+                raise ContractError('invalid_tool_arguments',encode(errors),path=errors[0]['path'],
+                    fault_scope='call',recoverability='correct_proposal')
+            datasets=[]
+            for key in ('measurement_mapping','necessary_scope'):
+                value=structured.get(key)
+                if not value:continue
+                if key=='measurement_mapping':
+                    if isinstance(value.get('dataset'),str):datasets.append(value['dataset'])
+                    continue
+                scopes=[]
+                for choice in value.get('choices',[value]):
+                    for result in choice.get('results',()):
+                        scopes.append(result['scope'])
+                        if 'replaces' in result:scopes.append(result['replaces']['scope'])
+                for amendment in value.get('amendments',()):
+                    scopes.append(amendment['before'])
+                    scopes.extend(result['scope'] for result in amendment['after'])
+                datasets.extend(name for scope in scopes for name in scope.get('datasets',()))
+            return list(dict.fromkeys(datasets))
         if tool_name=="transform_data":
             from data_agent.tools.data_transform import _transform_sources
             try:return _transform_sources(arguments)
             except (ValueError,KeyError,TypeError):return []
-        explicit_arguments = legacy_dataset_arguments.get(tool_name)
+        explicit_arguments = _LEGACY_DATASET_ARGUMENTS.get(tool_name)
         if not explicit_arguments and not capability_id.startswith(("data.", "analysis.")):
             return []
         parameters = getattr(tool, "parameters", {}) or {}
@@ -417,7 +269,7 @@ def _create_scope_enforcement_chain(
         if not isinstance(properties, dict):
             return []
         datasets = []
-        argument_names = explicit_arguments or dataset_argument_names
+        argument_names = explicit_arguments or _DATASET_ARGUMENT_NAMES
         for argument_name in properties:
             if argument_name not in argument_names or argument_name not in arguments:
                 continue
@@ -427,108 +279,65 @@ def _create_scope_enforcement_chain(
             values = (value.split(separator) if isinstance(value, str) and separator
                       else value if isinstance(value, (list, tuple, set, frozenset)) else [value])
             datasets.extend(
-                text for item in values if (text := normalize_text(item))
+                text for item in values if (text := _text(item))
             )
         return datasets
 
     def bind_chart_source(arguments):
         if arguments.get("data_json") and (arguments.get("data") or arguments.get("result_ref")):
-            return guard_result_type(False, "chart_source_conflict", "data_json cannot be combined with data or result_ref")
+            return ScopeGuardResult(False, "chart_source_conflict", "data_json cannot be combined with data or result_ref")
         if arguments.get("result_ref"):
             from data_agent.tools.result_reference import load_chart_result_reference
             try:
                 _, _, name = load_chart_result_reference(arguments["result_ref"], dataset=arguments.get("data", ""))
             except (ValueError, KeyError, OSError) as exc:
-                return guard_result_type(False, "chart_result_source_invalid", str(exc))
+                return ScopeGuardResult(False, "chart_result_source_invalid", str(exc))
             arguments["data"] = name
-        return None
-
-    def prepare_chart(manager, session_id, project_name, arguments):
-        source_error = bind_chart_source(arguments)
-        if source_error is not None:
-            return source_error
-        dataset = normalize_text(arguments.get("data"))
-        if not dataset and normalize_text(arguments.get("data_json")):
-            return None
-        scope = current_scope(manager, session_id, project_name)
-        if scope.error_type:
-            return guard_result_type(False, scope.error_type, scope.message)
-        if not scope.active:
-            return None
-        if scope.combination_mode == "synthesis":
-            return guard_result_type(
-                False,
-                "synthesis_cannot_read_raw_dataset",
-                "Synthesis tasks consume verified evidence and cannot read raw datasets.",
-            )
-        if not dataset:
-            if len(scope.allowed_datasets) != 1:
-                return guard_result_type(
-                    False,
-                    "dataset_scope_requires_unique_dataset",
-                    "create_chart requires one explicit dataset when the current task does not bind exactly one dataset.",
-                )
-            dataset = next(iter(scope.allowed_datasets))
-            arguments["data"] = dataset
-        if dataset in scope.allowed_datasets:
-            from data_agent.session.workspace import workspace
-
-            if dataset not in workspace.list_datasets():
-                return guard_result_type(
-                    False,
-                    "current_task_dataset_unavailable",
-                    f"Dataset '{dataset}' is bound to the current task but is not loaded.",
-                )
         return None
 
     def prepare_chart_for_snapshot(scope, arguments):
         source_error = bind_chart_source(arguments)
         if source_error is not None:
             return source_error
-        dataset = normalize_text(arguments.get("data"))
-        if not dataset and normalize_text(arguments.get("data_json")):
+        dataset = _text(arguments.get("data"))
+        if not dataset and _text(arguments.get("data_json")):
             return None
         if scope.error_type:
-            return guard_result_type(False, scope.error_type, scope.message)
+            return ScopeGuardResult(False, scope.error_type, scope.message)
         if not scope.active:
             return None
-        if scope.combination_mode == "synthesis":
-            return guard_result_type(
-                False,
-                "synthesis_cannot_read_raw_dataset",
-                "Synthesis tasks consume verified evidence and cannot read raw datasets.",
-            )
         if not dataset:
             if len(scope.allowed_datasets) != 1:
-                return guard_result_type(
+                return ScopeGuardResult(
                     False,
                     "dataset_scope_requires_unique_dataset",
-                    "create_chart requires one explicit dataset when the current task does not bind exactly one dataset.",
+                    "create_chart requires one explicit dataset when the current request does not bind exactly one dataset.",
                 )
             arguments["data"] = next(iter(scope.allowed_datasets))
         return None
 
-    def ensure_tool_for_snapshot(
+    def ensure_tool_allowed_for_scope(
         registry,
         scope,
         tool_name,
         arguments,
         available_datasets=None,
     ):
-        """Validate a tool call against one supplied immutable scope snapshot."""
+        """Validate the actual source without rewriting the admitted arguments."""
+        arguments=dict(arguments)
         if tool_name == "create_chart":
             preparation_error = prepare_chart_for_snapshot(scope, arguments)
             if preparation_error is not None:
                 return preparation_error
         first_error = None
-        for dataset in dataset_arguments(registry, tool_name, arguments):
+        for dataset in dataset_arguments_for_tool(registry, tool_name, arguments):
             result = ensure_dataset_for_snapshot(scope, dataset)
             if not result.allowed and first_error is None:
                 first_error = result
         if first_error is not None:
             return first_error
         if tool_name == "create_chart":
-            dataset = normalize_text(arguments.get("data"))
+            dataset = _text(arguments.get("data"))
             tool = registry.get(tool_name)
             parameters = getattr(tool, "parameters", {}) or {}
             properties = parameters.get("properties") if isinstance(parameters, dict) else {}
@@ -541,78 +350,36 @@ def _create_scope_enforcement_chain(
                     or "data" not in properties
                 )
             ):
-                return guard_result_type(
+                return ScopeGuardResult(
                     False,
-                    "current_task_dataset_unavailable",
-                    f"Dataset '{dataset}' is bound to the current task but is not loaded.",
+                    "current_request_dataset_unavailable",
+                    f"Dataset '{dataset}' is bound to the current request but is not loaded.",
                 )
-        return guard_result_type(True)
-
-    def ensure_tool(registry, manager, session_id, project_name, tool_name, arguments):
-        scope = resolve_scope(manager, session_id, project_name)
-        result = ensure_tool_for_snapshot(registry, scope, tool_name, arguments)
-        if not result.allowed or tool_name != "create_chart":
-            return result
-        dataset = normalize_text(arguments.get("data"))
-        if dataset in scope.allowed_datasets:
-            from data_agent.session.workspace import workspace
-
-            if dataset not in workspace.list_datasets():
-                return guard_result_type(
-                    False,
-                    "current_task_dataset_unavailable",
-                    f"Dataset '{dataset}' is bound to the current task but is not loaded.",
-                )
-        return result
-
-    return (
-        resolve_scope,
-        current_scope,
-        ensure_dataset,
-        dataset_arguments,
-        prepare_chart,
-        ensure_tool,
-        ensure_tool_for_snapshot,
-    )
+        return ScopeGuardResult(True)
 
 
-(
-    resolve_workspace_scope,
-    current_execution_scope,
-    ensure_dataset_allowed_for_current_task,
-    dataset_arguments_for_tool,
-    _prepare_create_chart_dataset,
-    ensure_tool_allowed_for_current_task,
-    ensure_tool_allowed_for_scope,
-) = _create_scope_enforcement_chain(
-    _text,
-    _identity,
-    _text_set,
-    _is_stage3c0b_task,
-    WorkspaceScopeSnapshot,
-    ExecutionScope,
-    ScopeGuardResult,
-    _DATASET_ARGUMENT_NAMES,
-    _LEGACY_DATASET_ARGUMENTS,
-)
-del _create_scope_enforcement_chain
+    def ensure_dataset_for_snapshot(scope, dataset: str):
+        if scope.error_type:
+            return ScopeGuardResult(False, scope.error_type, scope.message)
+        if not scope.active:
+            return ScopeGuardResult(True)
+        normalized_dataset = _text(dataset)
+        if normalized_dataset not in scope.allowed_datasets:
+            return ScopeGuardResult(
+                False,
+                "dataset_outside_request_scope",
+                f"Dataset '{normalized_dataset}' is outside the current request scope.",
+            )
+        return ScopeGuardResult(True)
+    return dataset_arguments_for_tool,bind_chart_source,prepare_chart_for_snapshot,ensure_tool_allowed_for_scope,ensure_dataset_for_snapshot
 
+(dataset_arguments_for_tool,bind_chart_source,prepare_chart_for_snapshot,ensure_tool_allowed_for_scope,ensure_dataset_for_snapshot)=_create_scope_guards(_text)
+del _create_scope_guards
 
-# Capture the original resolver, snapshot type, and scope guard in context.py's
-# closure-local registry during trusted module initialization. Importing either
-# module first completes this handshake before control returns to tool code.
 import data_agent.agent.context as _context_module
 
-_resolver_installer = getattr(
-    _context_module,
-    "_install_context_authoritative_resolver",
-    None,
-)
-if _resolver_installer is not None:
-    _resolver_installer(
-        resolve_workspace_scope,
-        WorkspaceScopeSnapshot,
-        ensure_tool_allowed_for_scope,
-    )
-    delattr(_context_module, "_install_context_authoritative_resolver")
-del _resolver_installer, _context_module
+_installer=getattr(_context_module,'_install_context_scope_guard',None)
+if _installer is not None:
+    _installer(WorkspaceScopeSnapshot,ensure_tool_allowed_for_scope)
+    delattr(_context_module,'_install_context_scope_guard')
+del _installer,_context_module

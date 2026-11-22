@@ -5,13 +5,9 @@ import pytest
 
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.context import AgentContext, use_agent_context
-from data_agent.session.task_manager import task_manager
 from data_agent.session.workspace import Workspace
 from data_agent.tools.ml import forecast
 from data_agent.tools.sandbox import run_python
-from data_agent.tools.task_tools import task_create
-
-
 def test_forecast_rejects_retired_simple_method_with_string_periods():
     ws = Workspace()
     ws.add("sales", pd.DataFrame({
@@ -104,31 +100,3 @@ def test_sandbox_runtime_rejects_submodule_import_with_recovery_guidance():
 
     with pytest.raises(ImportError, match="native analysis tool"):
         _build_safe_globals({})["__builtins__"]["__import__"]("numpy._core._methods")
-
-
-def test_task_create_inherits_current_analysis_spec(tmp_path):
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
-    task_manager._dir = tmp_path / "tasks"
-    task_manager._next_id_val = 0
-    ctx = AgentContext(session_id="task_inherit", workspace=Workspace())
-    ctx.analysis_state = AnalysisSessionState(
-        session_id="task_inherit",
-        analysis_spec={
-            "id": "spec_123",
-            "workflow_id": "wf_123",
-            "confirmation_policy": {"requires_confirmation": True},
-        },
-    )
-
-    try:
-        with use_agent_context(ctx):
-            task = json.loads(task_create(subject="check revenue", node_type="analysis", required_capability="data.describe"))
-
-        assert task["analysis_spec_id"] == "spec_123"
-        assert task["workflow_id"] == "wf_123"
-        assert task["stage"] == "execute"
-        assert task["confirmation_policy"]["requires_confirmation"] is True
-    finally:
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id

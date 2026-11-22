@@ -257,10 +257,7 @@ def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_pa
     messages = [] if legacy_kind == "future_empty" else [{"role": "user", "content": "original request"}, {"role": "assistant", "content": "original result 10%"}]
     schema = "answer_bindings.v99" if legacy_kind == "future_empty" else "answer_bindings.v2" if legacy_kind == "previous_current" else "answer_bindings.v1"
     save_session(messages, sid, extra_meta={"publication_schema": schema}, merge_protect=False)
-    from data_agent.session.task_manager import task_manager
-    monkeypatch.setattr(task_manager, "_dir", cfg.project_resolved / "tasks")
-    monkeypatch.setattr(task_manager, "_next_id_val", 0)
-    task = task_manager.create("Original confirmation", session_id=sid, node_type="confirmation", confirmation_ids=["cf_original"])
+    task = {'id':12}  # Opaque archived input; no retired task executor.
     params = {"confirmation_type": "method_confirmation", "decision_kind": "time_window", "missing_value": "original window", "affected_operations": ["period_compare"]}
     request = ConfirmationRequest(confirmation_id="cf_original", session_id=sid, turn_id="original_turn", decision_key="original_decision", source="unknown_source" if legacy_kind == "unknown_source" else "method_playbook", operation="period_compare", question="Confirm method?" if legacy_kind == "template" else "Which original window?", decision_impact="Original scope", answer_mode=AnswerMode.SINGLE_SELECT, options=(ConfirmationOption("7 days", "7 days"), ConfirmationOption("30 days", "30 days")) if legacy_kind == "window" else (ConfirmationOption("Original", "original"),), blocking_surfaces=("agent_turn",), skippable=True, resolution_action="record_confirmation_answer", resolution_params=params, continuation_context={"messages": messages, "task_id": task["id"], "checkpoint": "original"})
     record = replace(ConfirmationRecord.from_request(request, now="2026-06-27T00:00:00Z"), status="suspended", suspension_id="cf_original")
@@ -268,8 +265,7 @@ def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_pa
     store.append(ConfirmationEvent(event_id="original_event", confirmation_id=record.confirmation_id, session_id=sid, event_type="suspended", version=record.version, occurred_at=record.updated_at, record=record))
     own = cfg.sessions_resolved / sid
     (own / "analysis_state.json").write_text(json.dumps({"session_id": sid, "pending_confirmations": [record.to_dict()], "original_unknown_field": {"retain": True}}), encoding="utf-8")
-    SuspensionManager(own).save(SuspendedForConfirmation(suspension_id=record.confirmation_id, confirmation_id=record.confirmation_id, question=request.question, options=[o.to_dict() for o in request.options], context="original window/field", snapshot={"messages": messages}, confirmation_type="method_confirmation", related_task_id=task["id"]))
-    original_tasks = {p.name: p.read_bytes() for p in task_manager.dir.glob("*.json")}
+    SuspensionManager(own).save(SuspendedForConfirmation(suspension_id=record.confirmation_id, confirmation_id=record.confirmation_id, question=request.question, options=[o.to_dict() for o in request.options], context="original window/field", snapshot={"messages": messages}, confirmation_type="method_confirmation"))
     if legacy_kind == "future_empty":
         with store.events_path.open("ab") as handle:
             handle.write(b'{"schema":"confirmation.v99","event_type":"unknown_future_event","opaque":{"keep":7}}\n')
@@ -300,7 +296,6 @@ def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_pa
     with pytest.raises(ReadOnlySessionError): loop.resume_turn("cf_original", "original", expected_version=1, idempotency_key="a")
     with pytest.raises(ReadOnlySessionError): list(loop.resume_turn_streaming("cf_original", "original", expected_version=1, idempotency_key="b"))
     assert calls == []
-    assert {p.name: p.read_bytes() for p in task_manager.dir.glob("*.json")} == original_tasks
     assert load_session(sid)["messages"] == messages
     assert {p.relative_to(own).as_posix(): p.read_bytes() for p in own.rglob("*") if p.is_file()} == original
     proof = {"fixture_identity": "new explicit original F5 shapes, not historical receipt", "legacy_kind": legacy_kind, "schema": schema, "original_sha256": {p: sha256(b).hexdigest() for p, b in original.items()}, "Provider": 0}

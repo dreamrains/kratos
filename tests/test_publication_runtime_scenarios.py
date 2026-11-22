@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """App publication of sensitivity and model scenarios with their original inputs and limitations."""
 
 import json
@@ -22,46 +23,21 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     from data_agent.tools.report import export_assistant_reply
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import has_number,has_record,has_pair,visible_text,table_rows
     _,cfg=engine
-    plan_originals=[]
+    dispatch_originals=[]
     def inspect_receipt(actual_receipt):
         loop=manager.get(sid)
         with use_agent_context(loop.context):
             _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt["id"])
-            plan=load_execution_plan(loop.context,actual_receipt)
-        assert loaded==actual_receipt and plan["id"]==actual_receipt["plan_id"] and plan["plan_sha256"]==actual_receipt["plan_sha256"]
-        step=next(s for s in plan["method_plan"] if s["step_id"]==actual_receipt["step_id"])
-        assert step["method"]==actual_receipt["tool_name"] and step["method_parameters"]==actual_receipt["arguments"]
-        def execution_payload(document):
-            payload=deepcopy(document)
-            for key in ("id","created_at","review_status","plan_sha256","requirement_revision"):payload.pop(key,None)
-            for actual_step in payload["method_plan"]:actual_step.pop("plan_id",None)
-            return payload
-        expected_payload=execution_payload(plan)
-        expected_digest="sha256:"+hashlib.sha256(json.dumps(expected_payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
-        assert expected_digest==plan["plan_sha256"]==actual_receipt["plan_sha256"]
-        matched=[];prefix="sessions/"+sid+"/"
-        with use_agent_context(loop.context):artifacts=list_artifacts(sid)
-        for artifact in artifacts:
-            reference=str(artifact.get("path","")).replace("\\","/")
-            if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
-            path=cfg.sessions_resolved/sid/reference[len(prefix):];raw_bytes=path.read_bytes();candidate=json.loads(raw_bytes)
-            if candidate.get("id")!=actual_receipt["plan_id"] or candidate.get("plan_sha256")!=actual_receipt["plan_sha256"]:continue
-            assert "sha256:"+hashlib.sha256(raw_bytes).hexdigest()==artifact["sha256"]
-            actual_payload=execution_payload(candidate)
-            assert actual_payload==expected_payload
-            assert "sha256:"+hashlib.sha256(json.dumps(actual_payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()==candidate["plan_sha256"]==actual_receipt["plan_sha256"]
-            matched.append(dict(artifact=artifact,path=str(path),bytes_hex=raw_bytes.hex(),raw_sha256=hashlib.sha256(raw_bytes).hexdigest(),plan=candidate))
-        assert matched;plan_originals.extend(matched)
+            dispatch,proof=verified_dispatch_original(loop,actual_receipt)
+        assert loaded==actual_receipt
+        dispatch_originals.append(proof)
         detail=cfg.sessions_resolved/sid/actual_receipt["detail_ref"]["path"];detail_bytes=detail.read_bytes()
         assert "sha256:"+hashlib.sha256(detail_bytes).hexdigest()==actual_receipt["detail_ref"]["sha256"] and json.loads(detail_bytes)==result
-        identity=actual_receipt["data_identities"]["experiment"]
-        assert binding["data_identities"]["experiment"]==identity
-        assert any(origin.get("file_sha256")==ticket["sha256"] and origin.get("session_id")==sid for origin in identity.get("source_origins",[]))
-        return result,binding,plan,dict(path=str(detail),raw_sha256=hashlib.sha256(detail_bytes).hexdigest(),bytes_hex=detail_bytes.hex())
+        return result,binding,dispatch,dict(path=str(detail),raw_sha256=hashlib.sha256(detail_bytes).hexdigest(),bytes_hex=detail_bytes.hex())
     def inspect_product(claim,path,expected,result_receipt):
         basis=claim["basis_refs"][0]
         assert basis["receipt_id"]==result_receipt["id"] and basis["result_path"]==[path] and basis["data_identities"]==result_receipt["data_identities"]
@@ -122,14 +98,14 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     elif reverse:assert sum(r["required_change"] for r in rows)==pytest.approx(300)
     elif case=="numeric":assert sum(r["change"] for r in rows)==pytest.approx(10)
     else:assert sum(r["change"] for r in rows)==pytest.approx(110)
-    assert [name for name in model.calls if name!="tool_search"]==["start_analysis","what_if_simulation"]
+    assert [name for name in model.calls if name!="tool_search"]==["what_if_simulation"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="what_if_simulation")
-    raw,binding,plan,detail=inspect_receipt(receipt)
-    _s3_distribution_id_save("simulation_sensitivity_"+case+"_raw",dict(receipt=receipt,raw=raw,binding=binding,plan_originals=plan_originals,detail=detail,answer=answer,saved=saved,refreshed=refreshed))
+    raw,binding,dispatch,detail=inspect_receipt(receipt)
+    _s3_distribution_id_save("simulation_sensitivity_"+case+"_raw",dict(receipt=receipt,raw=raw,binding=binding,dispatch_originals=dispatch_originals,detail=detail,answer=answer,saved=saved,refreshed=refreshed))
     assert receipt["arguments"]==args and raw["scenario_parameters"]==params and raw["claim_ceiling"]=="arithmetic_scenario"
     source=pd.read_csv(io.BytesIO(data));basis={str(row.group):float(row.amount) for row in source.itertuples(index=False)}
     assert raw["basis_by_dimension"]==basis
@@ -168,7 +144,8 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
         assert all(not products_by_path[path]["target"].get("completion_gap") for path in ("baseline_total","target","gap"))
         coverage=[trace for trace in answer["render_trace"] if trace["kind"]=="request" and req["id"] in trace["requirement_ids"]]
         assert len(coverage)==1 and coverage[0]["disposition"]=="reject"
-        assert [(check["kind"],check["outcome"],check["support_refs"]) for check in coverage[0]["obligation_checks"]]==[("result","missing",[])]
+        assert coverage[0]['obligation_checks'] and all(check['outcome']=='missing' for check in coverage[0]['obligation_checks'])
+        assert set(ref for check in coverage[0]['obligation_checks'] for ref in check['support_refs'])<=set(published_refs(answer,'claim'))
     else:assert req["gap"] is None
     assert response.status_code==200 and not any(e=="error" for e,d in events)
     assert model is not auxiliary and manager.get(sid).client is model and manager.get(sid).auxiliary_llm_client is auxiliary
@@ -181,7 +158,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     markdown=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert markdown.is_file()
     markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
-    _s3_distribution_id_save("simulation_sensitivity_"+case+"_complete",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,plan_originals=plan_originals,detail=detail,independent_basis=basis,expected_rows=expected_rows,visible_products=visible_products,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))
+    _s3_distribution_id_save("simulation_sensitivity_"+case+"_complete",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,dispatch_originals=dispatch_originals,detail=detail,independent_basis=basis,expected_rows=expected_rows,visible_products=visible_products,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))
 
 
 def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engine):
@@ -194,7 +171,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     from data_agent.tools.report import export_assistant_reply
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import has_number,has_record,has_pair,visible_text,table_rows
     import numpy as np
@@ -204,42 +181,17 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     from data_agent.tools.registry import registry
     from data_agent.agent.context import get_current_context
     _,cfg=engine
-    plan_originals=[]
+    dispatch_originals=[]
     def inspect_receipt(actual_receipt):
         loop=manager.get(sid)
         with use_agent_context(loop.context):
             _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt["id"])
-            plan=load_execution_plan(loop.context,actual_receipt)
-        assert loaded==actual_receipt and plan["id"]==actual_receipt["plan_id"] and plan["plan_sha256"]==actual_receipt["plan_sha256"]
-        step=next(s for s in plan["method_plan"] if s["step_id"]==actual_receipt["step_id"])
-        assert step["method"]==actual_receipt["tool_name"] and step["method_parameters"]==actual_receipt["arguments"]
-        def execution_payload(document):
-            payload=deepcopy(document)
-            for key in ("id","created_at","review_status","plan_sha256","requirement_revision"):payload.pop(key,None)
-            for actual_step in payload["method_plan"]:actual_step.pop("plan_id",None)
-            return payload
-        expected_payload=execution_payload(plan)
-        expected_digest="sha256:"+hashlib.sha256(json.dumps(expected_payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
-        assert expected_digest==plan["plan_sha256"]==actual_receipt["plan_sha256"]
-        matched=[];prefix="sessions/"+sid+"/"
-        with use_agent_context(loop.context):artifacts=list_artifacts(sid)
-        for artifact in artifacts:
-            reference=str(artifact.get("path","")).replace("\\","/")
-            if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
-            path=cfg.sessions_resolved/sid/reference[len(prefix):];raw_bytes=path.read_bytes();candidate=json.loads(raw_bytes)
-            if candidate.get("id")!=actual_receipt["plan_id"] or candidate.get("plan_sha256")!=actual_receipt["plan_sha256"]:continue
-            assert "sha256:"+hashlib.sha256(raw_bytes).hexdigest()==artifact["sha256"]
-            actual_payload=execution_payload(candidate)
-            assert actual_payload==expected_payload
-            assert "sha256:"+hashlib.sha256(json.dumps(actual_payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()==candidate["plan_sha256"]==actual_receipt["plan_sha256"]
-            matched.append(dict(artifact=artifact,path=str(path),bytes_hex=raw_bytes.hex(),raw_sha256=hashlib.sha256(raw_bytes).hexdigest(),plan=candidate))
-        assert matched;plan_originals.extend(matched)
+            dispatch,proof=verified_dispatch_original(loop,actual_receipt)
+        assert loaded==actual_receipt
+        dispatch_originals.append(proof)
         detail=cfg.sessions_resolved/sid/actual_receipt["detail_ref"]["path"];detail_bytes=detail.read_bytes()
         assert "sha256:"+hashlib.sha256(detail_bytes).hexdigest()==actual_receipt["detail_ref"]["sha256"] and json.loads(detail_bytes)==result
-        identity=actual_receipt["data_identities"]["experiment"]
-        assert binding["data_identities"]["experiment"]==identity
-        assert any(origin.get("file_sha256")==ticket["sha256"] and origin.get("session_id")==sid for origin in identity.get("source_origins",[]))
-        return result,binding,plan,dict(path=str(detail),raw_sha256=hashlib.sha256(detail_bytes).hexdigest(),bytes_hex=detail_bytes.hex())
+        return result,binding,dispatch,dict(path=str(detail),raw_sha256=hashlib.sha256(detail_bytes).hexdigest(),bytes_hex=detail_bytes.hex())
     def inspect_product(claim,path,expected,result_receipt):
         basis=claim["basis_refs"][0]
         assert basis["receipt_id"]==result_receipt["id"] and basis["result_path"]==[path] and basis["data_identities"]==result_receipt["data_identities"]
@@ -297,15 +249,15 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     n=raw["effective_rows"];pred=raw["scenario_predictions"]
     assert raw["baseline"]==round(sum(pred["baseline"])/n,4) and raw["projected"]==round(sum(pred["projected"])/n,4)
     assert raw["model_identity"]["kind"]=="regression" and raw["model_reused"] is True
-    assert [name for name in model.calls if name!="tool_search"]==["start_analysis","regression_analysis","what_if_simulation"]
+    assert [name for name in model.calls if name!="tool_search"]==["regression_analysis","what_if_simulation"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
     loop=manager.get(sid);trained=next(r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="regression_analysis")
-    training,training_binding,training_plan,training_detail=inspect_receipt(trained)
-    actual,scenario_binding,scenario_plan,scenario_detail=inspect_receipt(receipt);assert actual==raw
-    _s3_distribution_id_save("simulation_model_raw",dict(training_receipt=trained,training=training,training_binding=training_binding,training_plan=training_plan,receipt=receipt,raw=raw,binding=scenario_binding,plan=scenario_plan,plan_originals=plan_originals,predict_calls=predict_calls,answer=answer,saved=saved,refreshed=refreshed))
+    training,training_binding,training_dispatch,training_detail=inspect_receipt(trained)
+    actual,scenario_binding,scenario_dispatch,scenario_detail=inspect_receipt(receipt);assert actual==raw
+    _s3_distribution_id_save("simulation_model_raw",dict(training_receipt=trained,training=training,training_binding=training_binding,training_dispatch=training_dispatch,receipt=receipt,raw=raw,binding=scenario_binding,dispatch=scenario_dispatch,dispatch_originals=dispatch_originals,predict_calls=predict_calls,answer=answer,saved=saved,refreshed=refreshed))
     assert trained["arguments"]==train[1] and receipt["arguments"]=={"name":"experiment","mode":"predict","target_col":"target","feature_changes":"{\"x\":10}"}
     source=pd.read_csv(io.BytesIO(data));assert len(source)==40 and source.columns.tolist()==["x","z","target"]
     X=source[["x","z"]].to_numpy(dtype=float);changed=X.copy();changed[:,0]=changed[:,0]*1.1
@@ -346,4 +298,4 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     markdown=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert markdown.is_file()
     markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
-    _s3_distribution_id_save("simulation_model_complete",dict(raw_hex=data.hex(),ticket=ticket,events=events,predict_calls=predict_calls,training_receipt=trained,training=training,training_binding=training_binding,training_plan=training_plan,training_detail=training_detail,receipt=receipt,raw=raw,binding=scenario_binding,plan=scenario_plan,detail=scenario_detail,plan_originals=plan_originals,model_metadata={key:deepcopy(value) for key,value in metadata.items() if not key.startswith("_")},expected=expected,baseline_mean_unrounded=baseline_mean,projected_mean_unrounded=projected_mean,impact_unrounded=impact,visible_products=visible_products,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,original_c15_owner_preserved=ml._classification_training_origin is original_c15_owner,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))
+    _s3_distribution_id_save("simulation_model_complete",dict(raw_hex=data.hex(),ticket=ticket,events=events,predict_calls=predict_calls,training_receipt=trained,training=training,training_binding=training_binding,training_dispatch=training_dispatch,training_detail=training_detail,receipt=receipt,raw=raw,binding=scenario_binding,dispatch=scenario_dispatch,detail=scenario_detail,dispatch_originals=dispatch_originals,model_metadata={key:deepcopy(value) for key,value in metadata.items() if not key.startswith("_")},expected=expected,baseline_mean_unrounded=baseline_mean,projected_mean_unrounded=projected_mean,impact_unrounded=impact,visible_products=visible_products,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,original_c15_owner_preserved=ml._classification_training_origin is original_c15_owner,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))

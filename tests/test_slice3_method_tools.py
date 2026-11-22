@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
+from tests.support.source_units import unit_request as request,external_source_write
+from tests.support.publication_runtime import native_tool_receipt
+
 from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -130,7 +134,7 @@ def test_f2_explicit_population_and_maturity_columns_reach_same_original_curve(e
                               "observed_through": 7 if cohort == 0 else 3}
                              for i, v in enumerate(observed, 1) for cohort in [0, 1]])
         columns = {"x_col": "day", "y_col": "retention"}
-    loop.context.workspace.add("f2", frame)
+    persist_original_data(loop,"f2", frame)
     args = {"name": "f2", "zero_values": policy, **columns}
     if weighted: args["weight_col"]="population"
     if maturity: args["mature_through_col"]="observed_through"
@@ -186,25 +190,24 @@ def test_f2_unknown_population_or_maturity_never_grants_weighted_observation(eng
     if fault == "negative_maturity": frame.loc[0,"observed_through"] = -1
     if fault == "nullable_maturity": frame["observed_through"]=pd.Series([pd.NA]+[7.]*6,dtype="Float64")
     if fault == "nullable_weight": frame["population"]=pd.Series([pd.NA]+[100.]*6,dtype="Float64")
-    loop.context.workspace.add("f2",frame)
+    persist_original_data(loop,"f2",frame)
     args = {"name":"f2","x_col":"day","y_col":"retention","zero_values":"keep",
             "weight_col":"population","mature_through_col":"observed_through"}
     if route == "direct": result = curve_fitting(**args)
     elif route == "registry": result = registry.execute("curve_fitting",args)
     else:
-        # This is the actual registry + captured execution-binding/receipt path.
-        binding=operation_effects.capture_execution_binding(loop, "curve_fitting",args)
-        result=registry.execute("curve_fitting",args)
-        rid=loop._record_turn_tool_result("curve_fitting",result.summary,args,"f2_bad",result.data,execution_binding=binding)
-        # An error receipt is retained for audit; it contains no computed product.
+        request(loop,"Reject unavailable population or maturity; do not manufacture observations.")
+        rid,data=native_tool_receipt(loop,"automatic","curve_fitting",args)
+        from data_agent.tools.registry import ToolResult
+        result=ToolResult(json.dumps(data,ensure_ascii=False))
+        assert not rid and not data.get("points")
     (tmp_path/"f2-rejected-input.json").write_text(json.dumps({"fault":fault,"route":route,
         "summary":result.summary,"data":result.data,"Provider":0},ensure_ascii=False),encoding="utf-8")
-    assert not result.data and any(x in result.summary for x in ["列不存在","无法"])
+    assert result.is_error and not result.data.get("points") and any(x in result.summary for x in ["列不存在","无法"])
 
 
 @pytest.mark.parametrize("fault", ["weight", "maturity", "receipt_weight", "receipt_maturity"])
 def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation(engine, fault, tmp_path, monkeypatch):
-    from tests.test_trusted_publication_runtime import request
     from tests.test_r3_comparison_host_claims import _tamper
     import hashlib
     from copy import deepcopy
@@ -218,7 +221,7 @@ def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation
             (tmp_path/'curve-fault-load-hits.json').write_text(json.dumps(hits,ensure_ascii=False,indent=2),encoding='utf-8')
         return loaded
     loop,cfg=engine
-    loop.context.workspace.add("f2",pd.DataFrame({"day":range(1,8),"retention":[.7,.5,.35,.25,.18,.12,.08],
+    persist_original_data(loop,"f2",pd.DataFrame({"day":range(1,8),"retention":[.7,.5,.35,.25,.18,.12,.08],
                                                "population":[100]*7,"other_population":[300]*7,
                                                "observed_through":[7]*7,"other_through":[8]*7}))
     params={"zero_values":"keep","curve_weight_col":"population","curve_mature_through_col":"observed_through"}
@@ -238,8 +241,9 @@ def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation
         _tamper(loop,cfg,rid,result)
     monkeypatch.setattr(native,'load_receipt_result',observed_reader)
     row=component_snapshot(loop).as_dict()["requirements"][0]
-    assert not row["claim_ids"] and row["gap"]["status"]=="failed"
-    assert ("result_contract_mismatch" if fault.startswith("receipt_") else "product_scope_mismatch") in row["gap"]["reason"]
+    assert not row["claim_ids"] and row["gap"]["status"]=="evidence_insufficient"
+    product_gaps=loop._publication_runtime.gaps
+    assert any(("result_contract_mismatch" if fault.startswith("receipt_") else "product_scope_mismatch") in gap["reason"] for gap in product_gaps)
 
     after_bytes=detail.read_bytes()
     assert hits and all(hit['result']==json.loads(after_bytes) for hit in hits)
@@ -265,7 +269,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
     from data_agent.agent.publication.products import read_products
     from data_agent.session.history import list_artifacts
     from tests.support.publication_runtime import published_refs
@@ -273,39 +277,24 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
     original_execute=registry.execute
     def observe_execute(name,params):
         if name=='curve_fitting':
-            context=get_current_context();plan=deepcopy(context.analysis_state.analysis_plan)
-            precalls.append(dict(arguments=deepcopy(params),plan=plan))
+            context=get_current_context();dispatch=observed_dispatch_original(context,name,params)
+            precalls.append(dict(arguments=deepcopy(params),dispatch=dispatch))
             (tmp_path/'curve-before-producer.json').write_text(json.dumps(precalls,ensure_ascii=False,indent=2),encoding='utf-8')
         return original_execute(name,params)
     monkeypatch.setattr(registry,'execute',observe_execute)
     def inspect_complete(actual_loop,actual_receipt,answer,saved_message,refreshed,exported,ticket):
         with use_agent_context(actual_loop.context):
             _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt['id'])
-            plan=load_execution_plan(actual_loop.context,actual_receipt)
+            dispatch=load_execution_binding(actual_loop.context,actual_receipt)
             available,_=read_products(actual_loop.context.analysis_state,actual_receipt)
             artifacts=list_artifacts(sid)
         assert loaded==actual_receipt and len(precalls)==1 and precalls[0]['arguments']==actual_receipt['arguments']
-        assert plan['id']==precalls[0]['plan']['id']==actual_receipt['plan_id']
-        assert plan['plan_sha256']==precalls[0]['plan']['plan_sha256']==actual_receipt['plan_sha256']
-        step=next(s for s in plan['method_plan'] if s['step_id']==actual_receipt['step_id'])
-        assert step['method']=='curve_fitting' and step['method_parameters']==actual_receipt['arguments']
-        def payload(document):
-            value=deepcopy(document)
-            for key in ('id','created_at','review_status','plan_sha256','requirement_revision'):value.pop(key,None)
-            for row in value['method_plan']:row.pop('plan_id',None)
-            return value
-        canonical=payload(plan)
-        assert canonical==payload(precalls[0]['plan'])
-        assert 'sha256:'+hashlib.sha256(json.dumps(canonical,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()==actual_receipt['plan_sha256']
-        plan_originals=[];prefix='sessions/'+sid+'/'
-        for artifact in artifacts:
-            ref=str(artifact.get('path','')).replace('\\','/')
-            if artifact.get('type')!='analysis_plan' or not ref.startswith(prefix+'analysis_flow/'):continue
-            path=cfg.sessions_resolved/sid/ref[len(prefix):];raw_plan=path.read_bytes();document=json.loads(raw_plan)
-            if document.get('id')!=actual_receipt['plan_id'] or document.get('plan_sha256')!=actual_receipt['plan_sha256']:continue
-            assert 'sha256:'+hashlib.sha256(raw_plan).hexdigest()==artifact['sha256'] and payload(document)==canonical
-            plan_originals.append(dict(artifact=artifact,path=str(path),raw_hex=raw_plan.hex(),raw_sha256=hashlib.sha256(raw_plan).hexdigest()))
-        assert plan_originals
+        original=precalls[0]['dispatch']
+        assert dispatch==original['binding']
+        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==actual_receipt['arguments']
+        assert actual_receipt['execution_binding_ref']['sha256']==original['sha256']
+        assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
+        dispatch_originals=[original]
         detail=cfg.sessions_resolved/sid/actual_receipt['detail_ref']['path'];raw_detail=detail.read_bytes()
         assert 'sha256:'+hashlib.sha256(raw_detail).hexdigest()==actual_receipt['detail_ref']['sha256'] and json.loads(raw_detail)==result
         assert binding['data_identities']==actual_receipt['data_identities']
@@ -373,7 +362,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
         assert exported['status']=='exported' and exported['format']=='markdown'
         markdown=cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
         assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,plan_originals=plan_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
+        (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
     values=[.7,.5,.35,.25,.18,.12,.08]
     if layout=="wide":
         frame=pd.DataFrame({"population":[100,300],"observed_through":[7,3],**{"D"+str(i):[v,0. if i>3 or i==2 else v/2] for i,v in enumerate(values,1)}})
@@ -435,10 +424,11 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
             assert fit['r_squared']==pytest.approx(1-sse/sum((y-sum(expected)/7)**2 for y in expected),abs=1e-8)
             assert fit['max_abs_residual']==pytest.approx(max(abs(y-hat) for y,hat in zip(expected,predicted)),abs=1e-9)
     assert '实际观测 x 范围：1 至 7' in body
-    assert [c for c in model.calls if c!='tool_search']==['start_analysis','curve_fitting'] and auxiliary.audit_calls==1
+    assert [c for c in model.calls if c!='tool_search']==['curve_fitting'] and auxiliary.audit_calls==1
     assert not any(e=='confirmation_required' for e,d in events)
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting')
-    assert receipt['required_delivery_ids'] and receipt['step_id'] and receipt['tool_name']=='curve_fitting'
+    dispatch,_=verified_dispatch_original(manager.get(sid),receipt)
+    assert dispatch['method']=='curve_fitting' and dispatch['input_data_identities']==receipt['data_identities']
     assert len([m for m in refreshed['messages'] if m.get('answer_ref')==msg['answer_ref']])==1
     with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,body,'md')
     assert exported['status']=='exported'
@@ -453,7 +443,7 @@ def test_f2_retention_forecast_requires_actual_ordered_holdout_not_consent(engin
     from data_agent.tools.ml import forecast
     loop,_=engine;n=24 if enough else 7
     frame=pd.DataFrame({"date":pd.date_range("2026-09-01",periods=n),"retention":[.8-.01*i for i in range(n)]})
-    loop.context.workspace.add("f2",frame)
+    persist_original_data(loop,"f2",frame)
     args={"name":"f2","target_col":"retention","date_col":"date","periods":6,"method":"auto"}
     if route=="direct":result=json.loads(forecast(**args))
     elif route=="registry":
@@ -517,12 +507,12 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(eng
 
 def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(engine, tmp_path):
     import hashlib,math
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop,cfg=engine;source=Path("reference/test_doc/游戏B留存.xlsx");frame=pd.read_excel(source)
-    loop.context.workspace.add("f2",frame)
+    persist_original_data(loop,"f2",frame)
     columns=[c for c in frame.columns if c.endswith("天后")]
     specs=[{"kind":kind,"scope":{"datasets":["f2"],"metrics":columns,"parameters":dict(zero_values="exclude",**({"curve_weight_col":"日新增"} if weighted else {}))}} for weighted in [False,True] for kind in ["series","fit"]]
     request(loop,"比较原聚合留存十个日龄的普通均值及按日新增人数加权均值，保留三族公式、逐点残差、观测范围与未知零值/成熟度边界。",specs)
@@ -564,7 +554,7 @@ def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(e
 @pytest.mark.parametrize("route", ["direct", "registry", "automatic"])
 @pytest.mark.parametrize("case", ["known_unit", "sensitivity"])
 def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engine, tmp_path, route, case):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.contracts import encode
     loop,_=engine
     if case=="known_unit":
@@ -577,19 +567,11 @@ def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engi
         content="比较普通均值与按日新增人数加权均值的留存口径敏感性，单独交付全部十个日龄中的最大绝对差；不预测。"
         specs=[{"kind":kind,"scope":{"datasets":["f2"],"metrics":columns,**({"quantity":"difference"} if kind=="measurement" else {}),"parameters":{"zero_values":"exclude","curve_weight_col":"日新增","curve_compare_weights":True,"curve_output":output}}} for kind,output in [("table","sensitivity"),("measurement","max_absolute_difference")]]
         args={"name":"f2","series_columns":','.join(columns),"zero_values":"exclude","compare_weights":True}
-    loop.context.workspace.add('f2',frame);request(loop,content,specs)
+    persist_original_data(loop,'f2',frame);request(loop,content,specs)
     receipts=[]
     for weighted in ([False] if case=="known_unit" else [True]):
         values=dict(args,**({'weight_col':'日新增'} if weighted else {}))
-        if route=="automatic":rid,result=execute(loop,'curve_fitting',values)
-        else:
-            # Explicit kernel fixture binding before execution; not a normal-chain proof.
-            binding=operation_effects.capture_execution_binding(loop, 'curve_fitting',values)
-            plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0]
-            binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
-            call=curve_fitting(**values) if route=='direct' else registry.execute('curve_fitting',values)
-            result=call.data or json.loads(call.summary)
-            rid=loop._record_turn_tool_result('curve_fitting',call.summary,values,'f2_original_'+str(weighted),result,execution_binding=binding)
+        rid,result=native_tool_receipt(loop,route,'curve_fitting',values)
         receipts.append({'id':rid,'result':result})
     snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/'f2-original-boundary.json').write_text(json.dumps({'case':case,'route':route,'content':content,'receipts':receipts,'snapshot':host,'body':body,'error':error,'Provider':0,'remote_MCP':0,'level':'kernel;not normal app'},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -607,7 +589,6 @@ def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engi
 
 @pytest.mark.parametrize("case", ["undeclared","other_field","other_object","confirmed_match","confirmed_conflict"])
 def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmation(engine, tmp_path, case):
-    from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
@@ -615,7 +596,7 @@ def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmatio
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     loop,cfg=engine;frame=pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1],'other':[.9]*7})
-    loop.context.workspace.add('f2',frame);loop.context.workspace.add('other',frame)
+    persist_original_data(loop,'f2',frame);persist_original_data(loop,'other',frame)
     scale='percentage_points' if case=='confirmed_conflict' else 'fraction'
     params={'zero_values':'keep',**({} if case=='undeclared' else {'curve_value_scale':scale})}
     scope={'datasets':['other' if case=='other_object' else 'f2'],'metrics':['other' if case=='other_field' else 'retention'],'parameters':params}
@@ -641,7 +622,6 @@ def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmatio
 
 @pytest.mark.parametrize("fault", ["max","ordinary","weighted","age","count","weight","strategy","scale_parameter","comparison_parameter"])
 def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(engine, fault, tmp_path, monkeypatch):
-    from tests.test_trusted_publication_runtime import request
     from tests.test_r3_comparison_host_claims import _tamper
     import hashlib
     from copy import deepcopy
@@ -654,7 +634,7 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
             hits.append(dict(receipt=deepcopy(loaded[1]),result=deepcopy(loaded[2]),binding=deepcopy(loaded[3])))
             (tmp_path/'curve-fault-load-hits.json').write_text(json.dumps(hits,ensure_ascii=False,indent=2),encoding='utf-8')
         return loaded
-    loop,cfg=engine;loop.context.workspace.add('f2',pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1],'population':[100]*7}))
+    loop,cfg=engine;persist_original_data(loop,'f2',pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1],'population':[100]*7}))
     params={'zero_values':'keep','curve_weight_col':'population','curve_compare_weights':True,'curve_output':'sensitivity','curve_value_scale':'fraction'}
     request(loop,'交付同一原留存观测的普通/人数加权敏感性比较。',{'kind':'table','scope':{'datasets':['f2'],'metrics':['retention'],'parameters':params}})
     rid,result=execute(loop,'curve_fitting',{'name':'f2','x_col':'day','y_col':'retention','zero_values':'keep','weight_col':'population','compare_weights':True,'value_scale':'fraction'})
@@ -677,7 +657,8 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
     _tamper(loop,cfg,rid,result)
     monkeypatch.setattr(native,'load_receipt_result',observed_reader)
     row=component_snapshot(loop).as_dict()['requirements'][0]
-    assert not row['claim_ids'] and row['gap']['status']=='failed' and 'result_contract_mismatch' in row['gap']['reason']
+    assert not row['claim_ids'] and row['gap']['status']=='evidence_insufficient'
+    assert any('result_contract_mismatch' in gap['reason'] for gap in loop._publication_runtime.gaps)
 
     after_bytes=detail.read_bytes()
     assert hits and all(hit['result']==json.loads(after_bytes) for hit in hits)
@@ -688,9 +669,8 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
 
 def test_f2_sensitivity_uses_one_filter_and_does_not_repeat_fits(engine,monkeypatch):
     from data_agent.tools import curve_fitting as module
-    from tests.test_trusted_publication_runtime import request
     loop,_=engine
-    loop.context.workspace.add('f2',pd.DataFrame([{'day':i,'retention':.7/i if c==0 else 0.,'population':100 if c==0 else 300,'through':7 if c==0 else 3} for i in range(1,8) for c in [0,1]]))
+    persist_original_data(loop,'f2',pd.DataFrame([{'day':i,'retention':.7/i if c==0 else 0.,'population':100 if c==0 else 300,'through':7 if c==0 else 3} for i in range(1,8) for c in [0,1]]))
     params={'zero_values':'keep','curve_weight_col':'population','curve_mature_through_col':'through','curve_compare_weights':True,'curve_output':'sensitivity'}
     request(loop,'按相同成熟及零值记录比较两种均值。',{'kind':'table','scope':{'datasets':['f2'],'metrics':['retention'],'parameters':params}})
     original=module._fit;calls=[]
@@ -722,7 +702,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_plan
+    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
     from data_agent.agent.publication.products import read_products
     from data_agent.session.history import list_artifacts
     from tests.support.publication_runtime import published_refs
@@ -730,39 +710,24 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
     original_execute=registry.execute
     def observe_execute(name,params):
         if name=='curve_fitting':
-            context=get_current_context();plan=deepcopy(context.analysis_state.analysis_plan)
-            precalls.append(dict(arguments=deepcopy(params),plan=plan))
+            context=get_current_context();dispatch=observed_dispatch_original(context,name,params)
+            precalls.append(dict(arguments=deepcopy(params),dispatch=dispatch))
             (tmp_path/'curve-before-producer.json').write_text(json.dumps(precalls,ensure_ascii=False,indent=2),encoding='utf-8')
         return original_execute(name,params)
     monkeypatch.setattr(registry,'execute',observe_execute)
     def inspect_complete(actual_loop,actual_receipt,answer,saved_message,refreshed,exported,ticket):
         with use_agent_context(actual_loop.context):
             _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt['id'])
-            plan=load_execution_plan(actual_loop.context,actual_receipt)
+            dispatch=load_execution_binding(actual_loop.context,actual_receipt)
             available,_=read_products(actual_loop.context.analysis_state,actual_receipt)
             artifacts=list_artifacts(sid)
         assert loaded==actual_receipt and len(precalls)==1 and precalls[0]['arguments']==actual_receipt['arguments']
-        assert plan['id']==precalls[0]['plan']['id']==actual_receipt['plan_id']
-        assert plan['plan_sha256']==precalls[0]['plan']['plan_sha256']==actual_receipt['plan_sha256']
-        step=next(s for s in plan['method_plan'] if s['step_id']==actual_receipt['step_id'])
-        assert step['method']=='curve_fitting' and step['method_parameters']==actual_receipt['arguments']
-        def payload(document):
-            value=deepcopy(document)
-            for key in ('id','created_at','review_status','plan_sha256','requirement_revision'):value.pop(key,None)
-            for row in value['method_plan']:row.pop('plan_id',None)
-            return value
-        canonical=payload(plan)
-        assert canonical==payload(precalls[0]['plan'])
-        assert 'sha256:'+hashlib.sha256(json.dumps(canonical,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()==actual_receipt['plan_sha256']
-        plan_originals=[];prefix='sessions/'+sid+'/'
-        for artifact in artifacts:
-            ref=str(artifact.get('path','')).replace('\\','/')
-            if artifact.get('type')!='analysis_plan' or not ref.startswith(prefix+'analysis_flow/'):continue
-            path=cfg.sessions_resolved/sid/ref[len(prefix):];raw_plan=path.read_bytes();document=json.loads(raw_plan)
-            if document.get('id')!=actual_receipt['plan_id'] or document.get('plan_sha256')!=actual_receipt['plan_sha256']:continue
-            assert 'sha256:'+hashlib.sha256(raw_plan).hexdigest()==artifact['sha256'] and payload(document)==canonical
-            plan_originals.append(dict(artifact=artifact,path=str(path),raw_hex=raw_plan.hex(),raw_sha256=hashlib.sha256(raw_plan).hexdigest()))
-        assert plan_originals
+        original=precalls[0]['dispatch']
+        assert dispatch==original['binding']
+        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==actual_receipt['arguments']
+        assert actual_receipt['execution_binding_ref']['sha256']==original['sha256']
+        assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
+        dispatch_originals=[original]
         detail=cfg.sessions_resolved/sid/actual_receipt['detail_ref']['path'];raw_detail=detail.read_bytes()
         assert 'sha256:'+hashlib.sha256(raw_detail).hexdigest()==actual_receipt['detail_ref']['sha256'] and json.loads(raw_detail)==result
         assert binding['data_identities']==actual_receipt['data_identities']
@@ -835,7 +800,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
         assert exported['status']=='exported' and exported['format']=='markdown'
         markdown=cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
         assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,plan_originals=plan_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
+        (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='sensitivity':
         source=Path('reference/test_doc/游戏B留存.xlsx');frame=pd.read_excel(source);columns=[c for c in frame if c.endswith('天后')]
         content='分析上传原聚合留存，将其命名为f2；按日新增人数比较普通与人数加权均值，报告D1/D7及全部十个日龄的最大绝对口径敏感性差和日龄；零值exclude只是计算口径，不推断未到期，不外推。'
@@ -881,7 +846,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
         assert ('10%' if case=='fraction' else '0.1%') in body and '原值 0.1' in body and '源单位未独立核定' in body
         assert 'D30缺少' in body and '不能提供D30预测数值' in body and auxiliary.audit_calls==1
         assert not any(c['basis_refs'][0]['result_path']==['scenarios'] for c in claims)
-    assert [c for c in model.calls if c!='tool_search']==['start_analysis','curve_fitting']
+    assert [c for c in model.calls if c!='tool_search']==['curve_fitting']
     assert len([m for m in refreshed['messages'] if m.get('answer_ref')==msg['answer_ref']])==1
     with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,body,'md')
     assert exported['status']=='exported' and body in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
@@ -899,7 +864,6 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
 @pytest.mark.parametrize('mixed',[False,True])
 def test_f2_sensitivity_window_dependency_is_host_proved_across_entrypoints(engine,tmp_path,interface,mixed):
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate,bind_confirmation_candidate
-    from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;source=Path('reference/test_doc/游戏B留存.xlsx');frame=pd.read_excel(source)
     path=cfg.workspace_resolved/'inbox'/'f2.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
     execute(loop,'load_data',{'source':'f2.csv','name':'f2'})
@@ -926,31 +890,17 @@ def _i10_input():
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from data_agent.tools.eda import cohort_analysis
     loop,_=engine;frame,columns,specs=_i10_input();_joint_trust_original(loop,"retention",frame)
     request(loop,"同时拟合聚合留存曲线和计算个人留存；未提供用户ID及事件时间，不能把聚合拟合宣称为个人留存。",specs)
     args={"name":"retention","series_columns":",".join(columns),"zero_values":"keep"}
-    if route=="automatic":
-        _,curve=execute(loop,"curve_fitting",args)
-        cohort_args={"name":"retention","user_col":"user_id","time_col":"event_time"}
-        binding=operation_effects.capture_execution_binding(loop, "cohort_analysis",cohort_args)
-        rejected=registry.execute("cohort_analysis",cohort_args);cohort=rejected.data or json.loads(rejected.summary)
-        # The original two absent columns reach the actual cohort entry, not
-        # an earlier frame/permission failure or a generic execution exception.
-        assert {'user_id', 'event_time'}.isdisjoint(frame.columns)
-        assert cohort == {'error': '列不存在：user_id, event_time',
-            'error_type': 'column_missing', 'code': 'column_missing',
-            'path': ['user_col'], 'phase': 'execution', 'fault_scope': 'call',
-            'recoverability': 'correct_proposal'}
-        assert not loop._record_turn_tool_result("cohort_analysis",rejected.summary,cohort_args,"i10_actual_rejection",cohort,execution_binding=binding)
-    else:
-        # Keep the same actual interface, with a predispatch formal binding.
-        binding=operation_effects.capture_execution_binding(loop, "curve_fitting",args);plan=loop.context.analysis_state.analysis_plan;step=plan["method_plan"][0]
-        binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=step["step_id"],requirement_ids=step["requirement_ids"],required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
-        call=curve_fitting(**args) if route=="direct" else registry.execute("curve_fitting",args);curve=call.data
-        loop._record_turn_tool_result("curve_fitting",call.summary,args,"i10_curve",curve,execution_binding=binding)
-        cohort=cohort_analysis("retention","user_id","event_time") if route=="direct" else registry.execute("cohort_analysis",{"name":"retention","user_col":"user_id","time_col":"event_time"}).summary
+    _,curve=native_tool_receipt(loop,route,"curve_fitting",args)
+    cohort_args={"name":"retention","user_col":"user_id","time_col":"event_time"}
+    rid,cohort=native_tool_receipt(loop,route,"cohort_analysis",cohort_args)
+    assert {'user_id','event_time'}.isdisjoint(frame.columns)
+    assert not rid and cohort['code']=='column_missing' and cohort['phase']=='execution'
+    assert cohort['path']==['user_col'] and 'user_id, event_time' in cohort['error']
     snapshot=component_snapshot(loop);host=snapshot.as_dict();body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
     (tmp_path/"i10-cross.json").write_text(json.dumps({"route":route,"curve":curve,"cohort":cohort,"host":host,"body":body,"error":error,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert [point["y"] for point in curve["points"]]==pytest.approx([.6,.45,.3,.225,.15,.1125,.075])
@@ -968,15 +918,17 @@ def test_original_i10_normal_actual_aggregate_fit_and_personal_gap_same_answer(e
     assert answer["requirement_outcomes"][0]["status"]=="partial"
     req=answer["source_snapshot"]["requirements"][0];owned=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req.get("context_claim_ids",req["claim_ids"])]
     assert owned and all(c["basis_refs"][0]["tool_name"]=="curve_fitting" for c in owned)
-    assert "个人留存" in answer["body"] and [n for n in model.calls if n not in {"tool_search","load_data"}]==["start_analysis","curve_fitting","cohort_analysis"]
-    assert loop.context.analysis_state.analysis_plan["method_plan"][0]["required_deliveries"]
+    assert "个人留存" in answer["body"] and [n for n in model.calls if n not in {"tool_search","load_data"}]==["curve_fitting","cohort_analysis"]
+    receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
+    dispatch,_=verified_dispatch_original(loop,receipt)
+    assert dispatch['method_parameters']['series_columns']==','.join(columns)
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['zero_rows','no_numeric','selected_no_numeric'])
 def test_correlation_named_empty_numeric_branches_return_error_without_matrix(engine,tmp_path,route,case):
     loop,_=engine;frame=pd.DataFrame({'x':pd.Series(dtype=float)}) if case=='zero_rows' else pd.DataFrame({'category':['a','b']}) if case=='no_numeric' else pd.DataFrame({'x':[1,2],'category':['a','b']})
-    loop.context.workspace.add('corr_empty',frame);args={'name':'corr_empty','columns':'category' if case=='selected_no_numeric' else ''}
+    persist_original_data(loop,'corr_empty',frame);args={'name':'corr_empty','columns':'category' if case=='selected_no_numeric' else ''}
     call=registry.get('correlation_analysis').func(**args) if route=='direct' else registry.execute('correlation_analysis',args)
     text=call if isinstance(call,str) else call.summary
     (tmp_path/'correlation-empty.json').write_text(json.dumps(dict(case=case,route=route,text=text,Provider=0),ensure_ascii=False),encoding='utf-8')
@@ -992,7 +944,7 @@ def test_correlation_named_all_pairs_and_strength_boundaries_use_independent_ora
     from tests.support.native_method_cases import _correlation_oracle
     loop,_=engine;x=[-3.,-2.,-1.,1.,2.,3.];z=[1.,-1.,0.,0.,-1.,1.];xn=math.sqrt(sum(v*v for v in x));zn=2.
     frame=pd.DataFrame({'x':x,**{str(r):[r*a/xn+math.sqrt(1-r*r)*b/zn for a,b in zip(x,z)] for r in [.3,.3001,.5,.5001,.7,.7001,-.7,-.7001,.2]},'constant':[7.]*6})
-    loop.context.workspace.add('corr_thresholds',frame);args={'name':'corr_thresholds','method':method}
+    persist_original_data(loop,'corr_thresholds',frame);args={'name':'corr_thresholds','method':method}
     call=registry.get('correlation_analysis').func(**args) if route=='direct' else registry.execute('correlation_analysis',args);result=json.loads(call if isinstance(call,str) else call.summary)
     expected=[];names=list(frame)
     for i,a in enumerate(names):

@@ -17,7 +17,7 @@ NECESSARY_SCOPE_SPEC = 'necessary_scope.v2'
 
 def necessary_scope_schema():
     """An intent proposal, never an execution plan or a producer declaration."""
-    from data_agent.agent.analysis_plan_contracts import business_scope_schema
+    from data_agent.agent.delivery_contracts import business_scope_schema
     scope=business_scope_schema()
     scope['properties']={k:v for k,v in scope['properties'].items() if k in {'datasets','metrics','quantity','parameters'}}
     business_parameters={'period_a','period_b','start_date','end_date','filters','window_days','x_start','x_end',
@@ -135,7 +135,7 @@ def _preserve_explicit_comparison_windows(original, choices):
 def propose_necessary_scope(loop, frame, proposal, *, effective=None):
     """Resolve only the offered original spans; a valid proposal grants nothing."""
     from jsonschema import Draft202012Validator
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
     if isinstance(proposal, str):
@@ -207,6 +207,8 @@ def propose_necessary_scope(loop, frame, proposal, *, effective=None):
     return payload
 
 def necessary_scope_binding_version(binding):
+    # Named amendments also freeze their existing storage permission roots.
+    fields(binding, {'session_id','project_name','proposal_sha256','objects','business_changes'}, {'permission'})
     # The complete change prefix is replay provenance, not a grant that an
     # unrelated object change can invalidate every decision in this business.
     return digest(encode({k:v for k,v in binding.items() if k!='business_changes'}))
@@ -322,31 +324,6 @@ def _validate_necessary_replacement_set(requirements,results):
         if len(current)+sum(deltas.get(r['need_id'],0) for r in current)>32:
             raise ContractError('necessary_scope_choices','更替后原必要范围超过32项；不得落卡后截断或丢弃兄弟项。')
 
-METADATA_SCOPE_AUTHORITY = 'necessary_scope_metadata_authority.v1'
-
-
-def _validate_metadata_scope_authority(authority, payload, objects):
-    """Pure historical shape, not current authorization or a new need grant."""
-    fields(authority, {'schema', 'request_id', 'business_requirement_id', 'plan_id',
-        'task_closure_sha256', 'scope_sha256', 'authorization_sha256', 'source_receipts'})
-    if (authority['schema'] != METADATA_SCOPE_AUTHORITY
-            or authority['request_id'] != payload['request_source']['source_message_ref']
-            or authority['business_requirement_id'] != payload['business_requirement_id']
-            or set(authority['source_receipts']) != set(objects)):
-        raise ContractError('necessary_scope_authority', '原元数据范围许可身份不可核。')
-    for key in ('plan_id', 'task_closure_sha256', 'scope_sha256', 'authorization_sha256'):
-        text(authority[key])
-    for receipts in authority['source_receipts'].values():
-        if not isinstance(receipts, list) or not receipts or len(receipts) > 2048:
-            raise ContractError('necessary_scope_authority', '原元数据许可缺少有界真实回执。')
-        for receipt in receipts:
-            fields(receipt, {'receipt_id', 'detail_ref', 'result_sha256'})
-            fields(receipt['detail_ref'], {'path', 'sha256'})
-            for value in (receipt['receipt_id'], receipt['result_sha256'],
-                          receipt['detail_ref']['path'], receipt['detail_ref']['sha256']):
-                text(value)
-
-
 def confirmed_scope_requirements(state, history, records, *, resolution_order=None):
     """Pure view of original requirements from durable, exact user choices.
 
@@ -380,8 +357,6 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
                 or necessary_scope_binding_version(binding) != record.data_version
                 or digest(encode(payload)) != binding.get('proposal_sha256')):
             raise ContractError('necessary_scope_identity','原范围确认身份不可核。')
-        if 'metadata_authority' in binding:
-            _validate_metadata_scope_authority(binding['metadata_authority'], payload, binding['objects'])
         root=by_id.get(payload.get('requirement_id'))
         owner,request_owned=_necessary_scope_owner(state,root,payload.get('business_requirement_id'))
         if owner is None:continue
@@ -556,7 +531,7 @@ def _project_request_obligations(requirements):
     This is the existing normalized read view. Stored original proposals, old
     receipts and AcceptedAnswer bytes stay unchanged, just like original cards.
     """
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    from data_agent.agent.delivery_contracts import normalize_delivery
     by_id={r['id']:r for r in requirements}
     by_request={r['source_message_ref']:r for r in requirements if r.get('request_root')}
     for root in requirements:
@@ -602,7 +577,7 @@ def _project_request_obligations(requirements):
     return requirements
 
 def validate_confirmed_necessary_scope(value):
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     fields(value,{'requirement_id','business_requirement_id','request_source','results','explicit_limits',
                   'confirmation_id','response_id','scope_changes'})
     for key in ('requirement_id','business_requirement_id','confirmation_id','response_id'):text(value[key])
@@ -724,6 +699,7 @@ def selected_business_task(root, binding, task_id=None):
 
 def receipt_input_identities(receipt):
     """Read the original pre-execution input binding, not produced objects."""
+    if 'input_data_identities' in receipt:return receipt['input_data_identities']
     operation = receipt.get('operation_binding', {})
     if 'source_data_identities' in operation:
         return operation['source_data_identities']
@@ -783,7 +759,7 @@ def independent_continuation(root, owner, *, proposed=False):
 
 def qualify_continued_measurements(loop, root, owner, proposals, *, proposed_calls=()):
     """Bind a continuation's proposed results to that business's live sources."""
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     if not isinstance(proposals, list) or not 1 <= len(proposals) <= 32:
         raise ContractError('business_obligations', '续用义务提议必须为有界清单。', recoverability='correct_proposal')
     proposals=_obligation_anchors(root,{'datasets':list(owner.get('source_data_identities',{})),
@@ -819,10 +795,11 @@ def qualify_continued_measurements(loop, root, owner, proposals, *, proposed_cal
         bindings.setdefault(dataset, {'filename':dataset, 'measurements':[]})['measurements'].append(measure)
     return {'source_data_identities': identities, 'bindings': bindings}, declared
 
-def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=None):
+def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=None, _memo=None):
     """Current business/source membership, separate from product-byte proof."""
     if receipt.get('exploration_only') or receipt.get('id') in _seen or len(_seen)>=64:return False
     seen=_seen | {receipt.get('id')}
+    memo={} if _memo is None else _memo
     by_id = {r['id']: r for r in getattr(state, 'business_roots', state.answer_requirements)}
     original=receipt.get('request_requirement_id')
     if business_id is not None and not original:
@@ -850,40 +827,42 @@ def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=N
         expected = business.get('source_data_identities', {})
         sources = receipt_input_identities(receipt)
         stale = business.get('source_binding', {}).get('stale_source_dependencies', {}).get('datasets', [])
-        if not set(stale).intersection(receipt.get('data_identities', {})) and (not expected or all(
-                business_input_current(state,business,n,identity,_seen=seen) for n,identity in sources.items())):
+        from data_agent.agent.operation_contracts import INPUT_OPERATIONS
+        if receipt.get('tool_name') in INPUT_OPERATIONS:
+            # Inputs have no dataset read predecessors. Only an actual write
+            # matching a currently bound business source can anchor descendants;
+            # a retired input cannot rejoin through an empty predecessor set.
+            current_inputs=not expected or any(receipt.get('data_identities',{}).get(name)==identity
+                for name,identity in expected.items())
+        else:
+            current_inputs=not expected or all(business_input_current(state,business,n,identity,
+                _seen=seen,_memo=memo) for n,identity in sources.items())
+        if not set(stale).intersection(receipt.get('data_identities', {})) and current_inputs:
             return True
     return False
 
-def business_input_current(state, business, name, identity, _seen=frozenset()):
+def business_input_current(state, business, name, identity, _seen=frozenset(), *, _memo=None):
     """Original sources or proved products of this same business, never a new source grant."""
+    memo={} if _memo is None else _memo
+    key=(business['id'],name,encode(identity))
+    if key in memo:return True
     expected=business.get('source_data_identities', {}).get(name)
     if expected and identity and all(expected.get(k)==identity.get(k) for k in ('version_id','fingerprint')):
+        memo[key]=True
         return True
     members = {r['id'] for r in state.answer_requirements
         if r.get('business_requirement_id') == business['id']}
-    return any(identity and receipt.get('data_identities', {}).get(name) == identity
+    current=any(identity and receipt.get('data_identities', {}).get(name) == identity
         and receipt_input_identities(receipt).get(name) != identity
         and members.intersection(receipt.get('requirement_ids', []))
         and (not any(r.get('business_continuation') for r in state.answer_requirements
                      if r['id'] == receipt.get('request_requirement_id'))
              or business['id'] in {d['requirement_id'] for d in receipt.get('execution_deliveries', [])})
-        and business_receipt_current(state, receipt, _seen, business_id=business['id'])
+        and business_receipt_current(state, receipt, _seen, business_id=business['id'],_memo=memo)
         for receipt in state.tool_receipts)
 
-def plan_business_inputs(state, plan, workspace):
-    """Project current business membership without changing raw step inputs.
-
-    Admission and live plan readers use the same original-source/actual-child
-    proof. Synthesis may consume receipt metadata about an original source
-    while its raw dataset_inputs stays empty.
-    """
-    names = {name for step in plan.get('method_plan', [])
-             for name in step.get('dataset_inputs', [])}
-    return {root['id']: {name for name in names | set(root.get('source_data_identities', {}))
-        if business_input_current(state, root, name, workspace._publication_data_identity(name))}
-        for root in state.answer_requirements if root.get('request_root')
-        and root.get('business_requirement_id') == root['id']}
+    if current:memo[key]=True
+    return current
 
 
 def require_business_effects(requirement, effects):
@@ -976,7 +955,7 @@ def verify_scope_amendment_targets(requirements, payload):
 
 def propose_scope_amendment(loop,frame,proposal,*,history=None,validate_target=True):
     from jsonschema import Draft202012Validator
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
     errors=list(Draft202012Validator(scope_amendment_schema()).iter_errors(proposal))
@@ -1050,7 +1029,7 @@ def _project_scope_amendments(state, history, requirements, records, order, *, o
     """Pure replay of actual selected deltas; never close the whole old scope."""
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.config import get_config
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     staged=deepcopy(requirements);by_id={r['id']:r for r in staged};grouped={};chosen={}
     if len(by_id) != len(staged):
         raise ContractError('scope_amendment_ownership','真实具名必要项的原所有者身份重复。')
@@ -1181,7 +1160,7 @@ def _project_scope_amendments(state, history, requirements, records, order, *, o
 def validate_scope_amendment_view(entries):
     if not isinstance(entries,list) or len(entries)>32:
         raise ContractError('scope_amendment_shape','具名变更投影必须有界。')
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     for entry in entries:
         fields(entry,{'original','change_source','before','after','confirmation_id','response_id',
                       'full_scope_confirmed','owner_requirement_id','effective_after'})
@@ -1563,7 +1542,7 @@ def _obligation_anchors(root,arguments,proposed_calls):
 
 def _declared_business_obligations(loop, root, arguments, proposed_calls):
     """Bind proposed missing meaning to the original, never to chosen products."""
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery, OPEN_KINDS
+    from data_agent.agent.delivery_contracts import normalize_delivery, OPEN_KINDS
     proposed_calls=[call if isinstance(call,dict) else {'id':call.id,'name':call.name,'arguments':call.arguments}
                     for call in proposed_calls]
     declared = []
@@ -2357,12 +2336,10 @@ def original_analysis_clauses(root, name, *, request_text=None):
             clause) and (count == 2 or '合并' not in clause)]
     return current_set
 
-def upload_input_requested(root, name, action, target=None):
+def upload_input_requested(root, name, action, target=None, *, require_positive=True):
     """Verify the original attachment operand and, for a new alias, its name."""
     uploads = root.get('request_upload_sources', {})
     filename = uploads[name]['filename']
-    if action == 'read_file':
-        return bool(original_analysis_clauses(root, name))
     operand = _attachment_operand(_source_operand(filename), implicit=len(uploads) == 1)
     original = _owned_request_context._without_upload_footer(root['original_text'], uploads)
     aliases = _named_upload_alias_clauses(original, uploads)
@@ -2372,7 +2349,7 @@ def upload_input_requested(root, name, action, target=None):
         return False
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
-    if action == 'load_data':
+    if action in {'load_data','read_file'}:
         from data_agent.agent.request_language import affirmative_operation
         input_action = r'(?:读取|加载|载入|导入)'
         input_operand = (r'(?:' + _attachment_operand(_source_operand(filename),implicit=True)
@@ -2383,6 +2360,11 @@ def upload_input_requested(root, name, action, target=None):
                for clause in _DIRECTIVE_CLAUSES.finditer(original)
                for action in denied.finditer(clause[0])):
             return False
+        if not require_positive:
+            bound=_positional_alias_binding(original,uploads)
+            if bound is None and re.match(_REQUEST+r'第',original):return False
+            return not (bound is not None and target and bound.get(target)!=name)
+        if action=='read_file':return bool(original_analysis_clauses(root,name))
         if any(source==name and alias==target for source,alias,_ in _named_upload_alias_clauses(original,uploads)):
             return True  # Exact alias input; analysis prohibitions own only analysis.
         if (len(uploads)==1 and target and re.fullmatch(_REQUEST
@@ -2562,7 +2544,8 @@ def _confirmed_restriction_deliveries(root, name, measure, parameters=None):
 def target_datasets(requirement):
     if requirement.get("scope_issue"): return []
     return sorted(set(requirement.get("business_scope",{}).get("datasets",[])) |
-                  {n for d in requirement.get("necessary_deliveries",[]) for n in d["scope"].get("datasets",[])})
+                  {n for d in [*requirement.get("necessary_deliveries",[]),*business_delivery_proposals(requirement)]
+                   for n in d["scope"].get("datasets",[])})
 
 
 
@@ -2713,7 +2696,7 @@ def _upload_origins(uploads):
 
 
 def _host_confirmation_binding(context, scope, requirement_ids=None):
-    """Bind only uniquely declared current needs and existing read permissions."""
+    """Bind current original sources and existing reads, without registration."""
     from data_agent.agent.request_context import ORIGIN
     from data_agent.agent.request_context import _source
     from data_agent.session.history import load_canonical_history
@@ -2746,6 +2729,12 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
                         or original[start:end] != ref["original_text"]):
                     return None
             names = tuple(target_datasets(requirement))
+            if not names and requirement.get('request_root'):
+                names=tuple(sorted(analysis_obligation_sources(requirement)))
+                if not names and (uploads:=requirement.get('request_upload_sources')):
+                    aliases={source:alias for source,alias,_ in
+                        _named_upload_alias_clauses(requirement['original_text'],uploads)}
+                    names=tuple(sorted({aliases.get(source,source) for source in uploads}))
             if names:
                 groups.setdefault(names, []).append(requirement)
             elif requirement.get("semantic_kind") in {"result", "gap"}:
@@ -2758,6 +2747,8 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
         objects = {name: context.workspace._publication_data_identity(name) for name in names}
         if any(not value.get("version_id") or not value.get("fingerprint") for value in objects.values()):
             return None
+        if any(not context.workspace._receipt_identity_matches(name,value) for name,value in objects.items()):
+            return None
         if any(not context.workspace._receipt_identity_matches(name, expected)
                for r in selected for name, expected in r.get("source_data_identities", {}).items()):
             return None
@@ -2768,8 +2759,7 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
                 "requirement_sources": [{key:r[key] for key in
                     ("id", "source_message_ref", "source_start", "source_end", "original_text")}
                     for r in sorted(selected, key=lambda r:r["id"])],
-                "permission_scope": {"phase": scope.phase, "plan_id": scope.plan_id,
-                    "task_id": scope.task_id, "step_id": scope.step_id,
+                "permission_scope": {"phase": scope.phase,
                     "allowed_datasets": sorted(scope.allowed_datasets)}}
     except (ValueError, OSError, KeyError, TypeError, PermissionError):
         return None

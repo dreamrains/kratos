@@ -18,6 +18,7 @@ INSTRUCTIONS = (
     'request 只核实际保留正文、固定产品和 uncovered_request_spans。缺必要结果、方法、操作或条件时具名给 gap。'
     'purpose=business_obligation 的request仅核所提业务含义是否属于原问；符合给accept，额外或错误提议给gap。'
     '该裁决不证明结果已计算或操作已执行；完整原问另按实际保留交付核覆盖，拒绝额外提议不扩大原问分母。'
+    'conditional_action含下一步分析和条件性业务行动。分析建议核依据/缺口、价值、字段/窗口、方法、能区分的解释及就绪性；业务行动核对象、未来窗、完整触发AND、动作、验证和停止。推荐不等于已执行，不授执行权。'
     '保完整 AND、否定、触发、停止及展示限制。未知尺度保持原值，拟合情景保持未验证，行动阈值须有原规则。'
     + METHOD_SCOPE_GUIDANCE +
     'rendered_candidate 是实际拟发布全文，segments 定位本轮文字。historical_delivery 仅按当前有效正式成员与本轮补交共同结算，保旧缺口。'
@@ -199,7 +200,7 @@ def _obligations(request, part):
         return part['retained_obligations']
     if part.get('bound_obligations'):
         return part['bound_obligations']
-    if part.get('unresolved_business_obligations'):
+    if part.get('_rejected_obligation_proposals'):
         return []
     if 'unsettled_ranges' in part:
         if part.get('necessary_scope',{}).get('results'):
@@ -471,7 +472,7 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
                 part=deepcopy(part)
                 part['bound_obligations']=[duty for duty in part['bound_obligations']
                     if not duty.get('proposal_part_id') or verdicts[duty['proposal_part_id']]['disposition']=='accept']
-                if not part['bound_obligations']:part['unresolved_business_obligations']=True
+                if not part['bound_obligations']:part['_rejected_obligation_proposals']=True
             changed = malformed or any(intended.get(ref) not in {'accept', 'fix', 'gap'}
                 or intended[ref] in {'accept', 'fix'}
                 and (verdicts[ref]['disposition'] != 'accept' or verdicts[ref].get('coverage_excluded'))
@@ -663,7 +664,7 @@ def require_obligation_checks(request, part, decision, parts, decisions):
         if unavailable.intersection(set(support) | inline_products):
             raise ContractError('audit_obligation_result', '必要结果引用了不可核来源产品；辅助成功不能代替缺失证明。')
         hypothesis_results = [parts[ref] for ref in support if ref in parts and parts[ref]['kind']=='hypothesis']
-        delivery = duty.get('proposed_delivery', duty.get('required_delivery'))
+        delivery = duty.get('proposed_delivery')
         formal_hypothesis = delivery is not None and delivery['kind'] == 'hypothesis'
         if formal_hypothesis:
             from .deliveries import hypothesis_delivery_members

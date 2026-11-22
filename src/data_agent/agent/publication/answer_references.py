@@ -384,27 +384,42 @@ def expand_reference_tables(context):
         'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source',
         'source_claim_refs', 'display_styles', 'expression_operations', 'hypothetical_scales', 'role_ref'}
     for family in tables:
-        if not isinstance(family, dict) or set(family) != {'claim_id', 'columns', 'row_slots'}:
+        if not isinstance(family, dict) or set(family) != {'claim_id', 'path', 'columns', 'row_slots'}:
             _fail('catalog', '引用表字段不属于当前合同。')
         identity = family['claim_id']
-        if not isinstance(identity, str) or identity not in claims or identity in seen:
+        path=family['path']
+        if (not isinstance(path,list) or len(path)>16 or any(
+                type(key) not in (str,int) or type(key) is int and key<0 for key in path)):
+            _fail('catalog', '引用表原值路径无效。')
+        address=(identity,encode(path)) if isinstance(identity,str) else None
+        if not isinstance(identity, str) or identity not in claims or address in seen:
             _fail('catalog', '引用表产品不属于当前目录或重复。')
-        seen.add(identity)
-        value = claims[identity]
+        seen.add(address)
+        value=claims[identity]
+        try:
+            for key in path:value=value[key]
+        except (KeyError,IndexError,TypeError):
+            _fail('catalog', '引用表原值路径不存在。')
         columns, slots = family['columns'], family['row_slots']
-        if (not isinstance(value, list) or not value or not all(isinstance(row, dict) for row in value)
+        if (not isinstance(value, list) or not value
                 or not isinstance(columns, list) or not columns or not isinstance(slots, list)
                 or len(slots) != len(value)):
             _fail('catalog', '引用表与原产品的行列不一致。')
         keys = set()
         for column in columns:
-            if (not isinstance(column, dict) or set(column) != {'key', 'reference'}
-                    or not isinstance(column['key'], str) or column['key'] in keys
+            if (not isinstance(column, dict) or set(column) != {'key', 'reference', 'coordinate_from_row'}
+                    or column['key'] is not None and not isinstance(column['key'], str)
+                    or type(column['coordinate_from_row']) is not bool
                     or not isinstance(column['reference'], dict)
                     or not set(column['reference']) <= allowed
-                    or column['reference'].get('kind') != 'quantity'):
+                    or column['reference'].get('kind') not in {'quantity','coordinate'}):
                 _fail('catalog', '引用表列或数量描述无效。')
-            keys.add(column['key'])
+            identity_key=(column['key'],column['reference']['kind'])
+            if (identity_key in keys
+                    or column['coordinate_from_row'] and 'coordinate' in column['reference']
+                    or column['reference']['kind']=='coordinate' and not column['coordinate_from_row']):
+                _fail('catalog', '引用表坐标或列身份无效。')
+            keys.add(identity_key)
             validate_role(column['reference'])
         for index, row in enumerate(slots):
             if not isinstance(row, list) or len(row) != len(columns):
@@ -413,12 +428,24 @@ def expand_reference_tables(context):
                 if slot is None:
                     continue  # An unoffered or unknown cell grants no reference.
                 key = column['key']
+                descriptor=deepcopy(column['reference'])
+                original=value[index]
+                if key is not None:
+                    if not isinstance(original,dict) or key not in original:
+                        _fail('catalog', '引用表列不属于原行。')
+                    cell=original[key]
+                else:cell=original
                 if (not isinstance(slot, str) or not 1 <= len(slot) <= 128 or slot in result
-                        or key not in value[index] or type(value[index][key]) not in (int, float)):
+                        or type(cell) not in (int,float)):
                     _fail('catalog', '引用槽重复、缺失或不指向原数值。')
-                _owned_numeric_literals._number(value[index][key])
-                result[slot] = {**deepcopy(column['reference']), 'claim_id': identity,
-                    'path': [index, key], 'value': deepcopy(value[index][key])}
+                if column['coordinate_from_row']:
+                    if not isinstance(original,dict) or type(original.get('x')) not in (int,float):
+                        _fail('catalog', '曲线引用坐标不指向原数值。')
+                    descriptor['coordinate']=deepcopy(original)
+                    if descriptor['kind']=='coordinate':cell=original['x']
+                _owned_numeric_literals._number(cell)
+                result[slot] = {**descriptor, 'claim_id': identity,
+                    'path': [*path,index,*([key] if key is not None else [])], 'value': deepcopy(cell)}
     return result
 
 
@@ -430,39 +457,56 @@ def compact_reference_tables(context):
         return
     claims = {row[fields.index('id')]: row[fields.index('value')] for row in context['claims']}
     remaining, families = deepcopy(references), []
-    for identity, value in claims.items():
-        if not isinstance(value, list) or not value or not all(isinstance(row, dict) for row in value):
+    groups={}
+    for slot,row in references.items():
+        path=row.get('path',[])
+        identity=row.get('claim_id')
+        if identity not in claims or row.get('kind') not in {'quantity','coordinate'} or not path:
             continue
-        cells = {slot: row for slot, row in references.items()
-            if row.get('claim_id') == identity and row.get('kind') == 'quantity'
-            and len(row.get('path', [])) == 2 and type(row['path'][0]) is int
-            and isinstance(row['path'][1], str)}
-        if len(cells) < 16:
-            continue
+        if len(path)>=2 and type(path[-2]) is int and isinstance(path[-1],str):
+            prefix,index,key=path[:-2],path[-2],path[-1]
+        elif type(path[-1]) is int:
+            prefix,index,key=path[:-1],path[-1],None
+        else:continue
+        groups.setdefault((identity,encode(prefix)),(prefix,{}))[1][slot]=(row,index,key)
+    for (identity,_),(prefix,cells) in groups.items():
+        if len(cells)<16:continue
+        value=claims[identity]
+        try:
+            for key in prefix:value=value[key]
+        except (KeyError,IndexError,TypeError):continue
+        if not isinstance(value,list) or not value:continue
         columns = {}
-        for row in cells.values():
-            index, key = row['path']
+        for row,index,key in cells.values():
+            if not 0<=index<len(value):break
+            original=value[index]
+            if key is not None and (not isinstance(original,dict) or key not in original):break
             metadata = {field: deepcopy(item) for field, item in row.items()
                         if field not in {'claim_id', 'path', 'value'}}
-            if (not 0 <= index < len(value) or key not in value[index]
-                    or encode(value[index][key]) != encode(row['value'])
-                    or key in columns and encode(columns[key]) != encode(metadata)):
+            from_row=('coordinate' in metadata and isinstance(original,dict)
+                and encode(metadata['coordinate'])==encode(original)
+                and type(original.get('x')) in (int,float))
+            cell=original[key] if key is not None else original
+            if row['kind']=='coordinate' and from_row:cell=original['x']
+            if from_row:metadata.pop('coordinate')
+            column={'key':key,'reference':metadata,'coordinate_from_row':from_row}
+            identity_key=(key,row['kind'])
+            if (row['kind']=='coordinate' and not from_row
+                    or encode(cell) != encode(row['value'])
+                    or identity_key in columns and encode(columns[identity_key]) != encode(column)):
                 break
-            columns[key] = metadata
+            columns[identity_key] = column
         else:
-            keys = sorted(columns)
+            keys = sorted(columns,key=lambda key:encode(key))
             slots = [[None for _ in keys] for _ in value]
-            for slot, row in cells.items():
-                index, key = row['path']
-                position = keys.index(key)
-                if slots[index][position] is not None:
-                    break
+            for slot,(row,index,key) in cells.items():
+                position = keys.index((key,row['kind']))
+                if slots[index][position] is not None:break
                 slots[index][position] = slot
             else:
-                families.append({'claim_id': identity,
-                    'columns': [{'key': key, 'reference': columns[key]} for key in keys], 'row_slots': slots})
-                for slot in cells:
-                    remaining.pop(slot)
+                families.append({'claim_id': identity,'path':prefix,
+                    'columns': [columns[key] for key in keys], 'row_slots': slots})
+                for slot in cells:remaining.pop(slot)
     if not families:
         return
     candidate = {**context, 'answer_references': remaining, 'answer_reference_tables': families}

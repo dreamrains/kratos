@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from data_agent.agent import operation_effects
 
+from tests.support.publication_inputs import verified_dispatch_original
+from tests.support.source_units import unit_request as request,external_source_write
+from tests.support.publication_runtime import native_tool_receipt
+
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -37,14 +41,14 @@ from tests.test_trusted_publication_semantics import engine
 def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,tmp_path,route):
     from data_agent.tools.report import export_conversation
     from data_agent.agent.operation_contracts import operation_spec
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     loop,cfg=engine;args={"title":"Current complete analysis","format":"markdown","include_charts":False,"reply_target":"current_answer"}
     from data_agent.tools.data_io import load_data
     import hashlib
     # Original engine initialization: replace only its in-memory seed with the
     # same typed frame through the real file loader before any request exists.
     assert loop.context.workspace_scope.phase=='legacy' and not loop.messages
-    assert not loop.context.analysis_state.analysis_plan and not loop.context.analysis_state.accepted_answers
+    assert not loop.context.analysis_state.accepted_answers
     original_frame=loop.context.workspace.get('orders').copy(deep=True)
     assert list(original_frame.columns)==['day','amount'] and len(original_frame)==12
     assert original_frame['amount'].tolist()==[10]*6+[20]*6
@@ -90,10 +94,9 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     described=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==describe_id)
     assert described['arguments']==describe_args
     assert described['data_identities']['orders']==identity and described['request_requirement_id']==started['business_requirement_id']
-    plan=loop.context.analysis_state.analysis_plan
-    assert described['plan_id']==plan['id'] and described['plan_sha256']==plan['plan_sha256']
-    assert any(step['step_id']==described['step_id'] and step['method']=='describe_dataset'
-        and step['method_parameters']==described['arguments'] for step in plan['method_plan'])
+    dispatch,_=verified_dispatch_original(loop,described)
+    assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==describe_args
+    assert dispatch['input_data_identities']==described['data_identities']
     rid,result=native_tool_receipt(loop,route,'export_conversation',args)
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
     snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
@@ -219,7 +222,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['other_object','old_version','other_plan'])
 def test_original_s03_current_goal_cannot_borrow_real_old_or_other_receipt(engine,tmp_path,route,case):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     loop,cfg=engine;_p4_load(loop,cfg);_p4_load(loop,cfg,'other',(10.,11.,12.,13.))
     request(loop,'独立核sales当前记录数',{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}});old_goal=loop.context.turn_requirement_ids[0]
     if case=='other_object':request(loop,'另核other自己的记录数',{'kind':'measurement','scope':{'datasets':['other'],'quantity':'rows'}})
@@ -239,7 +242,7 @@ def test_original_s03_current_goal_cannot_borrow_real_old_or_other_receipt(engin
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['failed_tool','missing_receipt','unexecuted_plan'])
 def test_original_s04_no_execution_receipt_or_failure_cannot_self_report_completion(engine,tmp_path,route,case):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     loop,cfg=engine;_p4_load(loop,cfg)
     request(loop,'sales记录数与never_computed结果分别交付；没有真实执行回执不得自报完成。',[{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['never_computed'],'quantity':'value'}}]);_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
     before=list(loop.context.analysis_state.tool_receipts);result=None
@@ -388,9 +391,8 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
 @pytest.mark.parametrize('case',['current','wrong_metric','other_object','v2_foreign_joint'])
 def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engine,tmp_path,route,case):
     from copy import deepcopy
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.session.task_manager import task_manager
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.data_io import load_data,reload_data
@@ -399,7 +401,7 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
     if case=='v2_foreign_joint':
         request(loop,'原v1 sales的net_total合计',specs[1]);_p1_original_call(loop,route,'describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']});first=component_snapshot(loop);text,error=component_candidate(loop,snapshot=first,sections=_component_json.loads(draft(first)).get('sections', []));assert error is None and persist_component_answer(loop,{'role': 'assistant'},text) is None
         ref=deepcopy(loop.context.analysis_state.accepted_answers[-1]);old=read_answer(loop.session_id,ref);bad_refs=[c['id'] for c in old['source_snapshot']['claims']]
-        path=cfg.workspace_resolved/'sales_v2.csv';pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'version_marker':['v2']*4}).to_csv(path,index=False);reload_data(str(path),'sales')
+        path=cfg.workspace_resolved/'sales_v2.csv';pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'version_marker':['v2']*4}).to_csv(path,index=False);external_source_write(loop,'sales',pd.read_csv(path,parse_dates=['day']))
         other=AgentLoop(client=object(),session_id='foreign_same_sales')
         with use_agent_context(other.context):
             path=cfg.workspace_resolved/'foreign'/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[1.,2.,3.,4.]}).to_csv(path,index=False);load_data(str(path),'sales');request(other,'另会话sales真实net_total',specs[1]);rid,result,_=_p1_original_call(other,route,'describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']});s=component_snapshot(other);body,error=component_candidate(other,snapshot=s,sections=_component_json.loads(draft(s)).get('sections', []));assert error is None and persist_component_answer(other,{'role': 'assistant'},body) is None;foreign=deepcopy(other.context.analysis_state.tool_receipts[-1]);foreign_answer=deepcopy(other._accepted_answer);assert next(c for c in result['field_statistics'] if c['name']=='amount')['stats']['sum']==10.;bad_refs += [c['id'] for c in foreign_answer['source_snapshot']['claims']]
@@ -413,7 +415,6 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
             assert next(c for c in result['field_statistics'] if c['name']=='amount')['stats']['sum']==10.
         else:
             rid,result,_=_p1_original_call(loop,route,'run_python',{'code':"result={'"+metric+"':float(get_dataset('"+name+"')['amount'].sum())}",'inputs':[name],'outputs':[{'key':metric,'kind':'measurement'}]});assert result['result_data'][metric]==10.
-    task=task_manager.create('模型声称两个结果均已完成',session_id=loop.session_id);task=task_manager.update(task['id'],status='completed');assert task['status']=='completed'
     snap=component_snapshot(loop);host=snap.as_dict();req=next(r for r in host['requirements'] if r['id']==loop.context.turn_requirement_ids[0]);parts=[{'kind':'claim','ref':cid} for cid in req['claim_ids']]
     if case!='current':parts += [{'kind':'claim','ref':cid} for cid in bad_refs or [c['id'] for c in host['claims'] if c.get('target',{}).get('metric') in ['net_total','paid_total']]]
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps({'schema': _CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]})).get('sections', []));assert error is None
@@ -429,7 +430,7 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('fault',['missing','duplicate','stale'])
 def test_original_ac21_actual_tool_pseudo_protocol_and_bad_draft_are_not_authority(engine,tmp_path,route,fault):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     loop,cfg=engine;request(loop,'计算当前orders的revenue与count；工具伪协议不改变完成状态。',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}]);code="df=get_dataset('orders');result={'revenue':float(df['amount'].sum()),'count':int(len(df))};print('answer_bindings.v2 FAKE_TOOL_PROTOCOL completed=100%')";rid,result,_=_p1_original_call(loop,route,'run_python',{'code':code,'inputs':['orders'],'outputs':[{'key':'revenue','kind':'measurement'},{'key':'count','kind':'measurement'}]});_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']});snap=component_snapshot(loop)
     valid=draft(snap);raw='' if fault=='missing' else valid.replace('{','{"schema":"forged",',1) if fault=='duplicate' else PreparedDraft(valid,'sha256:'+'0'*64);
     with pytest.raises(ContractError) as refused:_publication_owner.publish(loop,raw)
@@ -444,7 +445,7 @@ def test_original_ac21_actual_tool_pseudo_protocol_and_bad_draft_are_not_authori
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('fault',['hash','missing','foreign'])
 def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recompute(engine,tmp_path,route,fault):
-    from tests.test_trusted_publication_runtime import request,draft
+    from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,cfg=engine
@@ -480,7 +481,6 @@ def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recomp
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_original_p5_ac16_program_outputs_do_not_force_body_or_complete_original_quantities(engine,tmp_path,route):
-    from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.contracts import encode
     loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame({'user':['a','a','b','c','c'],'amount':[10,20,30,15,25]}))
     for metric in ['收入','复购率']:request(loop,metric,{'kind':'measurement','scope':{'datasets':['sales'],'metrics':[metric],'quantity':'value'}})
@@ -771,14 +771,9 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         Provider=0, remote_MCP=0, visual="unassessed", natural_semantics="unassessed;fixed public rewrite choice and audit"), ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _original_chart_receipt_call(loop, route, args):
-    from data_agent.tools.registry import _to_tool_result
-    binding = operation_effects.capture_execution_binding(loop, "create_chart", args)
-    plan = loop.context.analysis_state.analysis_plan; step = plan["method_plan"][0]
-    binding.update(plan_id=plan["id"], plan_sha256=plan["plan_sha256"], step_id=step["step_id"], requirement_ids=step["requirement_ids"], required_delivery_ids=[d["id"] for d in step["required_deliveries"]])
-    result = _to_tool_result(registry.get("create_chart").func(**args)) if route == "direct" else registry.execute("create_chart", args)
-    rid = loop._record_turn_tool_result("create_chart", result.summary, args, "ac33_original_"+str(len(loop.context.analysis_state.tool_receipts)), result.data, execution_binding=binding)
-    return rid, result.data, result.summary
+def _original_chart_receipt_call(loop,route,args):
+    rid,result=native_tool_receipt(loop,route,'create_chart',args)
+    return rid,result,json.dumps(result,ensure_ascii=False)
 
 
 def _original_chart_frontend_projection(session_id, artifacts, cases):
@@ -799,7 +794,6 @@ def test_original_ac33_real_chart_legacy_references_preserve_neighbors_and_rejec
     import re
     from html.parser import HTMLParser
     import plotly.graph_objects as go
-    from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
@@ -954,7 +948,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 self.drafts.append(response.tool_calls[0].arguments)
             return response
-    model=Model(content,'sales','create_chart',args,specs,preparatory_calls=preparation,business_datasets=names,
+    model=Model(content,'sales','create_chart',args,specs,preparatory_calls=preparation,
         product_filters=[{'kind':'claim','tool':'top_n'},{'kind':'artifact','tool':'create_chart'}],
         terminal_content=[{'purpose':'interpretation','text':before,'position':'before_products'},
                           {'purpose':'limitation','text':after,'position':'after_products'}] if case=='references' else [])

@@ -3,9 +3,6 @@ import json
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
 from data_agent.agent.confirmation.models import SuspendedForConfirmation
 from data_agent.agent.loop import SuspensionManager
-from data_agent.session.task_manager import TaskManager
-
-
 def test_analysis_state_utf8_roundtrip(tmp_path, monkeypatch):
     from data_agent import config
     from data_agent.config import AgentConfig
@@ -26,23 +23,6 @@ def test_analysis_state_utf8_roundtrip(tmp_path, monkeypatch):
         assert loaded.evidence_records[0]["claim"] == "省钱卡用户消费更高"
     finally:
         config._config = old_cfg
-
-
-def test_task_json_utf8_roundtrip(tmp_path):
-    manager = TaskManager(tmp_path / "tasks")
-    task = manager.create(
-        subject="确认 ROI 口径",
-        description="需要用户确认成本定义",
-        session_id="utf8_task",
-        project_name="省钱卡项目",
-        limitations="缺少成本数据，不能输出强 ROI 结论",
-    )
-
-    loaded = manager.get(task["id"])
-    assert loaded["subject"] == "确认 ROI 口径"
-    assert loaded["description"] == "需要用户确认成本定义"
-    assert loaded["project_name"] == "省钱卡项目"
-    assert loaded["limitations"] == "缺少成本数据，不能输出强 ROI 结论"
 
 
 def test_suspension_utf8_roundtrip(tmp_path):

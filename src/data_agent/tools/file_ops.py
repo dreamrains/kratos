@@ -14,6 +14,9 @@ def _safe_path(p: str) -> Path:
     if p.replace("\\", "/").startswith("methods/"):
         from data_agent.skills.catalogue import method_path
         return method_path(p)
+    if p.startswith("upload:"):
+        from data_agent.tools.data_io import _resolve_source
+        return _resolve_source(p)
     cfg = get_config()
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.tools.visualization import current_session_id
@@ -126,26 +129,52 @@ def _file_catalog(pattern):
     from pathlib import PurePosixPath
     from data_agent.tools.visualization import current_session_id
     from data_agent.session.artifact_paths import ARTIFACT_DIRS
+    from data_agent.agent.context import get_current_context
+    from data_agent.skills.catalogue import method_catalogue
     if not isinstance(pattern,str) or not pattern.strip() or PurePosixPath(pattern.replace("\\","/")).is_absolute() or ".." in PurePosixPath(pattern.replace("\\","/")).parts:
-        raise ValueError("pattern must be a relative workspace glob without traversal")
-    cfg=get_config();workspace=cfg.project_resolved;sid=current_session_id() or ""
-    if not workspace.is_dir():raise FileNotFoundError("Workspace directory is not available")
-    entries=[];skipped=0
-    for item in sorted(workspace.glob(pattern),key=lambda item:str(item).casefold()):
-        try:
-            if item.resolve().is_relative_to(cfg.sessions_resolved.resolve()):continue
-            entries.append(_file_entry(item.relative_to(workspace).as_posix()))
-        except (OSError,ValueError):skipped+=1
+        raise ValueError("pattern must be a relative controlled-source glob without traversal")
+    cfg=get_config();sid=current_session_id() or "";context=get_current_context()
+    references={row['path']:row['sha256'].removeprefix('sha256:') for row in method_catalogue()[0]}
+    if context is not None and context.session_id==sid:
+        from data_agent.agent.request_context import current_request_root
+        from data_agent.session.history import load_canonical_history
+        from data_agent.agent.publication.facts import read_authorization_record
+        root=current_request_root(context.analysis_state,load_canonical_history(sid).messages)
+        stored=(root or {}).get('execution_authorization')
+        if stored:
+            record=read_authorization_record(sid,root,stored['binding'])
+            if record and record['status']=='decided' and record['business_scope']['decision']=='allow':
+                for row in record['business_scope']['files']:
+                    references[row['path']]=row['sha256'].removeprefix('sha256:')
     if sid:
-        root=cfg.sessions_resolved/sid
-        for item in sorted(root.glob(pattern)):
-            rel=item.relative_to(root)
-            if rel.parts and rel.parts[0] in ARTIFACT_DIRS:
-                try:
-                    if item.is_file():entries.append(_file_entry(f"sessions/{sid}/{rel.as_posix()}"))
-                except (OSError,ValueError):skipped+=1
-    return {"schema_version":"file_catalog.v1","pattern":pattern,"entries":entries,"returned_entries":len(entries),"skipped_entries":skipped,
-        "scope":"授权工作目录及当前会话产物目录；按调用时枚举，不包含其他会话及不可见范围",
+        own=cfg.sessions_resolved/sid
+        for directory in sorted(ARTIFACT_DIRS):
+            if directory=='tool_outputs':
+                # Only completed receipt originals are visible products. A
+                # dispatch file being sealed for this very catalogue must not
+                # change the enumeration between capture and execution.
+                for receipt in (context.analysis_state.tool_receipts if context is not None else []):
+                    for key in ('detail_ref','product_ref','execution_binding_ref'):
+                        ref=receipt.get(key) or {}
+                        if isinstance(ref.get('path'),str) and ref['path'].startswith('tool_outputs/'):
+                            references['sessions/'+sid+'/'+ref['path']]=ref.get('sha256','').removeprefix('sha256:') or None
+                continue
+            target=own/directory
+            if target.is_dir():
+                for item in target.rglob('*'):
+                    if item.is_file():references[f"sessions/{sid}/{item.relative_to(own).as_posix()}"]=None
+    entries=[];skipped=0
+    for reference,expected in sorted(references.items()):
+        label=PurePosixPath(reference.replace("\\","/"))
+        if not (label.match(pattern) or pattern.startswith('**/') and label.match(pattern[3:])):continue
+        try:
+            entry=_file_entry(reference)
+            if expected is not None and entry['sha256']!=expected:raise ValueError('Selected source version changed')
+            entries.append(entry)
+        except (OSError,ValueError):skipped+=1
+    return {"schema_version":"file_catalog.v1","pattern":pattern,"entries":entries,
+        "returned_entries":len(entries),"skipped_entries":skipped,
+        "scope":"当前获准的选定来源、本会话受控产物及静态方法材料；目录不授内容读取或计算权",
         "status":"partial" if skipped else "complete"}
 
 
@@ -208,7 +237,7 @@ def _verify_file_binding(context,receipt,result):
     declare=lambda context, arguments:file_deliveries(context,'list_files',arguments),
     capability={"capability_id":"system.list_files","category":"data_read"},
     output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
-    description="按glob列出授权工作目录及当前会话产物，返回file_catalog.v1文件目录快照：规范路径、类型、字节数及文件原SHA。真实空目录返回空entries；瞬时消失/不可访问条目明确计数并标部分完成，不将不可见范围称为空。只交付枚举时点的文件元数据，不核验文件内数据结论。",
+    description="按glob筛选当前获准的选定来源、受控会话产物及静态方法材料，返回file_catalog.v1文件目录快照：规范路径、类型、字节数及文件原SHA。真实空目录返回空entries；瞬时消失/不可访问条目明确计数并标部分完成，不将不可见范围称为空。只交付枚举时点的文件元数据，不核验文件内数据结论。",
 )
 def list_files(pattern: str = "**/*") -> str:
     try:return json.dumps(_file_catalog(pattern),ensure_ascii=False)

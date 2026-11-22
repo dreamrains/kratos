@@ -49,7 +49,6 @@ def create_app() -> Flask:
     from data_agent.web.blueprints.artifacts import artifacts_bp
     from data_agent.web.blueprints.objects import objects_bp
     from data_agent.web.blueprints.commands import commands_bp
-    from data_agent.web.blueprints.tasks import tasks_bp
     from data_agent.web.blueprints.capabilities import capabilities_bp
     from data_agent.web.blueprints.capability_admin import capability_admin_bp
     from data_agent.web.blueprints.management import management_bp
@@ -61,7 +60,6 @@ def create_app() -> Flask:
     app.register_blueprint(artifacts_bp, url_prefix="/api")
     app.register_blueprint(objects_bp, url_prefix="/api")
     app.register_blueprint(commands_bp, url_prefix="/api")
-    app.register_blueprint(tasks_bp, url_prefix="/api")
     app.register_blueprint(capabilities_bp, url_prefix="/api")
     app.register_blueprint(capability_admin_bp, url_prefix="/api")
     app.register_blueprint(management_bp, url_prefix="/api")

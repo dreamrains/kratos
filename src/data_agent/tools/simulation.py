@@ -62,8 +62,17 @@ def simulation_deliveries(context, arguments):
     elif mode=='predict':outputs=('baseline','projected','impact')
     elif arguments.get('target_value'):mode='sensitivity_reverse';outputs=('baseline_total','target','gap','required_total_pct','breakdown')
     else:outputs=('baseline','projected','impact','breakdown')
-    return [{'kind':'scenario','scope':{'datasets':[arguments['name']],
+    deliveries=[{'kind':'scenario','scope':{'datasets':[arguments['name']],
         'parameters':{'simulation_mode':mode,**({'simulation_output':output} if mode!='optimize' else {})}}} for output in outputs]
+
+
+    if mode=='optimize':
+        # Known base/target arithmetic survives an unavailable allocation.
+        # These values never stand in for the requested scenario candidate.
+        deliveries.extend({'kind':'measurement','scope':{'datasets':[arguments['name']],
+            'quantity':'value','parameters':{'simulation_mode':mode,'simulation_output':output}}}
+            for output in ('baseline','target','gap'))
+    return deliveries
 
 
 @registry.register(

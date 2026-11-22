@@ -8,7 +8,7 @@ from tests.test_native_business_contracts import seed
 from tests.test_n2_request_delivery import DirectMain
 
 
-@pytest.mark.parametrize('fault', ['result', 'seal', 'source', 'parameters', 'metadata', 'method', 'plan'])
+@pytest.mark.parametrize('fault', ['result', 'seal', 'source', 'parameters', 'metadata', 'method', 'dispatch'])
 def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fault):
     import pandas as pd
     import json
@@ -58,11 +58,9 @@ def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fa
     elif fault == 'method':
         monkeypatch.setattr(products, '_implementation', lambda: 'changed-method')
     else:
-        locator = receipt['plan_artifact_locator']['path']
-        path = session / locator.removeprefix('sessions/'+loop.session_id+'/')
-        assert path.exists()
+        path=session/receipt['execution_binding_ref']['path']
+        assert path.is_file()
         path.write_bytes(path.read_bytes()+b' ')
-        state.analysis_plan = {}
     # A different verifier cannot reuse the seal. Its real reconstruction is
     # deliberately blocked by no_reaggregation here; the paired positive
     # consumer witness verifies reconstruction without executing another tool.

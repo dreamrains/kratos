@@ -112,9 +112,9 @@ def test_sdk_owns_exact_contract_while_search_returns_summary(engine):
     ('scenario', {'datasets':['curve'], 'metrics':['return'], 'parameters':{'scenario_points':[30,60,90]}}),
 ])
 def test_public_and_original_plan_share_business_record_for_other_families(kind,spec):
-    from data_agent.agent.analysis_plan_contracts import business_spec_schema
+    from data_agent.agent.delivery_contracts import business_spec_schema
     from jsonschema import Draft7Validator
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery
+    from data_agent.agent.delivery_contracts import normalize_delivery
     Draft7Validator(business_spec_schema(kind)).validate(spec)
     normalized=normalize_delivery({'requirement_id':'original','kind':kind,'label':'Original closed scope','scope':spec})
     assert normalized['scope']==spec

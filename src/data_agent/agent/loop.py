@@ -24,7 +24,6 @@ from data_agent.agent.execution_authorization import (
     authorization_needed as _authorization_needed,
     require_tool_permission as _require_execution_permission,
     prompt_hint as _execution_permission_hint,
-    resolve_task_arguments as _resolve_task_arguments,
 )
 from data_agent.agent.request_context import current_request_message
 from data_agent.agent.publication.turns import dispatch_guard_identity as _frame_guard_identity
@@ -185,7 +184,6 @@ class SuspensionManager:
             "confirmation_type": suspension.confirmation_type,
             "blocking_reason": suspension.blocking_reason,
             "state_updates": suspension.state_updates,
-            "related_task_id": suspension.related_task_id,
             "related_spec_id": suspension.related_spec_id,
         }, default=str, ensure_ascii=False), encoding="utf-8")
         return str(path)
@@ -208,7 +206,6 @@ class SuspensionManager:
             confirmation_type=data.get("confirmation_type", ""),
             blocking_reason=data.get("blocking_reason", ""),
             state_updates=data.get("state_updates", ""),
-            related_task_id=int(data.get("related_task_id") or 0),
             related_spec_id=data.get("related_spec_id", ""),
         )
 
@@ -277,10 +274,10 @@ def _create_loop_context_registry(
             if binding is None:
                 raise RuntimeError("Agent loop context is not initialized")
             return binding[3](*args)
-        if operation == "reset_for_new_data":
+        if operation == "bind_dispatch":
             if binding is None:
                 raise RuntimeError("Agent loop context is not initialized")
-            return binding[4]()
+            return binding[4](*args)
         if operation == "set":
             if binding is None:
                 raise RuntimeError("Agent loop context is not initialized")
@@ -304,13 +301,13 @@ def _create_loop_context_registry(
                             "workspace_context_mutation: cannot replace the active "
                             f"agent context while scope phase is {scope.phase}"
                         )
-            refresh, guard, record_worker_refresh_error, reset_for_new_data = scope_controller_claimant(replacement)
+            refresh, guard, record_worker_refresh_error, bind_dispatch_scope = scope_controller_claimant(replacement)
             bindings[loop] = (
                 replacement,
                 refresh,
                 guard,
                 record_worker_refresh_error,
-                reset_for_new_data,
+                bind_dispatch_scope,
             )
             return None
         raise ValueError(f"Unsupported agent loop context operation: {operation}")
@@ -377,32 +374,16 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
                 ensure_ascii=False,
             )
         if result.allowed:
-            # Use the existing authoritative guard checkpoint. A second refresh
-            # can erase its failure or observe a different task than the guard.
-            scope = loop.context.workspace_scope
-            from data_agent.agent.operation_contracts import DATASET_OPERATIONS, direct_operation, operation_spec, operation_requested
-            if (scope is not None and tool_name not in EXPLORATION_TOOLS and scope.phase in {"legacy","planning"}
-                    and not direct_operation(tool_name,arguments)
-                    and (tool_name=="run_python" or dataset_arguments_for_tool(tool_registry,tool_name,arguments))):
-                return json_dumps({"error":"Formal computation requires a current pre-dispatch analysis plan; bounded structure/preview/quality exploration may precede it.",
-                    "error_type":"formal_plan_required","details":{"stage":"dispatch","tool":tool_name,"recoverable":True,"next_action":"select_native_business_tool"}},ensure_ascii=False)
+            from data_agent.agent.operation_contracts import operation_requested, operation_spec
             if operation_requested(tool_name,arguments):
-                state=loop.context.analysis_state;plan=state.analysis_plan or {}
-                step=next((s for s in plan.get("method_plan",[]) if scope is not None and scope.active and s["step_id"]==scope.step_id),{})
-                try:spec=operation_spec(tool_name,arguments)
-                except ValueError as exc:return json_dumps({"error":str(exc),"error_type":"operation_arguments"},ensure_ascii=False)
-                if direct_operation(tool_name,arguments):
-                    admission = getattr(loop, '_native_admission_state', None)
-                    offered = admission[2] if admission and len(admission) == 3 and admission[0] is getattr(loop, '_active_request_frame', None) else {}
-                    declared=[d for d in offered.get('execution_deliveries', [])
-                        if offered.get('method') == tool_name and offered.get('method_parameters') == arguments
-                        and d['kind']=='operation' and d['scope'].get('operation')==spec
-                        and d['requirement_id'] in loop.context.turn_requirement_ids]
-                    if not declared:return json_dumps({'error':'操作效果缺少本次原请求的执行前参数绑定。','error_type':'operation_plan_required'},ensure_ascii=False)
-                    return ''
-                declared=[d for d in step.get("required_deliveries",[]) if d["kind"]=="operation" and d["scope"].get("operation",{}).get("action")==tool_name]
-                if not step or (declared and not any(d["scope"]["operation"]==spec for d in declared)) or (tool_name not in DATASET_OPERATIONS and not declared):
-                    return json_dumps({"error":"操作须在派发前声明匹配的对象和完整参数。","error_type":"operation_plan_required"},ensure_ascii=False)
+                spec=operation_spec(tool_name,arguments)
+                admission=getattr(loop,'_native_admission_state',None)
+                offered=admission[2] if admission and len(admission)==3 and admission[0] is loop._active_request_frame else {}
+                declared=[d for d in offered.get('execution_deliveries',[])
+                    if offered.get('method')==tool_name and offered.get('method_parameters')==arguments
+                    and d['kind']=='operation' and d['scope'].get('operation')==spec]
+                if not declared:
+                    return json_dumps({'error':'操作缺少本次派发的真实对象、参数和效果声明。','error_type':'operation_dispatch_binding'},ensure_ascii=False)
             return ""
         return json_dumps(
             {"error": result.message, "error_type": result.error_type},
@@ -481,7 +462,7 @@ class AgentLoop:
     """Agent 主循环，管理对话、工具调度和上下文。"""
 
     __context_operation = _create_loop_context_dispatch_descriptor(_loop_context_operation)
-    _current_task_scope_guard = _scope_guard_dispatch
+    _current_execution_scope_guard = _scope_guard_dispatch
 
     @property
     def context(self) -> AgentContext:
@@ -503,7 +484,6 @@ class AgentLoop:
         self,
         client: Optional[LLMClient] = None,
         session_id: Optional[str] = None,
-        object_name: Optional[str] = None,
         project_name: Optional[str] = None,
         auxiliary_llm_client=None,
     ):
@@ -523,7 +503,7 @@ class AgentLoop:
                 max_tokens=self.client.max_tokens, timeout=self.client.timeout,
             )
         self.session_id = session_id or uuid.uuid4().hex[:12]
-        active_project = project_name if project_name is not None else object_name
+        active_project = project_name
         self.context = AgentContext(
             session_id=self.session_id,
             project_name=active_project,
@@ -555,13 +535,7 @@ class AgentLoop:
         if active_project:
             with self.__context_operation("use"):
                 workspace.set_project(active_project)
-                from data_agent.tools.knowledge_tools import set_active_object, set_active_session
-                set_active_object(active_project)
-                set_active_session(self.session_id)
-
-
-
-        # 注入 session_id 到 visualization/report/task_tools
+        # 注入 session_id 到 visualization/report
         from data_agent.tools.visualization import set_chart_session
         set_chart_session(self.session_id)
 
@@ -573,117 +547,82 @@ class AgentLoop:
         self._prompt_cache_dirty = True
 
     def prepare_for_bound_upload(self) -> dict:
-        """Retire an obsolete plan and reopen the exact session for new data."""
-
-        from data_agent.session.task_manager import task_manager
-
-        retired = task_manager.retire_active_plan_for_new_data(
-            session_id=self.session_id,
-            project_name=self.context.project_name or "",
-        )
-        state = self.context.analysis_state
-        retired["analysis_projection"] = {
-            "analysis_plan": getattr(state,"analysis_plan",None),
-            "analysis_spec": getattr(state,"analysis_spec",None),
-            "history_length": len(getattr(state,"regression_history",[])),
-        }
-        try:
-            scope = self.__context_operation("reset_for_new_data")
-            if scope.phase != "legacy":
-                raise RuntimeError("bound upload did not obtain a legacy workspace scope")
-            if state is not None:
-                prior = retired["analysis_projection"]
-                if prior["analysis_plan"] or prior["analysis_spec"]:
-                    state.regression_history.append({"type":"data_basis_transition",
-                        "reason":"bound_upload","analysis_plan":prior["analysis_plan"],
-                        "analysis_spec":prior["analysis_spec"]})
-                    state.analysis_plan = state.analysis_spec = None
-                    state.save()
-        except Exception:
-            self.rollback_bound_upload(retired)
-            raise
+        """Retain optional research context when the actual input basis changes."""
+        from copy import deepcopy
+        state=self.context.analysis_state
+        before={'analysis_spec':deepcopy(state.analysis_spec),'history_length':len(state.regression_history)}
+        if state.analysis_spec:
+            state.regression_history.append({'type':'data_basis_transition','reason':'bound_upload',
+                'analysis_spec':deepcopy(state.analysis_spec)})
+            state.analysis_spec=None
+            state.save()
         self.invalidate_prompt_cache()
-        return retired
+        return {'analysis_projection':before}
 
-    def _finish_business_scope_change(self, requirement_id, action):
-        """Release authority only after the original recorded domain change."""
-        from data_agent.session.task_manager import task_manager
-        root=next(r for r in self.context.analysis_state.answer_requirements if r['id']==requirement_id)
-        owner=next((r for r in self.context.analysis_state.answer_requirements if r['id']==root.get('business_requirement_id')),None)
-        recorded=(bool(root.get('business_withdrawal')) if action=='withdraw_current_analysis' else bool(owner and any(
-            c.get('operation')=='replace_source' and c.get('source_message_ref')==root.get('source_message_ref') for c in owner.get('business_changes',[]))))
-        if not recorded or task_manager.get_active_plan_id(self.session_id,self.context.project_name or ''):
-            raise ValueError('Business change did not release its exact execution cursor.')
-        # Reuse the same protected authority transition as explicit ingestion;
-        # no unscoped setter or workspace token is exposed to a tool/model.
-        return self.__context_operation('reset_for_new_data')
+    @contextmanager
+    def _bound_upload_ingestion_scope(self, uploads):
+        """Keep the existing host intake action separate from model execution."""
+        from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+        from data_agent.session.uploads import BoundUpload, _read_upload_record, _verify_upload_payload
+        own=(get_config().sessions_resolved/self.session_id/'uploads').resolve()
+        with self._tool_lock:
+            for upload in uploads:
+                if (not isinstance(upload,BoundUpload) or upload.session_id!=self.session_id
+                        or not upload.record_path.resolve().is_relative_to(own)):
+                    raise PermissionError('upload_ingestion_owner')
+                record=_read_upload_record(upload.record_path.parent,upload.upload_id)
+                _verify_upload_payload(upload.record_path.parent,record)
+                if (record.get('session_id')!=self.session_id or record['filename']!=upload.filename
+                        or record['sha256']!=upload.sha256
+                        or upload.path.resolve()!=(upload.record_path.parent/upload.filename).resolve()):
+                    raise PermissionError('upload_ingestion_original')
+            previous=self.__context_operation('refresh')
+            self.__context_operation('bind_dispatch',WorkspaceScopeSnapshot(
+                session_id=self.session_id,project_name=self.context.project_name or ''))
+            try:
+                yield
+            finally:
+                self.__context_operation('bind_dispatch',previous)
+
 
     def rollback_bound_upload(self, retirement: dict) -> dict:
-        """Restore the prior execution scope after ingestion fails."""
+        """Restore only this invocation's optional research projection."""
+        from data_agent.agent.publication.contracts import ContractError
+        state=self.context.analysis_state
+        prior=retirement['analysis_projection'];length=prior['history_length']
+        unchanged=state.analysis_spec==prior['analysis_spec'] and len(state.regression_history)==length
+        expected={'type':'data_basis_transition','reason':'bound_upload','analysis_spec':prior['analysis_spec']}
+        prepared=(state.analysis_spec is None and len(state.regression_history)==length+1
+                  and state.regression_history[-1]==expected)
+        if not (unchanged or prepared):
+            raise ContractError('input_rollback_conflict','Input rollback cannot replace a successor projection.')
+        state.analysis_spec=prior['analysis_spec']
+        del state.regression_history[length:]
+        state.save();self.invalidate_prompt_cache()
+        return {'restored':True}
 
-        from data_agent.session.task_manager import task_manager
-
-        prior = retirement.get("analysis_projection")
-        state = self.context.analysis_state
-        if prior is not None and state is not None:
-            before_projection = (prior['analysis_plan'], prior['analysis_spec'])
-            current_projection = (state.analysis_plan, state.analysis_spec)
-            length = prior['history_length']
-            before = current_projection == before_projection and len(state.regression_history) == length
-            expected_tail = {'type':'data_basis_transition', 'reason':'bound_upload',
-                             'analysis_plan':prior['analysis_plan'], 'analysis_spec':prior['analysis_spec']}
-            prepared = (current_projection == (None, None)
-                        and len(state.regression_history) == length + 1
-                        and state.regression_history[-1] == expected_tail)
-            if not (before or prepared):
-                from data_agent.agent.publication.contracts import ContractError
-                raise ContractError('input_rollback_conflict', 'Input rollback cannot replace a changed analysis projection.')
-        restored = task_manager.restore_retired_plan(retirement)
-        if not (restored.get('restored') or restored.get('reason') in {'nothing_retired','already_restored'}):
-            from data_agent.agent.publication.contracts import ContractError
-            raise ContractError('input_rollback_conflict', 'The original task retirement cannot be restored without replacing a successor.')
-        if prior is not None and state is not None:
-            state.analysis_plan = prior["analysis_plan"]
-            state.analysis_spec = prior["analysis_spec"]
-            del state.regression_history[prior["history_length"]:]
-            state.save()
-        if restored.get("restored") or restored.get("reason") in {
-            "nothing_retired",
-            "already_restored",
-        }:
-            self.__context_operation("refresh")
-        self.invalidate_prompt_cache()
-        return restored
-
-    def restore_object_context(self) -> None:
+    def restore_project_context(self) -> None:
         """恢复会话的对象绑定和知识上下文。
 
-        从 meta.json 读取 object_name → 设置 workspace 和知识系统活跃对象。
+        从 meta.json 恢复 project_name 及同一会话来源空间。
         用于 /resume 恢复会话时重建完整上下文。
         """
         from data_agent.session.history import load_session
         from data_agent.session.workspace import workspace
-        from data_agent.tools.knowledge_tools import set_active_object, set_active_session
-
         # 始终设置会话 ID
-        set_active_session(self.session_id)
-
         data = load_session(self.session_id)
         if data is None:
             return
 
         has_project_name = "project_name" in data
-        has_legacy_object_name = "object_name" in data
-        obj_name = data["project_name"] if has_project_name else data.get("object_name")
-        if has_project_name or has_legacy_object_name:
+        obj_name = data.get("project_name")
+        if has_project_name:
             with self.__context_operation("use"):
                 if obj_name in (None, ""):
                     workspace.clear_project()
                 else:
                     workspace.set_project(obj_name)
             self.context.project_name = obj_name
-            set_active_object(obj_name)
-
             # Reload analysis_state to match restored project
             from data_agent.agent.analysis_state import load_analysis_state
             self.context.analysis_state = load_analysis_state(self.session_id, obj_name)
@@ -790,6 +729,8 @@ class AgentLoop:
                     workspace.set_metadata(name, "context", info["context"])
                 workspace.set_metadata(name, "_source_path", source_path)
                 workspace.set_metadata(name, "_source_fmt", info.get("source_fmt", ""))
+                if "column_algebra" in info:
+                    workspace.set_metadata(name,"_column_algebra",copy.deepcopy(info["column_algebra"]))
                 for group,keys in (("upload_binding",("_upload_id","_original_filename","_source_sha256")),
                                    ("version_archive",("archived_from","archived_version_id"))):
                     for key in keys:
@@ -855,7 +796,7 @@ class AgentLoop:
             resolve_proficiency,
         )
         from data_agent.session.workspace import workspace
-        from data_agent.tools.knowledge_tools import get_knowledge_instances
+        from data_agent.knowledge.rules import get_project_rules
 
         tool_list = ", ".join(d['name'] for d in self._tools_for_current_round())
         sid = self.session_id
@@ -905,7 +846,7 @@ class AgentLoop:
         try:
             from data_agent.agent.analysis_state import analysis_state_summary
             scope = self.context.workspace_scope or self.__context_operation("refresh")
-            if scope.phase in {"synthesis", "error"}:
+            if scope.phase == "error":
                 state = self.context.analysis_state
                 analysis_ctx = "\n".join([
                     f"- session_id: {getattr(state, 'session_id', self.session_id)}",
@@ -923,12 +864,12 @@ class AgentLoop:
         from data_agent.agent.publication.snapshots import current_request_uses_data
         scope = self.context.workspace_scope or self.__context_operation("refresh")
         no_data_recovery = ""
-        if not datasets and scope.phase not in {"synthesis", "error"} and current_request_uses_data(self):
+        if not datasets and scope.phase != "error" and current_request_uses_data(self):
             no_data_recovery = ("<no_data_recovery>\n"
                 "当前没有可分析的数据。说明缺少数据并给一个具体上传或选择数据集入口。"
                 "避免推测业务答案或列举未来分析路线。\n</no_data_recovery>\n\n")
 
-        project_rules, _, _ = get_knowledge_instances()
+        project_rules = get_project_rules()
         self._effective_rule_context = project_rules.prompt_snapshot(session_id=sid)
         rules_prompt = self._effective_rule_context['prompt']
         retrieved_context = ""
@@ -1134,24 +1075,8 @@ class AgentLoop:
             i = j
 
     def _build_interrupt_context(self) -> str:
-        """Build context hint when the previous turn was interrupted."""
-        from data_agent.session.task_manager import task_manager
-        # Find in-progress or pending tasks from the interrupted session
-        active_tasks = [t for t in task_manager.list_all()
-                        if t["status"] in ("in_progress", "pending")
-                        and t.get("session_id") == self.session_id]
-        task_hint = ""
-        if active_tasks:
-            task_lines = [f"  - #{t['id']}: {t['subject']} ({t['status']})" for t in active_tasks]
-            task_hint = "\n之前未完成的任务：\n" + "\n".join(task_lines)
-
-        return (
-            "<system_context>\n"
-            "⚠️ 之前的分析任务被用户中断。用户已提供新的指令，请根据最新指令重新评估任务计划：\n"
-            "保留旧任务作为历史。按本轮原问决定要继续、修改或另起任务。\n"
-            f"{task_hint}\n"
-            "</system_context>"
-        )
+        return ('<system_context>上轮已中断。按本轮原问核当前来源、已保存回执和未交付义务，'
+                '继续当前获准的工作。</system_context>')
 
     def _was_last_turn_interrupted(self) -> bool:
         """Check if the last assistant message indicates an interrupted turn."""
@@ -1161,30 +1086,10 @@ class AgentLoop:
                 return "[已中断]" in content
         return False
 
-    @contextmanager
-    def observe_native_steps(self, observer):
-        previous = getattr(self, '_native_step_observer', None)
-        self._native_step_observer = observer
-        try:
-            yield
-        finally:
-            self._native_step_observer = previous
-
-    def _record_owned_step(self, step_id):
-        observer = getattr(self, '_native_step_observer', None)
-        if observer is not None:
-            observer(step_id)
-        if not hasattr(self, '_turn_owned_step_ids'):
-            self._turn_owned_step_ids = set()
-        self._turn_owned_step_ids.add(step_id)
-
     def _reset_turn_tracking(self) -> None:
-        self._turn_owned_step_ids = set()
         self._turn_goal_refs = {}
         self._turn_delivery_declarations = {}
         self._active_request_frame = None
-        self._carried_authorized_actions = ()
-        self._authorized_action_order = None
         self._publication_rule_context = {}
         self._native_admission_state = None
         self._turn_tools_used = []
@@ -1218,7 +1123,7 @@ class AgentLoop:
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
 
-    _continuation_tracking_fields=('_turn_owned_step_ids','_turn_tools_used','_turn_successful_substantive_tools',
+    _continuation_tracking_fields=('_turn_tools_used','_turn_successful_substantive_tools',
         '_turn_successful_publication_tools','_turn_loaded_data','_turn_finalization_mode',
         '_turn_budget_exhaustion','_turn_finalization_recovery_used','_terminal_repair','_turn_publication_recovery_used',
         '_turn_semantic_review_calls','_publication_audit_used')
@@ -1270,7 +1175,7 @@ class AgentLoop:
         terminal = terminal_tool_definitions(self)
         if getattr(self, '_turn_finalization_mode', False):
             return terminal
-        # Native task operations are part of the initial public contract.
+        # Native business operations are part of the initial public contract.
         # Discovery extends analytical methods; it does not gate the ability
         # to register evidence or change the current business analysis.
         names = {'tool_search', 'ask_user_question', 'describe_dataset', 'preview_data',
@@ -1279,7 +1184,7 @@ class AgentLoop:
         root = current_request_root(self.context.analysis_state, self.messages)
         if root and root.get('request_upload_sources'):
             names.update(('load_data', 'reload_data', 'curve_fitting', 'compare_periods', 'transform_data'))
-        elif root and self.context.workspace_scope is not None and self.context.workspace_scope.phase == 'synthesis':
+        elif root:
             names.add('reload_data')
         turn_state = self.context.turn_state
         if turn_state is not None:
@@ -1327,8 +1232,7 @@ class AgentLoop:
             project_analysis_tools(self, tools, {name: upload['identity']
                 for name, upload in root['request_upload_sources'].items()})
         from data_agent.agent.execution_scope import tools_for_scope
-        # A canonical request can propose a new business action even while
-        # the previous task's Workspace is in synthesis. Admission still
+        # A canonical request can propose a new business action. Admission still
         # enforces the actual tool, object and scope at dispatch.
         scope = self.context.workspace_scope if root is None else None
         projected = tools_for_scope(tools, scope, registry)
@@ -1353,9 +1257,6 @@ class AgentLoop:
         Merely changing a plan name or prose still grants no new duplicate budget.
         """
         if not isinstance(args,dict): return ""
-        definition = registry.get(tool_name)
-        binding = ({} if definition is not None and definition.declare is None else
-                   operation_effects.capture_execution_binding(self, tool_name,args,capture_operation=False))
         from data_agent.agent.execution_scope import dataset_arguments_for_tool
         # This guard precedes native admission. The previous execution cursor
         # cannot describe a new call's inputs or grant its read permission.
@@ -1367,7 +1268,7 @@ class AgentLoop:
         # Native products are declared after this guard under the actual
         # business owner. A cursor left by a different call is not new work.
         identity={"sources":sources,"deliveries":[] if tool is not None and tool.declare is not None
-                  else sorted(binding.get("required_delivery_ids", []))}
+                  else []}
         frame=getattr(self,'_active_request_frame',None)
         request_id = frame.request_id if frame else current_request_message(
             self.session_id, self.messages).get('request_id')
@@ -1418,10 +1319,6 @@ class AgentLoop:
         state = getattr(self.context, "analysis_state", None)
         request_requirements.record_input_attempt(self.context, tool_name, tool_args, structured_data, failed=failed, execution_binding=execution_binding)
         request_requirements.record_operation_delivery_failure(self.context, tool_name, tool_args, structured_data, failed=failed, execution_binding=execution_binding)
-        if state is not None and tool_name=="create_chart" and execution_binding is not None:
-            from data_agent.agent.publication.deliveries import record_chart_delivery_failure
-            record_chart_delivery_failure(self.context,execution_binding,tool_args or {},structured_data,
-                                          is_error=failed)
         if failed:
             return ""
 
@@ -1434,9 +1331,8 @@ class AgentLoop:
             # Post-dispatch observation can retain diagnostic data provenance,
             # but cannot acquire a formal plan or delivery identity retroactively.
             if execution_binding is None:
-                binding.update(plan_id="", plan_sha256="", step_id="",
-                               requirement_ids=[], required_delivery_ids=[])
-            input_identities = binding.pop("input_data_identities", {})
+                binding.update(requirement_ids=[], required_delivery_ids=[])
+            input_identities = binding.get("input_data_identities", {})
             args = dict(tool_args or {})
             dataset_refs, identities = operation_effects.receipt_data_provenance(
                 self.context, tool_name, args, structured_data, input_identities)
@@ -1478,10 +1374,10 @@ class AgentLoop:
                 "detail_ref": detail_ref,
             })
             receipt_id = str(receipt.get("id") or "")
-            if receipt_id and (tool_name in {'transform_data','derive_field','synthesize_time_series'} or tool_name=="top_n" and args.get("save_as")):
-                try:self.context.workspace._register_child_contract(receipt_id)
+            if receipt_id and (tool_name in {'transform_data','derive_field','synthesize_time_series','interpret_dataset'} or tool_name=="top_n" and args.get("save_as")):
+                try:self.context.workspace._register_dataset_contract(receipt_id)
                 except Exception as exc:
-                    logger.warning("Derived contract unavailable; original operation receipt retained",
+                    logger.warning("Source metadata unavailable; original tool receipt retained",
                         extra={"extra_data":{"receipt_id":receipt_id,"error":str(exc)}})
             request_requirements.bind_successful_input_receipt(self.context, tool_name, args, identities, receipt_id, execution_binding=execution_binding)
             if receipt_id:
@@ -1497,12 +1393,6 @@ class AgentLoop:
                 from data_agent.agent.publication.products import seal_products
                 seal_products(self, receipt)
                 state.save()
-                from data_agent.session.task_manager import task_manager
-                try:
-                    task_manager.reconcile_deliveries(self.session_id)
-                    self.__context_operation("refresh")
-                except Exception as exc:
-                    logger.warning("Delivery projection failed after receipt persistence", extra={"extra_data": {"receipt_id": receipt_id, "error": str(exc)}})
             return receipt_id
         except Exception as exc:
             logger.warning(
@@ -1514,31 +1404,6 @@ class AgentLoop:
                 raise ContractError("receipt_persistence", "正式执行的结果/回执未能持久核验，不能交付或继续本轮。") from exc
             return ""
 
-
-    def _close_ledger_for_published_turn(self) -> None:
-        """Host-owned bookkeeping at successful publication.
-
-        The task ledger must not outlive the answer it served: open tasks of
-        the active plan are closed with an explicit reason so the audit trail
-        stays honest (R21: both M04 runs left eternally-pending tasks and the
-        deterministic auditor rightly flags that residue).
-        """
-        step_ids = getattr(self, '_turn_owned_step_ids', ())
-        if not step_ids:
-            return
-        try:
-            from data_agent.session.task_manager import task_manager
-
-            task_manager.close_open_tasks_for_publication(
-                session_id=self.session_id,
-                project_name=self.context.project_name or "",
-                reason="superseded_by_publication",
-                step_ids=step_ids,
-            )
-        except Exception:
-            # Bookkeeping must never block the published answer; residue (if
-            # any) is surfaced by the deterministic scenario auditor instead.
-            return
 
     def _persist_accepted_answer(self,assistant_msg,final_text):
         from data_agent.agent.publication.runtime import commit,export_current_answer_deliveries
@@ -1609,7 +1474,6 @@ class AgentLoop:
             "allow_free_text": susp.allow_free_text,
             "confirmation_type": susp.confirmation_type,
             "blocking_reason": susp.blocking_reason,
-            "related_task_id": susp.related_task_id,
             "related_spec_id": susp.related_spec_id,
         }
 
@@ -1650,7 +1514,6 @@ class AgentLoop:
         try:
             result = self._run_sync_turn(user_input)
         except Exception as e:
-            self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
             # 原子性保证：即使失败也写入 assistant 消息，避免连续 user 消息
             import traceback
             tb = traceback.format_exc()
@@ -1692,7 +1555,6 @@ class AgentLoop:
         try:
             result = self._run_sync_turn(user_input, include_interrupt_context=False)
         except Exception as e:
-            self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
             error_msg = f"⚠ 分析中断：{type(e).__name__}: {e}"
             self.messages.append({"role": "assistant", "content": error_msg})
             self._auto_save()
@@ -1723,8 +1585,12 @@ class AgentLoop:
             # publishing the terminal. No broader storage access is granted.
             from data_agent.session.workspace import workspace
             scope = self.context.workspace_scope
-            if persist_workspace and scope is not None and scope.phase in {"legacy", "execution"}:
-                names = list(workspace.list_datasets())
+            names=list(workspace.list_datasets()) if persist_workspace and scope is not None and scope.phase in {'legacy','execution'} else []
+            # Native input/derived producers own durable writes. A hot save
+            # must never restore older RAM over another actual source version.
+            source_drift=scope is not None and scope.phase=='execution' and any(
+                not workspace._receipt_identity_matches(name,workspace._publication_data_identity(name)) for name in names)
+            if persist_workspace and scope is not None and scope.phase in {"legacy", "execution"} and not source_drift:
                 for name in names:
                     workspace.persist_dataset(self.session_id, name)
                 if names:
@@ -1883,8 +1749,6 @@ class AgentLoop:
         self._resumed_result_requirement_ids = []
         self._resumed_analysis_goal_id = ""
         self._resumed_business_confirmation_id = ""
-        for step_id in sorted(getattr(self, '_turn_owned_step_ids', ())):
-            self._record_owned_step(step_id)
         record=confirmation_runtime.confirmation_service(self).get(self.session_id,susp.confirmation_id or susp.suspension_id)
         if record is not None and record.source=='native_business':
             self._resumed_business_confirmation_id=record.confirmation_id
@@ -2002,14 +1866,6 @@ class AgentLoop:
             pending[0]["status"] = record.status.value
             pending[0]["answer"] = record.response
             stored.save()
-            from data_agent.session.task_manager import task_manager
-            task_id = record.resolution_params.get("related_task_id")
-            task = task_manager.get(task_id) if task_id else None
-            if (task and task.get("session_id") == self.session_id and task.get("node_type") == "confirmation"
-                    and pending_id in (task.get("confirmation_ids") or [])):
-                task_manager.update(task_id, status="completed" if record.status == ConfirmationStatus.RESOLVED else "superseded",
-                    confirmation_ids=list(dict.fromkeys(list(task.get("confirmation_ids") or []) + [record.confirmation_id])),
-                    result_summary="用户确认: " + str(record.response), completed_by="confirmation")
         if live is None:
             self.context.analysis_state = stored
         elif live is not stored:
@@ -2136,7 +1992,7 @@ class AgentLoop:
     def _confirm_native_input_fields(self, tool, arguments, declarations, _scope_guard=_protected_scope_guard, *, guarded_scope=None):
         """Apply the original confirmation lifecycle to actual producer fields.
 
-        Native admission has established the real task's read boundary. The
+        Native admission has established this actual call's read boundary. The
         producer may now resolve its own explicit/default column selection,
         before a physical tool call, its budget debit, or a result receipt.
         """
@@ -2144,13 +2000,11 @@ class AgentLoop:
         from data_agent.agent.publication.native import declared_input_fields, declared_unit_fields
         if not getattr(self.context.analysis_state, 'cleaning_logs', None):
             return None
-        # This path follows the new native plan commit. It needs that plan's
-        # real read boundary before producer selection or original hydration;
-        # the pre-admission cursor cannot grant this new call's source reads.
+        # Producer field selection follows this call's actual admission,
+        # before any raw source selection or original hydration.
         from data_agent.agent.publication.contracts import ContractError
         if guarded_scope is None:
-            # A newly committed formal plan must establish its new actual
-            # boundary through the original nonreplaceable guard, as before.
+            # Establish the actual boundary through the captured original guard.
             guard_error = _scope_guard(self, tool.name, dict(arguments))
             if guard_error:
                 payload = json.loads(guard_error)
@@ -2270,8 +2124,7 @@ class AgentLoop:
     def _invoke_tool_prepared(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
                      _require_permission=_require_execution_permission, *, on_input_preparation=None, _admission_error=None,
                      _scope_code=_protected_scope_guard.__code__, _permission_code=_require_execution_permission.__code__,
-                     _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__,
-                     _resolve_tasks=_resolve_task_arguments,_resolve_tasks_code=_resolve_task_arguments.__code__):
+                     _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
@@ -2290,7 +2143,6 @@ class AgentLoop:
         try:
             with self._tool_lock:
                 if (_scope_guard.__code__ is not _scope_code or _require_permission.__code__ is not _permission_code
-                        or _resolve_tasks.__code__ is not _resolve_tasks_code
                         or _frame_guards.__code__ is not _frame_guards_code
                         or _frame_guards(type(frame)) != frame.guards_json):
                     raise ContractError('execution_authorization_owner', '真实派发守卫或许可所有者已变化。')
@@ -2305,7 +2157,6 @@ class AgentLoop:
                 frame.require_offered_tool(self, registry, tc.name)
                 from data_agent.agent.execution_authorization import canonical_action_arguments
                 args = canonical_action_arguments(self, tc.name, args)
-                args,task_binding = _resolve_tasks(self,frame,tc,args)
                 definition = registry.get(tc.name)
                 errors = definition.argument_errors(args)
                 if errors:
@@ -2375,38 +2226,27 @@ class AgentLoop:
                     root = next(r for r in self.context.analysis_state.answer_requirements
                         if r.get('request_root') and r.get('source_message_ref') == frame.request_id
                         and r.get('lifecycle_status') == 'active')
-                    binding = {'plan_id':'','plan_sha256':'','step_id':'','task_id':0,'task_plan_id':'',
+                    binding = {
                         'requirement_ids':[root['id']], 'required_delivery_ids':[],
                         'execution_deliveries':[], 'input_data_identities':{}}
                 else:
                     binding = operation_effects.capture_execution_binding(self, tc.name, args)
                 if isinstance(admission, dict):
-                    binding.update(plan_id='', plan_sha256='', step_id='', task_id=0, task_plan_id='', **admission)
+                    binding.update(admission)
                 request=next(r for r in self.context.analysis_state.answer_requirements
                     if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
                 binding['request_requirement_id']=request['id']
-                binding.update(task_binding)
+                from data_agent.agent.execution_authorization import permission_identity
+                permission = permission_identity(self)
+                if permission is not None:
+                    binding['execution_authorization_ref'] = permission['request_ref']
                 binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
+                binding=operation_effects.seal_execution_binding(self,binding)
                 if turn_state is not None:
                     turn_state.record_tool_call(tc.name, args, source_version=source_version)
             with self.__context_operation("use"), bind_turn_owner(self, frame):
                 result = registry.execute(tc.name, args)
-                if tc.name in {'task_create','task_get','task_update'} and not result.is_error:
-                    from data_agent.agent.operation_effects import capture_task_result_binding
-                    try:
-                        binding['task_result_state']=capture_task_result_binding(self.context,tc.name,result.data)
-                    except ContractError as exc:
-                        # Keep the real execution and bytes; unavailable source
-                        # proof prevents its promotion to a formal effect.
-                        binding['task_result_state_error']=exc.as_tool_error(phase='execution')
             with self._tool_lock:
-                if (tc.name in {'withdraw_current_analysis','replace_current_analysis_source'} and not result.is_error
-                        and isinstance(result.data,dict) and result.data.get('status') in {'withdrawn','source_replaced'}):
-                    from data_agent.session.task_manager import task_manager
-                    if not task_manager.get_active_plan_id(self.session_id,self.context.project_name or ''):
-                        current=next(r for r in self.context.analysis_state.answer_requirements
-                            if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
-                        self._finish_business_scope_change(current['id'],tc.name)
                 post_scope = self.__context_operation("refresh")
                 if post_scope.phase == "error":
                     raise ContractError(post_scope.error_type or "tool_scope", post_scope.message)
@@ -2524,48 +2364,6 @@ class AgentLoop:
         return {'type':'tool_call','tool_call_id':call.id,'name':call.name,
             'arguments':deepcopy(call.arguments),'round':round_num,'progress_label':label}
 
-    def _ordered_dispatch_calls(self, calls):
-        """Follow the one C14's decided order for actions in this same batch."""
-        order = getattr(self, '_authorized_action_order', None) or []
-        if not order or len(calls) < 2:
-            return calls
-        from data_agent.agent.execution_authorization import canonical_action_arguments
-
-        def rank(call):
-            try:
-                arguments = canonical_action_arguments(self, call.name, call.arguments)
-            except Exception:
-                arguments = call.arguments
-            for index, (name, decided) in enumerate(order):
-                if name == call.name and decided == arguments:
-                    return index
-            return len(order)
-
-        return sorted(calls, key=rank)
-
-    def _dispatch_carried_actions(self, rows, round_num, frame):
-        """Run proposals carried from earlier rounds under the current frame.
-
-        The sole C14 decided their canonical actions.  Dispatch re-checks the
-        same Registry, source version, budget and predecessor effects; the old
-        frame grants no execution right.
-        """
-        from copy import deepcopy
-        from data_agent.agent.publication.contracts import digest, encode
-        from data_agent.llm.client import ToolCall
-
-        for index, row in enumerate(rows):
-            arguments = deepcopy(row['action']['arguments'])
-            identity = digest(encode([row['name'], arguments])).removeprefix('sha256:')[:16]
-            tc = ToolCall('carried_' + identity + '_' + str(index), row['name'], arguments,
-                          raw_arguments=encode(arguments))
-            yield self._tool_progress_event(tc, round_num)
-            events = self._invoke_tool(tc, round_num, frame, _carried=True)
-            yield from (event for event in events if event['type'] != 'tool_call')
-            if any(event['type'] in {'suspended', 'error'} for event in events) or self._interrupt_event.is_set():
-                return True
-        return False
-
     def _process_tool_calls(self, response, round_num, *, _frame_guards=_frame_guard_identity,
                             _frame_guards_code=_frame_guard_identity.__code__):
         """Scheduling only; every call passes through _invoke_tool."""
@@ -2573,7 +2371,7 @@ class AgentLoop:
         from concurrent.futures import ThreadPoolExecutor
         from data_agent.tools.registry import get_read_only_tools
         response.request_frame.bind_proposed_actions(response.tool_calls)
-        calls = self._ordered_dispatch_calls(response.tool_calls)
+        calls = response.tool_calls
         from data_agent.agent.publication.contracts import ContractError
         # Inspect the whole batch before any proposal can write. Each dispatch
         # below still repeats admission; no preflight result grants trust.
@@ -2608,26 +2406,6 @@ class AgentLoop:
                 yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
                 yield {'type': 'finalized'}
             return
-        from data_agent.agent.publication.turns import bind_start_obligations
-        def bind_pending_registrations(first):
-            denied = set(self._registration_denied_datasets) if first else set()
-            for call in calls[first:]:
-                if call.name != 'start_analysis':
-                    continue
-                datasets = call.arguments.get('datasets') if isinstance(call.arguments, dict) else None
-                if (call.id not in proposal_errors
-                        and not registry.get(call.name).argument_errors(call.arguments)):
-                    try:
-                        bind_start_obligations(self, response.request_frame, call.arguments,
-                                               proposed_calls=response.request_frame.proposed_actions)
-                        continue
-                    except ContractError as exc:
-                        proposal_errors[call.id] = exc
-                if isinstance(datasets, list):
-                    denied.update(str(dataset) for dataset in datasets)
-            self._registration_denied_datasets = frozenset(denied)
-
-        bind_pending_registrations(0)
         from data_agent.agent.execution_authorization import authorize_proposed_actions
         def authorize_pending(first):
             try:
@@ -2653,13 +2431,6 @@ class AgentLoop:
 
         if not (yield from authorize_pending(0)):
             return
-        carried = list(getattr(self, '_carried_authorized_actions', None) or ())
-        self._carried_authorized_actions = ()
-        if carried:
-            stopped = yield from self._dispatch_carried_actions(carried, round_num, response.request_frame)
-            if stopped:
-                self._fill_remaining_tool_responses(calls, 0, 'Carried proposal stopped the turn')
-                return
         # One canonical action identity executes at most once per request.  A
         # restated proposal gets a result without a second receipt.
         from data_agent.agent.execution_authorization import canonical_action_arguments as _canonical_args
@@ -2672,7 +2443,7 @@ class AgentLoop:
                 arguments = call.arguments
             return call.name, _encode(arguments)
 
-        executed = {(row['name'], _encode(row['action']['arguments'])) for row in carried}
+        executed = set()
         # Earlier receipts of this same request are the real executed identity.
         # A later round cannot earn a second receipt for the same action on the
         # same source version.
@@ -2742,8 +2513,6 @@ class AgentLoop:
                     return
                 if (index + 1 < len(calls) and tc.name in {
                         'load_data', 'reload_data', 'start_analysis', 'replace_current_analysis_source', 'preview_data'}):
-                    if tc.name in {'load_data', 'reload_data'}:
-                        bind_pending_registrations(index + 1)
                     # Reconsider remaining actions after the predecessor's
                     # actual effect. The request's original C14 cannot reopen.
                     if not (yield from authorize_pending(index + 1)):
@@ -2833,7 +2602,6 @@ class AgentLoop:
                         yield {'type': 'error', 'code': exc.code, 'message': str(exc)}
                         return
                     if retained is not None:
-                        self._close_ledger_for_published_turn()
                         for event in self._post_commit_export_events:
                             yield event
                         yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
@@ -2947,7 +2715,6 @@ class AgentLoop:
                 if persistence_error:
                     yield {"type": "error", "message": persistence_error}
                     return
-                self._close_ledger_for_published_turn()
                 for ev in self._post_commit_export_events:yield ev
                 yield {"type": "text_delta", "text": self._accepted_answer["body"], "turn_id": None}
                 return
@@ -3027,21 +2794,11 @@ class AgentLoop:
                     values.setdefault("snapshot", {"messages": self._serialize_messages()})
                     return _owned_models.SuspendedForConfirmation(**values)
                 elif event["type"] == "error":
-                    self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
                     self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
                         'execution_internal':True,'execution_error':{'turn_id':self._publication_turn_id,
                             'messages':[event['message']]}})
                     return FinalResponse(content=event["message"])
-            if self._interrupt_event.is_set():
-                self._finish_execution('cancelled')
             return FinalResponse(content=text, execution_notice=getattr(self, "_post_commit_export_notice", ""))
-
-    def _finish_execution(self, status):
-        from data_agent.session.task_manager import task_manager
-        owned = getattr(self, '_turn_owned_step_ids', None)
-        task_manager.finish_execution(self.session_id, self.context.project_name or '',
-                                      status=status, step_ids=owned)
-
 
     def _maybe_archive(self, user_input: str, reply: str) -> None:
         """当有实质性分析结果时自动归档。"""

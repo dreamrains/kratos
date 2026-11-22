@@ -65,7 +65,6 @@ function makeApp() {
   app._stopThinkingCycle = () => {};
   app._debouncedLoadTasks = () => {};
   app.loadSessions = async () => {};
-  app.loadTasks = async () => {};
   app.loadAnalysisState = async () => {};
   app.loadSessionArtifacts = async () => {};
   return app;

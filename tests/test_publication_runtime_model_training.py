@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """Publication of trained models, held-out metrics, explanations, and original cross-validation."""
 
 import json
@@ -25,7 +26,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     from data_agent.tools import ml
     from data_agent.tools.registry import registry
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_execution_plan
+    from data_agent.agent.publication.facts import load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import table_rows,has_record,has_number,visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
@@ -133,8 +134,8 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
                     vectors=[{r["feature"]:r["mean_abs_shap"] for r in row["importance"]} for row in by_class["value"]]
                     assert [row["label"] for row in by_class["value"]]==([2,3,4] if case=="shap_multiclass" else [2,3])
                     assert all(abs(row["mean_abs_shap"]-sum(v[row["feature"]] for v in vectors)/len(vectors))<=1.000001e-6 for row in overall["value"])
-        assert [name for name in script.calls if name!="tool_search"]==["start_analysis",trainer]+(["shap_analysis"] if is_shap else [])
-        assert trained["step_id"].startswith("step_") and trained["required_delivery_ids"]
+        assert [name for name in script.calls if name!="tool_search"]==[trainer]+(["shap_analysis"] if is_shap else [])
+        assert trained["execution_binding_ref"] and trained["required_delivery_ids"]
         assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
         with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md")
         assert exported["status"]=="exported"
@@ -196,27 +197,17 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
         metadata_observation["actual_cached_model_object_id"]=id(actual_model)
         training_detail=cfg.sessions_resolved/sid/trained["detail_ref"]["path"];training_bytes=training_detail.read_bytes()
         assert "sha256:"+hashlib.sha256(training_bytes).hexdigest()==trained["detail_ref"]["sha256"] and json.loads(training_bytes)==raw
-        with use_agent_context(loop.context):training_plan=load_execution_plan(loop.context,trained)
-        assert training_plan["id"]==trained["plan_id"] and training_plan["plan_sha256"]==trained["plan_sha256"]
-        train_step=next(step for step in training_plan["method_plan"] if step["step_id"]==trained["step_id"])
-        assert train_step["method"]==trainer and train_step["method_parameters"]==train_args
-        assert trained["required_delivery_ids"]==[delivery["id"] for delivery in trained["execution_deliveries"]]==[delivery["id"] for delivery in train_step["required_deliveries"]]
-        plan_originals=[]
-        for artifact in list_artifacts(sid):
-            reference=str(artifact.get("path","")).replace("\\","/");prefix="sessions/"+sid+"/"
-            if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
-            path=cfg.sessions_resolved/sid/reference[len(prefix):];plan_bytes=path.read_bytes();document=json.loads(plan_bytes)
-            if document.get("id")==trained["plan_id"] and document.get("plan_sha256")==trained["plan_sha256"]:
-                assert "sha256:"+hashlib.sha256(plan_bytes).hexdigest()==artifact["sha256"]
-                plan_originals.append(dict(artifact=artifact,path=str(path),raw_sha256=hashlib.sha256(plan_bytes).hexdigest(),plan=document))
-        assert plan_originals
+        with use_agent_context(loop.context):training_dispatch,training_proof=verified_dispatch_original(loop,trained)
+        assert training_dispatch['method']==trainer and training_dispatch['method_parameters']==train_args
+        assert trained['required_delivery_ids']==[d['id'] for d in training_dispatch['execution_deliveries']]
+        dispatch_originals=[training_proof]
         assert metric["basis_refs"][0]["receipt_id"]==trained["id"] and metric["basis_refs"][0]["data_identities"]==trained["data_identities"]
         metric_traces=[trace for trace in answer["render_trace"] if trace.get("kind")=="claim" and trace.get("ref")==metric["id"] and trace.get("disposition")=="accepted"];assert metric_traces
         for trace in metric_traces:
             text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
             for key,value in expected_metrics.items():assert has_number(text,key,value)
             assert all(limit in visible_text(text) for limit in raw["limitations"])
-        shap_result=None;shap_receipt=None;shap_plan=None;expected_overall=None;expected_per_class=[];shap_traces=[]
+        shap_result=None;shap_receipt=None;shap_dispatch=None;expected_overall=None;expected_per_class=[];shap_traces=[]
         if is_shap:
             assert len(explainer_constructors)==len(explanation_calls)==1
             assert explainer_constructors[0]["model_object_id"]==id(actual_model) and explainer_constructors[0]["model_type"]==estimator_class.__name__
@@ -241,12 +232,11 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
             shap_receipt=shap_receipts[0]
             with use_agent_context(loop.context):
                 _,_,shap_result,shap_binding=load_receipt_result(session_id=sid,receipt_id=shap_receipt["id"])
-                shap_plan=load_execution_plan(loop.context,shap_receipt)
+                shap_dispatch=load_execution_binding(loop.context,shap_receipt)
             shap_args={"name":"experiment","target_col":"target","model_kind":kind}
-            assert shap_receipt["arguments"]==shap_args and shap_plan["plan_sha256"]==shap_receipt["plan_sha256"]
-            shap_step=next(step for step in shap_plan["method_plan"] if step["step_id"]==shap_receipt["step_id"])
-            assert shap_step["method"]=="shap_analysis" and shap_step["method_parameters"]==shap_args
-            assert shap_receipt["required_delivery_ids"]==[d["id"] for d in shap_step["required_deliveries"]]
+            assert shap_receipt["arguments"]==shap_args
+            assert shap_dispatch["method"]=="shap_analysis" and shap_dispatch["method_parameters"]==shap_args
+            assert shap_receipt["required_delivery_ids"]==[d["id"] for d in shap_dispatch["execution_deliveries"]]
             assert shap_result["model_identity"]=={key:metadata.get(key) for key in ("model_key","kind","target_col","feature_cols","label_mapping")}
             assert shap_result["data_identity"]==metadata["data_identity"]==shap_binding["data_identities"]["experiment"]
             assert shap_result["model_type"]==estimator_class.__name__ and shap_result["n_observations"]==40 and shap_result["n_features"]==2
@@ -286,7 +276,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
         markdown_file=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert markdown_file.is_file()
         markdown_bytes=markdown_file.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
         assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
-        checkpoint("final",raw_hex=data.hex(),ticket=ticket,events=events,answer=answer,saved=saved,refreshed=refreshed,source_test_indices=test_indices.tolist(),source_train_indices=train_indices.tolist(),training_receipt=trained,training_binding=training_binding,training_result=raw,training_detail_path=str(training_detail),training_detail_sha256=hashlib.sha256(training_bytes).hexdigest(),training_plan=training_plan,plan_originals=plan_originals,actual_cached_model=metadata_observation,expected_metrics=expected_metrics,metric_traces=metric_traces,shap_receipt=shap_receipt,shap_result=shap_result,shap_plan=shap_plan,expected_shap_overall=expected_overall,expected_shap_per_class=expected_per_class,shap_traces=shap_traces,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=script is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,original_c15_owner_preserved=ml._classification_training_origin is original_c15_owner,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0)
+        checkpoint("final",raw_hex=data.hex(),ticket=ticket,events=events,answer=answer,saved=saved,refreshed=refreshed,source_test_indices=test_indices.tolist(),source_train_indices=train_indices.tolist(),training_receipt=trained,training_binding=training_binding,training_result=raw,training_detail_path=str(training_detail),training_detail_sha256=hashlib.sha256(training_bytes).hexdigest(),training_dispatch=training_dispatch,dispatch_originals=dispatch_originals,actual_cached_model=metadata_observation,expected_metrics=expected_metrics,metric_traces=metric_traces,shap_receipt=shap_receipt,shap_result=shap_result,shap_dispatch=shap_dispatch,expected_shap_overall=expected_overall,expected_shap_per_class=expected_per_class,shap_traces=shap_traces,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=script is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,original_c15_owner_preserved=ml._classification_training_origin is original_c15_owner,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0)
 
 
 @pytest.mark.parametrize("case",["classification_rf","regression_gbrt"])
@@ -303,7 +293,7 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
     from data_agent.tools import ml
     from data_agent.tools.registry import registry
     from data_agent.agent.context import get_current_context,use_agent_context
-    from data_agent.agent.publication.facts import load_execution_plan,load_receipt_result
+    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
     from data_agent.session.history import load_session,list_artifacts
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager
@@ -367,16 +357,10 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
         @wraps(original_execute)
         def observe_execute(name,params):
             if name==trainer:
-                context=get_current_context();plan=deepcopy(context.analysis_state.analysis_plan)
-                registered=[];prefix="sessions/"+context.session_id+"/"
-                for artifact in list_artifacts(context.session_id):
-                    reference=str(artifact.get("path","")).replace("\\","/")
-                    if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
-                    path=cfg.sessions_resolved/context.session_id/reference[len(prefix):]
-                    raw_bytes=path.read_bytes();candidate=json.loads(raw_bytes)
-                    if candidate.get("id")==plan.get("id") and candidate.get("plan_sha256")==plan.get("plan_sha256"):
-                        registered.append(dict(artifact=deepcopy(artifact),path=str(path),bytes_hex=raw_bytes.hex(),raw_sha256=hashlib.sha256(raw_bytes).hexdigest(),plan=candidate))
-                precall.append(dict(session_id=context.session_id,arguments=deepcopy(params),plan=plan,registered=registered,prior_receipt_ids=[r["id"] for r in context.analysis_state.tool_receipts]))
+                context=get_current_context()
+                precall.append(dict(session_id=context.session_id,arguments=deepcopy(params),
+                    source_identities=deepcopy(context.workspace._publication_source_identities()),
+                    prior_receipt_ids=[r['id'] for r in context.analysis_state.tool_receipts]))
             return original_execute(name,params)
         spy.setattr(registry,"execute",observe_execute)
         manager=AgentManager(client_factory=lambda **kwargs:script,auxiliary_client_factory=lambda:auxiliary)
@@ -399,22 +383,18 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
         assert saved["answer_ref"]["answer_id"]==answer["answer_id"] and answer["audit_status"]=="reviewed"
         assert loop.client is script and loop.auxiliary_llm_client is auxiliary and script is not auxiliary
         assert len(auxiliary.audit_requests)==1 and not script.audit_requests
-        assert [name for name in script.calls if name!="tool_search"]==["start_analysis",trainer]
+        assert [name for name in script.calls if name!="tool_search"]==[trainer]
         assert registry.get(trainer).func is original_trainer and ml._classification_training_origin is original_origin
         assert len(precall)==1 and precall[0]["session_id"]==sid and precall[0]["arguments"]==train_args and "features" not in precall[0]["arguments"]
         receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]==trainer];assert len(receipts)==1
         receipt=receipts[0];assert receipt["id"] not in precall[0]["prior_receipt_ids"] and receipt["arguments"]==train_args
-        assert "features" not in receipt["arguments"] and precall[0]["registered"]
-        for registered in precall[0]["registered"]:
-            assert "sha256:"+registered["raw_sha256"]==registered["artifact"]["sha256"]
-            assert registered["plan"]["id"]==receipt["plan_id"] and registered["plan"]["plan_sha256"]==receipt["plan_sha256"]
-            step=next(s for s in registered["plan"]["method_plan"] if s["step_id"]==receipt["step_id"])
-            assert step["method"]==trainer and step["method_parameters"]==train_args and "features" not in step["method_parameters"]
+        assert 'features' not in receipt['arguments']
         with use_agent_context(loop.context):
             _,loaded_receipt,raw,binding=load_receipt_result(session_id=sid,receipt_id=receipt["id"])
-            loaded_plan=load_execution_plan(loop.context,receipt)
-        checkpoint("raw",receipt=receipt,raw=raw,binding=binding,loaded_plan=loaded_plan)
-        assert loaded_receipt==receipt and loaded_plan["id"]==receipt["plan_id"] and loaded_plan["plan_sha256"]==receipt["plan_sha256"]
+            loaded_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
+        checkpoint("raw",receipt=receipt,raw=raw,binding=binding,dispatch=loaded_dispatch,dispatch_proof=dispatch_proof)
+        assert loaded_receipt==receipt and loaded_dispatch['method']==trainer and loaded_dispatch['method_parameters']==train_args
+        assert all(precall[0]['source_identities'][n]==identity for n,identity in loaded_dispatch['input_data_identities'].items())
         assert raw["requested_method"]==method and raw["method"]==estimator_class.__name__ and raw["feature_cols"]==["x","z"]
         assert raw["data_identity"]==receipt["data_identities"]["experiment"]==binding["data_identities"]["experiment"]
         assert any(origin.get("file_sha256")==ticket["sha256"] for origin in raw["data_identity"].get("source_origins",[]))

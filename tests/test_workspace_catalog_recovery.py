@@ -74,11 +74,9 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     # The original full visible catalog includes this same upload's raw and
     # analysis objects. Select both through the existing public business call;
     # the numerical method below still reads only orders, never raw values.
-    business_sources = ['orders', 'orders__raw']
-    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,
-        business_datasets=business_sources)
-    auxiliary = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,
-        business_datasets=business_sources)
+    business_sources = ['orders','orders__raw']
+    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls)
+    auxiliary = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls)
     loop, answer = _joint_http_answer(engine, tmp_path, main, ['orders'],
         [pd.DataFrame({'amount': [1, 2]})], sid, auxiliary_client=auxiliary)
     assert not main.audit_requests and len(auxiliary.audit_requests) == 1 and main is not auxiliary
@@ -90,19 +88,21 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     upload_contexts = [m['content'] for m in loop.messages if m.get('role') == 'system'
         and '<uploaded_data_context>' in m.get('content', '')]
     assert len(upload_contexts) == 1
-    assert '"dataset": "orders"' in upload_contexts[0]
-    assert '"raw_dataset": "orders__raw"' in upload_contexts[0]
+    assert "orders.csv" in upload_contexts[0] and "host_intake" in upload_contexts[0]
     assert 'sha256:' + hashlib.sha256(pd.DataFrame({'amount': [1, 2]}).to_csv(index=False).encode('utf8')).hexdigest() in upload_contexts[0]
     actual_catalogs = [c for c in answer['source_snapshot']['claims']
         if c['target'].get('tool') == 'list_data' and isinstance(c['value'], dict)]
     assert len(actual_catalogs) == 1 and set(actual_catalogs[0]['value']) == set(business_sources)
     root = next(req for req in loop.context.analysis_state.answer_requirements if req.get('request_root'))
     assert set(root['source_data_identities']) == set(business_sources)
-    assert all(step['dataset_inputs'] == ['orders'] for step in loop.context.analysis_state.analysis_plan['method_plan'])
+    from tests.support.publication_inputs import verified_dispatch_original
+    receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
+    dispatch,_=verified_dispatch_original(loop,receipt)
+    assert set(dispatch['input_data_identities'])=={'orders'}
     path = cfg.sessions_resolved / sid / 'workspace_meta.json'
     datasets, expected = _metadata(path)
     assert expected['lineage_known'] and len(datasets) >= 2 and expected['lineage'] and expected['transform_log']
-    assert root['source_data_identities'] == expected['data_identities']
+    assert root['source_data_identities']=={name:expected['data_identities'][name] for name in business_sources}
     assert expected['data_identities']['orders']['parent_version_ids'] == [expected['data_identities']['orders__raw']['version_id']]
     assert expected['data_identities']['orders']['source_origins'] == expected['data_identities']['orders__raw']['source_origins']
     assert any(c['target'].get('statistic') == 'rows' and c['value'] == 2 for c in answer['source_snapshot']['claims'])
@@ -131,7 +131,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     assert store.get_transform_log() == expected['transform_log']
     assert {n: store.get_data_identity(n) for n in datasets} == expected['data_identities']
     receipt = next(r for r in cold_loop.context.analysis_state.tool_receipts if r['tool_name'] == 'list_data')
-    assert receipt['catalog_binding']['scope']['phase'] == 'legacy'  # Actual fresh pre-analysis capture, no scope injection.
+    assert receipt['catalog_binding']['scope']['phase'] == 'execution'  # Actual fresh pre-analysis capture, no scope injection.
     from data_agent.tools.result_reference import load_result_reference
     from data_agent.agent.publication.products import read_products
     with use_agent_context(cold_loop.context):
@@ -188,15 +188,11 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
 
 @pytest.mark.parametrize('multi', [False, True])
 def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, monkeypatch, multi):
-    from tests.support.workspace_scope import _bind_manager, _stage3c0b_task
-    from data_agent.session.task_manager import TaskManager
     _, cfg = engine
     from data_agent.agent.loop import AgentLoop
     sid = 'catalog_scoped_derive'
     # AgentContext captures this manager's immutable capabilities at creation.
     # Bind the empty real owner first; later tasks use this same instance.
-    manager = TaskManager(tasks_dir=tmp_path / 'scoped_tasks')
-    _bind_manager(monkeypatch, manager)
     loop = AgentLoop(client=object(), session_id=sid)
     saves, actual_owners = [], []
     original_save = Workspace.save_meta
@@ -213,23 +209,35 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
                 'actual_lineage': deepcopy(store._derived_lineage), 'actual_log': deepcopy(store._transform_log)})
         return value
     monkeypatch.setattr(Workspace, 'save_meta', observe_save)
-    frame = pd.DataFrame({'amount': [1, 2]})
+    frame = pd.DataFrame({'row':[1,2],'amount': [1, 2]})
     with use_agent_context(loop.context):
         workspace.add('left', frame)
         workspace.add('hidden', pd.DataFrame({'secret': [17]}))
         if multi:
-            workspace.add('right', pd.DataFrame({'amount': [3, 4]}))
+            workspace.add('right', pd.DataFrame({'row':[1,2],'amount': [3, 4]}))
         loop._auto_save()  # Genuine full host checkpoint creates the known baseline.
     assert actual_owners and all(owner is actual_owners[0] for owner in actual_owners)
     store = actual_owners[0]
     path = cfg.sessions_resolved / sid / 'workspace_meta.json'
     old_datasets, old = _metadata(path)
-    task = _stage3c0b_task(manager, session_id=sid, datasets=['left', 'right'] if multi else ['left'])
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.tools.registry import EXECUTION_DOMAINS
+    from data_agent.llm.client import ToolCall
+    names=['left','right'] if multi else ['left']
+    args=({'name':'left','operation':'merge','other_name':'right','merge_on':'row','save_as':'merged'} if multi
+          else {'name':'left','operation':'filter','condition':'row >= 1','save_as':'child'})
+    with use_agent_context(loop.context):
+        native_operation_request(loop,'Use only the selected parent objects; retain hidden objects without exposing them.',[])
+        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('actual_transform','transform_data',args)],
+            business_scope={'decision':'allow','businesses':[],'datasets':names,
+                'operations':sorted(set(EXECUTION_DOMAINS.values())),'parameter_limits':[],
+                'allow_derived_datasets':True,'files':[]})
+        from data_agent.agent.execution_authorization import require_tool_permission
+        require_tool_permission(loop,'transform_data',args)
     with use_agent_context(loop.context) as ctx:
         ctx.refresh_workspace_scope()
         assert ctx.workspace_scope.phase == 'execution' and workspace.get('hidden') is None
-        assert ctx.workspace_scope.plan_id == task['plan_id']
-        assert ctx.workspace_scope.task_id == task['id'] and ctx.workspace_scope.step_id == task['step_id']
         assert set(ctx.workspace_scope.allowed_datasets) == set(['left', 'right'] if multi else ['left'])
         loop._auto_save()  # Actual unchanged narrow host checkpoint before any derive.
         narrow = [s for s in saves if s['names'] is not None and set(s['names']) < set(s['all_names'])]
@@ -239,25 +247,28 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
         unchanged_datasets, unchanged_state = _metadata(path)
         assert unchanged_datasets == old_datasets and unchanged_state == old
         assert actual_owners[-1] is store and store is actual_owners[0]
-        result = (workspace.derive_multi(['left', 'right'], 'child', pd.DataFrame({'amount': [4, 6]}), 'left + right')
-                  if multi else workspace.derive('left', 'child', frame, 'unchanged child'))
-        assert not result.startswith('Error:'), result
-        visible = workspace.list_datasets()
-        assert 'child' in visible and 'hidden' not in visible
+        rid,result=native_tool_receipt(loop,'registry','transform_data',args)
+        assert rid and not result.get('error'),result
+        if multi:
+            rid,result=native_tool_receipt(loop,'registry','derive_field',{'name':'merged','field_name':'amount_sum','expression':'amount_x + amount_y'})
+            assert rid and not result.get('error'),result
+        child='merged_amount_sum' if multi else 'child'
+        require_tool_permission(loop,'preview_data',{'name':child,'n':2})
+        visible=workspace.list_datasets()
+        assert child in visible and 'hidden' not in visible
+        if multi:assert workspace.get(child)['amount_sum'].tolist()==[4,6]
     saved, state = _metadata(path)
-    assert state['lineage_known'] and set(saved) == set(old_datasets) | {'child'}
+    assert state['lineage_known'] and set(saved) == set(old_datasets)|({'merged','merged_amount_sum'} if multi else {'child'})
     assert state['lineage'] == store._derived_lineage and state['transform_log'] == store.get_transform_log()
     assert saved['hidden'] == old_datasets['hidden'] and state['data_identities']['hidden'] == old['data_identities']['hidden']
     cold = _restore_objects(sid, saved)
     assert cold.restore_persisted_namespace_metadata(sid)
     assert cold._derived_lineage == state['lineage'] and cold.get_transform_log() == state['transform_log']
-    pd.testing.assert_frame_equal(cold.get('child'), store.get('child'))
+    pd.testing.assert_frame_equal(cold.get(child),store.get(child))
 
 
 @pytest.mark.parametrize('fault', ['metadata', 'derive'])
 def test_hidden_ram_mutation_does_not_leak_through_real_scoped_save(engine, tmp_path, monkeypatch, fault):
-    from tests.support.workspace_scope import _bind_manager, _stage3c0b_task
-    from data_agent.session.task_manager import TaskManager
     _, cfg = engine
     sid = 'catalog_hidden_mutation'
     store = Workspace()
@@ -267,11 +278,8 @@ def test_hidden_ram_mutation_does_not_leak_through_real_scoped_save(engine, tmp_
     path = cfg.sessions_resolved / sid / 'workspace_meta.json'
     before_datasets, before = _metadata(path)
     snapshots = {p: p.read_bytes() for p in (path.parent / 'data').glob('*') if p.is_file()}
-    manager = TaskManager(tasks_dir=tmp_path / 'hidden_tasks')
-    _stage3c0b_task(manager, session_id=sid, datasets=['bound'])
-    _bind_manager(monkeypatch, manager)
-    with use_agent_context(AgentContext(session_id=sid, workspace=store)) as ctx:
-        ctx.refresh_workspace_scope()
+    from tests.support.scoped_context import scoped_context
+    with scoped_context(AgentContext(session_id=sid,workspace=store),datasets=['bound']) as ctx:
         assert workspace.get('hidden') is None
         # An actual privileged-owner fault, after scope exists; not an early denied proposal.
         if fault == 'metadata':

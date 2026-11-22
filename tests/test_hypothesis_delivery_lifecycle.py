@@ -1,6 +1,6 @@
 """Declared H lifecycle: real receipts and formal fragments, fixed SDK only.
 
-These programs are part of S2 migration. They must not run before S4 approval.
+Offline fixtures use no Provider calls.
 The fixture checks original means 20/30 and six exact rows independently;
 the fixed reviewer supplies only finite semantic votes on its actual request.
 """
@@ -40,8 +40,8 @@ class WindowReview:
                    and 'mean' in claim['label'] for claim in view['claims'])
         executions = [row for context in view['hypothesis_execution_contexts'].values()
                       for row in context['executions']]
-        assert any(row['method'] == 'transform_data' and row['arguments']['condition'] == CONDITION
-                   for row in executions)
+        from data_agent.tools.data_transform import literal_date_filter_scope
+        assert any(row['method']=='transform_data' and literal_date_filter_scope(row['arguments'])['parameters']==WINDOW for row in executions)
         assert any(row['method'] == 'describe_dataset' and row['arguments']['name'] == 'native_child'
                    for row in executions)
         votes = {}
@@ -66,8 +66,6 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.turns import RequestFrame
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    from data_agent.session.task_manager import task_manager
     from tests.support.component_drafts import component_draft
     from tests.test_n2_multiturn_context import fixed_client
     loop, cfg = engine
@@ -114,46 +112,33 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         actions.append(('create_chart', chart_arguments))
     root, results = _run_filter_actions(loop, original, actions)
     state = loop.context.analysis_state
-    plan = deepcopy(state.analysis_plan)
-    assert plan and plan['id']
-    measured = next((step for step in plan['method_plan'] if step.get('method') == 'describe_dataset'), None)
-    if measured is None:
-        # Native chart admission may retire the already completed measurement
-        # step. Register its exact original immutable step as the H dependency.
-        from data_agent.agent.publication.facts import load_execution_plan
-        receipt = next(row for row in state.tool_receipts if row['id'] == results[4][0])
-        original_plan = load_execution_plan(loop.context, receipt)
-        measured, = [step for step in original_plan['method_plan'] if step['step_id'] == receipt['step_id']]
-        plan['method_plan'].append(deepcopy(measured))
-    assert measured['dataset_inputs'] == ['native_child']
-    dependencies = [measured['step_id']]
-    chart_step_id = 'required_window_chart'
-    if missing_chart:
-        # The actual declared hard dependency intentionally stays unexecuted.
-        plan['method_plan'].append(dict(step_id=chart_step_id, combination_mode='independent',
-            goal='交付原窗口图', expected_output='原窗口的真实图件', dataset_inputs=['native_child'],
-            method='create_chart', method_parameters=chart_arguments,
-            required_evidence_step_ids=[measured['step_id']], evidence_requirements=['原筛选及原测量回执'],
-            required_deliveries=[dict(requirement_id=root['id'], kind='chart', label='原窗口图',
-                scope=dict(datasets=['native_child'], metrics=['amount']))]))
-        dependencies.append(chart_step_id)
-    if lose_optional_chart:
-        chart_receipt, = [row for row in state.tool_receipts if row['tool_name'] == 'create_chart']
-        assert chart_receipt['request_requirement_id'] == root['id']
-        assert len(list((cfg.sessions_resolved / loop.session_id / 'request_execution_authorization').glob('*/request.json'))) == 1
-    plan['method_plan'].append(dict(step_id='formal_hypothesis', combination_mode='synthesis',
-        goal='交付原窗口的正式假设关系', expected_output='同次审核的正式假设及真实测量', dataset_inputs=[],
-        required_evidence_step_ids=dependencies, evidence_requirements=['原筛选及原测量回执'],
-        required_deliveries=[dict(requirement_id=root['id'], label='原窗口假设交付', **declaration)]))
-    for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
-        plan.pop(key, None)
-    plan['requirement_revision'] = state.requirement_revision
-    with use_agent_context(loop.context):
-        committed = commit_analysis_plan(plan)['plan']
-    assert committed['id'] == state.analysis_plan['id']
-    task, = [item for item in task_manager.list_active_for_scope(session_id=loop.session_id)
-             if item.get('step_id') == 'formal_hypothesis']
-    assert task['status'] != 'completed'
+    from data_agent.agent.publication.source_archives import verified_filter_scope
+    diagnostic=verified_filter_scope(loop.context,'native_child',[root['id']])
+    from data_agent.agent.publication.facts import resolve_source_operation
+    producer=next(r for r in state.tool_receipts if r['tool_name']=='transform_data')
+    try:effect_diagnostic=resolve_source_operation(session_id=loop.session_id,receipt_id=producer['id'])
+    except Exception as exc:effect_diagnostic={'error':str(exc),'code':getattr(exc,'code',type(exc).__name__)}
+    from data_agent.agent.publication.source_archives import verified_dataset_contract_producer
+    from data_agent.session.workspace import _read_persisted_snapshot
+    import pandas as pd
+    frame_diagnostics={}
+    for name in ['original','native_child']:
+        live=loop.context.workspace.get(name)
+        saved=_read_persisted_snapshot(loop.session_id,name)
+        try:pd.testing.assert_frame_equal(live,saved[1],check_dtype=True,check_index_type=True,check_column_type=True,check_names=True,check_exact=True);comparison='equal'
+        except Exception as exc:comparison=str(exc)
+        frame_diagnostics[name]=comparison
+    effect_diagnostic['verified_child']=bool(verified_dataset_contract_producer(loop.context,'native_child',producer['id']))
+    effect_diagnostic['frames']=frame_diagnostics
+    effect_diagnostic['source_path']=loop.context.workspace.get_metadata('original','_source_path')
+    (tmp_path/'live-filter-proof.json').write_text(json.dumps(dict(proof=diagnostic,effect=effect_diagnostic,scope=vars(loop.context.workspace_scope)),ensure_ascii=False,indent=2,default=list),encoding='utf-8')
+    from data_agent.agent.publication.facts import load_execution_binding
+    measurement=next(row for row in state.tool_receipts if row['id']==results[4][0])
+    dispatch=load_execution_binding(loop.context,measurement)
+    assert dispatch['method']=='describe_dataset'
+    assert dispatch['method_parameters']['name']=='native_child'
+    assert measurement['request_requirement_id']==root['id']
+    assert not hasattr(state,'analysis_plan')
     reviewer = WindowReview(original, declaration, statement, missing_chart=missing_chart, wrong_window=wrong_window,
                             chart_declaration=chart_declaration)
     sdk = []
@@ -183,231 +168,97 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     assert answer['source_snapshot']['hypotheses'][0]['dataset'] == 'original'
     assert any(claim.get('target', {}).get('source_scope', {}).get('source_dataset') == 'original'
                for claim in answer['source_snapshot']['claims'])
-    return loop, cfg, task_manager, task, answer, results[4][0], dict(original=original, declaration=declaration, statement=statement)
+    return loop, cfg, root, reviewer, answer, results[4][0], dict(original=original, declaration=declaration, statement=statement)
 
 
 @pytest.mark.parametrize('case', ['complete', 'blocked_chart', 'wrong_window', 'receipt_bytes', 'new_version'])
-def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(engine, tmp_path, case):
+def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,case):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.session.task_manager import TaskManager
-    loop, cfg, manager, task, answer, receipt_id, _ = _window_subject(engine, tmp_path,
-        missing_chart=case == 'blocked_chart', wrong_window=case == 'wrong_window')
-    reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
-    answer_path = cfg.sessions_resolved / loop.session_id / reference['path']
-    original_answer = answer_path.read_bytes()
-    current = manager.get(task['id'])
-    if case == 'complete':
-        # Read-only diagnosis of the exact current task catalogue. These
-        # observations supply no review vote and do not change the oracle.
-        from data_agent.agent.publication.products import collect_products
-        inputs = manager._task_delivery_inputs(current)
-        assert inputs is not None
-        state, sid, requirements, originals = inputs
-        limited = collect_products(state, sid, receipt_originals=originals, hypothesis_refs=state.hypothesis_sets)
-        complete = collect_products(state, sid, hypothesis_refs=state.hypothesis_sets)
-        complete_projection = collect_products(state, sid, hypothesis_refs=state.hypothesis_sets,
-                                                _task_requirements=requirements)
-        observed = dict(task=current, original_receipt_ids=list(originals),
-            limited_claim_ids=[claim['id'] for claim in limited[0]],
-            complete_claim_ids=[claim['id'] for claim in complete[0]],
-            reviewed_claim_ids=answer['source_snapshot']['hypotheses'][0]['claim_refs'],
-            task_projection=manager._task_delivery_projection(current), complete_projection=complete_projection)
-        (tmp_path / 'task-measurements-diagnostic.json').write_text(
-            json.dumps(observed, ensure_ascii=False, indent=2), encoding='utf-8')
-    traces = [part for part in answer['render_trace'] if part['kind'] == 'hypothesis']
-    assert len(traces) == 1
-    if case == 'blocked_chart':
-        assert current['status'] != 'completed' and current['blockedBy']
-        assert traces[0]['disposition'] == 'accepted' and traces[0]['delivery_ids']
-        assert any(row['status'] == 'partial' for row in answer['requirement_outcomes'])
-    elif case == 'wrong_window':
-        assert current['status'] != 'completed' and not traces[0].get('delivery_ids')
-    else:
-        assert current['status'] == 'completed' and not current['blockedBy']
-        assert traces[0]['disposition'] == 'accepted' and traces[0]['relation'] == 'supported'
-        assert set(task['required_delivery_ids']) <= set(traces[0]['delivery_ids'])
-        assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
-        if case == 'complete':
-            # Registered-reader negative: H needs the earlier filter receipt,
-            # but its operation effect cannot complete this task's own output.
-            from data_agent.agent.publication.facts import load_execution_plan
-            prior = next(r for r in state.tool_receipts if r['tool_name'] == 'transform_data')
-            prior_plan = load_execution_plan(loop.context, prior)
-            foreign = next(d for step in prior_plan['method_plan'] if step['step_id'] == prior['step_id']
-                           for d in step['required_deliveries'] if d['kind'] == 'operation')
-            assert any(effect['receipt_id'] == prior['id'] for effect in complete[4])
-            mixed = deepcopy(requirements)
-            next(req for req in mixed if req['id'] == foreign['requirement_id'])['necessary_deliveries'].append(foreign)
-            projection = collect_products(state, sid, receipt_originals=originals,
-                hypothesis_refs=state.hypothesis_sets, _task_requirements=mixed)
-            assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
-            assert projection[foreign['id']]['gap'] is not None
-        if case in {'receipt_bytes', 'new_version'}:
-            assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
-            if case == 'receipt_bytes':
-                receipt = next(row for row in loop.context.analysis_state.tool_receipts if row['id'] == receipt_id)
-                detail = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
-                detail.write_bytes(detail.read_bytes() + b'changed')
-            else:
-                # The hot synthesis owner correctly rejects raw mutation.
-                # An independent real storage writer changes only this source
-                # version; the complete persisted namespace remains available.
-                assert loop.context.workspace.add('original', _frame().assign(amount=[99] * 12)).startswith('Error:')
-                from data_agent.session.workspace import Workspace
-                directory = cfg.sessions_resolved / loop.session_id
-                metadata = (directory / 'workspace_meta.json').read_bytes()
-                (tmp_path / 'workspace-before-version.json').write_bytes(metadata)
-                source_file = next(path for path in [directory / 'data/original.parquet', directory / 'data/original.pkl']
-                                   if path.exists())
-                (tmp_path / ('original-before-version' + source_file.suffix)).write_bytes(source_file.read_bytes())
-                writer = Workspace()  # Independent real storage producer, not an Agent scope override.
-                names = set(json.loads(metadata)['datasets'])
-                assert all(writer.restore_persisted_snapshot(loop.session_id, name) for name in names)
-                assert writer.restore_persisted_namespace_metadata(loop.session_id)
-                before = {name: writer.get_data_identity(name) for name in names}
-                writer.add('original', _frame().assign(amount=[99] * 12))
-                assert writer.get_data_identity('original') != before['original']
-                assert all(writer.get_data_identity(name) == before[name] for name in names - {'original'})
-                assert writer.persist_dataset(loop.session_id, 'original')
-                writer.save_meta(loop.session_id)
-            with use_agent_context(loop.context):
-                assert manager.update(task['id'], status='completed') is None
-            assert manager.get(task['id'])['status'] == 'in_progress'
-    cold = TaskManager(tasks_dir=manager.dir)
-    assert cold.get(task['id']) == manager.get(task['id'])
+    from data_agent.agent.publication.products import collect_products
     from data_agent.web.agent_manager import AgentManager
     from contextvars import Context
-    def cold_read():
-        restored = AgentManager(client_factory=lambda **_: object(), auxiliary_client_factory=lambda: object()).get_or_create(loop.session_id)
-        with use_agent_context(restored.context):
-            return cold._task_delivery_projection(cold.get(task['id']))
-    projection = Context().run(cold_read)
-    if case=='complete':
-        assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
+    loop,cfg,root,reviewer,answer,receipt_id,_=_window_subject(engine,tmp_path,
+        missing_chart=case=='blocked_chart',wrong_window=case=='wrong_window')
+    state=loop.context.analysis_state
+    reference=deepcopy(state.accepted_answers[-1])
+    answer_path=cfg.sessions_resolved/loop.session_id/reference['path']
+    original_answer=answer_path.read_bytes()
+    trace,=[part for part in answer['render_trace'] if part['kind']=='hypothesis']
+    if case=='blocked_chart':
+        assert trace['disposition']=='accepted' and trace['delivery_ids']
+        assert any(row['status']=='partial' for row in answer['requirement_outcomes'])
+        assert not answer['artifact_refs']
+    elif case=='wrong_window':
+        assert trace['relation'] not in {'supported','refuted','contested'} and not trace.get('delivery_ids')
+        assert any(row['status']!='answered' for row in answer['requirement_outcomes'])
     else:
-        assert any(key not in projection or projection[key]['gap'] is not None for key in task['required_delivery_ids'])
-    assert read_answer(loop.session_id, reference) == answer
-    assert answer_path.read_bytes() == original_answer
-
-
-def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_continuation_reuses(engine, tmp_path):
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.support.publication_runtime import _NativeProductModel, declare_review_original
-    from tests.support.review_observation import observed_turn, observe_review
-    from tests.test_n2_multiturn_context import fixed_client
-    loop, cfg, manager, original_task, old, _, inputs = _window_subject(engine, tmp_path)
-    original_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
-    original_path = cfg.sessions_resolved / loop.session_id / original_ref['path']
-    raw = original_path.read_bytes()
-    from data_agent.agent.context import use_agent_context
-    with use_agent_context(loop.context):
-        task = manager.get(original_task['id'])
-        before = manager._task_delivery_projection(task)
-        assert task['status'] == 'completed' and task['required_delivery_ids']
-        assert all(key in before and before[key]['gap'] is None for key in task['required_delivery_ids'])
-        # A real unfinished dependent keeps the completed H in the current
-        # plan even when continue's operation receipt reconciles completion.
-        # Its rows output differs from the upcoming record_count=False mean.
-        from data_agent.tools.analysis_flow import commit_analysis_plan
-        plan = deepcopy(loop.context.analysis_state.analysis_plan)
-        owner = old['source_snapshot']['hypotheses'][0]['business_requirement_id']
-        plan['method_plan'].append(dict(step_id='after_hypothesis_count', combination_mode='independent',
-            goal='原假设之后的原表记录数核对', expected_output='单独原表计数回执', dataset_inputs=['original'],
-            method='describe_dataset', method_parameters=dict(name='original', record_count=True, sum_columns=[]),
-            required_evidence_step_ids=[task['step_id']], evidence_requirements=['原正式假设及独立计数回执'],
-            required_deliveries=[dict(requirement_id=owner, kind='measurement', label='后续原表记录数',
-                scope=dict(datasets=['original'], quantity='rows'))]))
-        for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
-            plan.pop(key, None)
-        plan['requirement_revision'] = loop.context.analysis_state.requirement_revision
-        committed = commit_analysis_plan(plan)['plan']
-        task = manager.get(original_task['id'])
-        dependent, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
-                      if row.get('step_id') == 'after_hypothesis_count']
-        assert dependent['status'] in {'pending', 'in_progress'}
-        assert dependent['required_evidence_step_ids'] == [task['step_id']]
-        assert manager._task_delivery_projection(dependent) == {}  # No actual own count receipt.
-        assert task['status'] == 'completed' and task['plan_sha256'] == committed['plan_sha256']
-        before = manager._task_delivery_projection(task)
-        assert all(key in before and before[key]['gap'] is None for key in task['required_delivery_ids'])
-    prompt = '继续检验原窗口命题，另计算original全表amount均值；全表均值不得冒充原窗口均值。'
-    declaration = dict(kind='measurement', scope=dict(datasets=['original'], metrics=['amount'], quantity='mean'))
-    main = _NativeProductModel(prompt, 'original', 'describe_dataset',
-        dict(name='original', record_count=False, sum_columns=['amount']), [declaration],
-        [('continue_analysis', {'obligations':[dict(declaration, source_text=prompt)]})], terminal_content=[])
-    main.bind_new_business = False
-    reviewer = WindowReview(inputs['original'], inputs['declaration'], inputs['statement'])
-    declare_review_original(reviewer.guard, original=prompt, proposals=[declaration])
-    # This separate host observer asserts the pre-AA task read. It never
-    # supplies a vote or data to the independent fixed SDK author.
-    task_reads = []
-    def before_review(request):
-        state = loop.context.analysis_state
-        original_owner = old['source_snapshot']['hypotheses'][0]['business_requirement_id']
-        from data_agent.agent.request_context import current_request_root
-        root = current_request_root(state, loop.messages)
-        assert root['id'] != original_owner and root['business_requirement_id'] == original_owner
-        latest = next(row for row in reversed(state.tool_receipts)
-                      if row['tool_name'] == 'describe_dataset' and row['arguments']['name'] == 'original')
-        assert root['id'] in latest['requirement_ids']
-        producer, = [step for step in state.analysis_plan['method_plan'] if step['step_id'] == latest['step_id']]
-        assert set(producer['requirement_ids']) <= set(latest['requirement_ids'])
-        task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
-                 if row.get('step_id') == 'formal_hypothesis']
-        assert task['analysis_plan_id'] == state.analysis_plan['id'] == latest['plan_id']
-        assert task['plan_sha256'] == state.analysis_plan['plan_sha256']
-        assert any(step['step_id'] == task['step_id'] for step in state.analysis_plan['method_plan'])
-        dependent_step, = [step for step in state.analysis_plan['method_plan']
-                           if step['step_id'] == 'after_hypothesis_count']
-        assert dependent_step['required_evidence_step_ids'] == [task['step_id']]
-        dependent, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
-                      if row.get('step_id') == dependent_step['step_id']]
-        assert dependent['status'] in {'pending', 'in_progress'}
-        assert latest['step_id'] != dependent_step['step_id'] and latest['arguments']['record_count'] is False
-        assert not any(row.get('step_id') == dependent_step['step_id'] for row in state.tool_receipts)
-        projection = manager._task_delivery_projection(task)
-        assert task['required_delivery_ids'] and all(key in projection for key in task['required_delivery_ids'])
-        assert all(projection[key]['gap'] is not None for key in task['required_delivery_ids'])
-        task_reads.append(deepcopy(projection))
-    reviewer.observe_host_review = before_review
-    sdk = []
-    loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
-    with observe_review(reviewer):
-        result = observed_turn(loop, prompt)
-    from dataclasses import asdict
-    (tmp_path / 'actual-continuation.json').write_text(
-        json.dumps(asdict(result), ensure_ascii=False, indent=2, default=str), encoding='utf-8')
-    assert len(task_reads) == 1
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert answer['answer_id'] != old['answer_id'], result
-    assert any(c['value']==20 and c['target'].get('dataset')=='original'
-               and c['target'].get('statistic')=='mean' for c in answer['source_snapshot']['claims'])
-    assert any(c['value']==30 and c['target'].get('dataset')=='native_child'
-               and c['target'].get('statistic')=='mean' for c in answer['source_snapshot']['claims'])
+        assert trace['disposition']=='accepted' and trace['relation']=='supported'
+        assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+        assert trace['delivery_ids'] and trace['claim_refs']
+    if case=='receipt_bytes':
+        receipt=next(row for row in state.tool_receipts if row['id']==receipt_id)
+        detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
+        detail.write_bytes(detail.read_bytes()+b'changed')
+    elif case=='new_version':
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'original',_frame().assign(amount=[99]*12))
+    def cold_read():
+        restored=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=lambda:object()).get_or_create(loop.session_id)
+        with use_agent_context(restored.context):
+            return collect_products(restored.context.analysis_state,loop.session_id)
+    products=Context().run(cold_read)
+    claims={c['id']:c for c in products[0]}
+    if case=='complete':
+        assert all(cid in claims for cid in trace['claim_refs'])
+        assert any(c['value']==30 and c['target'].get('statistic')=='mean' for c in claims.values())
+    elif case in {'receipt_bytes','new_version'}:
+        assert any(cid not in claims for cid in trace['claim_refs'])
+    assert read_answer(loop.session_id,reference)==answer
+    assert answer_path.read_bytes()==original_answer
     assert len(reviewer.requests)==1
-    assert sum(part['kind']=='hypothesis' for part in reviewer.requests[0]['parts'].values())==1
-    assert original_path.read_bytes()==raw and read_answer(loop.session_id, original_ref)==old
-    current_h = answer['source_snapshot']['hypotheses'][0]
-    assert set(current_h['claim_refs']) > set(old['source_snapshot']['hypotheses'][0]['claim_refs'])
-    # The next actual unchanged continuation must carry the exact formal H;
-    # its existing one review judges only the new request, not the old relation.
-    from tests.test_n2_current_evidence import ContinueMain
-    from tests.test_n2_request_delivery import RemainingReview
-    follow = ContinueMain()
-    phrase = '继续沿用原窗口结论，不新增计算。'
-    review = RemainingReview(originals=[inputs['original'], prompt, phrase],
-        texts=['原请求已经完成，本轮没有新增计算结果。'], proposals=[inputs['declaration'], declaration])
-    dispatches=[]
-    loop.client, loop.auxiliary_llm_client = follow, fixed_client(review, dispatches)
-    before = deepcopy(loop.context.analysis_state.tool_receipts)
-    observed_turn(loop, phrase)
-    newest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert len(review.wire)==1 and not any(part['kind']=='hypothesis' for part in review.wire[0]['parts'].values())
-    assert all(receipt['tool_name']=='continue_analysis' for receipt in loop.context.analysis_state.tool_receipts[len(before):])
-    assert any(part['kind']=='hypothesis' for requirement in newest['source_snapshot']['requirements']
-               for prior in requirement.get('prior_deliveries', ()) for part in prior.get('text_parts', ()))
-    assert original_path.read_bytes()==raw
+
+
+def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_continuation_reuses(engine,tmp_path):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import _NativeProductModel,declare_review_original
+    from tests.support.review_observation import observed_turn
+    from tests.test_n2_multiturn_context import fixed_client
+    loop,cfg,root,_,old,_,inputs=_window_subject(engine,tmp_path)
+    state=loop.context.analysis_state
+    original_ref=deepcopy(state.accepted_answers[-1])
+    original_path=cfg.sessions_resolved/loop.session_id/original_ref['path']
+    raw=original_path.read_bytes()
+    prompt='继续检验原窗口命题，另计算original全表amount均值；全表均值不得冒充原窗口均值。'
+    declaration=dict(kind='measurement',scope=dict(datasets=['original'],metrics=['amount'],quantity='mean'))
+    main=_NativeProductModel(prompt,'original','describe_dataset',
+        dict(name='original',record_count=False,sum_columns=['amount']),[declaration],
+        preparatory_calls=[('continue_analysis',{})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'original','quantity':'mean'}])
+    reviewer=WindowReview(inputs['original'],inputs['declaration'],inputs['statement'])
+    declare_review_original(reviewer.guard,original=prompt,proposals=[declaration])
+    sdk=[]
+    loop.client,loop.auxiliary_llm_client=main,fixed_client(reviewer,sdk)
+    observed_turn(loop,prompt)
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert len(reviewer.requests)==1 and sum(row['purpose']=='publication_review' for row in sdk)==1
+    assert any(c['dataset']=='original' and c['value']==20 and 'mean' in c['label'] for c in reviewer.requests[0]['claims'])
+    trace,=[part for part in answer['render_trace'] if part['kind']=='hypothesis']
+    assert trace['relation']=='supported' and trace['semantic_reviewed'] is True
+    assert any(c['value']==30 and c['target'].get('statistic')=='mean' and c.get('target',{}).get('source_scope') for c in answer['source_snapshot']['claims'])
+    assert any(c['value']==20 and c['target'].get('statistic')=='mean' and c['scope']['dataset']=='original' for c in answer['source_snapshot']['claims'])
+    assert read_answer(loop.session_id,original_ref)==old and original_path.read_bytes()==raw
+    followup='继续原窗口命题，保留原正式答复，不新增测量。'
+    continued=_NativeProductModel(followup,None,'continue_analysis',{},[],expected_result_available=None)
+    declare_review_original(continued,original=inputs['original'],proposals=[inputs['declaration'],declaration])
+    loop.client=loop.auxiliary_llm_client=continued
+    count=len(state.tool_receipts)
+    observed_turn(loop,followup)
+    latest=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert [r['tool_name'] for r in state.tool_receipts[count:]]==['continue_analysis']
+    assert any(part['kind']=='hypothesis' for req in latest['source_snapshot']['requirements'] for prior in req.get('prior_deliveries',()) for part in prior.get('text_parts',()))
+    assert all(part['kind']!='hypothesis' for q in continued.audit_requests for part in q['parts'].values())
+    assert read_answer(loop.session_id,original_ref)==old and original_path.read_bytes()==raw
 
 
 def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_without_reaudit(engine, tmp_path, monkeypatch):
@@ -423,146 +274,3 @@ def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_witho
     reference = loop.context.analysis_state.accepted_answers[-1]
     assert read_answer(loop.session_id, reference)==answer
     assert any(issue['code']=='publication_product_invalidated' for issue in answer['issues'])
-
-
-@pytest.mark.parametrize('change', ['append', 'whole_step', 'formal_plan'])
-def test_reviewed_hypothesis_plan_applicability_reaches_task_and_normal_continuation(engine, tmp_path, change):
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    from tests.support.publication_runtime import declare_review_original
-    from tests.support.review_observation import observed_turn
-    from tests.test_n2_current_evidence import ContinueMain
-    from tests.test_n2_multiturn_context import fixed_client
-    from tests.test_n2_request_delivery import RemainingReview
-    loop, cfg, manager, _, original, _, inputs = _window_subject(engine, tmp_path)
-    state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
-    original_path = cfg.sessions_resolved / loop.session_id / reference['path']
-    original_bytes = original_path.read_bytes()
-    previous = deepcopy(state.analysis_plan)
-    plan = deepcopy(previous)
-    owner = original['source_snapshot']['hypotheses'][0]['business_requirement_id']
-    if change == 'append':
-        plan['method_plan'].append(dict(step_id='independent_scope_limit', combination_mode='independent',
-            goal='保留原描述边界', expected_output='原窗口限制', dataset_inputs=['original'],
-            required_evidence_step_ids=[], evidence_requirements=['原样本边界'],
-            required_deliveries=[dict(requirement_id=owner, kind='limitation', label='独立原限制',
-                scope=dict(datasets=['original'], metrics=['amount']))]))
-    elif change == 'whole_step':
-        next(step for step in plan['method_plan'] if step['step_id'] == 'formal_hypothesis')['goal'] = '按当前整步骤重新核原窗口命题'
-    else:
-        plan['id'] = 'replacement_' + previous['id']
-    for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
-        plan.pop(key, None)
-    plan['requirement_revision'] = state.requirement_revision
-    with use_agent_context(loop.context):
-        if change == 'whole_step':
-            from data_agent.agent.publication.contracts import ContractError
-            fields = ('answer_requirements', 'requirement_revision', 'analysis_plan', 'analysis_spec', 'goal', 'stage')
-            prior_state = {key: deepcopy(getattr(state, key)) for key in fields}
-            prior_files = {path.relative_to(manager.dir): path.read_bytes() for path in manager.dir.rglob('*.json')}
-            with pytest.raises(ContractError) as refused:
-                commit_analysis_plan(deepcopy(plan))
-            assert refused.value.code == 'workflow_completion_binding'
-            assert {key: getattr(state, key) for key in fields} == prior_state
-            assert {path.relative_to(manager.dir): path.read_bytes() for path in manager.dir.rglob('*.json')} == prior_files
-            task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
-                     if row.get('step_id') == 'formal_hypothesis']
-            assert task['status'] == 'completed'
-            assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
-        current = commit_analysis_plan(plan)['plan']
-        task, = [row for row in manager.list_active_for_scope(session_id=loop.session_id)
-                 if row.get('step_id') == 'formal_hypothesis']
-        projection = manager._task_delivery_projection(task)
-    assert (current['id'] == previous['id']) is (change != 'formal_plan')
-    assert (current['plan_sha256'] == previous['plan_sha256']) is (change == 'formal_plan')
-    if change == 'append':
-        assert current['method_plan'][:-1] == previous['method_plan']
-        assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
-    else:
-        assert any(key not in projection or projection[key]['gap'] is not None for key in task['required_delivery_ids'])
-    phrase = '继续按当前正式计划交付原窗口命题，不增加测量。'
-    main = ContinueMain()
-    main.terminal_content = []
-    reviewer = (RemainingReview(originals=[inputs['original'], phrase], proposals=[inputs['declaration']])
-                if change == 'append' else WindowReview(inputs['original'], inputs['declaration'], inputs['statement']))
-    if change != 'append':
-        declare_review_original(reviewer.guard, original=phrase)
-    sdk = []
-    loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
-    receipts = deepcopy(state.tool_receipts)
-    observed_turn(loop, phrase)
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
-    wires = reviewer.wire if change == 'append' else reviewer.requests
-    assert len(wires) == 1 and sum(row['purpose'] == 'publication_review' for row in sdk) == 1
-    assert sum(part['kind'] == 'hypothesis' for part in wires[0]['parts'].values()) == (0 if change == 'append' else 1)
-    assert [row['tool_name'] for row in state.tool_receipts[len(receipts):]] == ['continue_analysis']
-    if change == 'append':
-        assert any(part['kind'] == 'hypothesis' for req in answer['source_snapshot']['requirements']
-                   for prior in req.get('prior_deliveries', ()) for part in prior.get('text_parts', ()))
-    else:
-        formal, = [part for part in answer['render_trace'] if part['kind'] == 'hypothesis']
-        assert formal['disposition'] == 'accepted' and formal['semantic_reviewed'] is True
-        assert formal['relation'] == 'supported'
-    assert read_answer(loop.session_id, reference) == original and original_path.read_bytes() == original_bytes
-
-
-def test_current_hypothesis_task_reads_distinct_same_business_requirement_actual_receipt(engine, tmp_path):
-    """Registered execution/task-reader component, separate from normal SDK replay.
-
-    The original AA really qualifies first. A real R2 plan and method receipt
-    then change the current H inventory without removing its own current step.
-    No receipt, binding, scope guard or review vote is patched.
-    """
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    from tests.test_trusted_publication_semantics import execute
-    loop, cfg, manager, original_task, answer, _, _ = _window_subject(engine, tmp_path)
-    state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
-    path = cfg.sessions_resolved / loop.session_id / reference['path']
-    original_bytes = path.read_bytes()
-    owner = answer['source_snapshot']['hypotheses'][0]['business_requirement_id']
-    with use_agent_context(loop.context):
-        task = manager.get(original_task['id'])
-        assert task['status'] == 'completed'
-        assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
-    prompt = '继续原窗口命题的同一业务，另计算original全表amount均值；保留窗口与全表的区别。'
-    r2, _ = _run_filter_actions(loop, prompt, [('continue_analysis', {})])
-    assert r2['id'] != owner and r2['business_requirement_id'] == owner
-    plan = deepcopy(state.analysis_plan)
-    parameters = dict(name='original', record_count=False, sum_columns=['amount'])
-    plan['method_plan'].append(dict(step_id='distinct_r2_mean', combination_mode='independent',
-        goal=prompt, expected_output='original真实全表均值', dataset_inputs=['original'],
-        method='describe_dataset', method_parameters=parameters,
-        required_evidence_step_ids=[], evidence_requirements=['当前原来源与实际测量'],
-        required_deliveries=[dict(requirement_id=r2['id'], kind='measurement', label='R2原全表均值',
-            scope=dict(datasets=['original'], metrics=['amount'], quantity='mean'))]))
-    for key in ('plan_sha256', 'created_at', 'review_status', 'workflow_id'):
-        plan.pop(key, None)
-    plan['requirement_revision'] = state.requirement_revision
-    with use_agent_context(loop.context):
-        committed = commit_analysis_plan(plan, dispatch_step_id='distinct_r2_mean')['plan']
-        task = manager.get(original_task['id'])
-        assert task['analysis_plan_id'] == committed['id'] and task['plan_sha256'] == committed['plan_sha256']
-        assert any(step['step_id'] == task['step_id'] for step in committed['method_plan'])
-        producer, = [step for step in committed['method_plan'] if step['step_id'] == 'distinct_r2_mean']
-        assert producer['requirement_ids'] == [r2['id']]
-        assert set(producer['requirement_ids']).isdisjoint(task['requirement_ids'])
-        before = manager._task_delivery_projection(task)
-        assert task['required_delivery_ids'] and all(key in before and before[key]['gap'] is None
-                                                   for key in task['required_delivery_ids'])
-        rid, result = execute(loop, 'describe_dataset', parameters)
-        assert result['shape']['rows'] == 12
-        assert next(field for field in result['field_statistics'] if field['name'] == 'amount')['stats']['mean'] == 20
-        receipt, = [row for row in state.tool_receipts if row['id'] == rid]
-        assert receipt['plan_id'] == committed['id'] and receipt['plan_sha256'] == committed['plan_sha256']
-        assert receipt['step_id'] == producer['step_id'] and r2['id'] in receipt['requirement_ids']
-        current = manager.get(task['id'])
-        assert current['plan_sha256'] == state.analysis_plan['plan_sha256']
-        after = manager._task_delivery_projection(current)
-        assert all(key in after and after[key]['gap'] is not None for key in task['required_delivery_ids'])
-    assert state.accepted_answers[-1] == reference
-    assert read_answer(loop.session_id, reference) == answer and path.read_bytes() == original_bytes

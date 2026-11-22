@@ -16,18 +16,19 @@ TOOL_CALL_SCHEMA = {
 }
 EVIDENCE_INPUT_SCHEMA = {
     "type": "object",
+    "not": {"anyOf": [{"required": ["plan_id"]}, {"required": ["step_id"]}]},
     "required": ["claim", "dataset", "method", "tool_calls", "result_summary", "limitations", "confidence"],
     "properties": {
-        "claim": {"type": "string"}, "dataset": {"type": "string"}, "method": {"type": "string"},
+        "claim": {"type": "string", "pattern": r"\S"}, "dataset": {"type": "string"}, "method": {"type": "string"},
         "tool_calls": {"type": "array", "items": TOOL_CALL_SCHEMA},
         "result_summary": {"type": "string"},
         "limitations": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
         "confidence": {"type": "string", "enum": CONFIDENCE},
         "measurements": {
             "description": (
-                "Optional receipt-bound measurements. For ordinary evidence, concise metric/value/unit or "
-                "metric/delta/direction objects are allowed. Executable Stage 3C0B evidence is selected only "
-                "by explicit plan_id/step_id and must use the full canonical measurement contract."
+                "Optional receipt-bound measurements. Concise metric/value/unit or "
+                "metric/delta/direction objects are allowed. "
+                "Derived arithmetic requires the canonical measurement contract."
             ),
             "anyOf": [{"type": "null"}, {"type": "array", "items": {
                 "type": "object",
@@ -87,18 +88,9 @@ EVIDENCE_INPUT_SCHEMA = {
 
 # Explicit executable identities already select this runtime contract. The
 # public definition must tell the model the same conditional required fields.
-from data_agent.agent.evidence_contracts import executable_evidence_schema
-_EXECUTABLE_SCHEMA = executable_evidence_schema()
-for _name, _schema in _EXECUTABLE_SCHEMA["properties"].items():
-    EVIDENCE_INPUT_SCHEMA["properties"].setdefault(_name, _schema)
-EVIDENCE_INPUT_SCHEMA["allOf"] = [{
-    "if": {"anyOf": [{"required": ["plan_id"]}, {"required": ["step_id"]}]},
-    "then": _EXECUTABLE_SCHEMA,
-}, {
-    "if": {"required": ["derived_measurements"]},
-    "then": {"required": ["measurements"], "properties": {
-        "measurements": _EXECUTABLE_SCHEMA["properties"]["measurements"]}},
-}]
+from data_agent.agent.evidence_contracts import measurement_schema
+EVIDENCE_INPUT_SCHEMA['allOf']=[{'if':{'required':['derived_measurements']},
+    'then':{'required':['measurements'],'properties':{'measurements':measurement_schema()}}}]
 
 
 def validate_input(payload):

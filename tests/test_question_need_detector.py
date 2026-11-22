@@ -9,7 +9,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize("interface", ["route_capabilities"])
+@pytest.mark.parametrize("interface", ["source_metadata"])
 @pytest.mark.parametrize("fault", ["current", "changed_source", "other_session", "missing_original", "tampered_original", "no_original_binding", "revoked_permission", "inline_self_report", "dataset_self_report"])
 def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch, interface, fault):
     from pathlib import Path
@@ -17,7 +17,7 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
     from contextlib import nullcontext
     import json
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.route_capabilities import build_route_capabilities
+    from data_agent.agent.publication.source_archives import hydrate_refs
     loop, cfg = engine
     state = loop.context.analysis_state
     ws = loop.context.workspace
@@ -69,8 +69,9 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
     monkeypatch.setattr(Path, "read_bytes", observed_bytes)
     boundary = loop.context.planning_workspace_scope(["other"]) if fault == "revoked_permission" else nullcontext()
     with boundary:
-        result = build_route_capabilities(state)
-        risks = result.get("confirmation_gate", {}).get("risk_fields", [])
+        records = hydrate_refs(state.cleaning_logs, trust_records=True)
+        risks = [item['column'] for record in records if record['trust_resolution']['status']=='current'
+                 for item in record.get('decisions', []) if item.get('decision_type')=='needs_confirmation']
     assert not reads, "Foreign-session original was read before authorization."
     assert state.to_dict() == before
     assert all(old_bytes(path) == raw for path, raw in originals.items())
@@ -78,4 +79,4 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
         assert risks == ["amount"], "The real compact producer's material decision was omitted."
     else:
         assert risks == [], "Old, unowned or unverified fields cannot become a current business question."
-        assert result["executable"] == [] and result.get("evidence_status") == "unassessed", result
+        assert all(record["trust_resolution"]["status"]=="unassessed" for record in records), records

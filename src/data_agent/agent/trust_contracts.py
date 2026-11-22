@@ -288,7 +288,7 @@ def build_dataset_understanding_contract(
         "quality": quality_summary,
         "time_range": _json_safe(interpretation_data.get("time_range") or {}),
         "supported_analyses": _supported_analyses(roles, signals),
-        "unsupported_analyses": _unsupported_analyses(roles, signals, grain),
+        "unsupported_analyses": _unsupported_analyses(roles, signals, grain) if interpretation_data else [],
         "cleaning_log_ids": list(cleaning_log_ids or []),
         "preview_digest_id": str(preview_digest_id or ""),
         "detail_path": str(detail_path or ""),

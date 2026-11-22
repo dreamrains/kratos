@@ -13,9 +13,9 @@ def _loop_with(tools_used):
 
 
 def _current_hypothesis_audit(loop, *, hypothesis_id="set_plan_1_h1", delta=10):
-    loop.context.analysis_state.analysis_plan = {"id": "plan_1"}
+    loop.context.analysis_state.active_business_requirement_id="business_1"
     loop.context.analysis_state.hypothesis_sets = [{
-        "id": "set_plan_1", "plan_id": "plan_1", "dataset": "sales",
+        "id": "set_plan_1", "business_requirement_id":"business_1", "dataset": "sales",
         "hypotheses": [{
             "id": "set_plan_1_h1", "claim": "销售额发生变化",
             "claim_type": "descriptive", "verification_level": "verifiable",
@@ -23,7 +23,7 @@ def _current_hypothesis_audit(loop, *, hypothesis_id="set_plan_1_h1", delta=10):
         }],
     }]
     loop.context.analysis_state.evidence_records = [{
-        "id": "ev_1", "plan_id": "plan_1", "dataset": "sales",
+        "id": "ev_1", "business_requirement_id":"business_1", "dataset": "sales",
         "measurements": [{"metric": "amount", "delta": delta}],
         "competing_hypotheses": [{
             "hypothesis_id": hypothesis_id, "relation": "supports",
@@ -32,24 +32,24 @@ def _current_hypothesis_audit(loop, *, hypothesis_id="set_plan_1_h1", delta=10):
     }]
 
 
-def test_hypothesis_brief_excludes_prior_plan_ids():
-    loop = _loop_with(["record_analysis_plan", "record_evidence_record"])
+def test_hypothesis_brief_excludes_prior_business_ids():
+    loop = _loop_with(["propose_hypotheses", "record_evidence_record"])
     _current_hypothesis_audit(loop)
     loop.context.analysis_state.hypothesis_sets.insert(0, {
-        "id": "set_old", "plan_id": "old_plan", "dataset": "sales",
+        "id": "set_old", "business_requirement_id":"old_business", "dataset": "sales",
         "hypotheses": [{"id": "old_h1", "claim": "旧版本解释", "status": "supported"}],
     })
 
     from data_agent.agent.hypotheses import hypotheses_prompt_brief
     state=loop.context.analysis_state
-    brief = hypotheses_prompt_brief(state,hydrated=[s for s in state.hypothesis_sets if s['plan_id']==state.analysis_plan['id']])
+    brief = hypotheses_prompt_brief(state,hydrated=[s for s in state.hypothesis_sets if s['business_requirement_id']==state.active_business_requirement_id])
     assert "id=set_plan_1_h1" in brief
     assert "old_h1" not in brief
 
 
 def test_relation_guard_exposes_current_measurement_identity_mismatch():
     """R3 M04 got a generic retry despite a precise rejected relation."""
-    loop = _loop_with(["record_analysis_plan", "record_evidence_record"])
+    loop = _loop_with(["propose_hypotheses", "record_evidence_record"])
     _current_hypothesis_audit(loop)
     hypothesis = loop.context.analysis_state.hypothesis_sets[0]["hypotheses"][0]
     hypothesis["status"] = "inconclusive"
@@ -63,7 +63,7 @@ def test_relation_guard_exposes_current_measurement_identity_mismatch():
 
     from data_agent.agent.hypotheses import hypotheses_prompt_brief
     state=loop.context.analysis_state
-    brief = hypotheses_prompt_brief(state,hydrated=[s for s in state.hypothesis_sets if s['plan_id']==state.analysis_plan['id']])
+    brief = hypotheses_prompt_brief(state,hydrated=[s for s in state.hypothesis_sets if s['business_requirement_id']==state.active_business_requirement_id])
 
     assert "metric_missing_in_evidence" in brief
     assert "trend_slope" in brief

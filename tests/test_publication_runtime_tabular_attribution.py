@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original,observed_dispatch_original
 """Publication of contribution arithmetic and factor estimates with original scope."""
 
 import hashlib
@@ -26,7 +27,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_execution_plan
+    from data_agent.agent.publication.facts import load_execution_binding
     from tests.support.rendered_text import table_rows,has_record,has_pair,has_number,visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _,cfg=engine;variant=case.split("_",1)[1];frame=_contribution_frame(variant)
@@ -82,7 +83,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="contribute_decomposition")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
     # Independent observation arithmetic from the original fixture, not the producer/revalidator.
     from datetime import date
@@ -119,11 +120,10 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
         expected_periods[key]=dict(rows=len(items),label=args[key],range=[str(lo),str(hi)],value=round(value,4),day_count=len(dates),weekday_count=sum(d.weekday()<5 for d in dates),weekend_count=sum(d.weekday()>=5 for d in dates))
         assert values[key]==expected_periods[key]
     if variant=="daily":assert values["daily_normalized"]==dict(daily_avg_a=20.,daily_avg_b=17.5,daily_change=-2.5,daily_change_pct=-12.5,note="Daily averages account for different period lengths")
-    assert receipt["arguments"]==args and receipt["plan_sha256"]
-    with use_agent_context(loop.context):original_plan=load_execution_plan(loop.context,receipt)
-    assert original_plan["id"]==receipt["plan_id"] and original_plan["plan_sha256"]==receipt["plan_sha256"]
-    original_step=next(step for step in original_plan["method_plan"] if step["step_id"]==receipt["step_id"])
-    assert original_step["method"]=="contribute_decomposition" and original_step["method_parameters"]==args
+    assert receipt["arguments"]==args and receipt["execution_binding_ref"]
+    with use_agent_context(loop.context):original_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
+    assert original_dispatch['method_parameters']==args
+    assert original_dispatch["method"]=="contribute_decomposition" and original_dispatch["method_parameters"]==args
     assert sum(r["tool_name"]=="contribute_decomposition" for r in loop.context.analysis_state.tool_receipts)==1 and model.calls.count("contribute_decomposition")==1
     assert any(o.get("file_sha256")==ticket["sha256"] for o in receipt["data_identities"]["experiment"].get("source_origins",[]))
     required_outputs={spec["scope"]["parameters"]["decomposition_output"] for spec in specs}
@@ -161,7 +161,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
             visible_products.append(dict(id=claim["id"],path=key,trace=trace))
         observed_outputs.add(key)
     assert observed_outputs==required_outputs
-    _s3_distribution_id_save("normal_contribution_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,values=values,expected_rows=expected_rows,expected_periods=expected_periods,expected_audit=expected_audit,receipt=receipt,original_plan=original_plan,visible_products=visible_products,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
+    _s3_distribution_id_save("normal_contribution_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,values=values,expected_rows=expected_rows,expected_periods=expected_periods,expected_audit=expected_audit,receipt=receipt,dispatch=original_dispatch,dispatch_proof=dispatch_proof,visible_products=visible_products,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
 
 
 @pytest.mark.parametrize("case",["regular","constant","collinear","short","missing","excluded","scope"])
@@ -173,7 +173,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_execution_plan
+    from data_agent.agent.publication.facts import load_execution_binding
     from tests.support.rendered_text import table_rows,has_record,has_pair,has_number,visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _,cfg=engine;frame=_factor_frame(case);args=_factor_args("experiment",unit_col="unit",time_col="time")
@@ -225,7 +225,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="attribution_analysis")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
     # Matrix/normal-form oracle independent of the production OLS/HC3 owner.
     import numpy as np
@@ -263,6 +263,24 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     for field in ["amount",*features]:
         raw=frame[field];numbers=numeric[field];missing=raw.isna().to_numpy()
         expected_columns[field]=dict(missing_rows=int(missing.sum()),non_numeric_rows=int((~missing & np.isnan(numbers)).sum()),nonfinite_rows=int((~np.isnan(numbers) & ~np.isfinite(numbers)).sum()),used_for_filter=(field in {"amount","z"} if case=="short" else field in {"amount","x","z"}))
+    if case=='missing':
+        from tests.support.publication_inputs import read_original_frame
+        from data_agent.agent.publication.source_archives import hydrate_refs
+        # The direct method oracle retains bad/non-numeric. HTTP also runs
+        # the original loader's documented >=90% numeric conversion first.
+        identity=receipt['data_identities']['experiment']
+        metadata=json.loads((cfg.sessions_resolved/sid/'workspace_meta.json').read_bytes())['datasets']
+        raw_name,=[name for name,info in metadata.items() if info['data_identity']['version_id'] in identity['parent_version_ids']]
+        raw_input=read_original_frame(loop,raw_name);analysis_input=read_original_frame(loop,'experiment')
+        assert raw_input.loc[2,'z']=='bad' and pd.isna(analysis_input.loc[2,'z'])
+        assert identity['expression']=='automatic safe type parsing at load'
+        with use_agent_context(loop.context):records=hydrate_refs(loop.context.analysis_state.cleaning_logs,trust_records=True)
+        conversions=[d for r in records if r.get('dataset')=='experiment' for d in r.get('decisions',[])
+            if d.get('column')=='z' and d.get('action')=='object_to_numeric']
+        assert len(conversions)==1 and conversions[0]['decision_type']=='notify_auto'
+        assert '15/16' in conversions[0]['reason']
+        assert expected_columns['z']['missing_rows']==0 and expected_columns['z']['non_numeric_rows']==1
+        expected_columns['z'].update(missing_rows=1,non_numeric_rows=0)
     expected_audit=dict(source_rows=len(frame),effective_rows=n,excluded_rows=len(frame)-n,columns=expected_columns)
     assert audit==expected_audit
     selected=frame.loc[mask];units=[None if pd.isna(v) else str(v) for v in selected["unit"]]
@@ -284,11 +302,10 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
             pvalue=float(2*student_t.sf(abs(r)*math.sqrt((n-2)/(1-r*r)),n-2))
             expected_associations.append(dict(feature=field,pearson_r=round(r,8),p_value=round(pvalue,8),n_pairs=n))
         assert values["bivariate_associations"]==expected_associations
-    assert receipt["arguments"]==args and receipt["plan_sha256"]
-    with use_agent_context(loop.context):original_plan=load_execution_plan(loop.context,receipt)
-    assert original_plan["id"]==receipt["plan_id"] and original_plan["plan_sha256"]==receipt["plan_sha256"]
-    original_step=next(step for step in original_plan["method_plan"] if step["step_id"]==receipt["step_id"])
-    assert original_step["method"]=="attribution_analysis" and original_step["method_parameters"]==args
+    assert receipt["arguments"]==args and receipt["execution_binding_ref"]
+    with use_agent_context(loop.context):original_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
+    assert original_dispatch['method_parameters']==args
+    assert original_dispatch["method"]=="attribution_analysis" and original_dispatch["method_parameters"]==args
     assert sum(r["tool_name"]=="attribution_analysis" for r in loop.context.analysis_state.tool_receipts)==1 and model.calls.count("attribution_analysis")==1
     assert any(o.get("file_sha256")==ticket["sha256"] for o in receipt["data_identities"]["experiment"].get("source_origins",[]))
     visible_products=[];observed_outputs=set()
@@ -340,7 +357,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
             visible_products.append(dict(id=claim["id"],path=key,trace=trace))
         observed_outputs.add(key)
     assert observed_outputs==set(outputs)
-    _s3_distribution_id_save("normal_factor_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,values=values,expected_estimates=expected_estimates,expected_audit=expected_audit,expected_unit=expected_unit,expected_time=expected_time,receipt=receipt,original_plan=original_plan,visible_products=visible_products,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
+    _s3_distribution_id_save("normal_factor_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,values=values,expected_estimates=expected_estimates,expected_audit=expected_audit,expected_unit=expected_unit,expected_time=expected_time,receipt=receipt,dispatch=original_dispatch,dispatch_proof=dispatch_proof,visible_products=visible_products,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
 
 
 def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_columns(engine,monkeypatch):
@@ -355,7 +372,7 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     from data_agent.session.history import load_session,list_artifacts
     from data_agent.agent.context import get_current_context,use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_plan,load_receipt_result
+    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
     from data_agent.tools.registry import registry
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_factor_frame()
@@ -381,23 +398,13 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
         if tool!="attribution_analysis":return original_execute(tool,parameters)
         assert parameters==args and registry.get(tool).func is producer
         context=get_current_context();assert context is not None
-        state=context.analysis_state;plan=deepcopy(state.analysis_plan)
-        steps=[s for s in plan["method_plan"] if s.get("method")==tool and s.get("method_parameters")==args]
-        assert len(steps)==1 and not any(v["tool_name"]==tool for v in state.tool_receipts)
-        step=steps[0]
-        assert all("factor_features" not in d["scope"].get("parameters",{}) and "factor_unit_col" not in d["scope"].get("parameters",{}) and "factor_time_col" not in d["scope"].get("parameters",{}) for d in step["required_deliveries"])
-        prefix="sessions/"+context.session_id+"/";originals=[]
-        for artifact in list_artifacts(context.session_id):
-            reference=str(artifact.get("path","")).replace("\\","/")
-            if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
-            location=cfg.sessions_resolved/context.session_id/reference[len(prefix):]
-            raw=location.read_bytes();document=json.loads(raw)
-            if document.get("id")!=plan["id"] or document.get("plan_sha256")!=plan["plan_sha256"]:continue
-            assert "sha256:"+hashlib.sha256(raw).hexdigest()==artifact["sha256"]
-            assert document["method_plan"]==plan["method_plan"]
-            originals.append({"artifact":deepcopy(artifact),"path":str(location),"raw_sha256":hashlib.sha256(raw).hexdigest(),"raw_hex":raw.hex(),"plan":document})
-        assert originals, "An immutable registered plan must exist before the real automatic producer executes."
-        observation={"session_id":context.session_id,"arguments":deepcopy(parameters),"plan":plan,"step":deepcopy(step),"originals":originals,"producer_identity_preserved":True,"delegate_returned":False}
+        state=context.analysis_state
+        assert not any(v['tool_name']==tool for v in state.tool_receipts)
+        original=observed_dispatch_original(context,tool,parameters)
+        dispatch=original['binding']
+        assert all('factor_features' not in d['scope'].get('parameters',{}) and 'factor_unit_col' not in d['scope'].get('parameters',{}) and 'factor_time_col' not in d['scope'].get('parameters',{}) for d in dispatch['execution_deliveries'])
+        observation={'session_id':context.session_id,'arguments':deepcopy(parameters),
+            'dispatch':dispatch,'original':original,'producer_identity_preserved':True,'delegate_returned':False}
         dispatches.append(observation)
         _s3_distribution_id_save("factor_auto_predispatch_"+str(len(dispatches)),dict(proposals=proposals,dispatch=observation))
         result=original_execute(tool,parameters)
@@ -430,15 +437,15 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     receipts=[v for v in loop.context.analysis_state.tool_receipts if v["tool_name"]=="attribution_analysis"];assert len(receipts)==1
     receipt=receipts[0];before_call=dispatches[0]
     assert before_call["delegate_returned"] and receipt["arguments"]==args==before_call["arguments"]
-    assert receipt["plan_id"]==before_call["plan"]["id"] and receipt["plan_sha256"]==before_call["plan"]["plan_sha256"] and receipt["step_id"]==before_call["step"]["step_id"]
-    assert receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]==[d["id"] for d in before_call["step"]["required_deliveries"]]
+    assert receipt['execution_binding_ref']['sha256']==before_call['original']['sha256']
+    assert receipt['required_delivery_ids']==[d['id'] for d in before_call['dispatch']['execution_deliveries']]
     assert any(origin.get("file_sha256")==ticket["sha256"] for origin in receipt["data_identities"]["experiment"].get("source_origins",[]))
-    for original in before_call["originals"]:assert Path(original["path"]).read_bytes()==bytes.fromhex(original["raw_hex"])
+    assert Path(before_call['original']['path']).read_bytes()==bytes.fromhex(before_call['original']['raw_hex'])
     with use_agent_context(loop.context):
-        original_plan=load_execution_plan(loop.context,receipt)
+        original_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
         _,loaded_receipt,result,binding=load_receipt_result(session_id=sid,receipt_id=receipt["id"])
-    assert original_plan["id"]==before_call["plan"]["id"] and original_plan["plan_sha256"]==before_call["plan"]["plan_sha256"]
-    assert original_plan["method_plan"]==before_call["plan"]["method_plan"] and loaded_receipt==receipt
+    assert original_dispatch==before_call['dispatch']
+    assert loaded_receipt==receipt
     assert result==before_call["returned_result"] and binding["data_identities"]==receipt["data_identities"]
     detail_file=cfg.sessions_resolved/sid/receipt["detail_ref"]["path"];detail_bytes=detail_file.read_bytes()
     assert "sha256:"+hashlib.sha256(detail_bytes).hexdigest()==receipt["detail_ref"]["sha256"] and json.loads(detail_bytes)==result
@@ -499,4 +506,4 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     markdown_file=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert markdown_file.is_file()
     markdown_bytes=markdown_file.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
-    _s3_distribution_id_save("normal_factor_auto_features",dict(raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,proposals=proposals,dispatches=dispatches,events=events,answer=answer,saved=saved,refreshed=refreshed,receipt=receipt,original_plan=original_plan,result=result,binding=binding,detail_path=str(detail_file),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_estimates=expected_estimates,expected_associations=expected_associations,visible_product=claim,accepted_traces=traces,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,registered_producer_identity_preserved=registry.get("attribution_analysis").func is producer,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
+    _s3_distribution_id_save("normal_factor_auto_features",dict(raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,proposals=proposals,dispatches=dispatches,events=events,answer=answer,saved=saved,refreshed=refreshed,receipt=receipt,dispatch=original_dispatch,dispatch_proof=dispatch_proof,result=result,binding=binding,detail_path=str(detail_file),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_estimates=expected_estimates,expected_associations=expected_associations,visible_product=claim,accepted_traces=traces,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,registered_producer_identity_preserved=registry.get("attribution_analysis").func is producer,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))

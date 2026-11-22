@@ -755,7 +755,13 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
             datasets = gap['datasets']
         else:
             gap = None
-            datasets = dataset_arguments_for_tool(registry, call['name'], arguments)
+            try:
+                datasets = dataset_arguments_for_tool(registry, call['name'], arguments)
+            except ContractError as exc:
+                # The original recoverable refusal is not a successful source
+                # resolution. Keep that issue without reopening its bad handle.
+                if exc.code != issue.get('code'):raise
+                datasets=[]
         presence = {name: loop.context.workspace._publication_dataset_exists(name) for name in datasets}
         if gap is None and issue.get('code') == 'dataset_missing' and len(matching_roots) == 1:
             current_root = roots[next(iter(matching_roots))]
@@ -805,7 +811,7 @@ def _completed_source_change_requests(root, owners, scoped, projected, origins):
     alias_measurement = (root.get('business_request', {}).get('action') == 'replace_current_analysis_source'
                          and bool(analysis_obligation_sources(root)))
     changed_starts = {req['id'] for req in scoped if alias_measurement
-                      and req.get('business_request', {}).get('action') == 'start_analysis'
+                      and req.get('business_requirement_id') == req['id']
                       and req.get('business_requirement_id') == owner_id}
     older = {r['source_turn']: r for r in projected if r.get('request_root') and not r['withdrawn']
              and r['source_turn'] != current_id
@@ -943,6 +949,8 @@ def business_task_binding(context, *, unfinished=False, data=None, history=None,
     from data_agent.session.history import load_canonical_history
     state=context.analysis_state
     history = history if history is not None else load_canonical_history(context.session_id)
+    from data_agent.agent.request_context import current_request_message
+    request_id = current_request_message(context.session_id, history.messages).get('request_id', '')
     members = [r for r in state.answer_requirements
                if r.get('request_root') and r.get('lifecycle_status') == 'active']
     outcomes = {}
@@ -959,6 +967,7 @@ def business_task_binding(context, *, unfinished=False, data=None, history=None,
         for origin in query.scan(verified_history, request_sources={row['source_message_ref'] for row in members}):
             outcomes.update((row['requirement_id'], row['status']) for row in origin.answer['requirement_outcomes'])
     roots = [r for r in members if r.get('business_requirement_id') == r['id']
+             and r['source_message_ref'] != request_id
              and (not unfinished or any(outcomes.get(m['id']) not in {'answered','withdrawn'}
                  for m in members if m.get('business_requirement_id') == r['id']))
              and (data is None or any(data in target_datasets(m)
@@ -969,7 +978,7 @@ def business_task_binding(context, *, unfinished=False, data=None, history=None,
         original=originals[root['source_message_ref']]
         if original[root['source_start']:root['source_end']]!=root['original_text']:
             raise ContractError('business_origin','原业务任务的规范原文不可核。')
-    return {'session_id':context.session_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
+    return {'session_id':context.session_id,'request_id':request_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
         'tasks':[{k:deepcopy(r.get(k)) for k in ('id','original_text','source_message_ref','source_data_identities','business_changes')}
             for r in sorted(roots,key=lambda r:r['id'])],
         'sources':{n:context.workspace._publication_data_identity(n) for n in sorted({n for r in roots for n in target_datasets(r)})}}

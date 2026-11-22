@@ -82,7 +82,7 @@ def _archive_product_failure(loop, frame, snapshot, raw, error, kind, ref, expec
         if snapshot is not None:
             host = snapshot.as_dict() if isinstance(snapshot, HostSnapshot) else snapshot
             snapshot_identity = {key: host[key] for key in
-                ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'plan_id')}
+                ('session_id', 'turn_id', 'history_revision', 'requirement_revision')}
             snapshot_identity['digest'] = snapshot.digest if isinstance(snapshot, HostSnapshot) else digest(encode(snapshot))
         candidate = getattr(loop, '_accepted_answer', None)
         candidate_linkage = ({key: candidate[key] for key in ('answer_id', 'draft_digest', 'content_sha256')}
@@ -200,65 +200,8 @@ def hypothesis_fragment_current(trace, original, candidate, original_claims, cur
         return False
     if any(original.get(key)!=candidate.get(key) for key in (
             'text','hypothesis_id','hypothesis_set_id','business_requirement_id','dataset',
-            'source_data_identity','source_artifact','candidate_plan_id','claim_type','decision_rule','limitations')):
+            'source_data_identity','source_artifact','claim_type','decision_rule','limitations')):
         return False
     refs = set(original.get('claim_refs', ()))
     return bool(refs) and refs==set(candidate.get('claim_refs', ())) and refs==set(trace.get('claim_refs', ())) and all(
         ref in current_claims and ref in original_claims and current_claims[ref]==original_claims[ref] for ref in refs)
-
-
-def reviewed_hypothesis_deliveries(state, session_id, requirements, claims, gaps, *, rows):
-    """Read actual formal relation fragments for an analysis task.
-
-    No candidates or task annotations supply a vote. Reuse requires the exact
-    registered AA, identical current candidate and original measurement proofs,
-    its reviewed formal delivery and the same required contract. This runs inside
-    collect_products' current source fence and never writes history.
-    """
-    from data_agent.agent.hypotheses import candidate_execution_scope
-    from .deliveries import hypothesis_delivery_members
-    current = {claim['id']: claim for claim in claims}
-    candidates = {gap['semantic_part']['part_id']: dict(gap['semantic_part'],
-        claim_refs=[ref for ref in gap['semantic_part']['claim_refs'] if ref in current]) for gap in gaps
-                  if gap.get('semantic_part') and gap.get('public_context', {}).get('source_current') is True}
-    result = {}
-    for requirement in requirements:
-        for delivery in requirement.get('necessary_deliveries', ()):
-            if delivery['kind'] != 'hypothesis':
-                continue
-            proof = {'requirement_id': requirement['id'], 'kind': 'hypothesis', 'label': delivery['label'],
-                'catalogue_ids': [], 'claim_ids': [], 'artifact_ids': [], 'effect_ids': [],
-                'has_alternatives': False, 'gap': {'status': 'not_computed',
-                    'reason': '必要假设尚无同范围、同当前测量及原一次审核后的正式交付。'}}
-            result[delivery['id']] = proof
-            for reference in reversed(state.accepted_answers):
-                try:
-                    answer = read_answer(session_id, reference)
-                    source = answer['source_snapshot']
-                    owners = [owner for owner in source['requirements'] if owner['id']==requirement['id']]
-                    declared = any(delivery in owner.get('required_delivery_contracts', ()) for owner in owners)
-                    step_contract = any(context['current_plan']['id']==(state.analysis_plan or {}).get('id')
-                        and delivery in step.get('required_deliveries', ())
-                        for context in source.get('hypothesis_execution_contexts', {}).values()
-                        for step in context['current_plan']['steps'])
-                    if not owners or not (declared or step_contract):
-                        continue
-                    previous = {claim['id']: claim for claim in source['claims']}
-                    parts = []
-                    for trace in answer['render_trace']:
-                        part = next((row for row in source.get('hypotheses', ()) if row['part_id'] == trace['part_id']), None)
-                        now = candidates.get(trace['part_id'])
-                        if (delivery['id'] not in trace.get('delivery_ids', ())
-                                or requirement['id'] not in trace['requirement_ids']
-                                or not hypothesis_fragment_current(trace, part, now, previous, current,
-                                    execution_scope=candidate_execution_scope(state, part,
-                                        source.get('hypothesis_execution_contexts', {})) if part else None)):
-                            continue
-                        parts.append(part)
-                    members = hypothesis_delivery_members(delivery, parts, claims, requirement.get('source_data_identities', {}), rows=rows)
-                    if members:
-                        proof.update(gap=None, claim_ids=list(dict.fromkeys(ref for _, refs in members for ref in refs)))
-                        break
-                except (ValueError, OSError, KeyError, TypeError):
-                    continue
-    return result

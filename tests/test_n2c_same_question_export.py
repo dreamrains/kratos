@@ -60,7 +60,6 @@ def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fm
     ]
     from tests.test_native_business_contracts import PublicModel
     author = PublicModel(actions, batch_actions=True)
-    author.bind_new_business = False
     author.content = question
     author.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = author
@@ -241,7 +240,6 @@ def test_joint_day_measurements_use_one_real_scope_for_save_and_export(engine, t
                                  'include_charts': False, 'reply_target': 'current_answer'}),
     ])
     model = PublicModel(actions, batch_actions=True)
-    model.bind_new_business = False
     model.content = question
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model

@@ -55,7 +55,10 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     from data_agent.session.history import load_canonical_history
 
     state=loop.context.analysis_state
-    assert not current_request_root(state,loop.messages), 'Canonical requests use the production snapshot owner.'
+    if current_request_root(state,loop.messages):
+        from data_agent.agent.publication.snapshots import snapshot_for_turn
+        assert bindings is None and not confirmation_refs and not hypotheses and not verified_limits and data_identities is None
+        return snapshot_for_turn(loop,_save=_save)
     if _save:loop._auto_save()
     history=load_canonical_history(loop.session_id)
     claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id,
@@ -98,11 +101,14 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
         mode=mode,requirements=requirements,claims=claims,artifacts=artifacts,effects=effects,
         hypotheses=hypotheses,data_identities=(loop.context.workspace._publication_source_identities()
             if data_identities is None else data_identities),
-        plan_id=(state.analysis_plan or {}).get('id',''),uses_result_context=bool(claims or artifacts or effects),
+        uses_result_context=bool(claims or artifacts or effects),
         confirmation_refs=list(confirmation_refs))
 
 
 def confirmed_component_snapshot(loop):
+    from data_agent.agent.request_context import current_request_root
+    if current_request_root(loop.context.analysis_state,loop.messages):
+        return component_snapshot(loop)
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.snapshots import current_confirmation_refs
     claims=collect_products(loop.context.analysis_state,loop.session_id)[0]

@@ -221,7 +221,6 @@ class M06MatrixAuthor:
                 terminal_content=[{'purpose':'limitation',
                     'text':'当前会话缺少 missing_orders，原分析尚未完成。'}],
                 review_original=self.spec['prompts'][index])
-            source.bind_new_business = False
             return source
         if index == 1:
             return self.cost_author
@@ -240,7 +239,6 @@ class M06MatrixAuthor:
         model = _AccountingModel('m06_promo', net=86 if index == 2 else 96, costs=costs, actions=[],
             permitted=_ACCOUNTING_INITIAL_PERMIT if index == 2 else _ACCOUNTING_RELOAD_PERMIT)
         model.review_originals.update(self.spec['prompts'])
-        model.bind_new_business = False
         transform = _accounting_actions('m06_promo', continuation=True)[-1]
         if any(m.get('role') == 'user' and m.get('content', '').startswith('<confirmation_response') for m in messages[
                 max(i for i, m in enumerate(messages) if m.get('role') == 'user'

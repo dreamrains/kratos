@@ -40,6 +40,8 @@ def declared_input(engine, declaration, *, column='retention', scale='fraction')
 
 @pytest.mark.parametrize('declaration,scale,unit', [
     ('retention是小数比例', 'fraction', 'proportion'),
+    ('Retention uses decimal fractions, including zero', 'fraction', 'proportion'),
+    ('orders.retention is percentage points', 'percentage_points', 'percent'),
     ('orders.retention是小数比例', 'fraction', 'proportion'),
     ('retention为百分数原值', 'percentage_points', 'percent'),
 ])
@@ -99,6 +101,13 @@ def _d7_percent_part(snapshot, points):
 
 @pytest.mark.parametrize('declaration,column', [
     ('按小数比例呈现', 'retention'),
+    ('If observed, retention uses decimal fractions', 'retention'),
+    ('Example: retention uses decimal fractions', 'retention'),
+    ('retention is not decimal fractions', 'retention'),
+    ('"Retention uses decimal fractions"', 'retention'),
+    ('```\nRetention uses decimal fractions\n```', 'retention'),
+    ('foreign.retention uses decimal fractions', 'retention'),
+    ('Retention uses decimal fractions; retention is percentage points', 'retention'),
     ('retention不是小数比例', 'retention'),
     ('如果条件成立，retention是小数比例', 'retention'),
     ('原文“retention是小数比例”', 'retention'),
@@ -198,7 +207,6 @@ def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine)
         df=frame,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model = PublicModel([('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})
                          for name in ['orders', 'other_orders']])
-    model.business_datasets = ['orders', 'other_orders']
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
     loop.run_turn_structured('请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
@@ -221,12 +229,11 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     loop.context.workspace.add('orders', pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1]}))
     loop.context.workspace.persist_dataset(loop.session_id, 'orders');seed(loop)
     model = PublicModel([
-        ('start_analysis', {'datasets':['orders']}),
         ('ask_user_question', {'question': '请确认原字段尺度', 'measurement_mapping': {
             'exact_span': 'retention是小数比例', 'dataset': 'orders', 'column': 'retention',
             'x_column': 'day', 'x_start': 1, 'x_end': 7}}),
         ('curve_fitting', {'name': 'orders', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})])
-    model.coalesce_tools={'start_analysis','ask_user_question','curve_fitting'}
+    model.coalesce_tools={'ask_user_question','curve_fitting'}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
     loop.run_turn_structured('请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
@@ -237,7 +244,7 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     # The same-response curve was physically terminated at the question. The
     # resumed author re-proposes that exact already offered action on a fresh
     # frame; the original C14 still supplies the only permission decision.
-    assert any(r['tool_name']=='start_analysis' for r in loop.context.analysis_state.tool_receipts)
+    assert not any(r['tool_name']=='start_analysis' for r in loop.context.analysis_state.tool_receipts)
     model.business_started=True
     model.actions=[('curve_fitting',{'name':'orders','x_col':'day','y_col':'retention','zero_values':'keep'})]
     loop.resume_turn(active.confirmation_id, 'percentage_points', expected_version=active.version,

@@ -8,34 +8,20 @@ from data_agent.config import AgentConfig
 from data_agent.tools import knowledge_tools
 
 
-def test_tools_create_search_memory_and_prompt_context(tmp_path: Path, monkeypatch):
+def test_tools_search_readonly_material_and_prompt_context(tmp_path: Path, monkeypatch):
     cfg = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
     monkeypatch.setattr(config_module, "_config", cfg)
     knowledge_tools.reset_knowledge_services_for_tests()
 
-    created = knowledge_tools.create_knowledge_item(
-        title="GMV definition",
-        domain="ecommerce",
-        content="GMV excludes canceled orders.",
-        summary="GMV rule",
-        tags=["metric"],
-    )
-    assert created["title"] == "GMV definition"
+    from tests.support.reference_materials import reference_item
+    from data_agent.knowledge.library import KnowledgeLibrary
+    created=reference_item(KnowledgeLibrary(cfg.knowledge_dir),'GMV definition','ecommerce',
+        'GMV excludes canceled orders.',summary='GMV rule',tags=['metric'])
+    results=knowledge_tools.search_knowledge('canceled',domain='ecommerce')
+    assert results[0]['id']==created.id and results[0]['content']=='GMV excludes canceled orders.'
+    prompt=knowledge_tools.retrieve_knowledge_context('canceled',domain='ecommerce')
+    assert '<retrieved_knowledge' in prompt and created.id in prompt
 
-    results = knowledge_tools.search_knowledge("canceled", domain="ecommerce")
-    assert results[0]["id"] == created["id"]
-
-    memory = knowledge_tools.create_memory_candidate(
-        text="Use net revenue for ecommerce revenue analysis.",
-        summary="Net revenue preference.",
-        memory_type="domain_fact",
-        confidence=0.7,
-        domain="ecommerce",
-    )
-    knowledge_tools.confirm_memory(memory["id"])
-
-    prompt = knowledge_tools.retrieve_knowledge_context("net revenue", domain="ecommerce")
-    assert "<memory_hints" in prompt
 
 
 

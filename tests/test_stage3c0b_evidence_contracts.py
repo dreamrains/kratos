@@ -1,15 +1,9 @@
-from __future__ import annotations
-
-from tests.support.plan_inputs import annotate_then_reconcile
-
+"""Original measurement and research-note witnesses; plan completion retired."""
 import json
 import pytest
 
 from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.session.workspace import Workspace
-from data_agent.session.task_manager import TaskManager
-
-
 def _measurement(metric: str = "click_rate", value: float = 0.125, unit: str = "ratio") -> dict:
     return {
         "metric": metric,
@@ -52,140 +46,6 @@ def _canonical_evidence(
     return record
 
 
-def test_evidence_id_for_slugs_stable_id():
-    from data_agent.agent.evidence_contracts import evidence_id_for
-
-    assert (
-        evidence_id_for("plan_abc", "step_banner", "banner_click_rate")
-        == "ev_plan_abc_step_banner_banner_click_rate"
-    )
-
-
-def test_valid_evidence_passes_has_id_and_preserves_measurement_unit():
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    result = validate_stage3c0b_evidence(_canonical_evidence(), current_plan_id="plan_abc")
-
-    assert result.ok is True
-    assert result.record["id"] == "ev_plan_abc_step_banner_click_rate"
-    assert result.record["measurements"][0]["unit"] == "ratio"
-
-
-def test_whitespace_identity_fields_validate_normalize_and_complete_scoped_task(tmp_path):
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    record = _canonical_evidence()
-    record["plan_id"] = "  plan_abc  "
-    record["step_id"] = "  step_banner  "
-    record["dataset"] = "  banner  "
-    record["dataset_contract_id"] = "  contract_banner  "
-    record["claim_key"] = "  click_rate  "
-    record["method"] = "  grouped aggregation  "
-    record["confidence"] = "  high  "
-    record["evidence_requirement"] = "  click_rate  "
-    record["measurements"][0]["metric"] = "  click_rate  "
-    record["measurements"][0]["unit"] = "  ratio  "
-    record["measurements"][0]["grain"] = "  banner_day  "
-
-    validation = validate_stage3c0b_evidence(record, current_plan_id="  plan_abc  ")
-
-    assert validation.ok is True
-    assert validation.record["id"] == "ev_plan_abc_step_banner_click_rate"
-    assert validation.record["plan_id"] == "plan_abc"
-    assert validation.record["step_id"] == "step_banner"
-    assert validation.record["dataset_contract_id"] == "contract_banner"
-    assert validation.record["evidence_requirement"] == "click_rate"
-    assert validation.record["measurements"][0]["metric"] == "click_rate"
-    assert validation.record["measurements"][0]["unit"] == "ratio"
-
-    mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-    plan = mgr.create_plan(session_id="s1", goal="Analyze banner", source="analysis_plan")
-    task = mgr.create(
-        "Analyze banner click rate",
-        session_id="s1",
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        analysis_plan_id="plan_abc",
-        step_id="step_banner",
-        dataset_contract_ids=["contract_banner"],
-        evidence_requirements=["click_rate"],
-    )
-
-    completed = annotate_then_reconcile(mgr, "s1", validation.record)
-
-    assert completed == []
-    assert mgr.get(task["id"])["status"]!="completed" and not mgr.get(task["id"])["evidence_ids"]
-
-
-def test_old_metrics_without_measurements_rejected_as_missing_measurements():
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    record = _canonical_evidence()
-    record.pop("measurements")
-    record["metrics"] = {"click_rate": 0.125}
-
-    result = validate_stage3c0b_evidence(record, current_plan_id="plan_abc")
-
-    assert result.ok is False
-    assert result.error_type == "missing_measurements"
-
-
-def test_evidence_from_other_plan_rejected_as_outside_current_plan():
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    result = validate_stage3c0b_evidence(_canonical_evidence(), current_plan_id="plan_other")
-
-    assert result.ok is False
-    assert result.error_type == "evidence_outside_current_plan"
-    assert result.details["current_plan_id"] == "plan_other"
-
-
-def test_evidence_without_current_plan_rejected_as_outside_current_plan():
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    result = validate_stage3c0b_evidence(_canonical_evidence(), current_plan_id="")
-
-    assert result.ok is False
-    assert result.error_type == "evidence_outside_current_plan"
-    assert result.details["current_plan_id"] == ""
-
-
-def test_empty_canonical_evidence_field_rejected():
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    record = _canonical_evidence()
-    record["claim"] = "   "
-
-    result = validate_stage3c0b_evidence(record, current_plan_id="plan_abc")
-
-    assert result.ok is False
-    assert result.error_type == "missing_canonical_fields"
-    assert "claim" in result.details["missing"]
-
-
-def test_empty_measurement_compatibility_field_rejected():
-    from data_agent.agent.evidence_contracts import validate_stage3c0b_evidence
-
-    record = _canonical_evidence()
-    record["measurements"][0]["denominator"] = ""
-
-    result = validate_stage3c0b_evidence(record, current_plan_id="plan_abc")
-
-    assert result.ok is False
-    assert result.error_type == "missing_measurement_fields"
-    assert "denominator" in result.details["missing"]
-
-
-def test_record_evidence_record_rejects_stage3c0b_evidence_without_current_plan(monkeypatch):
-    from data_agent.tools.analysis_flow import record_evidence_record
-
-    monkeypatch.setattr("data_agent.tools.analysis_flow._current_state", lambda: None)
-
-    result = json.loads(record_evidence_record(json.dumps(_canonical_evidence())))
-
-    assert result["error_type"] == "evidence_outside_current_plan"
-
-
 def test_record_evidence_record_treats_null_measurements_as_legacy_evidence():
     from data_agent.tools.analysis_flow import record_evidence_record
 
@@ -213,167 +73,54 @@ def test_record_evidence_record_treats_null_measurements_as_legacy_evidence():
     assert result["statistical_detail_status"] == "missing"
 
 
-@pytest.mark.parametrize("active_plan", [False, True])
-def test_record_evidence_record_treats_unscoped_concise_measurements_as_ordinary_evidence(active_plan):
+def test_valid_measurement_preserves_original_unit():
+    from data_agent.agent.evidence_contracts import validate_measurement
+    result=validate_measurement(_measurement())
+    assert result.ok and result.record['value']==0.125 and result.record['unit']=='ratio'
+
+
+def test_measurement_normalizes_whitespace_without_fact_or_task_authority():
+    from data_agent.agent.evidence_contracts import validate_measurement
+    value=_measurement()
+    for key in ('metric','unit','grain'):value[key]='  '+value[key]+'  '
+    result=validate_measurement(value)
+    assert result.ok and result.record['metric']=='click_rate' and result.record['unit']=='ratio'
+    assert result.record['grain']=='banner_day'
+
+
+def test_old_metrics_without_measurements_rejected_as_missing_measurements():
+    from data_agent.agent.evidence_contracts import validate_evidence_arithmetic
+    record=_canonical_evidence();record.pop('measurements');record['metrics']={'click_rate':0.125}
+    result=validate_evidence_arithmetic(record)
+    assert not result.ok and result.error_type=='missing_measurements'
+
+
+def test_empty_measurement_compatibility_field_rejected():
+    from data_agent.agent.evidence_contracts import validate_measurement
+    record=_measurement();record['denominator']=''
+    result=validate_measurement(record)
+    assert not result.ok and result.error_type=='missing_measurement_fields'
+    assert 'denominator' in result.details['missing']
+
+
+def test_empty_research_claim_rejected_by_its_own_field_contract():
+    from data_agent.tools.evidence_input import validate_input
+    payload={key:_canonical_evidence()[key] for key in ('claim','dataset','method','tool_calls','result_summary','limitations','confidence')}
+    payload['claim']='   '
+    error=validate_input(payload)
+    assert error and any(row['path']=='record_json.claim' for row in error['details'])
+
+
+def test_concise_measurements_remain_notes_and_retired_plan_fields_are_rejected():
     from data_agent.tools.analysis_flow import record_evidence_record
 
-    ctx = AgentContext(
-        session_id="concise_measurements_ordinary",
-        project_name=None,
-        workspace=Workspace(),
-    )
-    if active_plan:
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        ctx.analysis_state = AnalysisSessionState(session_id=ctx.session_id)
-        ctx.analysis_state.set_analysis_plan({"id": "plan_current", "goal": "Describe the series"})
-    evidence = {
-        "claim": "The observed series increased within the loaded window.",
-        "dataset": "sales",
-        "method": "descriptive trend",
-        "tool_calls": [],
-        "result_summary": "slope=5",
-        "limitations": ["three observations only"],
-        "confidence": "low",
-        "measurements": [{"metric": "slope", "value": 5, "unit": "amount/day"}],
-    }
-
+    ctx=AgentContext(session_id='concise_measurements_ordinary',workspace=Workspace())
+    payload={'claim':'The observed series increased within the loaded window.','dataset':'sales',
+        'method':'descriptive trend','tool_calls':[],'result_summary':'slope=5',
+        'limitations':['three observations only'],'confidence':'low',
+        'measurements':[{'metric':'slope','value':5,'unit':'amount/day'}]}
     with use_agent_context(ctx):
-        result = json.loads(record_evidence_record(evidence))
-
-    assert "error" not in result
-    assert result["type"] == "evidence_record"
-    with use_agent_context(ctx):
-        explicit = json.loads(record_evidence_record(dict(evidence, plan_id="plan_current")))
-    assert explicit["error_type"] == "invalid_evidence_arguments"
-    if active_plan:
-        assert ctx.analysis_state.evidence_records[-1]["plan_id"] == "plan_current"
-
-
-def test_record_evidence_record_upserts_canonical_evidence_and_skips_legacy_stat_status():
-    from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.tools.analysis_flow import record_evidence_record
-
-    ctx = AgentContext(
-        session_id="stage3c0b_canonical_upsert",
-        project_name=None,
-        workspace=Workspace(),
-    )
-    ctx.analysis_state = AnalysisSessionState(session_id=ctx.session_id, project_name=ctx.project_name)
-    ctx.analysis_state.set_analysis_plan({"id": "plan_abc", "goal": "Analyze banner"})
-    first = _canonical_evidence(evidence_requirement="click_rate")
-    second = _canonical_evidence(evidence_requirement="click_rate")
-    second["result_summary"] = "click_rate=0.150 after rerun"
-
-    with use_agent_context(ctx):
-        first_result = json.loads(record_evidence_record(json.dumps(first)))
-        second_result = json.loads(record_evidence_record(json.dumps(second)))
-
-    assert first_result["evidence_id"] == "ev_plan_abc_step_banner_click_rate"
-    assert second_result["evidence_id"] == "ev_plan_abc_step_banner_click_rate"
-    assert "statistical_detail_status" not in first_result
-    assert "statistical_detail_status" not in second_result
-    assert len(ctx.analysis_state.evidence_records) == 1
-    assert ctx.analysis_state.evidence_records[0]["result_summary"] == "click_rate=0.150 after rerun"
-
-
-def test_task_manager_requires_all_evidence_requirements_before_completion(tmp_path):
-    mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-    plan = mgr.create_plan(session_id="s1", goal="Analyze banner", source="analysis_plan")
-    task = mgr.create(
-        "Analyze banner metrics",
-        session_id="s1",
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        analysis_plan_id="plan_abc",
-        step_id="step_banner",
-        dataset_contract_ids=["contract_banner"],
-        evidence_requirements=["click_rate", "conversion_rate"],
-    )
-
-    completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="click_rate"))
-
-    assert completed == []
-    updated = mgr.get(task["id"])
-    assert updated["status"] == "pending"
-    assert updated["evidence_ids"] == []
-    assert updated["satisfied_evidence_requirements"] == []
-
-
-def test_task_manager_completes_when_all_requirements_have_evidence_and_stores_ids(tmp_path):
-    mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-    plan = mgr.create_plan(session_id="s1", goal="Analyze banner", source="analysis_plan")
-    task = mgr.create(
-        "Analyze banner metrics",
-        session_id="s1",
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        analysis_plan_id="plan_abc",
-        step_id="step_banner",
-        dataset_contract_ids=["contract_banner"],
-        evidence_requirements=["click_rate", "conversion_rate"],
-    )
-
-    first_completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="click_rate"))
-    second_completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="conversion_rate"))
-
-    assert first_completed == []
-    assert second_completed == []
-    updated = mgr.get(task["id"])
-    assert updated["status"] == "pending"
-    assert updated["evidence_ids"] == []
-    assert updated["satisfied_evidence_requirements"] == []
-    assert updated.get("completed_by", "") == ""
-
-
-def test_scoped_task_ignores_claim_key_without_evidence_requirement(tmp_path):
-    mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-    plan = mgr.create_plan(session_id="s1", goal="Analyze banner", source="analysis_plan")
-    task = mgr.create(
-        "Analyze banner metrics",
-        session_id="s1",
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        analysis_plan_id="plan_abc",
-        step_id="step_banner",
-        dataset_contract_ids=["contract_banner"],
-        evidence_requirements=["click_rate"],
-    )
-    evidence = _canonical_evidence(evidence_requirement="click_rate")
-    evidence.pop("evidence_requirement")
-
-    completed = annotate_then_reconcile(mgr, "s1", evidence)
-
-    assert completed == []
-    updated = mgr.get(task["id"])
-    assert updated["status"] == "pending"
-    assert updated["evidence_ids"] == []
-    assert updated["satisfied_evidence_requirements"] == []
-
-
-def test_legacy_text_task_not_completed_while_scoped_stage3c0b_task_active(tmp_path):
-    mgr = TaskManager(tasks_dir=tmp_path / "tasks")
-    plan = mgr.create_plan(session_id="s1", goal="Analyze banner", source="analysis_plan")
-    scoped = mgr.create(
-        "Scoped banner metric",
-        session_id="s1",
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        analysis_plan_id="plan_abc",
-        step_id="step_banner",
-        dataset_contract_ids=["contract_banner"],
-        evidence_requirements=["conversion_rate"],
-    )
-    legacy = mgr.create(
-        "Legacy click-rate task",
-        session_id="s1",
-        plan_id=plan["id"],
-        plan_version=plan["version"],
-        expected_output="click_rate summary",
-        evidence_requirements=["click_rate"],
-    )
-
-    completed = annotate_then_reconcile(mgr, "s1", _canonical_evidence(evidence_requirement="click_rate"))
-
-    assert completed == []
-    assert mgr.get(scoped["id"])["status"] == "pending"
-    assert mgr.get(legacy["id"])["status"] == "pending"
+        result=json.loads(record_evidence_record(payload))
+        invalid=json.loads(record_evidence_record(dict(payload,plan_id='plan_current')))
+    assert 'error' not in result and result['type']=='evidence_record'
+    assert invalid['error_type']=='invalid_evidence_arguments'

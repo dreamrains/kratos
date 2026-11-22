@@ -16,6 +16,19 @@ from data_agent.agent.request_requirements import load_confirmed_scope_requireme
 from data_agent.session.history import load_canonical_history
 
 
+def withdraw_original(loop,business,scope):
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    args={'scope':scope}
+    authorize_existing_request(loop,permitted=('withdraw_current_analysis',),
+        proposed=[ToolCall('withdraw_original','withdraw_current_analysis',args)],
+        business_scope={'decision':'allow','businesses':[business],
+            'datasets':list(scope.get('datasets',[])),'operations':['business_change'],
+            'parameter_limits':[],'allow_derived_datasets':False,'files':[],
+            'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']}]})
+    return native_tool_receipt(loop,'registry','withdraw_current_analysis',args)
+
+
 def scope_request(engine, *, results=None, route='direct',content='计算orders全表记录数；不按时间筛选。',bind_business=True):
     loop,cfg=engine
     # The engine's memory-only seed is insufficient for normal native plans.
@@ -24,6 +37,10 @@ def scope_request(engine, *, results=None, route='direct',content='计算orders�
     path=cfg.workspace_resolved/'inbox'/'scope-original.csv';path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(('day,amount\n'+''.join(f'2026-09-{i:02d},{10 if i<=6 else 20}\n' for i in range(1,13))).encode())
     native_operation_request(loop,'按scope-original.csv更新orders当前来源，保留旧版本。',['reload_data'])
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    import hashlib
+    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('source','reload_data',{'source':str(path),'name':'orders'})],files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}])
     loaded,result=native_tool_receipt(loop,'registry','reload_data',{'source':str(path),'name':'orders'})
     assert loaded and result['status']=='loaded',result
     native_operation_request(loop,content,['start_analysis','ask_user_question'])
@@ -46,7 +63,7 @@ def scope_request(engine, *, results=None, route='direct',content='计算orders�
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('prior_business',[False,True])
-def test_current_root_scope_before_business_does_not_grant_execution_or_borrow_old_owner(engine,route,prior_business):
+def test_current_root_scope_confirmation_does_not_grant_or_require_a_separate_business(engine,route,prior_business):
     from dataclasses import replace
     from data_agent.agent.local_analysis_permission import necessary_scope_binding
     from data_agent.agent.request_context import current_request_root
@@ -54,49 +71,41 @@ def test_current_root_scope_before_business_does_not_grant_execution_or_borrow_o
     loop,_,frame,proposal,signal=scope_request(engine,route=route,bind_business=prior_business)
     prior=loop.context.analysis_state.active_business_requirement_id
     if prior_business:
-        # A new canonical occurrence has no selected owner even while the old
-        # business exists. Neither the same text nor its source is a selection.
-        native_operation_request(loop,'计算orders全表记录数；不按时间筛选。',['ask_user_question'])
+        content=proposal['results'][0]['meaning']
+        native_operation_request(loop,content,['ask_user_question'])
         frame=kernel_request_frame(loop,['ask_user_question'])
         source=json.loads(frame.request_source_json)['message_ref']
-        proposal={'results':[{'source_ref':source,'meaning':'orders全部记录的行数，不按时间筛选',
-            'scope':{'datasets':['orders'],'quantity':'rows'}}],'explicit_limit_refs':[source]}
+        proposal={'results':[dict(source_ref=source,meaning=content,scope={'datasets':['orders'],'quantity':'rows'})],
+                  'explicit_limit_refs':[source]}
         signal.necessary_scope=json.dumps(proposal,ensure_ascii=False)
     state=loop.context.analysis_state;root=current_request_root(state,loop.messages)
     assert not root.get('business_requirement_id') and root['id']!=prior
-    before=deepcopy(state.answer_requirements);plan=deepcopy(state.analysis_plan)
-    active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='root_scope',frame=frame)
-    service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,active.confirmation_id)
+    before=deepcopy(state.answer_requirements);receipts=deepcopy(state.tool_receipts)
+    active=confirmation_runtime.suspend_confirmation(loop,signal,turn_id='root_scope',frame=frame)
+    record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     payload=record.resolution_params['necessary_scope']
     assert payload['requirement_id']==payload['business_requirement_id']==root['id']
     assert record.spec_version=='necessary_scope.v2'
     assert set(record.resolution_params['necessary_scope_binding']['objects'])=={'orders'}
-    assert state.answer_requirements==before and state.analysis_plan==plan and state.active_business_requirement_id==prior
+    assert state.answer_requirements==before and state.tool_receipts==receipts
+    assert state.active_business_requirement_id==prior
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
     denied=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
     assert necessary_scope_binding(loop.context,denied,payload) is None
     wrong=deepcopy(payload);wrong['business_requirement_id']='another_root'
     assert necessary_scope_binding(loop.context,loop.context.workspace_scope,wrong) is None
     assert confirmation_binding_is_current(record,context=loop.context,scope=loop.context.workspace_scope)
-    args={'name':'orders','date_col':'day','metrics':'amount',
-        'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'}
-    for selected in [False,True]:
-        if selected:
-            answer(loop,active,'confirm_scope')
-            projected=next(r for r in effective(loop) if r['id']==root['id'])
-            assert [d['scope'] for d in projected['necessary_deliveries']]==[{'datasets':['orders'],'quantity':'rows'}]
-        receipt_count=len(state.tool_receipts)
-        receipt,result=native_tool_receipt(loop,route,'compare_periods',args)
-        assert not receipt and result['error_type']=='business_binding_required'
-        assert len(state.tool_receipts)==receipt_count and state.active_business_requirement_id==prior
-        assert not root.get('business_requirement_id') and state.analysis_plan==plan
-    # Only the real same-request business transaction can start execution.
-    started,result=native_tool_receipt(loop,route,'start_analysis',{'datasets':['orders']})
-    assert started and result['status']=='started' and root['business_requirement_id']==root['id']
+    answer(loop,active,'confirm_scope')
     projected=next(r for r in effective(loop) if r['id']==root['id'])
-    assert projected['confirmed_necessary_scope']['confirmation_id']==record.confirmation_id
     assert [d['scope'] for d in projected['necessary_deliveries']]==[{'datasets':['orders'],'quantity':'rows'}]
-    native_operation_request(loop,'另一个新请求，尚未选择任何原业务或范围。',['ask_user_question'])
+    # The real current C14 scope, rather than this business choice, owns reads.
+    assert necessary_scope_binding(loop.context,denied,payload) is None
+    rid,result=native_tool_receipt(loop,route,'describe_dataset',{'name':'orders','record_count':True})
+    assert rid and result['shape']['rows']==12,result
+    assert root['business_requirement_id']==root['id'] and state.active_business_requirement_id==root['id']
+    assert prior is None or prior!=root['id']
+    assert not any(r['tool_name']=='start_analysis' for r in state.tool_receipts[len(receipts):])
+    native_operation_request(loop,'New independent original; do not borrow a previous card.',['ask_user_question'])
     assert not confirmation_binding_is_current(record,context=loop.context,scope=loop.context.workspace_scope)
 
 
@@ -187,7 +196,8 @@ def test_confirmed_scope_is_derived_again_after_cold_load_and_preserves_metric_s
     active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
     raw=deepcopy(loop.context.analysis_state.answer_requirements)
     native_operation_request(loop,'撤回amount求和，保留cost。',['withdraw_current_analysis'])
-    receipt,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
+    receipt,result=withdraw_original(loop,record.resolution_params['necessary_scope']['business_requirement_id'],
+        {'datasets':['orders'],'metrics':['amount'],'quantity':'sum'})
     assert receipt and result['status']=='withdrawn'
     original=next(r for r in effective(loop) if r['id']==record.resolution_params['necessary_scope']['requirement_id'])
     assert [d['scope']['metrics'] for d in original['necessary_deliveries']]==[['cost']]
@@ -204,8 +214,12 @@ def test_confirmed_scope_is_derived_again_after_cold_load_and_preserves_metric_s
 def test_real_same_business_source_replacement_rebinds_original_confirmed_scope(engine):
     loop,_,frame,_,signal=scope_request(engine)
     active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
-    loop.context.workspace.add('revised',pd.DataFrame({'amount':[8,9]}))
-    loop.context.workspace.persist_dataset(loop.session_id,'revised');loop.context.workspace.save_meta(loop.session_id)
+    from tests.support.source_units import external_source_write
+    from contextvars import Context
+    external_source_write(loop,'revised',pd.DataFrame({'amount':[8,9]}))
+    # A verified independent persisted input, rather than an ungranted write
+    # through the old request's read facade, supplies the next C14 source view.
+    loop._restore_workspace()
     native_operation_request(loop,'原任务改用revised，保持原必要结果。',['replace_current_analysis_source'])
     receipt,result=native_tool_receipt(loop,'registry','replace_current_analysis_source',{'data':'orders','replacement':'revised'})
     assert receipt and result['status']=='source_replaced'
@@ -372,6 +386,10 @@ def two_source_scope_request(engine, *, prior_b=False):
         path=cfg.workspace_resolved/'inbox'/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('amount\n'+''.join(str(v)+'\n' for v in values),encoding='utf-8')
         native_operation_request(loop,'载入原文件为'+name+'。',['load_data'])
+        from tests.support.execution_authorization import authorize_existing_request
+        from data_agent.llm.client import ToolCall
+        import hashlib
+        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('source','load_data',{'source':str(path),'name':name})],files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}])
         receipt,result=native_tool_receipt(loop,'registry','load_data',{'source':str(path),'name':name})
         assert receipt and result['status']=='loaded',result
     native_operation_request(loop,'本业务先保留B行数。' if prior_b else '本次从A或B的全表记录数中选择一个，不追加其他分析。',
@@ -392,7 +410,7 @@ def two_source_scope_request(engine, *, prior_b=False):
             'scope':{'datasets':['B'],'quantity':'rows'}}],'explicit_limit_refs':[source]},frame,'prior_B'),'confirm_scope')
         native_operation_request(loop,'继续本业务，本次从A或B的全表记录数中选择一个，原义务不自动撤回。',
             ['continue_analysis','ask_user_question'])
-        receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{})
+        receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':previous.resolution_params['necessary_scope']['business_requirement_id']})
         assert receipt and result['status']=='continued'
     frame=kernel_request_frame(loop,['ask_user_question'])
     source=json.loads(frame.request_source_json)['message_ref']
@@ -453,10 +471,11 @@ def test_withdrawing_other_existing_scope_keeps_exact_selected_source_choice(eng
     selected=answer(loop,active,'a')
     original=json.dumps(selected.to_dict(),ensure_ascii=False,sort_keys=True)
     native_operation_request(loop,'只撤回B的原行数义务，A的已选范围保持。',['withdraw_current_analysis'])
-    receipt,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{'scope':{'datasets':['B'],'quantity':'rows'}})
+    receipt,result=withdraw_original(loop,prior.resolution_params['necessary_scope']['business_requirement_id'],
+        {'datasets':['B'],'quantity':'rows'})
     assert receipt and result['status']=='withdrawn',result
     native_operation_request(loop,'继续同一业务，复用仍有效的A选择，不新增必要结果。',['continue_analysis'])
-    receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{})
+    receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':selected.resolution_params['necessary_scope']['business_requirement_id']})
     assert receipt and result['status']=='continued'
     assert confirmation_binding_is_current(selected,context=loop.context,scope=loop.context.workspace_scope)
     projected=effective(loop)
@@ -466,97 +485,6 @@ def test_withdrawing_other_existing_scope_keeps_exact_selected_source_choice(eng
     assert not old['necessary_deliveries']
     assert json.dumps(confirmation_runtime.confirmation_service(loop).get(loop.session_id,selected.confirmation_id).to_dict(),
         ensure_ascii=False,sort_keys=True)==original
-
-
-def test_business_metadata_card_authority_is_record_only_and_revocable(engine, monkeypatch, tmp_path):
-    """True terminal plan metadata choice never becomes a raw-frame capability."""
-    from dataclasses import replace
-    from tests.test_filter_scope_proof import _native_describe, _ProductViewEvidence, WINDOW, _scope
-    from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
-    from data_agent.agent.confirmation.models import ConfirmationRecord
-    from data_agent.agent.execution_scope import ensure_dataset_allowed_for_current_task
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.session.task_manager import task_manager
-    from data_agent.tools.registry import registry
-    loop, cfg = engine
-    observations = _ProductViewEvidence(tmp_path, loop.session_id)
-    observations.delegate(monkeypatch)
-    _native_describe(engine)
-    root = native_operation_request(loop, '继续原original业务；确认末6天amount均值的必要范围。', ['continue_analysis', 'ask_user_question'])
-    rid, continued = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
-    assert rid and continued['status'] == 'continued'
-    frame = kernel_request_frame(loop, ['ask_user_question'])
-    actual_scope = loop.context.workspace_scope
-    assert actual_scope.phase == 'synthesis' and actual_scope.allowed_datasets == frozenset()
-    denied = ensure_dataset_allowed_for_current_task(task_manager, loop.session_id, dataset='original', project_name=loop.context.project_name or '')
-    assert not denied.allowed and denied.error_type == 'dataset_outside_current_task_scope'
-    source = json.loads(frame.request_source_json)['message_ref']
-    proposal = {'results': [{'source_ref': source, 'meaning': '原original业务最后6天amount均值',
-                            'scope': _scope('original', WINDOW)}], 'explicit_limit_refs': [source]}
-    with pytest.raises(UserConfirmationRequired) as raised:
-        registry.get('ask_user_question').func(necessary_scope=json.dumps(proposal, ensure_ascii=False))
-    before = deepcopy(loop.context.analysis_state.answer_requirements)
-    active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id=frame.turn_id, frame=frame)
-    service = confirmation_runtime.confirmation_service(loop)
-    record = service.get(loop.session_id, active.confirmation_id)
-    payload = record.resolution_params['necessary_scope']
-    binding = record.resolution_params['necessary_scope_binding']
-    authority = binding['metadata_authority']
-    assert authority['schema'] == 'necessary_scope_metadata_authority.v1'
-    assert authority['request_id'] == root['source_message_ref']
-    assert authority['business_requirement_id'] == root['business_requirement_id']
-    assert set(authority['source_receipts']) == {'original'}
-    assert loop.context.workspace_scope == actual_scope
-    assert loop.context.analysis_state.answer_requirements == before
-    assert confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
-    observations.save('metadata-authority-created-current', record=record.to_dict(), workspace_scope=vars(actual_scope),
-                      raw_refusal=vars(denied))
-    original_record = deepcopy(record.to_dict())
-    original_stored_record = deepcopy(service.get(loop.session_id, active.confirmation_id).to_dict())
-    wrong_owner_payload = deepcopy(original_record)
-    wrong_owner_payload['resolution_params']['necessary_scope_binding']['metadata_authority']['business_requirement_id'] = 'foreign-business'
-    wrong_owner = ConfirmationRecord.from_dict(wrong_owner_payload)
-    assert not confirmation_binding_is_current(wrong_owner, context=loop.context, scope=actual_scope)
-    assert record.to_dict() == original_record
-    assert service.get(loop.session_id, active.confirmation_id).to_dict() == original_stored_record
-    assert not confirmation_binding_is_current(record, context=loop.context,
-        scope=replace(actual_scope, phase='execution', allowed_datasets=frozenset()))
-    state = loop.context.analysis_state
-    current = current_request_root(state, load_canonical_history(loop.session_id).messages)
-    authorization = deepcopy(current['execution_authorization'])
-    try:
-        current['execution_authorization']['allowed_contracts'].pop(
-            next(iter(current['execution_authorization']['allowed_contracts'])))
-        assert not confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
-        observations.save('metadata-authority-authorization-refusal', authority=authority)
-    finally:
-        current['execution_authorization'] = authorization
-    owner = next(r for r in state.answer_requirements if r['id'] == root['business_requirement_id'])
-    owner_source = deepcopy(owner['source_data_identities']['original'])
-    try:
-        owner['source_data_identities']['original']['fingerprint'] = 'sha256:' + '0' * 64
-        assert not confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
-        observations.save('metadata-authority-source-refusal', authority=authority)
-    finally:
-        owner['source_data_identities']['original'] = owner_source
-    assert confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
-    chosen = answer(loop, active, 'confirm_scope')
-    projected = next(r for r in effective(loop) if r['id'] == payload['requirement_id'])
-    assert chosen.response == 'confirm_scope'
-    assert [d['scope'] for d in projected['necessary_deliveries']] == [_scope('original', WINDOW)]
-    assert loop.context.workspace_scope == actual_scope
-    still_denied = ensure_dataset_allowed_for_current_task(task_manager, loop.session_id, dataset='original', project_name=loop.context.project_name or '')
-    assert not still_denied.allowed and still_denied.error_type == 'dataset_outside_current_task_scope'
-    observations.save('metadata-card-choice-without-raw-grant', record=chosen.to_dict(), projected=projected,
-                      workspace_scope=vars(actual_scope), raw_refusal=vars(still_denied))
-    native_operation_request(loop, '新的原问尚未选择业务，不得借用旧卡当前授权。', ['ask_user_question'])
-    assert not confirmation_binding_is_current(chosen, context=loop.context, scope=loop.context.workspace_scope)
-    # Actual user choice is historical evidence, not erased by later planning.
-    replay = next(r for r in effective(loop) if r['id'] == payload['requirement_id'])
-    assert replay['confirmed_necessary_scope']['confirmation_id'] == chosen.confirmation_id
-    observations.save('metadata-card-history-preserved-after-new-request', record=chosen.to_dict(), projected=replay,
-                      workspace_scope=vars(loop.context.workspace_scope))
-
 
 
 def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_grant(engine):
@@ -584,7 +512,6 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
     root = current_request_root(state, loop.messages)
     assert root and not root.get('business_requirement_id')
     original_requirements = deepcopy(state.answer_requirements)
-    original_plan = deepcopy(state.analysis_plan)
     original_receipts = deepcopy(state.tool_receipts)
     active = confirmation_runtime.suspend_confirmation(loop, signal, turn_id='consult_scope', frame=frame)
     service = confirmation_runtime.confirmation_service(loop)
@@ -621,39 +548,46 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
     assert [r['scope'] for r in approved['confirmed_necessary_scope']['results']] == [{}]
     assert approved['necessary_deliveries'] == [] and approved['source_data_identities'] == {}
     assert not approved.get('business_requirement_id')
-    assert state.answer_requirements == original_requirements and state.analysis_plan == original_plan
+    assert state.answer_requirements == original_requirements
     assert state.tool_receipts == original_receipts
     # A selected explanation scope never becomes a selected business or grants
     # permission for an original real numerical producer.
     numeric = {'name': 'orders', 'date_col': 'day', 'metrics': 'amount',
                'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'}
     receipt, rejected = native_tool_receipt(loop, 'registry', 'compare_periods', numeric)
-    assert not receipt and rejected['error_type'] == 'business_binding_required'
+    assert not receipt and rejected['error_type'] == 'execution_not_authorized'
     assert state.tool_receipts == original_receipts
     loop._auto_save()
     manager = AgentManager(client_factory=lambda **kw: object(), auxiliary_client_factory=lambda: object())
-    cold = manager.get_or_create(loop.session_id)
-    assert cold is not loop and cold.context.analysis_state is not state
-    with use_agent_context(cold.context):
-        restored = confirmation_runtime.confirmation_service(cold).get(cold.session_id, record.confirmation_id)
-        assert restored.to_dict() == frozen_resolved and record.to_dict() == frozen_resolved
-        assert confirmation_binding_is_current(restored, context=cold.context, scope=cold.context.workspace_scope)
-        projected = next(r for r in effective(cold) if r['id'] == root['id'])
-        assert [r['scope'] for r in projected['confirmed_necessary_scope']['results']] == [{}]
-        assert projected['necessary_deliveries'] == [] and projected['source_data_identities'] == {}
-        assert not projected.get('business_requirement_id')
-        # Cold restoration above is read-only; a numerical attempt below owns
-        # a real new canonical occurrence of the selected consultation meaning.
-        # It must reach the actual business-binding guard, not borrow an old turn.
-        native_operation_request(cold,
-            projected['confirmed_necessary_scope']['results'][0]['meaning'],
-            ['compare_periods'])
-        new_root = current_request_root(cold.context.analysis_state, cold.messages)
-        assert new_root['id'] != root['id'] and not new_root.get('business_requirement_id')
-        receipt, rejected = native_tool_receipt(cold, 'registry', 'compare_periods', numeric)
-        assert not receipt and rejected['error_type'] == 'business_binding_required'
-        assert cold.context.analysis_state.tool_receipts == original_receipts
-        assert cold.context.analysis_state.analysis_plan == original_plan
+    from contextvars import Context
+    def inspect_cold():
+        cold = manager.get_or_create(loop.session_id)
+        assert cold is not loop and cold.context.analysis_state is not state
+        with use_agent_context(cold.context):
+            restored = confirmation_runtime.confirmation_service(cold).get(cold.session_id, record.confirmation_id)
+            assert restored.to_dict() == frozen_resolved and record.to_dict() == frozen_resolved
+            assert confirmation_binding_is_current(restored, context=cold.context, scope=cold.context.workspace_scope)
+            projected = next(r for r in effective(cold) if r['id'] == root['id'])
+            assert [r['scope'] for r in projected['confirmed_necessary_scope']['results']] == [{}]
+            assert projected['necessary_deliveries'] == [] and projected['source_data_identities'] == {}
+            assert not projected.get('business_requirement_id')
+            # Cold restoration above is read-only; a numerical attempt below owns
+            # a real new canonical occurrence of the selected consultation meaning.
+            # It must reach the actual business-binding guard, not borrow an old turn.
+            native_operation_request(cold,
+                projected['confirmed_necessary_scope']['results'][0]['meaning'],
+                ['compare_periods'])
+            new_root = current_request_root(cold.context.analysis_state, cold.messages)
+            assert new_root['id'] != root['id'] and not new_root.get('business_requirement_id')
+            from tests.support.execution_authorization import authorize_existing_request
+            from data_agent.llm.client import ToolCall
+            author=authorize_existing_request(cold,permitted='none',
+                proposed=[ToolCall('consultation_attempt','compare_periods',numeric)])
+            assert len(author.requests)==1
+            receipt, rejected = native_tool_receipt(cold, 'registry', 'compare_periods', numeric)
+            assert not receipt and rejected['error_type'] == 'execution_not_authorized'
+            assert cold.context.analysis_state.tool_receipts == original_receipts
+    Context().run(inspect_cold)
     assert pending.to_dict() == frozen
     assert not any(r.get('confirmed_necessary_scope') for r in state.answer_requirements)
 
@@ -662,7 +596,7 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
     from jsonschema import Draft202012Validator
     from data_agent.agent.analysis_state import _state_path
     from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
-    from data_agent.agent.analysis_plan_contracts import validate_business_scope
+    from data_agent.agent.delivery_contracts import validate_business_scope
     from data_agent.agent.request_requirements import necessary_scope_schema
     from tests.test_necessary_scope_amendment import _ORIGINAL, _CHANGE, _offer
 
@@ -731,9 +665,9 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
     reject_group(frame,cases)
     # Reuse the original real named-delta offer, with its actual offered refs
     # and withdrawal. Two type negatives share that one preparation.
+    original_business=next(r['id'] for r in loop.context.analysis_state.answer_requirements if r['original_text']==_ORIGINAL)
     native_operation_request(loop,_CHANGE,['withdraw_current_analysis','ask_user_question'])
-    rid,result=native_tool_receipt(loop,'registry','withdraw_current_analysis',{
-        'scope':{'datasets':['orders'],'quantity':'rows'}})
+    rid,result=withdraw_original(loop,original_business,{'datasets':['orders'],'quantity':'rows'})
     assert rid and result['status']=='withdrawn',result
     frame,amendment=_offer(loop)
     before=deepcopy(amendment);before['amendments'][0]['before']=marker

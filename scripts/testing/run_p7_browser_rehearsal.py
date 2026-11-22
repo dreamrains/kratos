@@ -1024,10 +1024,12 @@ class ScriptedClient:
                 if [name for name, _ in queues[key][:2]] == ['start_analysis', 'preview_data']:
                     calls, queues[key] = queues[key][:2], queues[key][2:]
                     return self._response(calls=calls)
-                previews = (json.JSONDecoder().raw_decode(m['content'])[0] for m in reversed(messages)
-                            if m.get('role') == 'tool' and m.get('name') == 'preview_data')
-                preview = next(row for row in previews if row.get('dataset') == 'M04-hyp-v1' and 'data' in row)
-                assert [row['amount'] for row in preview['data']] == [10, 20, 20]
+                import re
+                preview = next(m['content'] for m in reversed(messages)
+                    if m.get('role') == 'tool' and m.get('name') == 'preview_data'
+                    and '2026-09-03' in m['content'])
+                for day,amount in ((1,10),(2,20),(3,20)):
+                    assert re.search(rf'2026-09-0{day}\s+{amount}\b',preview),preview
             if scenario == 'M04' and all(name in offered for name, _ in queues[key]):
                 calls = queues[key]
                 queues[key] = []
@@ -1060,7 +1062,7 @@ class ScriptedClient:
             request = None
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         if is_authorization_request(tools):
-            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v3'
+            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v4'
             if self._authorization_oracle is not None:
                 permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
             else:
@@ -1076,7 +1078,7 @@ class ScriptedClient:
             rewrite=request.get('proposed_rewrite') or {}
             proposed={'answer_id':rewrite.get('answer_ref',{}).get('answer_id'),
                       'audience':rewrite.get('audience'),'scope':rewrite.get('scope')}
-            return authorization_response(request,permitted=permitted,budget_profile=profile,
+            return authorization_response(request,permitted=permitted,budget_profile=profile,files=getattr(self,'authorization_files',()),
                 history_answer_id=(getattr(self,'_rewrite_pending_source',None) if
                     proposed==getattr(self,'_rewrite_pending_proposal',None) else None))
         if isinstance(request, dict) and request.get('protocol') == 'open_content_review.verdict.v2':

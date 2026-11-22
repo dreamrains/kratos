@@ -241,14 +241,14 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     from data_agent.agent.publication.snapshots import _hypothesis_execution_context
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.source_archives import verified_child_contract_producer
+    from data_agent.agent.publication.source_archives import verified_dataset_contract_producer
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.config import get_config
     state=loop.context.analysis_state;cfg=get_config()
     old_answer_ref=deepcopy(state.accepted_answers[-1]);answer_path=cfg.sessions_resolved/loop.session_id/old_answer_ref['path'];old_answer_raw=answer_path.read_bytes()
     old_answers=deepcopy(state.accepted_answers);original_source=deepcopy(next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id))
     child=next(name for name in receipt['data_identities'] if name not in original_source['source_data_identities'])
-    assert verified_child_contract_producer(loop.context,child,receipt['id'])
+    assert verified_dataset_contract_producer(loop.context,child,receipt['id'])
     counted_state=loop.context.turn_state;budget=counted_state.budget;cap=budget.max_tool_calls
     main=loop.client;audits=len(main.audit_requests);calls=list(main.calls)
     hid,registered=native_tool_receipt(loop,'automatic','propose_hypotheses',{'data':'orders','candidates':[
@@ -259,15 +259,15 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     # candidate or a fabricated candidate artifact. Normal M04/ABC paths own
     # candidate production and SHA qualification.
     candidate={'business_requirement_id':original_source['id'],'dataset':'orders',
-        'source_data_identity':deepcopy(original_source['source_data_identities']['orders']),
-        'plan_id':state.analysis_plan['id']}
+        'source_data_identity':deepcopy(original_source['source_data_identities']['orders'])}
     table,=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])[0]
         if any(b['result_path']==['measurement_records'] for b in c['basis_refs'])]
     assert table['value'][0]['amount_sum']==180
     assert child in table['basis_refs'][0]['data_identities']
-    assert loop.context.workspace_scope.phase=='synthesis'
+    assert loop.context.workspace_scope.phase=='execution'
     scope=deepcopy(vars(loop.context.workspace_scope))
-    assert loop.context.workspace.list_datasets()=={} and loop.context.workspace.get('orders') is None and loop.context.workspace.get(child) is None
+    visible_before=deepcopy(loop.context.workspace.list_datasets())
+    assert {'orders',child}<=set(visible_before)
     projected=_hypothesis_execution_context(loop.context,candidate,[table])
     assert any(e['receipt_id']==receipt['id'] and child in e['data_identities'] for e in projected['executions'])
     assert vars(loop.context.workspace_scope)==scope
@@ -281,7 +281,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
         assert caught.value.code=='hypothesis_execution_context'
         assert '测量原回执的业务、来源或结果身份不符' in str(caught.value)
         assert not original.exists() and preserved.read_bytes()==original_raw
-        assert vars(loop.context.workspace_scope)==scope and loop.context.workspace.get(child) is None
+        assert vars(loop.context.workspace_scope)==scope and loop.context.workspace.list_datasets()==visible_before
     finally:
         preserved.rename(original)
     assert original.read_bytes()==original_raw
@@ -399,7 +399,8 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     original=read_answer(loop.session_id,state.accepted_answers[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
     if changed:
-        loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
     run(loop,'仅尝试绑定同名当前对象。',[('replace_current_analysis_source',{'data':'orders','replacement':'orders'})])
     owner=next(r for r in state.answer_requirements if r['id']==business)
     assert owner['source_data_identities']==before and not owner.get('business_changes')
@@ -408,49 +409,35 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     assert original==read_answer(loop.session_id,state.accepted_answers[0])
 
 
-def test_exact_execution_step_input_identity_preserves_business_scope_and_partial_gap(engine, monkeypatch, tmp_path):
-    """Actual child step closure and actual incomplete method use distinct owners."""
-    from tests.test_filter_scope_proof import _native_describe, _ProductViewEvidence
-    from data_agent.session.task_manager import task_manager
-    observations = _ProductViewEvidence(tmp_path, engine[0].session_id)
-    observations.delegate(monkeypatch)
-    loop, cfg, _, mean = _native_describe(engine)
-    state = loop.context.analysis_state
-    original = next(r for r in state.answer_requirements if r['id'] == state.active_business_requirement_id)
-    business_sources = deepcopy(original['source_data_identities'])
-    assert set(business_sources) == {'original'}, 'A step subject must not rewrite original business identity.'
-    tasks = task_manager.list_active_for_scope(session_id=loop.session_id, project_name=loop.context.project_name or '')
-    child, = [t for t in tasks if t.get('dataset_inputs') == ['native_child']]
-    assert child['status'] == 'completed' and child['completed_by'] == 'verified_deliveries'
-    projection = task_manager._task_delivery_projection(child)
-    assert child['required_delivery_ids'] and all(projection[d]['gap'] is None for d in child['required_delivery_ids'])
-    assert original['source_data_identities'] == business_sources
-    observations.save('step-local-positive', task=child, projection=projection, original_business_sources=business_sources,
-                      actual_child_identity=loop.context.workspace._publication_data_identity('native_child'))
-    # Challenge actual task input contracts, never replace matcher/guard output.
-    for key, value in [('analysis_plan_id', 'foreign-plan'), ('plan_sha256', 'sha256:' + '0' * 64), ('step_id', 'foreign-step')]:
-        altered = deepcopy(child); altered[key] = value
-        assert not task_manager._task_delivery_projection(altered)
-    receipt = next(r for r in state.tool_receipts if r['id'] == mean['basis_refs'][0]['receipt_id'])
-    original_identity = deepcopy(receipt['data_identities']['native_child'])
+def test_exact_native_input_identity_preserves_business_scope_and_partial_gap(engine,monkeypatch,tmp_path):
+    from tests.test_filter_scope_proof import _native_describe,_ProductViewEvidence
+    from tests.support.publication_inputs import verified_dispatch_original
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.contracts import ContractError
+    observations=_ProductViewEvidence(tmp_path,engine[0].session_id);observations.delegate(monkeypatch)
+    loop,cfg,_,mean=_native_describe(engine);state=loop.context.analysis_state
+    original=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
+    business_sources=deepcopy(original['source_data_identities'])
+    assert set(business_sources)=={'original'}
+    receipt=next(r for r in state.tool_receipts if r['id']==mean['basis_refs'][0]['receipt_id'])
+    dispatch,proof=verified_dispatch_original(loop,receipt)
+    assert set(dispatch['input_data_identities'])=={'native_child'}
+    assert any(c['id']==mean['id'] for c in resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])[0])
+    observations.save('native-child-positive',receipt=receipt,dispatch=dispatch,proof=proof,original_business_sources=business_sources)
+    original_identity=deepcopy(receipt['data_identities']['native_child'])
     try:
-        receipt['data_identities']['native_child']['fingerprint'] = 'sha256:' + '0' * 64
-        wrong = task_manager._task_delivery_projection(child)
-        assert not wrong or not all(d in wrong and wrong[d]['gap'] is None for d in child['required_delivery_ids'])
-        observations.save('step-local-wrong-receipt-identity', task=child, projection=wrong)
-    finally:
-        receipt['data_identities']['native_child'] = original_identity
-    path = (cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']).resolve()
-    assert path.is_relative_to((cfg.sessions_resolved / loop.session_id).resolve())
-    before = path.read_bytes()
+        receipt['data_identities']['native_child']['fingerprint']='sha256:'+'0'*64
+        with pytest.raises(ContractError) as rejected:
+            resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])
+        assert rejected.value.code=='execution_parameter_binding'
+    finally:receipt['data_identities']['native_child']=original_identity
+    path=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).resolve()
+    assert path.is_relative_to((cfg.sessions_resolved/loop.session_id).resolve());raw=path.read_bytes()
     try:
-        path.write_bytes(before + b'\n')
-        missing = task_manager._task_delivery_projection(child)
-        assert not missing or not all(d in missing and missing[d]['gap'] is None for d in child['required_delivery_ids'])
-        observations.save('step-local-original-digest-refusal', task=child, projection=missing)
-    finally:
-        path.write_bytes(before)
-    assert original['source_data_identities'] == business_sources
-    observations.save('step-local-original-business-preserved', original_business_sources=business_sources)
-    # The selected real-resample witness asserts the actual TaskManager partial gap
-    # in its original legacy-input setup; no duplicate synthesis-time metadata seed.
+        path.write_bytes(raw+b'\n')
+        with pytest.raises(ContractError) as rejected:
+            resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])
+        assert rejected.value.code=='result_digest'
+    finally:path.write_bytes(raw)
+    assert original['source_data_identities']==business_sources
+    assert any(c['id']==mean['id'] for c in resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])[0])

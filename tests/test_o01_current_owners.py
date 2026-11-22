@@ -44,7 +44,7 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
     assert not review['claims'] and not review['products']
     assert loop.context.workspace.list_datasets() == before
     assert not loop.context.analysis_state.tool_receipts
-    assert not loop.context.analysis_state.analysis_plan
+    assert 'analysis_plan' not in loop.context.analysis_state.to_dict()
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['body'] == result.content
     assert answer['source_snapshot']['claims'] == [] and answer['source_snapshot']['data_identities'] == {}
@@ -66,7 +66,6 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
         ('start_analysis', {'datasets': ['orders']}),
         ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}),
     ]
-    main.native.bind_new_business = False
     main.native.batch_actions = True
     author = PermissionClient(request=question,
                               permitted=('start_analysis', 'describe_dataset'), main=main)
@@ -102,7 +101,6 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     author = _confirmation_author(loop)
     native = author.main.native
     native.actions.insert(1, ('start_analysis', {'datasets': ['orders']}))
-    native.bind_new_business = False
     native.batch_actions = True
     native.coalesce_tools = {'start_analysis', 'describe_dataset'}
     question = CHOICE_REQUEST

@@ -136,7 +136,6 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monke
     if choice=="changed_data": loop.context.workspace.add("orders",pd.DataFrame({"group":["c"],"amount":[100],"coupon":[2],"channel":[1]}))
     args={"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":col,"functions":["sum"]} for col in ["amount","coupon","channel"]]}
     calculation_author=AppClient(loop,"transform_data",args)
-    calculation_author.native.bind_new_business=False
     calculation_author.native.expected_result_available=expected is not None
     calculation_author.native.product_filters=[{'kind':'claim','tool':'transform_data','dataset':'orders','statistic':'accounting_net'}]
     loop.client=loop.auxiliary_llm_client=calculation_author
@@ -303,7 +302,6 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     assert len(question_author.native.authorization_requests)==1
     assert json.loads(chosen.value)["cost_columns"]==["coupon","channel"] and "SUM" in chosen.description
     loop.client=AppClient(loop,"transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":col,"functions":["sum"]} for col in ["amount","coupon","channel"]]})
-    loop.client.native.bind_new_business=False
     loop.auxiliary_llm_client=loop.client
     if streaming:
         events=list(loop.resume_turn_streaming(record.confirmation_id,chosen.value,expected_version=record.version,idempotency_key="actual_question_choice"))
@@ -890,7 +888,10 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     from data_agent.tools.registry import registry
     assert offered_export['parameters']==registry.get('export_data').argument_schema()
     assert 'tool_parameters' not in next(t for t in discovered['tools'] if t['name']=='export_data')
-    assert [step['method'] for step in loop.context.analysis_state.analysis_plan['method_plan']]==['export_data']
+    from tests.support.publication_inputs import verified_dispatch_original
+    export_receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
+    binding,_=verified_dispatch_original(loop,export_receipt)
+    assert binding['method']=='export_data' and binding['method_parameters']==export_receipt['arguments']
     assert loop.context.turn_state.tool_calls==5 and loop.context.turn_state.budget.max_tool_calls==130
     trace=[json.loads(line) for line in client.trace.path.read_text(encoding='utf-8').splitlines()]
     assert sum(row['event']=='scripted_execution_authorization' for row in trace)==sum(row['event']=='scripted_semantic_audit' for row in trace)==1

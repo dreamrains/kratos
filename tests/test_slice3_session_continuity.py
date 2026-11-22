@@ -82,10 +82,10 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
     specs=[{'kind':'measurement','scope':{'datasets':['sales_net_total'],'metrics':['net_total'],'quantity':'sum'}}];content='加载附件将其命名为sales，计算当前net_total合计。';code="result={'net_total':float(get_dataset('sales')['amount'].sum())}"
     originals=[]
     for sid in ['original_ac03_a','original_ac03_b']:
-        sub=tmp_path/sid;sub.mkdir();model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales_net_total','record_count':False,'sum_columns':['net_total']},specs,[('derive_field',{'name':'sales','field_name':'net_total','expression':'amount'})],business_datasets=['sales']);host,answer=_joint_http_answer(engine,sub,model,['sales'],[pd.DataFrame({'amount':[1.,2.,3.,4.]})],sid);assert any(c['value']==10. for c in answer['source_snapshot']['claims']);originals.append(dict(sid=sid,answer=answer,ref=load_session(sid)['messages'][-1]['answer_ref']))
+        sub=tmp_path/sid;sub.mkdir();model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales_net_total','record_count':False,'sum_columns':['net_total']},specs,[('derive_field',{'name':'sales','field_name':'net_total','expression':'amount'})]);host,answer=_joint_http_answer(engine,sub,model,['sales'],[pd.DataFrame({'amount':[1.,2.,3.,4.]})],sid);assert any(c['value']==10. for c in answer['source_snapshot']['claims']);originals.append(dict(sid=sid,answer=answer,ref=load_session(sid)['messages'][-1]['answer_ref']))
     replacement='上传附件是sales的新版，请替换原目标，计算新版net_total合计。'
     Replace=_NativeProductModel
-    sub=tmp_path/'v2';sub.mkdir();new=Replace(replacement,'sales','describe_dataset',{'name':'ac03_sales_v2_net_total','record_count':False,'sum_columns':['net_total']},[dict(kind='measurement',scope=dict(datasets=['ac03_sales_v2_net_total'],metrics=['net_total'],quantity='sum'))],[('replace_current_analysis_source',{'data':'sales','replacement':'sales'}),('transform_data',{'name':'sales','operation':'select','columns':['amount'],'save_as':'ac03_sales_v2'}),('derive_field',{'name':'ac03_sales_v2','field_name':'net_total','expression':'amount'})],business_datasets=['sales'],reload_targets=['sales']);host,current=_joint_http_answer(engine,sub,new,['sales'],[pd.DataFrame({'amount':[2.,3.,4.,5.]})],'original_ac03_a',filenames={'sales':'sales_v2.csv'});assert any(c.get('target',{}).get('metric')=='net_total' and c['value']==14. for c in current['source_snapshot']['claims'])
+    sub=tmp_path/'v2';sub.mkdir();new=Replace(replacement,'sales','describe_dataset',{'name':'ac03_sales_v2_net_total','record_count':False,'sum_columns':['net_total']},[dict(kind='measurement',scope=dict(datasets=['ac03_sales_v2_net_total'],metrics=['net_total'],quantity='sum'))],[('replace_current_analysis_source',{'data':'sales','replacement':'sales'}),('transform_data',{'name':'sales','operation':'select','columns':['amount'],'save_as':'ac03_sales_v2'}),('derive_field',{'name':'ac03_sales_v2','field_name':'net_total','expression':'amount'})],reload_targets=['sales']);host,current=_joint_http_answer(engine,sub,new,['sales'],[pd.DataFrame({'amount':[2.,3.,4.,5.]})],'original_ac03_a',filenames={'sales':'sales_v2.csv'});assert any(c.get('target',{}).get('metric')=='net_total' and c['value']==14. for c in current['source_snapshot']['claims'])
     from data_agent.session.workspace import _read_persisted_snapshot
     source_snapshot=_read_persisted_snapshot(host.session_id,'sales');copy_snapshot=_read_persisted_snapshot(host.session_id,'ac03_sales_v2')
     assert source_snapshot is not None and copy_snapshot is not None
@@ -238,7 +238,6 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
             'explicit_limit_refs':['$original_message']}]},ensure_ascii=False))
     def configure(phase,days):
         model.phase=phase;model.content=pending if phase=='pending' else changed
-        model.bind_new_business=False
         model.actions=([('continue_analysis',{}),('ask_user_question',question)] if phase=='pending' else [])+[
             ('transform_data',dict(name=dataset,operation='filter',condition='date >= "2026-09-01" and date <= "2026-09-'+str(days).zfill(2)+'"',save_as='income_window'+str(days))),
             ('describe_dataset',dict(name='income_window'+str(days),record_count=False,sum_columns=['amount']))]
@@ -499,7 +498,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
         def __init__(self,trace):
             actions=[('load_data',{'source':f'F-SRC{i}.csv','name':f'src_{i}'}) for i in range(1,7)]
             actions += [('compare_periods',{'name':f'src_{i}','date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for i in range(1,7)]
-            super().__init__('',None,actions[-1][0],actions[-1][1],[],actions[:-1],business_datasets=[f'src_{i}' for i in range(1,7)],batch_actions=True)
+            super().__init__('',None,actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True)
         def chat(self,messages,tools=None,system='',**kw):
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
@@ -594,7 +593,7 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                     if n==9:actions.append(('propose_hypotheses',{'data':'hyp','candidates':candidates}))
                     if n in {2,9}:actions.append(compare('2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
                     if n==3:actions.append(compare('2026-09-02~2026-09-02','2026-09-03~2026-09-03'))
-                self.delegate=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],business_datasets=['hyp'],expected_root_outcome='legitimate_unknown',
+                self.delegate=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_root_outcome='legitimate_unknown',
                     terminal_content=[{'purpose':'limitation','text':'两个日期窗口分别判断；窗口变化不能制造同一命题的冲突。渠道原因无对照，保持未决；旧版证据不能背书当前版本。'}],batch_actions=True)
                 self.delegate.hypothesis_relations={up:'supported' if n<8 else 'refuted' if n>=9 else 'unresolved',flat:'refuted' if 3<=n<8 else 'unresolved',cause:'unresolved'}
                 self.prepared=n
@@ -764,7 +763,7 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
                 terminal = []
                 if self.phase == 'changed':
                     actions = [('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
-                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], business_datasets=names, expected_result_available=True, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
+                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1],  expected_result_available=True, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
                 self.delegate.tickets = dict(self.tickets)
                 self.delegate_phase = self.phase
                 self.proposals.append({'phase': self.phase, 'actions': deepcopy(actions), 'original_request': self.content})

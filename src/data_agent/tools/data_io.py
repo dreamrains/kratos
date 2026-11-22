@@ -14,7 +14,7 @@ from data_agent.session.workspace import workspace, validate_dataset_alias
 from data_agent.tools._utils import validate_path_in_allowed, validate_sql_query, sanitize_filename
 from data_agent.tools.registry import registry
 from data_agent.file_formats import DATA_EXTENSION_TO_FORMAT
-from data_agent.agent.analysis_plan_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 
 
 def _resolve_source(source: str) -> Path:
@@ -69,10 +69,10 @@ def _resolve_source(source: str) -> Path:
         return resolved
 
     # 如果绑定了对象，优先搜索对象 data 目录
-    if workspace.active_object:
-        from data_agent.object_manager import get_object_manager
-        mgr = get_object_manager()
-        obj_data_dir = mgr.get_data_dir(workspace.active_object)
+    if workspace.active_project:
+        from data_agent.project_manager import get_project_manager
+        mgr = get_project_manager()
+        obj_data_dir = mgr.get_data_dir(workspace.active_project)
         if obj_data_dir:
             candidate = obj_data_dir / source
             if candidate.exists():
@@ -150,9 +150,16 @@ def _persist_trust_record(session_id: str, dataset: str, kind: str, record: dict
     from data_agent.tools._utils import persist_detail
 
     safe_session_id = sanitize_filename(session_id)
-    safe_dataset = sanitize_filename(dataset)
     safe_kind = sanitize_filename(kind)
-    return persist_detail(safe_session_id, f"trust_{safe_dataset}_{safe_kind}", record)
+    raw = json.dumps(record, ensure_ascii=False, indent=2, default=str).encode('utf-8')
+    identity = hashlib.sha256(raw).hexdigest()[:24]
+    key = f"trust_{safe_kind}_{identity}"
+    from data_agent.config import get_config
+    path = get_config().sessions_resolved / safe_session_id / 'tool_outputs' / (key+'_detail.json')
+    if path.exists():
+        if path.read_bytes() != raw: raise ValueError('Immutable source metadata identity collision')
+        return path
+    return persist_detail(safe_session_id, key, record)
 
 
 def _save_trust_state(state: Any, session_id: str) -> None:
@@ -169,97 +176,71 @@ def _save_trust_state(state: Any, session_id: str) -> None:
         state.session_id = original_session_id
 
 
-def _record_trust_workflow(
-    *,
-    session_id: str,
-    state: Any,
-    dataset: str,
-    df: pd.DataFrame,
-    applied: list[dict[str, Any]],
-    needs_confirm: list[dict[str, Any]],
-    quality: dict[str, Any],
-    interpretation_data: dict[str, Any],
-    detail_path: str,
-    producer_receipt_id: str | None = None,
-) -> tuple[str, int, dict[str, Any]]:
-    from data_agent.agent.trust_contracts import (
-        build_cleaning_decision_log,
-        build_dataset_understanding_contract,
-        build_preview_digest,
-        build_route_proposals,
-    )
-
-    cleaning_log = build_cleaning_decision_log(dataset, applied, needs_confirm)
-    cleaning_path = _persist_trust_record(session_id, dataset, "cleaning_log", cleaning_log)
-
-    preview_digest = build_preview_digest(dataset, df)
-    preview_path = _persist_trust_record(session_id, dataset, "preview_digest", preview_digest)
-
-    contract = build_dataset_understanding_contract(
-        dataset=dataset,
-        df=df,
-        quality=quality,
-        interpretation_data=interpretation_data,
-        cleaning_log_ids=[cleaning_log["id"]],
-        preview_digest_id=preview_digest["id"],
-        detail_path=detail_path,
-    )
-    contract_path = _persist_trust_record(session_id, dataset, "dataset_contract", contract)
-
-    routes = build_route_proposals(contract)
-    route_paths = [
-        _persist_trust_record(session_id, dataset, f"route_{route['direction']}", route)
-        for route in routes
-    ]
-
+def _record_dataset_contract(*, state, session_id, dataset, df, quality,
+                             interpretation_data, cleaning_log_ids, preview_digest_id,
+                             detail_path, producer_receipt_id=None):
+    """Persist current source metadata from its actual producer, without rewriting originals."""
+    from data_agent.agent.trust_contracts import build_dataset_understanding_contract, build_route_proposals
     from data_agent.agent.publication.source_archives import bind_trust_record
-    source_binding = bind_trust_record(cleaning_path, state=state, dataset=dataset, frame=df, producer_receipt_id=producer_receipt_id)
-    if producer_receipt_id and source_binding is None:raise ValueError("Derived contract original producer proof is unavailable")
-    def binding(path):
-        import hashlib
-        return (dict(source_binding, artifact_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
-                if source_binding is not None else None)
+    contract = build_dataset_understanding_contract(dataset=dataset, df=df, quality=quality,
+        interpretation_data=interpretation_data, cleaning_log_ids=cleaning_log_ids,
+        preview_digest_id=preview_digest_id, detail_path=detail_path)
+    contract_path = _persist_trust_record(session_id, dataset, "dataset_contract", contract)
+    binding = bind_trust_record(contract_path, state=state, dataset=dataset, frame=df,
+                                producer_receipt_id=producer_receipt_id)
+    if producer_receipt_id and binding is None:
+        raise ValueError("Actual metadata producer proof is unavailable")
+    # Current readers select one contract for an object/version. Superseded
+    # artifacts remain immutable data for the answers that originally used them.
+    replaced = {ref['id'] for ref in state.dataset_contracts if ref.get('dataset') == dataset
+        and binding is not None and (ref.get('source_binding') or {}).get('data_identity') == binding['data_identity']}
+    retired_routes = {ref['id'] for ref in state.route_proposals if ref.get('dataset_contract_id') in replaced}
+    state.dataset_contracts[:] = [ref for ref in state.dataset_contracts if ref['id'] not in replaced]
+    state.route_proposals[:] = [ref for ref in state.route_proposals if ref['id'] not in retired_routes]
+    related = state.active_scope.get('related_ref_ids', {})
+    for key, removed in (('dataset_contracts', replaced), ('route_proposals', retired_routes)):
+        if key in related: related[key] = [value for value in related[key] if value not in removed]
+    state.add_dataset_contract_ref({'id':contract['id'], 'dataset':dataset,
+        'artifact_path':str(contract_path), 'source_binding':binding,
+        'artifact_type':'dataset_contract', 'quality_status':contract['quality']['status'],
+        'supported_analyses':list(contract['supported_analyses'])})
+    routes = build_route_proposals(contract) if interpretation_data else []
+    for route in routes:
+        path = _persist_trust_record(session_id, dataset, 'route_'+route['direction'], route)
+        route_binding = dict(binding, artifact_sha256=hashlib.sha256(path.read_bytes()).hexdigest()) if binding else None
+        state.add_route_proposal_ref({'id':route['id'], 'dataset':dataset,
+            'dataset_contract_id':contract['id'], 'artifact_path':str(path),
+            'source_binding':route_binding, 'artifact_type':'route_proposal',
+            'direction':route['direction'], 'budget_level':route['budget_level']})
+    return contract['id'], len(routes), contract
 
-    state.add_cleaning_log_ref({
-        "id": cleaning_log["id"],
-        "dataset": dataset,
-        "artifact_path": str(cleaning_path),
-        "source_binding": binding(cleaning_path),
-        "artifact_type": "cleaning_log",
-        "summary": cleaning_log.get("summary", {}),
-    })
-    state.add_preview_digest_ref({
-        "id": preview_digest["id"],
-        "dataset": dataset,
-        "artifact_path": str(preview_path),
-        "source_binding": binding(preview_path),
-        "artifact_type": "preview_digest",
-        "row_count": preview_digest.get("row_count"),
-        "column_count": preview_digest.get("column_count"),
-    })
-    state.add_dataset_contract_ref({
-        "id": contract["id"],
-        "dataset": dataset,
-        "artifact_path": str(contract_path),
-        "source_binding": binding(contract_path),
-        "artifact_type": "dataset_contract",
-        "quality_status": contract.get("quality", {}).get("status"),
-        "supported_analyses": list(contract.get("supported_analyses") or []),
-    })
-    for route, route_path in zip(routes, route_paths):
-        state.add_route_proposal_ref({
-            "id": route["id"],
-            "dataset": dataset,
-            "dataset_contract_id": contract["id"],
-            "artifact_path": str(route_path),
-            "source_binding": binding(route_path),
-            "artifact_type": "route_proposal",
-            "direction": route.get("direction"),
-            "budget_level": route.get("budget_level"),
-        })
 
+def _record_trust_workflow(*, session_id, state, dataset, df, applied, needs_confirm,
+                           quality, interpretation_data, detail_path, producer_receipt_id=None):
+    from data_agent.agent.trust_contracts import build_cleaning_decision_log, build_preview_digest
+    from data_agent.agent.publication.source_archives import bind_trust_record
+    cleaning_log = build_cleaning_decision_log(dataset, applied, needs_confirm)
+    cleaning_path = _persist_trust_record(session_id, dataset, 'cleaning_log', cleaning_log)
+    preview = build_preview_digest(dataset, df)
+    preview_path = _persist_trust_record(session_id, dataset, 'preview_digest', preview)
+    for record, path, kind in ((cleaning_log, cleaning_path, 'cleaning_log'), (preview, preview_path, 'preview_digest')):
+        binding = bind_trust_record(path, state=state, dataset=dataset, frame=df,
+                                    producer_receipt_id=producer_receipt_id)
+        if producer_receipt_id and binding is None: raise ValueError('Actual source producer proof is unavailable')
+        ref = {'id':record['id'], 'dataset':dataset, 'artifact_path':str(path),
+               'source_binding':binding, 'artifact_type':kind}
+        if kind == 'cleaning_log':
+            ref['summary'] = record.get('summary', {})
+            state.add_cleaning_log_ref(ref)
+        else:
+            ref.update(row_count=record['row_count'], column_count=record['column_count'])
+            state.add_preview_digest_ref(ref)
+    result = _record_dataset_contract(state=state, session_id=session_id, dataset=dataset,
+        df=df, quality=quality, interpretation_data=interpretation_data,
+        cleaning_log_ids=[cleaning_log['id']], preview_digest_id=preview['id'],
+        detail_path=detail_path, producer_receipt_id=producer_receipt_id)
     _save_trust_state(state, session_id)
-    return contract["id"], len(routes), contract
+    return result
 
 
 def _unique_values(values: list[Any]) -> list[str]:
@@ -575,43 +556,6 @@ def _load_data(
             quality_data: dict[str, Any] = {}
             detail_path = ""
 
-            # 静默探查：quick_profile（紧凑模式）
-            try:
-                from data_agent.tools.data_understand import quick_profile
-                profile_result = quick_profile(dataset_name, compact=True)
-                detail_sections["data_profile"] = profile_result
-                profile_lines = profile_result.strip().split("\n")
-                key_lines = [l for l in profile_lines if any(
-                    kw in l for kw in ["shape", "rows", "columns", "issues", "quality", "grain"]
-                )][:3]
-                if key_lines:
-                    summary_parts.append(f"[profile] {'; '.join(l.strip() for l in key_lines)} [/profile]")
-                else:
-                    summary_parts.append(f"[profile] {profile_lines[0].strip() if profile_lines else 'ok'} [/profile]")
-            except Exception:
-                pass
-
-            # 业务语义理解：interpret_dataset
-            try:
-                from data_agent.tools.data_understand import interpret_dataset
-                from data_agent.tools.registry import ToolResult
-                interp_result = interpret_dataset(dataset_name)
-                if isinstance(interp_result, ToolResult):
-                    detail_sections["data_interpretation"] = interp_result.summary
-                    interpretation_data = dict(interp_result.data or {})
-                    if interp_result.data:
-                        detail_sections["interpretation_data"] = json.dumps(
-                            interp_result.data, ensure_ascii=False, default=str
-                        )
-                    interp_summary = interp_result.summary.strip().split("\n")[:2]
-                    summary_parts.append(f"[interpretation] {'; '.join(l.strip() for l in interp_summary)} [/interpretation]")
-                else:
-                    detail_sections["data_interpretation"] = str(interp_result)
-                    interp_summary = str(interp_result).strip().split("\n")[:2]
-                    summary_parts.append(f"[interpretation] {'; '.join(l.strip() for l in interp_summary)} [/interpretation]")
-            except Exception:
-                pass
-
             # Data quality scan and feature card
             try:
                 from data_agent.utils.data_features import (
@@ -624,67 +568,6 @@ def _load_data(
                 set_cached_features(dataset_name, card)
                 detail_sections["quality_card"] = card
                 summary_parts.append(card)
-            except Exception:
-                pass
-
-            # Cross-dataset relationship hints
-            try:
-                existing = {
-                    k: v for k, v in workspace.list_datasets().items()
-                    if k not in {raw_dataset_name, dataset_name}
-                }
-                if existing:
-                    from data_agent.utils.data_features import detect_cross_dataset_relationships
-                    other_dfs = {}
-                    source_fingerprint = workspace.get_data_identity(dataset_name).get("source_fingerprint")
-                    for other_name in existing:
-                        if source_fingerprint and workspace.get_data_identity(other_name).get("source_fingerprint") == source_fingerprint:
-                            continue
-                        other_df = workspace.get(other_name)
-                        if other_df is not None:
-                            other_dfs[other_name] = other_df
-                    if other_dfs:
-                        relationships = detect_cross_dataset_relationships({dataset_name: df, **other_dfs})
-                        relationships = [r for r in relationships if dataset_name in (r["left"], r["right"])]
-                        if relationships:
-                            rel_lines = [f"  {r['left']}.{r['column']} <-> {r['right']}.{r['column']} (overlap: {r['overlap_pct']:.0%})" for r in relationships[:5]]
-                            rel_text = "Candidate shared columns, not join approval; audit grain, cardinality, coverage and time scope before merging:\n" + "\n".join(rel_lines)
-                            detail_sections["cross_dataset_hints"] = rel_text
-                            summary_parts.append(f"[cross_hints] {len(relationships)} relationships found [/cross_hints]")
-            except Exception:
-                pass
-
-            # 主动洞察扫描
-            try:
-                from data_agent.tools.auto_insight import auto_insight_scan, format_auto_insight
-                insight = auto_insight_scan(df, dataset_name)
-                insight_text = format_auto_insight(insight)
-                if insight_text:
-                    detail_sections["auto_insight"] = insight_text
-                    obs_lines = [l for l in insight_text.strip().split("\n")
-                                 if l.strip()[:1] in "-•*" or (l.strip()[:1].isdigit() and "." in l.strip()[:4])]
-                    if obs_lines:
-                        summary_parts.append(f"[insights] {'; '.join(l.strip().lstrip('-•*0123456789. ') for l in obs_lines[:3])} [/insights]")
-                    else:
-                        first_lines = insight_text.strip().split("\n")[:2]
-                        summary_parts.append(f"[insights] {'; '.join(l.strip() for l in first_lines)} [/insights]")
-            except Exception:
-                pass
-
-            # 自动检测数据主题并激活领域知识
-            try:
-                from data_agent.tools.data_understand import _classify_columns, _match_theme
-                classified = _classify_columns(df)
-                theme, confidence = _match_theme(classified)
-
-                theme_to_domain = {"游戏": "gaming", "电商": "ecommerce"}
-                domain_name = theme_to_domain.get(theme)
-
-                if domain_name and confidence in ("high", "medium"):
-                    from data_agent.knowledge.domain import get_domain_knowledge
-                    dk = get_domain_knowledge()
-                    dk.set_domain(domain_name)
-                    summary_parts.append(f"[domain] {theme}({confidence}) [/domain]")
             except Exception:
                 pass
 
@@ -805,7 +688,7 @@ def _load_data(
         "使用场景：分析流程的起点，所有数据必须先加载后才能分析。"
         "不适用场景：数据库数据（用 load_sql）、已有工作空间数据（用 list_data 查看）。"
         "参数说明：source 为文件路径（支持 CSV/TSV/XLSX/JSON/JSONL），也可为本会话当前已展示票据的 upload:<upload_id>；同名附件使用该引用准确选择。name 为数据集别名。"
-        "加载后自动执行：类型清洗（日期/百分比）、数据概览、业务语义推断、主动洞察。"
+        "加载仅执行必要类型解析、来源身份、schema 与基础质量反馈；profile、业务解释及跨表分析按实际问题调用相应工具。"
         "同名数据集不会覆盖；需保留历史并更新版本时使用 reload_data。"
     ),
     recovery_hint=(
@@ -1139,9 +1022,9 @@ def export_data(name: str, path: str, fmt: str = "csv") -> str:
     allowed_dirs = [cfg.data_dir, cfg.project_resolved]
 
     # 确定输出基础目录并校验路径安全
-    if workspace.active_object:
-        from data_agent.object_manager import get_object_manager
-        obj_data_dir = get_object_manager().get_data_dir(workspace.active_object)
+    if workspace.active_project:
+        from data_agent.project_manager import get_project_manager
+        obj_data_dir = get_project_manager().get_data_dir(workspace.active_project)
         if obj_data_dir:
             allowed_dirs.insert(0, obj_data_dir)
 
