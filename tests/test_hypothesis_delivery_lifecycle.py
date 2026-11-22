@@ -227,13 +227,13 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
         assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
         if case == 'complete':
             # Registered-reader negative: H needs the earlier filter receipt,
-            # but its factual outputs cannot complete this task's own output.
+            # but its operation effect cannot complete this task's own output.
             from data_agent.agent.publication.facts import load_execution_plan
             prior = next(r for r in state.tool_receipts if r['tool_name'] == 'transform_data')
             prior_plan = load_execution_plan(loop.context, prior)
             foreign = next(d for step in prior_plan['method_plan'] if step['step_id'] == prior['step_id']
-                           for d in step['required_deliveries'] if d['kind'] == 'table'
-                           and d['scope'].get('parameters', {}).get('transform_output') == 'columns')
+                           for d in step['required_deliveries'] if d['kind'] == 'operation')
+            assert any(effect['receipt_id'] == prior['id'] for effect in complete[4])
             mixed = deepcopy(requirements)
             next(req for req in mixed if req['id'] == foreign['requirement_id'])['necessary_deliveries'].append(foreign)
             projection = collect_products(state, sid, receipt_originals=originals,
@@ -247,9 +247,23 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
                 detail = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
                 detail.write_bytes(detail.read_bytes() + b'changed')
             else:
-                loop.context.workspace.add('original', _frame().assign(amount=[99] * 12))
-                assert loop.context.workspace.persist_dataset(loop.session_id, 'original')
-                loop.context.workspace.save_meta(loop.session_id)
+                # The hot synthesis owner correctly rejects raw mutation.
+                # An independent real storage writer changes only this source
+                # version; the complete persisted namespace remains available.
+                assert loop.context.workspace.add('original', _frame().assign(amount=[99] * 12)).startswith('Error:')
+                from contextvars import Context
+                from data_agent.web.agent_manager import AgentManager
+                def replace_input_version():
+                    writer = AgentManager(client_factory=lambda **_: object(),
+                        auxiliary_client_factory=lambda: object()).get_or_create(loop.session_id)
+                    with use_agent_context(writer.context):
+                        before = writer.context.workspace._publication_data_identity('original')
+                        result = writer.context.workspace.add('original', _frame().assign(amount=[99] * 12))
+                        assert not result.startswith('Error:')
+                        assert writer.context.workspace._publication_data_identity('original') != before
+                        assert writer.context.workspace.persist_dataset(loop.session_id, 'original')
+                        writer.context.workspace.save_meta(loop.session_id)
+                Context().run(replace_input_version)
             with use_agent_context(loop.context):
                 assert manager.update(task['id'], status='completed') is None
             assert manager.get(task['id'])['status'] == 'in_progress'
@@ -354,6 +368,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     loop.client, loop.auxiliary_llm_client = main, fixed_client(reviewer, sdk)
     with observe_review(reviewer):
         result = observed_turn(loop, prompt)
+    (tmp_path / 'actual-continuation.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     assert len(task_reads) == 1
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id'], result

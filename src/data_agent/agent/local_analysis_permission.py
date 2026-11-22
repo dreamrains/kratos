@@ -303,11 +303,14 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
     if (name in {'describe_dataset', 'compare_periods', 'create_chart'} and isinstance(dataset, str)
             and dataset in original
             and root.get('business_requirement_id') != root['id']
-            and dataset not in planned_registration
-            and not (name == 'describe_dataset' and original[dataset] == replacement.get(dataset)
-                     and committed_replacement_effect(loop, root, dataset))):
-        raise ContractError('business_binding_required', '该来源须先完成本轮登记，再派发实际计算或制图。',
-                            fault_scope='call', recoverability='correct_proposal')
+            and dataset not in planned_registration):
+        continued = committed_business_effect(loop, root, 'continue_analysis')
+        replaced = (name == 'describe_dataset' and original[dataset] == replacement.get(dataset)
+                    and root.get('business_request', {}).get('arguments', {}).get('replacement') == dataset
+                    and committed_business_effect(loop, root, 'replace_current_analysis_source'))
+        if not continued and not replaced:
+            raise ContractError('business_binding_required', '该来源须先完成本轮登记，再派发实际计算或制图。',
+                                fault_scope='call', recoverability='correct_proposal')
     historical = root.get('business_continuation', {}).get('measurement_binding', {}).get('bindings', {})
     restricted = {dataset for dataset, binding in bindings.items()
                   if dataset in historical or any(_restricted(m) for m in binding['measurements'])}
@@ -457,18 +460,21 @@ def check_unit_proposal(loop, name, arguments):
             path=['source_unit_columns'], fault_scope='call', recoverability='correct_proposal')
 
 
-def committed_replacement_effect(loop, root, dataset):
-    """Require the original replacement operation and its verified receipt."""
+def committed_business_effect(loop, root, action_name):
+    """Read this request's actual registration effect, never a proposed binding."""
     from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.operation_contracts import operation_spec
 
-    action = root.get('business_request', {})
-    arguments = action.get('arguments', {})
-    if (action.get('action') != 'replace_current_analysis_source'
-            or arguments.get('replacement') != dataset):
+    actions = [root[key] for key in ('business_request', 'business_continuation')
+               if isinstance(root.get(key), dict) and root[key].get('action') == action_name]
+    if len(actions) != 1:
         return False
+    action = actions[0]
+    arguments = action.get('arguments', {})
+    spec = operation_spec(action_name, arguments)
     receipts = [r for r in loop.context.analysis_state.tool_receipts
                 if r.get('request_requirement_id') == root['id']
-                and r['tool_name'] == action['action'] and r.get('arguments') == arguments]
+                and r['tool_name'] == action_name and operation_spec(action_name, r.get('arguments', {})) == spec]
     if len(receipts) != 1:
         return False
     effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipts[0]['id'])
