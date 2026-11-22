@@ -273,8 +273,21 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     from data_agent.agent.operation_contracts import OPERATION_TOOLS, operation_requested
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.analysis_plan_contracts import RESULT_FIELDS
-    receipts = (state.tool_receipts if receipt_originals is None else
-                (original[1] for original in receipt_originals.values()))
+    task_receipt_ids = set(receipt_originals) if _task_requirements is not None and receipt_originals is not None else None
+    if task_receipt_ids is not None and hypothesis_refs:
+        # A formal H fragment must see the same complete current business
+        # inventory as publication, including actual earlier-plan producers.
+        # Other task deliveries still use only their admitted execution proofs.
+        from data_agent.agent.request_requirements import business_receipt_current
+        businesses = {ref.get('business_requirement_id') for ref in hypothesis_refs}
+        related = {req['id'] for req in state.answer_requirements
+                   if req.get('lifecycle_status') == 'active' and req.get('business_requirement_id') in businesses}
+        inventory_ids = task_receipt_ids | {r['id'] for r in state.tool_receipts
+            if related.intersection(r.get('requirement_ids', ())) and business_receipt_current(state, r)}
+        receipts = (r for r in state.tool_receipts if r.get('id') in inventory_ids)
+    else:
+        receipts = (state.tool_receipts if receipt_originals is None else
+                    (original[1] for original in receipt_originals.values()))
     for receipt in receipts:
         if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
@@ -285,7 +298,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         try:
             action = receipt["tool_name"]
             operation = operation_requested(action, receipt.get("arguments", {}))
-            original = (receipt_originals[rid] if receipt_originals is not None else
+            original = (receipt_originals[rid] if receipt_originals is not None and rid in receipt_originals else
                         load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation))
             effect = None
             if operation:
@@ -322,7 +335,9 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     for _, receipt, result, binding in artifact_receipts:
         try:
             artifact_targets[result['artifact_path']] = _artifact_target(
-                session_id, receipt, result, binding, producer_products=measurements)
+                session_id, receipt, result, binding, producer_products=(
+                    {rid: values for rid, values in measurements.items() if rid in task_receipt_ids}
+                    if task_receipt_ids is not None and receipt['id'] in task_receipt_ids else measurements))
         except (ValueError, OSError, KeyError, TypeError) as exc:
             gaps.append({'receipt_id': receipt['id'], 'reason': str(exc), 'code': getattr(exc, 'code', 'receipt_unavailable')})
     from data_agent.session.history import list_artifacts
@@ -358,9 +373,15 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         artifacts = [a for a in artifacts if a['id'] not in excluded_artifacts]
         rows = _restrict_catalogue(rows, claims, artifacts, effects)
         if _task_requirements is not None:
+            task_claims, task_artifacts, task_effects, task_rows = claims, artifacts, effects, rows
+            if task_receipt_ids is not None:
+                task_claims = [c for c in claims if c['basis_refs'][0]['receipt_id'] in task_receipt_ids]
+                task_artifacts = [a for a in artifacts if a.get('target', {}).get('receipt_id') in task_receipt_ids]
+                task_effects = [e for e in effects if e['receipt_id'] in task_receipt_ids]
+                task_rows = _restrict_catalogue(rows, task_claims, task_artifacts, task_effects)
             _, task_projection = project_deliveries(
-                _task_requirements, claims, artifacts, effects=effects,
-                product_gaps=gaps, _trust_read_proof=read_proof, rows=rows,
+                _task_requirements, task_claims, task_artifacts, effects=task_effects,
+                product_gaps=gaps, _trust_read_proof=read_proof, rows=task_rows,
                 metadata_selection=metadata_selection,
             )
             from .accepted_answers import reviewed_hypothesis_deliveries

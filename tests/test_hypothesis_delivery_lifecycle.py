@@ -87,6 +87,10 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     declaration = dict(kind='hypothesis', scope=dict(datasets=['original'], metrics=['amount'], parameters=requested))
     chart_declaration = (dict(kind='chart', scope=dict(datasets=['original'], metrics=['amount']))
                          if missing_chart or lose_optional_chart else None)
+    chart_evidence_id = 'windowplot'
+    chart_arguments = dict(data='native_child', chart_type='line', x_col='day', y_col='amount',
+        purpose='evidence', scale_mode='raw', title='原窗口必需图' if missing_chart else '独立可选原窗口图',
+        evidence_ids=chart_evidence_id)
     actions = [
         ('load_data', dict(source=str(path), name='original')),
         ('start_analysis', dict(datasets=['original'], obligations=[dict(item, source_text=original)
@@ -96,7 +100,6 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         ('transform_data', dict(name='original', operation='filter', condition=CONDITION, save_as='native_child')),
         ('describe_dataset', dict(name='native_child', record_count=True, sum_columns=['amount'])),
     ]
-    chart_evidence_id = 'windowplot'
     if missing_chart or lose_optional_chart:
         # Existing research-record mode binds the actual describe receipt.
         # It supplies chart provenance, never a formal H relation or task vote.
@@ -105,28 +108,39 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
             method='describe_dataset', tool_calls=['describe_dataset'],
             result_summary='实际六行amount均值30；不代替全表均值。',
             limitations=['只说明实际筛选窗口，不证明全表或因果。'], confidence='medium'))))
+    if lose_optional_chart:
+        # The same original response/C14 owns the actual chart producer and
+        # its canonical request binding, just as for the preceding measurement.
+        actions.append(('create_chart', chart_arguments))
     root, results = _run_filter_actions(loop, original, actions)
     state = loop.context.analysis_state
     plan = deepcopy(state.analysis_plan)
     assert plan and plan['id']
-    measured = next(step for step in plan['method_plan'] if step.get('method') == 'describe_dataset')
+    measured = next((step for step in plan['method_plan'] if step.get('method') == 'describe_dataset'), None)
+    if measured is None:
+        # Native chart admission may retire the already completed measurement
+        # step. Register its exact original immutable step as the H dependency.
+        from data_agent.agent.publication.facts import load_execution_plan
+        receipt = next(row for row in state.tool_receipts if row['id'] == results[4][0])
+        original_plan = load_execution_plan(loop.context, receipt)
+        measured, = [step for step in original_plan['method_plan'] if step['step_id'] == receipt['step_id']]
+        plan['method_plan'].append(deepcopy(measured))
     assert measured['dataset_inputs'] == ['native_child']
     dependencies = [measured['step_id']]
-    chart_step_id = 'required_window_chart' if missing_chart else 'optional_window_chart'
-    chart_arguments = dict(data='native_child', chart_type='line', x_col='day', y_col='amount',
-        purpose='evidence', scale_mode='raw', title='原窗口必需图' if missing_chart else '独立可选原窗口图',
-        evidence_ids=chart_evidence_id)
-    if missing_chart or lose_optional_chart:
-        # Register the actual chart contract. The required case stays unrun;
-        # the optional case exercises the direct registered consumer below.
+    chart_step_id = 'required_window_chart'
+    if missing_chart:
+        # The actual declared hard dependency intentionally stays unexecuted.
         plan['method_plan'].append(dict(step_id=chart_step_id, combination_mode='independent',
             goal='交付原窗口图', expected_output='原窗口的真实图件', dataset_inputs=['native_child'],
             method='create_chart', method_parameters=chart_arguments,
             required_evidence_step_ids=[measured['step_id']], evidence_requirements=['原筛选及原测量回执'],
             required_deliveries=[dict(requirement_id=root['id'], kind='chart', label='原窗口图',
                 scope=dict(datasets=['native_child'], metrics=['amount']))]))
-        if missing_chart:
-            dependencies.append(chart_step_id)
+        dependencies.append(chart_step_id)
+    if lose_optional_chart:
+        chart_receipt, = [row for row in state.tool_receipts if row['tool_name'] == 'create_chart']
+        assert chart_receipt['request_requirement_id'] == root['id']
+        assert len(list((cfg.sessions_resolved / loop.session_id / 'request_execution_authorization').glob('*/request.json'))) == 1
     plan['method_plan'].append(dict(step_id='formal_hypothesis', combination_mode='synthesis',
         goal='交付原窗口的正式假设关系', expected_output='同次审核的正式假设及真实测量', dataset_inputs=[],
         required_evidence_step_ids=dependencies, evidence_requirements=['原筛选及原测量回执'],
@@ -135,14 +149,7 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         plan.pop(key, None)
     plan['requirement_revision'] = state.requirement_revision
     with use_agent_context(loop.context):
-        committed = commit_analysis_plan(plan, dispatch_step_id=chart_step_id if lose_optional_chart else None)['plan']
-        if lose_optional_chart:
-            # This is an actual registered chart-consumer component, not a
-            # primary-model/C14 chart-generation witness. Keep the existing
-            # scope guard, Registry, real record binding and receipt capture.
-            from tests.test_trusted_publication_semantics import execute
-            chart_rid, chart_result = execute(loop, 'create_chart', chart_arguments)
-            assert chart_rid and chart_result.get('artifact_path')
+        committed = commit_analysis_plan(plan)['plan']
     assert committed['id'] == state.analysis_plan['id']
     task, = [item for item in task_manager.list_active_for_scope(session_id=loop.session_id)
              if item.get('step_id') == 'formal_hypothesis']
@@ -218,6 +225,21 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
         assert traces[0]['disposition'] == 'accepted' and traces[0]['relation'] == 'supported'
         assert set(task['required_delivery_ids']) <= set(traces[0]['delivery_ids'])
         assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
+        if case == 'complete':
+            # Registered-reader negative: H needs the earlier filter receipt,
+            # but its factual outputs cannot complete this task's own output.
+            from data_agent.agent.publication.facts import load_execution_plan
+            prior = next(r for r in state.tool_receipts if r['tool_name'] == 'transform_data')
+            prior_plan = load_execution_plan(loop.context, prior)
+            foreign = next(d for step in prior_plan['method_plan'] if step['step_id'] == prior['step_id']
+                           for d in step['required_deliveries'] if d['kind'] == 'table'
+                           and d['scope'].get('parameters', {}).get('transform_output') == 'columns')
+            mixed = deepcopy(requirements)
+            next(req for req in mixed if req['id'] == foreign['requirement_id'])['necessary_deliveries'].append(foreign)
+            projection = collect_products(state, sid, receipt_originals=originals,
+                hypothesis_refs=state.hypothesis_sets, _task_requirements=mixed)
+            assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
+            assert projection[foreign['id']]['gap'] is not None
         if case in {'receipt_bytes', 'new_version'}:
             assert manager.update(task['id'], status='in_progress')['status'] == 'in_progress'
             if case == 'receipt_bytes':
