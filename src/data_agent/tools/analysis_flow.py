@@ -709,7 +709,11 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
         from data_agent.agent.request_requirements import business_input_current
         ctx=get_current_context()
         names={n for step in payload.get('method_plan',[]) for n in step.get('dataset_inputs',[])}
-        business_inputs={r['id']:{n for n in names if business_input_current(state,r,n,ctx.workspace._publication_data_identity(n))}
+        # Business membership includes its original current sources even
+        # when synthesis consumes only receipt metadata. Raw read scope still
+        # comes exclusively from each step's dataset_inputs.
+        business_inputs={r['id']:{n for n in names | set(r.get('source_data_identities', {}))
+            if business_input_current(state,r,n,ctx.workspace._publication_data_identity(n))}
             for r in state.answer_requirements if r.get('request_root') and r.get('business_requirement_id')==r['id']}
         validation = validate_analysis_plan_contract(
             payload, dataset_contracts=dataset_contracts,

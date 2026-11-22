@@ -92,9 +92,15 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         ('transform_data', dict(name='original', operation='filter', condition=CONDITION, save_as='native_child')),
         ('describe_dataset', dict(name='native_child', record_count=True, sum_columns=['amount'])),
     ]
-    if lose_optional_chart:
-        actions.append(('create_chart', dict(data='native_child', chart_type='line', x_col='day',
-            y_col='amount', purpose='evidence', scale_mode='raw', title='独立可选原窗口图')))
+    chart_evidence_id = 'windowplot'
+    if missing_chart or lose_optional_chart:
+        # Existing research-record mode binds the actual describe receipt.
+        # It supplies chart provenance, never a formal H relation or task vote.
+        actions.append(('record_evidence_record', dict(record_json=dict(id=chart_evidence_id,
+            claim='实际筛选后的六行amount均值为30，仅描述该窗口。', dataset='native_child',
+            method='describe_dataset', tool_calls=['describe_dataset'],
+            result_summary='实际六行amount均值30；不代替全表均值。',
+            limitations=['只说明实际筛选窗口，不证明全表或因果。'], confidence='medium'))))
     root, results = _run_filter_actions(loop, original, actions)
     state = loop.context.analysis_state
     plan = deepcopy(state.analysis_plan)
@@ -102,17 +108,21 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     measured = next(step for step in plan['method_plan'] if step.get('method') == 'describe_dataset')
     assert measured['dataset_inputs'] == ['native_child']
     dependencies = [measured['step_id']]
-    if missing_chart:
-        # A legal, unexecuted chart producer is the missing hard dependency.
-        # The actual describe step and its original receipt remain unchanged.
-        plan['method_plan'].append(dict(step_id='required_window_chart', combination_mode='independent',
-            goal='交付原窗口必需图', expected_output='原窗口的真实图件', dataset_inputs=['native_child'],
-            method='create_chart', method_parameters=dict(data='native_child', chart_type='line',
-                x_col='day', y_col='amount', purpose='evidence', scale_mode='raw', title='原窗口必需图'),
+    chart_step_id = 'required_window_chart' if missing_chart else 'optional_window_chart'
+    chart_arguments = dict(data='native_child', chart_type='line', x_col='day', y_col='amount',
+        purpose='evidence', scale_mode='raw', title='原窗口必需图' if missing_chart else '独立可选原窗口图',
+        evidence_ids=chart_evidence_id)
+    if missing_chart or lose_optional_chart:
+        # Register the actual chart contract. The required case stays unrun;
+        # the optional case exercises the direct registered consumer below.
+        plan['method_plan'].append(dict(step_id=chart_step_id, combination_mode='independent',
+            goal='交付原窗口图', expected_output='原窗口的真实图件', dataset_inputs=['native_child'],
+            method='create_chart', method_parameters=chart_arguments,
             required_evidence_step_ids=[measured['step_id']], evidence_requirements=['原筛选及原测量回执'],
-            required_deliveries=[dict(requirement_id=root['id'], kind='chart', label='原窗口必需图',
+            required_deliveries=[dict(requirement_id=root['id'], kind='chart', label='原窗口图',
                 scope=dict(datasets=['native_child'], metrics=['amount']))]))
-        dependencies.append('required_window_chart')
+        if missing_chart:
+            dependencies.append(chart_step_id)
     plan['method_plan'].append(dict(step_id='formal_hypothesis', combination_mode='synthesis',
         goal='交付原窗口的正式假设关系', expected_output='同次审核的正式假设及真实测量', dataset_inputs=[],
         required_evidence_step_ids=dependencies, evidence_requirements=['原筛选及原测量回执'],
@@ -121,7 +131,14 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         plan.pop(key, None)
     plan['requirement_revision'] = state.requirement_revision
     with use_agent_context(loop.context):
-        committed = commit_analysis_plan(plan)['plan']
+        committed = commit_analysis_plan(plan, dispatch_step_id=chart_step_id if lose_optional_chart else None)['plan']
+        if lose_optional_chart:
+            # This is an actual registered chart-consumer component, not a
+            # primary-model/C14 chart-generation witness. Keep the existing
+            # scope guard, Registry, real record binding and receipt capture.
+            from tests.test_trusted_publication_semantics import execute
+            chart_rid, chart_result = execute(loop, 'create_chart', chart_arguments)
+            assert chart_rid and chart_result.get('artifact_path')
     assert committed['id'] == state.analysis_plan['id']
     task, = [item for item in task_manager.list_active_for_scope(session_id=loop.session_id)
              if item.get('step_id') == 'formal_hypothesis']

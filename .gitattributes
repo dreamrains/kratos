@@ -1,0 +1,2 @@
+# Sealed source fixtures are byte evidence, not checkout-normalized source.
+tests/fixtures/**/*.py.txt -text

@@ -174,8 +174,13 @@ def test_same_c14_task_result_survives_real_choice_and_cold_resume(engine,cold,f
         producer,=[r for r in state.tool_receipts if r['tool_name']=='task_create']
         task_id=json.loads((cfg.sessions_resolved/sid/producer['detail_ref']['path']).read_text('utf-8'))['task']['id']
         if replay_producer:
-            assert any(d.get('code')=='already_executed' for name,d in final if name in {'tool_issue','error'}),final
+            feedback=[d for name,d in final if name=='tool_result' and d.get('name')=='task_create'
+                      and d.get('web',{}).get('status')=='already_executed']
+            assert len(feedback)==1,final
+            assert feedback[0]['tool_call_id']!=producer['tool_call_id']
             assert len([r for r in state.tool_receipts if r['tool_name']=='task_create'])==1
+            created=json.loads((cfg.sessions_resolved/sid/producer['detail_ref']['path']).read_text('utf-8'))['task']
+            assert task_manager.get(task_id)['instance_id']==created['instance_id']
         assert task_manager.get(task_id)['status']==('completed' if fault=='none' else 'pending')
         answer=read_answer(sid,state.accepted_answers[-1])
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']) is (fault=='none'),answer
