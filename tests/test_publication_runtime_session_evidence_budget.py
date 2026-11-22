@@ -55,7 +55,7 @@ class _S3OriginalBudgetModel(_NativeProductModel):
   from data_agent.llm.client import _convert_tools
   c=get_config();v=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);pol=resolve_request_budget(c.model_id,c,c.max_tokens)
   names={(t.get('function') or t)['name'] for t in tools or []}
-  self.requests.append({'view':v,'tools_closed':not names or names<={'submit_answer','rewrite_answer'},'offered_tools':sorted(names),'budget':pol.estimate([{'role':'system','content':system}]+messages,_convert_tools(tools) if tools else None)})
+  self.requests.append({'view':v,'tools_closed':not names or names<={'submit_answer'},'offered_tools':sorted(names),'budget':pol.estimate([{'role':'system','content':system}]+messages,_convert_tools(tools) if tools else None)})
 
 
 @pytest.mark.parametrize('mode',['soft','hard'])
@@ -252,7 +252,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
    if _summary_response is not None:
        return _summary_response
    names={(t.get('function') or t)['name'] for t in tools or []}
-   if '<accepted_answer_contract>' in system and names and names<={'submit_answer','rewrite_answer'}:
+   if '<accepted_answer_contract>' in system and names and names<={'submit_answer'}:
     self.observe(messages,system,tools)
     if behavior=='transport':raise ConnectionError('controlled terminal transport failure')
     from data_agent.llm.client import Response,ToolCall
@@ -270,7 +270,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;state=manager.get(sid).context.analysis_state;turn=manager.get(sid).context.turn_state
  _s3_budget_output(cfg,'normal_tool_budget_'+behavior,{'events':events,'saved':saved,'refresh':refresh,'answer':answer,'receipts':state.tool_receipts,'calls':model.calls,'requests':model.requests,'executed_nonmeta_calls':turn.tool_calls,'max_tool_calls':turn.budget.max_tool_calls,'provider_calls':0},model=model)
  assert model.requests and model.requests[-1]['tools_closed']
- assert model.requests[-1]['offered_tools']==['rewrite_answer','submit_answer']
+ assert model.requests[-1]['offered_tools']==['submit_answer']
  ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1
  if behavior in {'transport','savefail','tool_again'}:
   assert not answer and ends[0]['status']=='failed'
@@ -301,7 +301,7 @@ def test_s3_original_e10_cross_executor_budget_reason_and_closure(engine,monkeyp
  assert bool(loop._turn_budget_exhaustion)==closes and bool(loop._turn_finalization_mode)==closes
  offered={t['name'] for t in loop._tools_for_current_round()}
  if closes:
-  assert offered=={'submit_answer','rewrite_answer'}
+  assert offered=={'submit_answer'}
   assert not any(e['type']=='error' for e in events)
  else:assert 'describe_dataset' in offered
  messages=[m for m in loop.messages if m.get('tool_call_id')=='blocked'];assert len(messages)==1

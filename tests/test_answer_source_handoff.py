@@ -213,9 +213,15 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     assert not any(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
     views=[json.loads(m['content'].split('</accepted_answer_contract>\n',1)[1]) for r in sdk
         for m in r.get('messages',[]) if m.get('role')=='system' and '</accepted_answer_contract>\n' in m.get('content','')]
-    material,=[v['rewrite_material'] for v in views if v.get('rewrite_material')]
-    assert material['scope']==read_scope and material['answer_id']==old['answer_id']
-    assert material['audience']=='plain' and material['body']==old['body'] and material['outcomes']==old['requirement_outcomes']
+    from tests.support.rewrite_author import supplied_material
+    requests=[r for r in sdk if any(m.get('role')=='system' and '</accepted_answer_contract>\n' in m.get('content','') for m in r.get('messages',[]))]
+    assert len(requests)==len(views)==1
+    slot,=views[0]['answer_slots']
+    material=supplied_material(views[0],requests[0]['messages'],slot)
+    assert material['answer_id']==old['answer_id'] and material['body']==old['body']
+    assert material['outcomes']==old['requirement_outcomes']
+    style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
+    assert any(s['scope']==read_scope and s['audience']=='plain' for s in style)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
 
 

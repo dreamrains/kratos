@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_method_call, native_method_result
 """Native funnel, cohort, segmentation, ranking, and contribution analysis."""
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -24,7 +26,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 @pytest.mark.parametrize("window,expected",[(0,1),(2,1),(1,0)])
 def test_funnel_earliest_valid_path_preserves_adjacent_window(engine,window,expected):
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"uid":[1]*3,"event":["B","A","B"],"time":["2026-01-01 09:00","2026-01-01 10:00","2026-01-01 12:00"]}))
+    persist_original_data(loop, "orders",pd.DataFrame({"uid":[1]*3,"event":["B","A","B"],"time":["2026-01-01 09:00","2026-01-01 10:00","2026-01-01 12:00"]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"steps","user_col":"uid","event_col":"event","time_col":"time","steps":"A,B","window_hours":window})
     assert [s["count"] for s in r["steps"]]==[1,expected]
     assert r["temporal_order_verified"] is True
@@ -40,7 +42,7 @@ def test_funnel_overall_uses_full_source_and_keeps_every_group(engine,mode):
         frame=pd.DataFrame({"step":["A","B","A","B"],"count":[10,10,90,0],"dim":["all","all","Y","Y"]});args={"step_col":"step","count_col":"count","steps":"A,B"}
     else:
         frame=pd.DataFrame({"A":[1.]*100,"B":[1.]*10+[0.]*90,"dim":["all"]*10+["Y"]*90});args={"rate_cols":"A,B"}
-    loop.context.workspace.add("orders",frame)
+    persist_original_data(loop, "orders",frame)
     rid,r=execute(loop,"funnel_analysis",dict(name="orders",mode=mode,dimension="dim",**args))
     assert r["overall_conversion"]==.1 and set(r["dimension_funnels"])=={"all","Y"}
     assert r["dimension_funnels"]["all"]["overall_conversion"]==1.
@@ -51,7 +53,7 @@ def test_funnel_overall_uses_full_source_and_keeps_every_group(engine,mode):
 
 
 def test_funnel_aggregate_sums_duplicate_steps_before_inferred_order(engine):
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","A","B"],"count":[10,20,5]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","A","B"],"count":[10,20,5]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count"})
     assert [(s["step"],s["count"]) for s in r["steps"]]==[("A",30),("B",5)]
     assert r["step_order"]=="inferred_from_aggregate_counts"
@@ -60,14 +62,14 @@ def test_funnel_aggregate_sums_duplicate_steps_before_inferred_order(engine):
 @pytest.mark.parametrize("counts",[[-1,2],[1.5,2],[float("inf"),2]])
 def test_funnel_aggregate_invalid_counts_are_rejected(engine,counts):
     from data_agent.tools.eda import funnel_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","B"],"count":counts}))
-    r=funnel_analysis("orders",mode="aggregate",step_col="step",count_col="count")
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","B"],"count":counts}))
+    r=native_method_call(loop, 'funnel_analysis', "orders",mode="aggregate",step_col="step",count_col="count")
     assert isinstance(r,str) and r.startswith("Error:"),r
 
 
 @pytest.mark.parametrize("counts,steps,expected",[([0,0],"A,B",[0,0]),([10],"A,B",[10,None])])
 def test_funnel_missing_step_and_zero_denominator_stay_unknown(engine,counts,steps,expected):
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","B"][:len(counts)],"count":counts}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","B"][:len(counts)],"count":counts}))
     parameters={'funnel_mode':'aggregate','funnel_steps':steps,'funnel_step_col':'step','funnel_count_col':'count'}
     _s1_register(loop,"交付漏斗步骤及整体比例",[
         {'kind':'table','scope':{'datasets':['orders'],'parameters':dict(parameters,funnel_output='steps')}},
@@ -81,13 +83,13 @@ def test_funnel_missing_step_and_zero_denominator_stay_unknown(engine,counts,ste
 @pytest.mark.parametrize("values",[[80.,40.],[.4,.8],[float("inf"),.2],[-.1,0.]])
 def test_funnel_rates_invalid_cumulative_proportions_refuse_without_clipping(engine,values):
     from data_agent.tools.eda import funnel_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"A":[values[0]],"B":[values[1]]}))
-    r=funnel_analysis("orders",mode="rates",rate_cols="A,B")
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"A":[values[0]],"B":[values[1]]}))
+    r=native_method_call(loop, 'funnel_analysis', "orders",mode="rates",rate_cols="A,B")
     assert isinstance(r,str) and r.startswith("Error:"),r
 
 
 def test_funnel_rates_retains_column_means_effective_counts_and_unknown_people(engine):
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"A":[.8,.6,None],"B":[.4,.2,None]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"A":[.8,.6,None],"B":[.4,.2,None]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"rates","rate_cols":"A,B"})
     assert [s["cumulative_rate"] for s in r["steps"]]==[.7,.3]
     assert [s["count"] for s in r["steps"]]==[None,None]
@@ -98,7 +100,7 @@ def test_funnel_rates_retains_column_means_effective_counts_and_unknown_people(e
 
 
 def test_funnel_without_time_only_delivers_set_containment(engine):
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"uid":[1,1],"event":["B","A"]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"uid":[1,1],"event":["B","A"]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"steps","user_col":"uid","event_col":"event","steps":"A,B"})
     assert [s["count"] for s in r["steps"]]==[1,1] and r["temporal_order_verified"] is False
     assert "集合包含" in " ".join(r["limitations"])
@@ -109,7 +111,7 @@ def test_funnel_closed_adapter_rejects_original_receipt_tampering(engine,monkeyp
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","B"],"count":[100,10],"dim":["X","X"]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","B"],"count":[100,10],"dim":["X","X"]}))
     rid,_=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":"A,B","dimension":"dim"});original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,r,binding=original(**kw)
@@ -133,7 +135,7 @@ def test_funnel_closed_adapter_rejects_original_receipt_tampering(engine,monkeyp
 
 
 def test_funnel_rates_ratio_uses_original_means_before_display_rounding(engine):
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"A":[.5],"B":[.33335]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"A":[.5],"B":[.33335]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"rates","rate_cols":"A,B"})
     assert r["steps"][1]["step_conversion"]==r["overall_conversion"]==.6667
 
@@ -145,7 +147,7 @@ def test_funnel_typed_delivery_requires_exact_original_business_parameters(engin
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","B"],"count":[100,10],"dim":["X","X"]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","B"],"count":[100,10],"dim":["X","X"]}))
     params={"funnel_mode":"aggregate","funnel_steps":"A,B","funnel_step_col":"step","funnel_count_col":"count","funnel_dimension":"dim","funnel_window_hours":0,"funnel_output":"steps"}
     if fault:params[{"mode":"funnel_mode","steps":"funnel_steps","column":"funnel_count_col","dimension":"funnel_dimension","window":"funnel_window_hours"}[fault]]={"mode":"rates","steps":"B,A","column":"wrong","dimension":"wrong","window":1}[fault]
     identity=loop.context.workspace.get_data_identity("orders")
@@ -184,13 +186,13 @@ def test_funnel_typed_delivery_requires_exact_original_business_parameters(engin
 
 
 def test_funnel_all_eleven_groups_and_missing_dimension_are_retained(engine):
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"step":["A","B"]*12,"count":[10,1]*12,"dim":sum(([str(i)]*2 for i in range(11)),[])+[None,None]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","B"]*12,"count":[10,1]*12,"dim":sum(([str(i)]*2 for i in range(11)),[])+[None,None]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":"A,B","dimension":"dim"})
     assert len(r["dimension_funnels"])==12 and r["steps"][0]["count"]==120 and r["overall_conversion"]==.1
 
 
 def test_cohort_complete_age_axis_distinguishes_observed_zero_and_future_unknown(engine):
-    loop,_=engine;loop.context.workspace.add("orders",_cohort_axis_frame())
+    loop,_=engine;persist_original_data(loop, "orders",_cohort_axis_frame())
     _,r=execute(loop,"cohort_analysis",{"name":"orders","user_col":"user","time_col":"day"})
     assert r["age_axis"]==[0,1,2]
     assert r["cohorts"]==[
@@ -202,7 +204,7 @@ def test_cohort_complete_age_axis_distinguishes_observed_zero_and_future_unknown
 def test_cohort_exclusion_audit_counts_union_without_losing_valid_months(engine):
     loop,_=engine;frame=_cohort_axis_frame()
     bad=pd.DataFrame({"user":[None,"u4","u5",None],"day":["2026-03-02",None,"bad-date","bad-date"]})
-    loop.context.workspace.add("orders",pd.concat([frame,bad],ignore_index=True))
+    persist_original_data(loop, "orders",pd.concat([frame,bad],ignore_index=True))
     _s1_register(loop,"交付留存矩阵",[{'kind':'table','scope':{'datasets':['orders'],
         'parameters':{'cohort_user_col':'user','cohort_time_col':'day','cohort_event_col':'','cohort_output':'cohorts'}}}])
     _,r=execute(loop,"cohort_analysis",{"name":"orders","user_col":"user","time_col":"day"})
@@ -215,8 +217,8 @@ def test_cohort_exclusion_audit_counts_union_without_losing_valid_months(engine)
 
 def test_cohort_explicit_absent_event_column_refuses_without_silent_omission(engine):
     from data_agent.tools.eda import cohort_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_cohort_axis_frame())
-    r=cohort_analysis("orders","user","day",event_col="missing")
+    loop,_=engine;persist_original_data(loop, "orders",_cohort_axis_frame())
+    r=native_method_call(loop, 'cohort_analysis', "orders","user","day",event_col="missing")
     error=json.loads(r)
     assert error=={"error":"列不存在：missing","error_type":"column_missing","code":"column_missing",
         "path":["event_col"],"phase":"execution","fault_scope":"call","recoverability":"correct_proposal"}
@@ -225,8 +227,8 @@ def test_cohort_explicit_absent_event_column_refuses_without_silent_omission(eng
 def test_cohort_user_dedup_and_real_last_calendar_day_remain_original_method(engine):
     from data_agent.tools.eda import cohort_analysis
     loop,_=engine;frame=_cohort_axis_frame();frame.loc[1,"day"]="2026-03-31"
-    loop.context.workspace.add("orders",pd.concat([frame,frame],ignore_index=True))
-    r=json.loads(cohort_analysis("orders","user","day",event_col="type"))
+    persist_original_data(loop, "orders",pd.concat([frame,frame],ignore_index=True))
+    r=json.loads(native_method_call(loop, 'cohort_analysis', "orders","user","day",event_col="type"))
     assert [row["size"] for row in r["cohorts"]]==[2,1] and r["cohorts"][0]["retention"]["month_2"]==50.
     assert r["observation"]["effective_rows"]==8 and r["final_month_incomplete"] is False
     assert r["parameters"]=={"user_col":"user","time_col":"day","event_col":"type"}
@@ -237,7 +239,7 @@ def test_cohort_closed_adapter_rejects_matrix_scope_or_receipt_tampering(engine,
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",_cohort_axis_frame())
+    loop,_=engine;persist_original_data(loop, "orders",_cohort_axis_frame())
     rid,_=execute(loop,"cohort_analysis",{"name":"orders","user_col":"user","time_col":"day"});original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,r,binding=original(**kw)
@@ -269,7 +271,7 @@ def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,t
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record,has_pair,has_number
-    loop,_=engine;loop.context.workspace.add("orders",_cohort_axis_frame())
+    loop,_=engine;persist_original_data(loop, "orders",_cohort_axis_frame())
     params={"cohort_user_col":"user","cohort_time_col":"day","cohort_event_col":"type","cohort_output":"cohorts"}
     if fault:params["cohort_"+fault+"_col"]="wrong"
     identity=loop.context.workspace.get_data_identity("orders")
@@ -323,15 +325,15 @@ def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,t
 
 def test_cohort_all_unusable_observations_return_audited_error_without_invented_cohorts(engine):
     from data_agent.tools.eda import cohort_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"user":[None,"u1"],"day":["bad",None]}))
-    r=json.loads(cohort_analysis("orders","user","day"))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"user":[None,"u1"],"day":["bad",None]}))
+    r=json.loads(native_method_call(loop, 'cohort_analysis', "orders","user","day"))
     assert r["error"]=="没有可用用户与事件时间" and r["status"]=="not_computed"
     assert r["observation"]=={"source_rows":2,"effective_rows":0,"excluded_rows":2,"missing_user_rows":1,"missing_time_rows":1,"invalid_time_rows":1}
     assert "cohorts" not in r
 
 
 def test_cohort_original_user_column_named_period_does_not_overwrite_entity_identity(engine):
-    loop,_=engine;frame=_cohort_axis_frame().rename(columns={"user":"period"});loop.context.workspace.add("orders",frame)
+    loop,_=engine;frame=_cohort_axis_frame().rename(columns={"user":"period"});persist_original_data(loop, "orders",frame)
     _,r=execute(loop,"cohort_analysis",{"name":"orders","user_col":"period","time_col":"day"})
     assert [row["size"] for row in r["cohorts"]]==[2,1]
 
@@ -339,8 +341,8 @@ def test_cohort_original_user_column_named_period_does_not_overwrite_entity_iden
 @pytest.mark.parametrize("values,requested,actual",[([1.,1.,1.,1.],3,1),([1.,10.,100.],3,3),([1.,10.,None],2,2)])
 def test_segmentation_actual_nonempty_clusters_unknown_std_and_scope(engine,values,requested,actual):
     from data_agent.tools.eda import segmentation_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":values}))
-    r=json.loads(segmentation_analysis("orders","x",requested))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":values}))
+    r=json.loads(native_method_call(loop, 'segmentation_analysis', "orders","x",requested))
     assert r["requested_n_clusters"]==requested and r["n_clusters"]==actual==len(r["clusters"])
     assert all(c["size"]>0 for c in r["clusters"])
     assert sum(c["size"] for c in r["clusters"])==r["total_samples"]==sum(v is not None for v in values)
@@ -359,8 +361,8 @@ def test_segmentation_existing_scaler_kmeans_and_original_profile_oracle(engine,
     def model(**kwargs):
         calls.append(kwargs);return KMeans(**kwargs)
     monkeypatch.setattr("sklearn.cluster.KMeans",model)
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
-    r=json.loads(segmentation_analysis("orders"," x, y ",2))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
+    r=json.loads(native_method_call(loop, 'segmentation_analysis', "orders"," x, y ",2))
     assert calls==[{"n_clusters":2,"random_state":42,"n_init":10}]
     assert r["status"]=="complete" and r["requested_n_clusters"]==r["n_clusters"]==2
     profiles=sorted(r["clusters"],key=lambda c:c["profile"]["x"]["mean"])
@@ -371,18 +373,18 @@ def test_segmentation_existing_scaler_kmeans_and_original_profile_oracle(engine,
 @pytest.mark.parametrize("features,values,n",[("x,x",[1.,2.],1),("missing",[1.,2.],1),("x",["a","b"],1),("x",[float("inf"),2.],1),("x",[float("-inf"),2.],1),("",[1.,2.],1),("x",[None,None],1),("x",[1.,2.],0),("x",[1.,2.],-1),("x",[1.,2.],3)])
 def test_segmentation_invalid_features_nonfinite_or_cluster_count_refuse(engine,features,values,n):
     from data_agent.tools.eda import segmentation_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":values}))
-    r=segmentation_analysis("orders",features,n)
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":values}))
+    r=native_method_call(loop, 'segmentation_analysis', "orders",features,n)
     assert r.startswith("Error:"),r
 
 
 def test_segmentation_missing_scope_is_union_and_nonfinite_cannot_hide_in_dropped_row(engine):
     from data_agent.tools.eda import segmentation_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":[0.,10.,None,None],"y":[1.,11.,None,3.]}))
-    r=json.loads(segmentation_analysis("orders","x,y",2))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,10.,None,None],"y":[1.,11.,None,3.]}))
+    r=json.loads(native_method_call(loop, 'segmentation_analysis', "orders","x,y",2))
     assert r["observation"]=={"source_rows":4,"effective_rows":2,"excluded_rows":2,"missing_by_feature":{"x":2,"y":1}}
-    loop.context.workspace.add("orders",pd.DataFrame({"x":[0.,10.,float("inf")],"y":[1.,11.,None]}))
-    assert segmentation_analysis("orders","x,y",2).startswith("Error:")
+    persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,10.,float("inf")],"y":[1.,11.,None]}))
+    assert native_method_call(loop, 'segmentation_analysis', "orders","x,y",2).startswith("Error:")
 
 
 @pytest.mark.parametrize("fault",["size","std","actual_count","parameters","audit","status","limits"])
@@ -390,7 +392,7 @@ def test_segmentation_closed_adapter_rejects_original_profiles_scope_and_receipt
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
     rid,_=execute(loop,"segmentation_analysis",{"name":"orders","features":"x,y","n_clusters":2});original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,r,binding=original(**kw)
@@ -423,7 +425,7 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record
     from decimal import Decimal
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
     params={"segmentation_features":["x","y"],"segmentation_n_clusters":2,"segmentation_output":"clusters"}
     scope={"datasets":["orders"],"metrics":["x","y"],"parameters":params};kind="table"
     if fault=="features":params["segmentation_features"]=["y","x"]
@@ -490,7 +492,7 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
 def test_segmentation_storage_validation_in_synthesis_does_not_expose_frame(engine):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     from data_agent.agent.publication.native import resolve_native_products
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":[1.,2.,10.,11.]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[1.,2.,10.,11.]}))
     rid,r=execute(loop,"segmentation_analysis",{"name":"orders","features":"x","n_clusters":2})
     boundary=WorkspaceScopeSnapshot(phase="synthesis",session_id=loop.session_id,allowed_datasets=frozenset())
     with loop.context.bind_workspace_scope(boundary):
@@ -503,8 +505,8 @@ def test_segmentation_storage_validation_in_synthesis_does_not_expose_frame(engi
 @pytest.mark.parametrize("args",[{"n":-1},{"n":0},{"n":True},{"n":1.5},{"columns":"missing"},{"columns":"id,missing"},{"columns":"id,id"},{"sort_by":"missing"}])
 def test_topn_invalid_requested_range_or_columns_refuse_without_derived_object(engine,args):
     from data_agent.tools.eda import top_n
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"id":["A","B","C","D"],"amount":[1.,2.,3.,4.]}))
-    result=top_n("orders",save_as="ranked",**args)
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"id":["A","B","C","D"],"amount":[1.,2.,3.,4.]}))
+    result=native_method_call(loop, 'top_n', "orders",save_as="ranked",**args)
     assert result.startswith("Error:"),result
     assert loop.context.workspace.get("ranked") is None
 
@@ -513,8 +515,8 @@ def test_topn_invalid_requested_range_or_columns_refuse_without_derived_object(e
 def test_topn_original_values_actual_sort_scope_and_real_derived_table(engine,ascending,columns,n,ids):
     from data_agent.tools.eda import top_n
     loop,_=engine;amount=[.123456789012345,.223456789012345,.323456789012345,.423456789012345]
-    loop.context.workspace.add("orders",pd.DataFrame({"id":["A","B","C","D"],"amount":amount}))
-    r=json.loads(top_n("orders",n=n,ascending=ascending,columns=columns,save_as="ranked"))
+    persist_original_data(loop, "orders",pd.DataFrame({"id":["A","B","C","D"],"amount":amount}))
+    r=json.loads(native_method_call(loop, 'top_n', "orders",n=n,ascending=ascending,columns=columns,save_as="ranked"))
     assert [row["id"] for row in r["records"]]==ids
     assert r["sort_by"]=="amount" and r["ascending"] is ascending and r["n"]==len(ids)
     assert r["parameters"]=={"sort_by":"amount","ascending":ascending,"n":n,"columns":columns.split(",") if columns else ["id","amount"]}
@@ -529,7 +531,7 @@ def test_topn_closed_adapter_rejects_ranking_receipt_tampering(engine,monkeypatc
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[.123456789012345,.423456789012345]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[.123456789012345,.423456789012345]}))
     rid,_=execute(loop,"top_n",{"name":"orders","sort_by":"amount","n":1});original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,r,binding=original(**kw)
@@ -559,7 +561,7 @@ def test_topn_exact_delivery_parameters_do_not_match_other_rankings(engine,tmp_p
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"id":["A","B"],"amount":[1.,2.]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"id":["A","B"],"amount":[1.,2.]}))
     params={"topn_sort_by":"amount","topn_ascending":False,"topn_n":1,"topn_columns":["id","amount"],"topn_output":"records"}
     scope={"datasets":["orders"],"metrics":["id","amount"],"parameters":params};kind="table"
     if fault=="sort":params["topn_sort_by"]="id"
@@ -620,7 +622,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
     if fault=="parent":receipt["operation_binding"]["source_data_identities"]["orders"]["version_id"]="foreign"
     elif fault=="missing_predispatch":receipt.pop("operation_binding",None)
     elif fault=="changed_object":
-        loop.prepare_for_bound_upload();loop.context.workspace.add("ranked",pd.DataFrame({"amount":[-1.]}))
+        loop.prepare_for_bound_upload();persist_original_data(loop, "ranked",pd.DataFrame({"amount":[-1.]}))
     after_receipt=deepcopy(receipt);after_child=loop.context.workspace._publication_data_identity("ranked")
     from data_agent.agent import operation_effects
     original_loader=operation_effects.load_receipt_result;load_attempts=[]
@@ -684,14 +686,14 @@ def test_topn_operation_without_new_target_refuses_and_collision_keeps_original(
     loop,_=engine
     with pytest.raises(ValueError):operation_spec("top_n",{"name":"orders","n":1})
     before=loop.context.workspace.get_data_identity("orders")
-    r=json.loads(top_n("orders",sort_by="amount",n=1,save_as="orders"));assert "error" in r
+    r=json.loads(native_method_call(loop, 'top_n', "orders",sort_by="amount",n=1,save_as="orders"));assert "error" in r
     assert loop.context.workspace.get_data_identity("orders")==before
 
 
 def test_topn_missing_values_and_dates_preserve_original_sort_and_unknown_serialization(engine):
     from data_agent.tools.eda import top_n
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[None,0.,.423456789012345],"day":pd.to_datetime([None,"2026-10-01","2026-10-02"])}))
-    r=json.loads(top_n("orders",n=10))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[None,0.,.423456789012345],"day":pd.to_datetime([None,"2026-10-01","2026-10-02"])}))
+    r=json.loads(native_method_call(loop, 'top_n', "orders",n=10))
     assert [row["amount"] for row in r["records"]]==[.423456789012345,0.,None]
     assert r["records"][0]["day"]=="2026-10-02T00:00:00" and r["records"][-1]["day"] is None
     assert r["observation"]=={"source_rows":3,"returned_rows":3}
@@ -700,8 +702,8 @@ def test_topn_missing_values_and_dates_preserve_original_sort_and_unknown_serial
 @pytest.mark.parametrize("case,expected,parts",[("regular",15.,{"A":5.,"B":10.}),("new",50.,{"A":5.,"B":45.}),("gone",-50.,{"A":-30.,"B":-20.})])
 def test_contribution_mean_observed_weighted_terms_never_fabricate_absent_group_mean(engine,case,expected,parts):
     from data_agent.tools.eda import contribute_decomposition
-    loop,_=engine;loop.context.workspace.add("orders",_contribution_frame(case))
-    r=contribute_decomposition(**_contribution_args()).data;rows={row["value"]:row for row in r["decomposition"]}
+    loop,_=engine;persist_original_data(loop, "orders",_contribution_frame(case))
+    r=native_method_call(loop, 'contribute_decomposition', **_contribution_args()).data;rows={row["value"]:row for row in r["decomposition"]}
     assert r["total_change"]==expected and {k:v["contribution"] for k,v in rows.items()}==parts
     assert sum(v["contribution"] for v in rows.values())==expected
     assert r["period_a"]["rows"]==(1 if case=="new" else 2) and r["period_b"]["rows"]==(1 if case=="gone" else 2)
@@ -713,8 +715,8 @@ def test_contribution_mean_observed_weighted_terms_never_fabricate_absent_group_
 @pytest.mark.parametrize("aggregation",["sum","mean"])
 def test_contribution_real_exclusion_union_and_period_counts_are_visible(engine,aggregation):
     from data_agent.tools.eda import contribute_decomposition
-    loop,_=engine;loop.context.workspace.add("orders",_contribution_frame("missing"))
-    r=contribute_decomposition(**_contribution_args(aggregation)).data
+    loop,_=engine;persist_original_data(loop, "orders",_contribution_frame("missing"))
+    r=native_method_call(loop, 'contribute_decomposition', **_contribution_args(aggregation)).data
     assert r["observation"]=={"source_rows":7,"effective_rows":4,"excluded_rows":3,"missing_time":1,"invalid_time":1,"missing_metric":1,"missing_dimension":1,"outside_period_rows":0,"overlap_rows":0}
     assert r["status"]=="partial" and r["period_a"]["rows"]==r["period_b"]["rows"]==2
     assert sum(row["count_a"] for row in r["decomposition"])==2
@@ -728,7 +730,7 @@ def test_contribution_closed_adapter_rejects_original_measurement_range_or_metho
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",_contribution_frame("new"))
+    loop,_=engine;persist_original_data(loop, "orders",_contribution_frame("new"))
     rid,_=execute(loop,"contribute_decomposition",_contribution_args());original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,r,binding=original(**kw)
@@ -761,7 +763,7 @@ def test_contribution_exact_business_window_dimension_and_aggregation_binding(en
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record
-    loop,_=engine;loop.context.workspace.add("orders",_contribution_frame())
+    loop,_=engine;persist_original_data(loop, "orders",_contribution_frame())
     params={"decomposition_dimension":"group","decomposition_aggregation":"mean","decomposition_date_col":"day","period_a":"2026-09-01~2026-09-01","period_b":"2026-10-01~2026-10-01","decomposition_output":"decomposition"}
     scope={"datasets":["orders"],"metrics":["amount"],"parameters":params};kind="table"
     if fault=="dimension":params["decomposition_dimension"]="other"
@@ -815,7 +817,7 @@ def test_contribution_exact_business_window_dimension_and_aggregation_binding(en
 def test_contribution_sum_zero_denominators_and_complete_eleven_groups(engine):
     from data_agent.tools.eda import contribute_decomposition
     loop,_=engine;frame=pd.DataFrame({"day":["2026-09-01"]*11+["2026-10-01"]*11,"group":[str(i) for i in range(11)]*2,"amount":list(range(-5,6))+[2*i for i in range(-5,6)]})
-    loop.context.workspace.add("orders",frame);r=contribute_decomposition(**_contribution_args("sum")).data
+    persist_original_data(loop, "orders",frame);r=native_method_call(loop, 'contribute_decomposition', **_contribution_args("sum")).data
     assert len(r["decomposition"])==11 and {row["value"] for row in r["decomposition"]}=={str(i) for i in range(11)}
     assert r["period_a"]["value"]==r["period_b"]["value"]==r["total_change"]==0
     assert r["total_change_pct"] is None and all(row["contribution_pct"] is None for row in r["decomposition"])
@@ -825,8 +827,8 @@ def test_contribution_sum_zero_denominators_and_complete_eleven_groups(engine):
 def test_contribution_original_calendar_normalization_and_outside_scope_are_disclosed(engine):
     from data_agent.tools.eda import contribute_decomposition
     loop,_=engine;frame=_contribution_frame();frame.loc[4]=["2026-11-01","A",999.]
-    loop.context.workspace.add("orders",frame);args=_contribution_args("sum");args.update(period_a="2026-09-01~2026-09-02",period_b="2026-10-01~2026-10-04")
-    r=contribute_decomposition(**args).data
+    persist_original_data(loop, "orders",frame);args=_contribution_args("sum");args.update(period_a="2026-09-01~2026-09-02",period_b="2026-10-01~2026-10-04")
+    r=native_method_call(loop, 'contribute_decomposition', **args).data
     assert r["daily_normalized"]=={"daily_avg_a":20.,"daily_avg_b":17.5,"daily_change":-2.5,"daily_change_pct":-12.5,"note":"Daily averages account for different period lengths"}
     assert r["observation"]["outside_period_rows"]==1 and r["observation"]["excluded_rows"]==0 and r["status"]=="complete"
     assert r["total_change"]==30.
@@ -835,8 +837,8 @@ def test_contribution_original_calendar_normalization_and_outside_scope_are_disc
 @pytest.mark.parametrize("args",[{"agg_func":"median"},{"metric":"missing"},{"dimension":"missing"},{"date_col":"missing"},{"period_a":"invalid"}])
 def test_contribution_explicit_invalid_inputs_refuse_instead_of_changing_method(engine,args):
     from data_agent.tools.eda import contribute_decomposition
-    loop,_=engine;loop.context.workspace.add("orders",_contribution_frame());params=dict(_contribution_args(),**args)
-    result=contribute_decomposition(**params);assert isinstance(result,str) and result.startswith("Error:"),result
+    loop,_=engine;persist_original_data(loop, "orders",_contribution_frame());params=dict(_contribution_args(),**args)
+    result=native_method_call(loop, 'contribute_decomposition', **params);assert isinstance(result,str) and result.startswith("Error:"),result
 
 
 @pytest.mark.parametrize('resolved',['steps','aggregate','rates'])
@@ -848,7 +850,7 @@ def test_funnel_auto_dispatch_keeps_each_original_numeric_method_and_current_rec
         frame=pd.DataFrame(dict(step=['A','B'],count=[20,5]));args=dict(step_col='step',count_col='count',steps='A,B');expected=.25
     else:
         frame=pd.DataFrame(dict(a_rate=[1.,1.],b_rate=[.2,.3]));args=dict(rate_cols='a_rate,b_rate');expected=.25
-    loop.context.workspace.add('orders',frame);rid,result=execute(loop,'funnel_analysis',dict(name='orders',mode='auto',**args))
+    persist_original_data(loop, 'orders',frame);rid,result=execute(loop,'funnel_analysis',dict(name='orders',mode='auto',**args))
     assert result['mode']==resolved and result['parameters']['mode']==resolved and result['overall_conversion']==expected
     from data_agent.agent.publication.native import resolve_native_products
     original=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c['basis_refs'][0]['result_path']==['overall_conversion'])

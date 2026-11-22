@@ -142,30 +142,39 @@ def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(en
 def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     import pandas as pd
     from data_agent.agent.request_requirements import _verify_source_measurements
-    from data_agent.agent.local_analysis_permission import bound_analysis_sources, local_action_allowed
     loop, _ = engine
     frame = pd.DataFrame({'A': [1., 2.], 'B': [3., 4.], 'A合计和B': [5., 6.]})
     loop.context.workspace.add('orders', frame)
     quote = '报告orders的' + quotes[0] + 'A合计和B' + quotes[1] + '合计'
     measures = _verify_source_measurements(quote, 'orders.csv', False, dataset='orders')
     assert measures == [{'quantity': 'sum', 'metrics': ['A合计和B']}]
-    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
-    root = {'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION,
-            'local_analysis_sources': {'orders': loop.context.workspace._publication_data_identity('orders')},
-            'local_analysis_binding': {'orders': {'measurements': measures}}}
-    sources = bound_analysis_sources(root)
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.tools.registry import registry
+    domain=registry.get('describe_dataset').execution_domain
+    scope={'decision':'allow','businesses':[],'datasets':['orders'],'operations':[domain],
+        'parameter_limits':[{'tool':'describe_dataset','parameter':'sum_columns','values':[['A合计和B']]}],
+        'method_limits':[{'operation':domain,'methods':['describe_dataset']}],
+        'allow_derived_datasets':False,'files':[]}
+    native_operation_request(loop,quote,['describe_dataset'])
+    authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope)
     for column in frame.columns:
-        allowed = local_action_allowed(None, root, 'describe_dataset',
-            {'name': 'orders', 'record_count': False, 'sum_columns': [column]}, sources, {})
-        assert bool(allowed) == (column == 'A合计和B')
+        rid,result=native_tool_receipt(loop,'registry','describe_dataset',
+            {'name':'orders','record_count':False,'sum_columns':[column]})
+        assert bool(rid)==(column=='A合计和B'),result
+        if column=='A合计和B':assert next(r for r in result['field_statistics'] if r['name']==column)['stats']['sum']==11
+        else:assert result['error_type']=='execution_not_authorized'
     both = _verify_source_measurements(
         quote + '和' + quotes[0] + 'A' + quotes[1] + '合计', 'orders.csv', False, dataset='orders')
     assert [m['metrics'] for m in both] == [['A合计和B'], ['A']]
-    root['local_analysis_binding']['orders']['measurements'] = both
-    assert local_action_allowed(None, root, 'describe_dataset',
-        {'name': 'orders', 'record_count': False, 'sum_columns': ['A']}, sources, {})
-    assert not local_action_allowed(None, root, 'describe_dataset',
-        {'name': 'orders', 'record_count': False, 'sum_columns': ['B']}, sources, {})
+    expanded=quote+'和'+quotes[0]+'A'+quotes[1]+'合计'
+    native_operation_request(loop,expanded,['describe_dataset'])
+    scope['parameter_limits'][0]['values']=[['A合计和B'],['A']]
+    authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope)
+    for column in ['A','B']:
+        rid,result=native_tool_receipt(loop,'registry','describe_dataset',
+            {'name':'orders','record_count':False,'sum_columns':[column]})
+        assert bool(rid)==(column=='A'),result
     unclosed, = _verify_source_measurements(
         '报告orders的' + quotes[0] + 'A合计和B合计', 'orders.csv', False, dataset='orders')
     assert unclosed['quantity'] is None and unclosed['unresolved_operand'].startswith(quotes[0])
@@ -194,20 +203,21 @@ def test_quoted_measurement_keeps_the_real_column_in_the_saved_answer(engine, tm
 ])
 def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffix):
     from data_agent.agent.request_requirements import _verify_source_measurements, _restricted, analysis_obligation_sources
-    from data_agent.agent.local_analysis_permission import bound_analysis_sources, local_action_allowed
     loop, _ = engine
     seed(loop)
     identity = loop.context.workspace._publication_data_identity('orders')
     measures = _verify_source_measurements(
         '报告orders的amount合计和记录数' + suffix, 'orders.csv', False, dataset='orders')
-    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
-    root = {'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION, 'local_analysis_sources': {'orders': identity},
-            'local_analysis_binding': {'orders': {'measurements': measures}}}
-    assert analysis_obligation_sources(root) == {'orders': identity}
     assert measures and all(_restricted(m) for m in measures)
-    assert bound_analysis_sources(root) == {}
-    assert not local_action_allowed(None, root, 'describe_dataset',
-        {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, {}, {})
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    original='报告orders的amount合计和记录数'+suffix
+    root=native_operation_request(loop,original,['describe_dataset'])
+    assert analysis_obligation_sources(root)=={'orders':identity}
+    before=list(loop.context.analysis_state.tool_receipts)
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',
+        {'name':'orders','record_count':False,'sum_columns':['amount']})
+    assert not rid and result['error_type']=='execution_not_authorized',result
+    assert loop.context.analysis_state.tool_receipts==before
     if suffix == '，只统计2026-09-01':
         assert [m['quantity'] for m in measures] == ['sum', 'rows']
         assert all(m['day'] == '2026-09-01' for m in measures)

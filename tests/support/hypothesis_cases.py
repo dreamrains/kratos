@@ -24,11 +24,13 @@ def declared_revenue_candidates(state):
     from data_agent.agent.hypotheses import build_candidate_set
     from data_agent.session.workspace import Workspace
 
-    context = AgentContext(session_id=state.session_id, workspace=Workspace(), analysis_state=state)
-    with use_agent_context(context):
-        context.workspace.add('sales',pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),
+    storage=Workspace()
+    storage.add('sales',pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),
             'revenue':[10,15,20], 'orders':[1,2,3], 'conversion_rate':[.1,.2,.3],
             'channel':['A','B','A']}))
+    context=AgentContext(session_id=state.session_id,workspace=storage,analysis_state=state)
+    from tests.support.scoped_context import scoped_context
+    with scoped_context(context,datasets=('sales',)):
         return build_candidate_set(context,'sales',revenue_candidates(),
             {'id':'component_original_business','original_text':'compare revenue by period'},
             'component_original_request')

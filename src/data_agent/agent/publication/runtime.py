@@ -86,7 +86,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
     context['reusable_answer_policy'] = ('准确原答正文与引用按本轮必要候选提供。'
         '改写在同次 submit_answer 提交 source_answer、scope、audience、content，沿原一次C14与审核。'
-        'answer_materials是历史语境；body_in_history指本次messages（不计system）的零基位置，同一原答正文只供一份。'
+        'answer_materials是历史语境；body_in_history指本次messages（不计单独主system参数）的零基位置，同一原答正文只供一份。'
         '选择后宿主核当前来源、方法和正式成员，未选择的旧值不授当前事实。'
         '确有多个影响结果的候选时用 source_answers 和空content沿原卡确认。'
         '用户明确查阅详情才按 answer_details 使用 read_file，普通改写不要求prepare、重选或强制分页。')
@@ -181,9 +181,6 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['answer_materials'] = {}
     historical_catalog = {}
     for slot, aid in context['answer_slots'].items():
-        summary = next(b for b in context['reusable_answers'] if b['answer_id'] == aid)
-        if len(context['answer_slots']) != 1 and not summary.get('original_requests') and aid not in source['text']:
-            continue
         original = accepted_answers.read_answer(loop.session_id, registered[aid])
         material, catalog = build_view(original, 'turn')
         supplied = [index for index, message in enumerate(provider_messages)
@@ -191,7 +188,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         body = ({'body_in_history': supplied[0]} if supplied else {'body': material['body']})
         context['answer_materials'][slot] = {'answer_id': aid, **body,
             'body_sha256': digest(material['body']), 'context_only': True,
-            'claim_ids': [c['id'] for c in material['claims']],
+            'claims': [{key: deepcopy(c[key]) for key in ('id','label','target','unit','scope','limitations')}
+                       for c in material['claims']],
             'outcomes': deepcopy(original['requirement_outcomes'])}
 
         for ref, operand in catalog.items():

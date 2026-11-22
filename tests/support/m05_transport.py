@@ -271,6 +271,7 @@ class M05Transport:
                     from data_agent.agent.publication.contracts import digest
                     body = messages[material['body_in_history'] + 1]['content']
                     assert digest(body) == material['body_sha256']
+                self.rewrite_materials=getattr(self,'rewrite_materials',[])+[dict(material,body=body)]
                 assert '12 条' in body and '120（单位未知）' in body
                 if self.fault == 'rewrite_repair' and self.rewrite_replacement is None:
                     self.rewrite_replacement = deepcopy(content[0])

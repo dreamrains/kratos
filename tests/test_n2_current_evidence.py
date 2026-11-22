@@ -422,10 +422,10 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
                     return Response(tool_calls=[ToolCall('choice_terminal', 'submit_answer', {'content': [
                         {'purpose':'interpretation', 'text':'给业务负责人核对当时快照和原有口径。'}]})])
                 self.selections += 1
-                return Response(tool_calls=[ToolCall('same_title', 'rewrite_answer', {
+                return Response(tool_calls=[ToolCall('same_title', 'submit_answer', {
                     'source_answers': [slot for slot, aid in view['answer_slots'].items()
                                        if aid in {selected['answer_id'], other['answer_id']}],
-                    'scope':'turn', 'audience':'business'})])
+                    'scope':'turn', 'audience':'business', 'content':[]})])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
     model, captured = Rewrite(), []
@@ -561,10 +561,6 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
                 return authorization_response(request, permitted=(), history_answer_id=selected)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                if material := view.get('rewrite_material'):
-                    self.material.append(material)
-                    return Response(tool_calls=[ToolCall('far_submit', 'submit_answer', {'content': [
-                        {'purpose': 'interpretation', 'text': '给业务负责人核对当时快照，金额单位仍待确认。'}]})])
                 if self.c14:
                     return Response(text='')
                 ref = other_ref if self.case == 'wrong' else first_ref
@@ -573,8 +569,11 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
                 if self.case != 'ambiguous':
                     assert offered['original_requests'] == []  # Closed metadata for a far answer.
                 self.source_selections.append(ref['answer_id'])
-                return Response(tool_calls=[ToolCall('far_select', 'rewrite_answer', {
-                    'source_answer': slot, 'scope': 'turn', 'audience': 'business'})])
+                from tests.support.rewrite_author import supplied_material, rewrite_response
+                if self.case=='exact':self.material.append(supplied_material(view,messages,slot))
+                return rewrite_response(view,source_answer=slot,scope='turn',audience='business',
+                    content=[{'purpose':'interpretation','text':'给业务负责人核对当时快照，金额单位仍待确认。'}],
+                    call_id='far_submit')
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
     for case, prompt in (
@@ -631,13 +630,13 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 assert all('body' not in row for row in view['reusable_answers'])
-                if view.get('rewrite_material'):
-                    assert view['rewrite_material']['answer_id'] == old['answer_id']
-                    assert view['rewrite_material']['body'] == old['body']
-                    call, = response.tool_calls
-                    assert call.name == 'submit_answer'
-                    call.arguments['content'] = [{'purpose':'interpretation',
-                        'text':'以下保留原始数值、来源、单位及描述性证据边界。'}]
+                from tests.support.rewrite_author import supplied_material
+                call, = response.tool_calls
+                assert call.name == 'submit_answer'
+                material=supplied_material(view,messages,call.arguments['source_answer'])
+                assert material['answer_id']==old['answer_id'] and material['body']==old['body']
+                call.arguments['content'] = [{'purpose':'interpretation',
+                    'text':'以下保留原始数值、来源、单位及描述性证据边界。'}]
             return response
 
         def review_live(self, view):

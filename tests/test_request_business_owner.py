@@ -559,13 +559,10 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
                 return authorization_response(request,permitted='none',history_answer_id=selected['answer_id'])
             if is_publication_review(system):return super().chat(messages,system,tools,**kwargs)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            if view.get('rewrite_material'):
-                assert view['rewrite_material']['answer_id']==selected['answer_id']
-                return Response(tool_calls=[ToolCall('exact_write','submit_answer',{'content':[
-                    {'purpose':'limitation','text':'保留原记录数和原总额；金额单位仍未知。'}]})])
+            from tests.support.rewrite_author import rewrite_response
             slot, = [slot for slot,aid in view['answer_slots'].items() if aid==selected['answer_id']]
-            return Response(tool_calls=[ToolCall('exact_source','rewrite_answer',{
-                'source_answer':slot,'audience':'plain','scope':'turn'})])
+            return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
+                content=[{'purpose':'limitation','text':'保留原记录数和原总额；金额单位仍未知。'}],call_id='exact_write')
     for prompt in ('准确改写刚才补齐的原答。','再次准确改写刚才原答。'):
         author=Exact();loop.client=loop.auxiliary_llm_client=author
         declare_review_original(loop,original=prompt)

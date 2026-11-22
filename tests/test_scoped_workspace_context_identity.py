@@ -519,14 +519,17 @@ def test_copied_context_keeps_scope_snapshot_when_original_context_is_rebound():
     ctx = AgentContext(session_id="s1", workspace=Workspace())
     first = WorkspaceScopeSnapshot(
         phase="execution",
+        session_id="s1",
         allowed_datasets=frozenset({"one", "two"}),
     )
     second = WorkspaceScopeSnapshot(
-        phase="planning",
+        phase="execution",
+        session_id="s1",
         allowed_datasets=frozenset({"two"}),
     )
 
-    with use_agent_context(ctx):
+    from tests.support.scoped_context import scoped_context
+    with scoped_context(ctx,datasets=('one','two')):
         with ctx.bind_workspace_scope(first):
             copied = copy_context()
             with ctx.bind_workspace_scope(second):
@@ -714,7 +717,7 @@ def test_loop_and_identity_registries_do_not_keep_loop_or_context_alive():
     assert context_ref() is None
 
 
-@pytest.mark.parametrize("phase", ["legacy", "planning", "execution", "error"])
+@pytest.mark.parametrize("phase", ["idle", "execution", "error"])
 def test_foreign_workspace_token_operations_redirect_to_active_context(phase):
     import data_agent.session.workspace as workspace_module
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
@@ -730,12 +733,13 @@ def test_foreign_workspace_token_operations_redirect_to_active_context(phase):
     active = AgentContext(session_id="active", workspace=active_store)
     snapshot = WorkspaceScopeSnapshot(
         phase=phase,
-        session_id="active" if phase != "legacy" else "",
+        session_id="active",
         allowed_datasets=frozenset({"bound"}),
         error_type="scope_error" if phase == "error" else "",
     )
 
-    with use_agent_context(active):
+    from tests.support.scoped_context import scoped_context
+    with scoped_context(active,datasets=('bound',),phase=phase):
         with active.bind_workspace_scope(snapshot):
             secret = workspace_module._workspace_operation(foreign_token, "get", "secret")
             datasets = workspace_module._workspace_operation(foreign_token, "datasets_view")
@@ -747,18 +751,14 @@ def test_foreign_workspace_token_operations_redirect_to_active_context(phase):
                 pd.DataFrame({"x": [1]}), None,
             )
 
-    expected_names = {"bound"} if phase in {"legacy", "planning", "execution"} else set()
+    expected_names = {"bound"} if phase=="execution" else set()
     assert secret is None
     assert set(datasets) == expected_names
     assert set(metadata) == expected_names
     assert "9876" not in repr((datasets, metadata))
     assert donor_store.get("intruder") is None
-    if phase == "legacy":
-        assert "Error:" not in write
-        assert active_store.get("intruder") is not None
-    else:
-        assert write.startswith("Error:")
-        assert active_store.get("intruder") is None
+    assert write.startswith("Error:")
+    assert active_store.get("intruder") is None
 
 
 def test_agent_context_init_metadata_and_copy_protocols_are_explicit():

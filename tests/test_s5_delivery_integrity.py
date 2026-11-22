@@ -195,14 +195,14 @@ def test_serving_initializes_isolation_before_any_contract_config_read(tmp_path,
 def test_public_evidence_schema_exposes_executable_conditional_fields(engine):
     from jsonschema import Draft7Validator
     from data_agent.tools.registry import registry
-    from data_agent.agent.evidence_contracts import CANONICAL_EVIDENCE_FIELDS, MEASUREMENT_FIELDS
+    from data_agent.agent.evidence_contracts import MEASUREMENT_FIELDS
     validator = Draft7Validator(registry._tools["record_evidence_record"].parameters)
     ordinary = {"claim": "Original", "dataset": "orders", "method": "group_aggregate", "tool_calls": ["transform_data"],
         "result_summary": "Original receipt", "limitations": ["Descriptive"], "confidence": "high"}
     assert validator.is_valid({"record_json": ordinary})
     assert not validator.is_valid({"record_json": dict(ordinary, plan_id="current")})
-    executable = {**ordinary, **{k: "current" for k in CANONICAL_EVIDENCE_FIELDS if k not in ordinary}, "sample_size": 12,
-        "measurements": [{k: "original" for k in MEASUREMENT_FIELDS}]}
+    executable = {**ordinary, 'business_requirement_id':'current', 'sample_size':12,
+        'measurements':[{k:'original' for k in MEASUREMENT_FIELDS}]}
     assert validator.is_valid({"record_json": executable})
 
 

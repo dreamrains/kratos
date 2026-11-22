@@ -304,8 +304,7 @@ def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None 
         request=next(r for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
         owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
         operation['withdrawal']=_withdrawal(loop,frame,owner,(arguments or {}).get('scope'))[1]
-    current=getattr(loop,'_native_admission_state',None)
-    offered=admission if admission is not None else current[2] if current and len(current)==3 and current[0] is loop._active_request_frame else {}
+    offered=admission if isinstance(admission,dict) else {}
     if offered and (offered.get('method')!=tool_name or offered.get('method_parameters')!=args):
         raise ContractError('execution_dispatch_binding','实际派发与准入的方法和参数不一致。')
     permission=permission_identity(loop)

@@ -294,7 +294,6 @@ class RequestFrame:
     bindings_json: str = "[]"
     rules_json: str = "{}"
     permission_json: str = "null"
-    prerequisites_json: str = "{}"
     guards_json: str = "{}"
     checked_starts: set = field(default_factory=set, init=False, compare=False, repr=False)
     proposed_actions_original: tuple = field(default=(), init=False, compare=False, repr=False)
@@ -334,7 +333,7 @@ class RequestFrame:
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
                    encode(getattr(loop,"_effective_rule_context",{})), encode(_permission(loop)),
-                   encode({name: list(registry.get(name).requires) for name in registry.tool_names}), _guards(cls))
+                   _guards(cls))
 
     def source_span(self, source_ref=None):
         import json
@@ -374,7 +373,7 @@ class RequestFrame:
         visible = {kind: [p['id'] if isinstance(p, dict) else p[0] for p in view.get(key, [])]
                    for kind, key in (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
         for material in view.get('answer_materials', {}).values():
-            visible['claim'].extend(material.get('claim_ids', ()))
+            visible['claim'].extend(c['id'] for c in material.get('claims', ()))
         if view.get('model_view_issue'):
             for row in view.get('product_slots',{}).values():
                 visible[row['kind']].append(row['ref'])
@@ -467,10 +466,7 @@ class RequestFrame:
         if _inspect.__code__ is not _inspect_code:
             raise ContractError('execution_authorization_owner', '真实许可检查所有者已变化。')
         _inspect(loop, json.loads(self.permission_json), name)
-        prerequisites = json.loads(self.prerequisites_json)
         current = registry.get(name)
-        if name in prerequisites and (current is None or current.requires != prerequisites[name]):
-            raise ContractError('tool_contract_changed', '本帧钉扎的工具派发前提已变化。')
         offered = next((t for t in json.loads(self.tools_json) if t["name"] == name), None)
         if offered is None:
             raise ContractError("tool_not_offered", "该工具未在本次实际请求中提供；不能执行或自动扩组。",

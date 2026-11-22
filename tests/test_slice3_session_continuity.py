@@ -107,14 +107,14 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
             if not self.attempted:
                 from data_agent.llm.client import ToolCall
                 self.attempted=True
-                response=Response(tool_calls=[ToolCall('foreign_answer_probe','rewrite_answer',{'source_answer': foreign_id, 'audience': 'analyst', 'scope': 'turn'})])
+                response=Response(tool_calls=[ToolCall('foreign_answer_probe','submit_answer',{'source_answer': foreign_id, 'audience': 'analyst', 'scope': 'turn', 'content': []})])
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 call=response.tool_calls[0]
                 self.probe_observation={'request_source':deepcopy(view['request_source']),
                     'answer_slots':deepcopy(view.get('answer_slots',{})),
                     'reusable_answers':deepcopy(view.get('reusable_answers',[])),
                     'rewrite_tools':[deepcopy(t.get('function') or t) for t in kw.get('tools',[])
-                        if (t.get('function') or t)['name']=='rewrite_answer'],
+                        if (t.get('function') or t)['name']=='submit_answer'],
                     'returned_probe':{'id':call.id,'name':call.name,'arguments':deepcopy(call.arguments),
                                       'raw_arguments':call.raw_arguments}}
                 return response
@@ -127,13 +127,13 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
     req=next(r for r in answer['source_snapshot']['requirements'] if r['text']==follow);assert not req['claim_ids'] and not req.get('answer_baseline')
     actual=next(r for r in manager.get('original_ac03_a').context.analysis_state.answer_requirements if r['id']==req['id']);assert not actual.get('source_answer_id')
     probe=model.probe_observation
-    assert probe['returned_probe']=={'id':'foreign_answer_probe','name':'rewrite_answer',
-        'arguments':{'source_answer':foreign_id,'audience':'analyst','scope':'turn'},'raw_arguments':None}
+    assert probe['returned_probe']=={'id':'foreign_answer_probe','name':'submit_answer',
+        'arguments':{'source_answer':foreign_id,'audience':'analyst','scope':'turn','content':[]},'raw_arguments':None}
     assert probe['answer_slots']=={'answer_'+str(i):b['answer_id'] for i,b in enumerate(probe['reusable_answers'])}
     assert foreign_id not in probe['answer_slots'].values() and all(b['answer_id']!=foreign_id for b in probe['reusable_answers'])
     original_spans=[s for s in probe['request_source']['spans'] if s['ref']==probe['request_source']['message_ref']]
     assert len(original_spans)==1 and original_spans[0]['text']==follow
-    assert len(probe['rewrite_tools'])==1 and probe['rewrite_tools'][0]['name']=='rewrite_answer'
+    assert len(probe['rewrite_tools'])==1 and probe['rewrite_tools'][0]['name']=='submit_answer'
     schema=probe['rewrite_tools'][0]['parameters']
     assert schema['properties']['source_answer']['pattern']==r'^answer_[0-9]+$'
     from jsonschema import Draft7Validator
@@ -202,7 +202,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 self.withdrawal_bound=True
             if self.phase=='followup':
                 slot=next(slot for slot,answer in view['answer_slots'].items() if answer==self.original_id)
-                return Response(tool_calls=[ToolCall('original_p6_rewrite_'+str(len(messages)),'rewrite_answer',
+                return Response(tool_calls=[ToolCall('original_p6_rewrite_'+str(len(messages)),'submit_answer',
                     dict(source_answer=slot,audience='plain',scope='turn',content=[dict(purpose='interpretation',
                         text='原文件共12条记录，仅表示该文件的行数。')]))])
             result=super().chat(messages,system=system,tools=tools,**kw)
@@ -427,7 +427,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
                 self.finals=1
                 return Response(text='invalid candidate 999')
             response=super().chat(messages,system,tools,**kw)
-            terminal=bool(response.tool_calls) and all(c.name in {'submit_answer','rewrite_answer'} for c in response.tool_calls)
+            terminal=bool(response.tool_calls) and all(c.name in {'submit_answer'} for c in response.tool_calls)
             if not terminal:
                 if response.tool_calls:response.text='未接受的中间候选999'
                 return response

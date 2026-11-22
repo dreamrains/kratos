@@ -57,7 +57,7 @@ class _S3OriginalScopeFollowup(NativeRewriteModel):
   view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
   slots=[slot for slot,answer in view['answer_slots'].items() if answer==self.answer]
   assert len(slots)==1,'Exact originally requested accepted answer must be offered.'
-  return Response(tool_calls=[ToolCall('exact_original','rewrite_answer',dict(source_answer=slots[0],audience='plain',scope='turn',content=[]))])
+  return Response(tool_calls=[ToolCall('exact_original','submit_answer',dict(source_answer=slots[0],audience='plain',scope='turn',content=[]))])
 
 
 def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_export(engine,monkeypatch):

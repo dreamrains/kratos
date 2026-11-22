@@ -173,6 +173,31 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             return '',error.as_tool_error(phase='admission')
 
 
+
+def native_method_result(loop, name, arguments, *, route='registry'):
+    """Method-family fixture through real authorization, dispatch and receipts.
+
+    Callers own original data, business scope and independent numeric oracles.
+    This adapter never grants a file, rewinds a request or alters a source.
+    Invalid public parameters enter the normal dispatch validation boundary.
+    """
+    import json
+    from data_agent.tools.registry import registry, ToolResult
+    assert name not in {'load_data','reload_data','load_sql','read_file','list_files'}
+    tool=registry.get(name)
+    actual_route='automatic' if tool.argument_errors(arguments) else route
+    _,data=native_tool_receipt(loop,actual_route,name,arguments)
+    return ToolResult(summary=json.dumps(data,ensure_ascii=False,allow_nan=False),data=data)
+
+
+def native_method_call(loop, name, *args, **kwargs):
+    """Preserve the original positional/default contract at the direct entry."""
+    import inspect
+    from data_agent.tools.registry import registry
+    bound=inspect.signature(registry.get(name).func).bind(*args,**kwargs)
+    return native_method_result(loop,name,dict(bound.arguments),route='direct').summary
+
+
 def native_operation_request(loop, content, tool_names, *, proposed=()):
     """Original canonical operation for kernel effect tests; no fixture plan."""
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget

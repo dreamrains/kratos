@@ -20,6 +20,10 @@ def _s1_register(loop, content, specs):
     from tests.support.publication_runtime import declare_review_original
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
+    # Persist only the previously explicit component read scope before reset.
+    if loop.context.workspace_scope and loop.context.workspace_scope.phase=='execution':
+        for name in loop.context.workspace.list_datasets():loop.context.workspace.persist_dataset(loop.session_id,name)
+        loop.context.workspace.save_meta(loop.session_id)
     loop._reset_turn_tracking()
     state=loop.context.analysis_state
     request_id='s1_original_'+str(len(loop.messages))
@@ -32,8 +36,9 @@ def _s1_register(loop, content, specs):
     root['purposes']=purposes
     ids=[root['id']]
     declare_review_original(loop,original=content)
+    from tests.support.publication_inputs import read_original_frame
     for dataset in datasets:
-        _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
+        _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=read_original_frame(loop,dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
     from tests.support.plan_inputs import declare_goal_deliveries
     declarations=declare_goal_deliveries(loop,[(ids[0],spec['kind'],spec.get('scope',{})) for spec in specs
         if spec['kind'] not in {'knowledge','interpretation','limitation','conditional_action'}])

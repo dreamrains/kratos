@@ -347,17 +347,14 @@ class _ExactRewriteMain(_RewriteMain):
         assert len(baselines)==1,'Select exact offered30 answer, not guessed latest or private history ID'
         slots=[slot for slot,aid in view['answer_slots'].items() if aid==baselines[0]['answer_id']]
         assert len(slots)==1
-        if material := view.get('rewrite_material'):
-            offered = {tool.get('function', tool)['name'] for tool in tools}
-            assert 'submit_answer' in offered and 'rewrite_answer' not in offered
-            assert material['answer_id'] == baselines[0]['answer_id']
-            assert material['scope'] == 'turn' and material['audience'] == 'plain'
-            assert '30.0' in material['body'] and '2026-09-12' in material['body']
-            return Response(tool_calls=[ToolCall('submit_exact_window_rewrite','submit_answer',{
-                'content':[{'purpose':'interpretation','text':self.rewrite_text}]})])
-        self.calls.append('rewrite_answer')
-        return Response(tool_calls=[ToolCall('actual_exact_window_rewrite','rewrite_answer',{
-            'source_answer':slots[0],'audience':'plain','scope':'turn'})])
+        from tests.support.rewrite_author import supplied_material, rewrite_response
+        material = supplied_material(view,messages,slots[0])
+        offered = {tool.get('function', tool)['name'] for tool in tools}
+        assert 'submit_answer' in offered and 'rewrite_answer' not in offered
+        assert '30.0' in material['body'] and '2026-09-12' in material['body']
+        self.calls.append('submit_answer')
+        return rewrite_response(view,source_answer=slots[0],audience='plain',scope='turn',
+            content=[{'purpose':'interpretation','text':self.rewrite_text}],call_id='actual_exact_window_rewrite')
 
 
 def _app(main, reviewer):
@@ -958,7 +955,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     rewrite_prompt='面向管理者用简明表达改写，保留当前amount均值、已确认范围与限制，不恢复记录数义务。'
     rewrite=_ExactRewriteMain(answer['content_sha256'])
     rewrite_review=_WindowRewriteReviewer(rewrite_prompt,
-        [_claim('amount均值','orders','mean',30,metric='amount', parameters=_AFTER_WINDOW['parameters'])],('rewrite_answer',),
+        [_claim('amount均值','orders','mean',30,metric='amount', parameters=_AFTER_WINDOW['parameters'])],('submit_answer',),
         prior_texts=(_COUNT_PROMPT,current,window_prompt),baseline=answer['body'],
         baseline_id=answer['answer_id'],window_prompt=window_prompt,texts=[_ExactRewriteMain.rewrite_text])
     loop.client,loop.auxiliary_llm_client=rewrite,rewrite_review
@@ -968,7 +965,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     assert all(o['status']=='answered' for o in rewritten['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts==before_rewrite
     assert len(rewrite_review.authorization_requests) == len(rewrite_review.audit_requests) == 1
-    assert sum(bool(view.get('rewrite_material')) for view in rewrite.public_views) == 1
+    assert len(rewrite.public_views)==1 and bool(rewrite.public_views[0]['answer_materials'])
     assert rewrite.rewrite_text in rewritten['body'] and rewrite.rewrite_text not in answer['body']
     displayed_ids = {p['ref'] for p in rewritten['render_trace']
                      if p['kind'] == 'claim' and p['disposition'] == 'accepted'}

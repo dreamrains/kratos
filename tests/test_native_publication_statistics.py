@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import native_method_call, native_method_result
 """Native statistical methods, independent oracles, and method readiness."""
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -40,8 +41,8 @@ def _declared_delivery_gap(loop):
 @pytest.mark.parametrize("columns",["","x,y,weak,constant,sparse,category,missing"])
 def test_correlation_all_public_methods_preserve_full_matrix_and_undefined_cells(engine,method,columns):
     from data_agent.tools.registry import registry
-    loop,_=engine;frame=_correlation_frame();loop.context.workspace.add("orders",frame)
-    output=registry.execute("correlation_analysis",{"name":"orders","columns":columns,"method":method})
+    loop,_=engine;frame=_correlation_frame();persist_original_data(loop, "orders",frame)
+    output=native_method_result(loop, "correlation_analysis",{"name":"orders","columns":columns,"method":method})
     result=json.loads(output.summary)
     names=["x","y","weak","constant","sparse"]
     assert result["columns_analyzed"]==names
@@ -67,7 +68,7 @@ def test_correlation_dispatch_receipt_matrix_answer_and_reload_keep_metrics_and_
     from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
-    loop,_=engine;frame=_correlation_frame();loop.context.workspace.add("orders",frame)
+    loop,_=engine;frame=_correlation_frame();persist_original_data(loop, "orders",frame)
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     scope={"datasets":["orders"],"metrics":["x","weak","constant"],"parameters":{"correlation_method":method}}
@@ -94,7 +95,7 @@ def test_correlation_dispatch_receipt_matrix_answer_and_reload_keep_metrics_and_
 @pytest.mark.parametrize("fault",["method","metric","receipt_method","matrix_shape","coefficient_range"])
 def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_goal(engine,fault):
     from tests.test_r3_comparison_host_claims import _tamper
-    loop,cfg=engine;loop.context.workspace.add("orders",_correlation_frame())
+    loop,cfg=engine;persist_original_data(loop, "orders",_correlation_frame())
     scope={"datasets":["orders"],"metrics":["x","y"],"parameters":{"correlation_method":"spearman"}}
     _s1_register(loop,"交付原方法与原指标矩阵",[{"kind":"table","scope":scope}])
     args={"name":"orders","columns":"x,weak" if fault=="metric" else "x,y","method":"pearson" if fault=="method" else "spearman"}
@@ -111,16 +112,16 @@ def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_go
 def test_correlation_unknown_method_never_silently_becomes_pearson(engine):
     from data_agent.tools.eda import correlation_analysis
     loop,_=engine
-    result=json.loads(correlation_analysis("orders",method="unknown"))
-    assert result["error_type"]=="unsupported_correlation_method" and "correlation_matrix" not in result
+    result=json.loads(native_method_call(loop, 'correlation_analysis', "orders",method="unknown"))
+    assert result["error_type"]=="invalid_tool_arguments" and "correlation_matrix" not in result
 
 
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
 @pytest.mark.parametrize("values",[[1.0],[1.0,float("inf"),float("-inf"),float("nan")],[7.0,7.0]])
 def test_correlation_undefined_single_column_is_unknown_not_one(engine,method,values):
     from data_agent.tools.registry import registry
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":values}))
-    result=json.loads(registry.execute("correlation_analysis",{"name":"orders","columns":"x,x","method":method}).summary)
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":values}))
+    result=json.loads(native_method_result(loop, "correlation_analysis",{"name":"orders","columns":"x,x","method":method}).summary)
     assert result["columns_analyzed"]==["x"]
     assert result["correlation_matrix"]=={"x":{"x":None}}
     assert result["pairwise_counts"]["x"]["x"]==sum(pd.notna(x) and abs(x)!=float("inf") for x in values)
@@ -130,8 +131,8 @@ def test_correlation_undefined_single_column_is_unknown_not_one(engine,method,va
 @pytest.mark.parametrize("missing",[(0,0),(0,1),(1,0),(1,1)])
 def test_did_missing_cell_has_unknown_effect_and_no_inference_or_zero_imputation(engine,missing):
     from data_agent.tools.registry import registry
-    loop,_=engine;loop.context.workspace.add("orders",_did_frame(missing=missing))
-    result=json.loads(registry.execute("causal_analysis",{"name":"orders","treatment_col":"treat","outcome_col":"outcome","time_col":"period"}).summary)
+    loop,_=engine;persist_original_data(loop, "orders",_did_frame(missing=missing))
+    result=json.loads(native_method_result(loop, "causal_analysis",{"name":"orders","treatment_col":"treat","outcome_col":"outcome","time_col":"period"}).summary)
     assert result["status"]=="limited" and result["reason_code"]=="missing_did_cell"
     assert result["did_effect"] is None and result["ci_95"] is None and result["p_value"] is None
     assert result["cell_counts"][f"treatment={missing[0]}_period={missing[1]}"]==0
@@ -143,8 +144,8 @@ def test_did_missing_cell_has_unknown_effect_and_no_inference_or_zero_imputation
 def test_did_four_cell_point_estimate_and_independent_variance_oracle(engine,singleton):
     import math
     from data_agent.tools.registry import registry
-    loop,_=engine;loop.context.workspace.add("orders",_did_frame(singleton=singleton))
-    result=json.loads(registry.execute("causal_analysis",{"name":"orders","treatment_col":"treat","target_col":"outcome","time_col":"period"}).summary)
+    loop,_=engine;persist_original_data(loop, "orders",_did_frame(singleton=singleton))
+    result=json.loads(native_method_result(loop, "causal_analysis",{"name":"orders","treatment_col":"treat","target_col":"outcome","time_col":"period"}).summary)
     assert result["did_effect"]==4 and result["treatment_diff"]==5 and result["control_diff"]==1
     assert result["assumptions"]=={"parallel_trends":"unverified","independent_groups":"unverified"}
     assert "warning" not in result  # Baseline levels do not identify a pre-trend.
@@ -168,8 +169,8 @@ def test_did_rejects_inputs_that_do_not_represent_declared_binary_cells(engine,f
     if fault=="infinite_outcome":
         frame["outcome"]=frame["outcome"].astype(float);frame.loc[0,"outcome"]=float("inf")
     if fault=="conflicting_alias":args["target_col"]="treat"
-    loop.context.workspace.add("orders",frame)
-    result=json.loads(registry.execute("causal_analysis",args).summary)
+    persist_original_data(loop, "orders",frame)
+    result=json.loads(native_method_result(loop, "causal_analysis",args).summary)
     assert "error" in result and "did_effect" not in result
 
 
@@ -178,7 +179,7 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
-    loop,_=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons"))
+    loop,_=engine;persist_original_data(loop, "orders",_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons"))
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     scope={"datasets":["orders"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
@@ -207,7 +208,7 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
 @pytest.mark.parametrize("fault",["effect","p_value","variance","assumptions","metric","missing_effect","singleton_interval"])
 def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(engine,fault):
     from tests.test_r3_comparison_host_claims import _tamper
-    loop,cfg=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if fault=="missing_effect" else None,singleton=fault=="singleton_interval"))
+    loop,cfg=engine;persist_original_data(loop, "orders",_did_frame(missing=(1,1) if fault=="missing_effect" else None,singleton=fault=="singleton_interval"))
     scope={"datasets":["orders"],"metrics":["outcome"],"quantity":"value","parameters":{"causal_method":"did","causal_output":"effect"}}
     _s1_register(loop,"交付原DID点估计",[{"kind":"measurement","scope":scope}])
     rid,result=execute(loop,"causal_analysis",{"name":"orders","treatment_col":"treat","outcome_col":"outcome","time_col":"period"})
@@ -230,12 +231,12 @@ def test_method_capability_evidence_fields_exist_in_actual_result_and_contract(e
     from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
     loop,_=engine
     if tool=="correlation_analysis":
-        loop.context.workspace.add("orders",_correlation_frame());args={"name":"orders"}
+        persist_original_data(loop, "orders",_correlation_frame());args={"name":"orders"}
     elif tool=="compare_periods":
-        loop.context.workspace.add("orders",_periods_frame());args=_periods_args()
+        persist_original_data(loop, "orders",_periods_frame());args=_periods_args()
     else:
-        loop.context.workspace.add("orders",_did_frame());args={"name":"orders","treatment_col":"treat","outcome_col":"outcome","time_col":"period"}
-    result=json.loads(registry.execute(tool,args).summary);cap=registry.capability_for(tool)
+        persist_original_data(loop, "orders",_did_frame());args={"name":"orders","treatment_col":"treat","outcome_col":"outcome","time_col":"period"}
+    result=json.loads(native_method_result(loop, tool,args).summary);cap=registry.capability_for(tool)
     assert set(cap['evidence_fields'])<=set(result)
     assert cap['output_contract']==MINIMAL_PRODUCT_CONTRACTS[tool]
 
@@ -251,8 +252,8 @@ def test_ab_never_ignores_groups_changes_explicit_method_or_accepts_invalid_meas
     if fault in {"nonfinite","bad_metric"}:
         frame["amount"]=frame["amount"].astype(object);frame.loc[0,"amount"]=float("inf") if fault=="nonfinite" else "bad"
     if fault.startswith("paired_"):args.update(unit_col="unit",method="mannwhitneyu" if fault=="paired_u" else "chi2")
-    loop.context.workspace.add("orders",frame)
-    raw=ab_test(**args) if fault=="unknown_method" else registry.execute("ab_test",args).summary
+    persist_original_data(loop, "orders",frame)
+    raw=native_method_call(loop, 'ab_test', **args) if fault=="unknown_method" else native_method_result(loop, "ab_test",args).summary
     result=json.loads(raw)
     assert "error" in result and "test" not in result and "difference" not in result
 
@@ -260,8 +261,8 @@ def test_ab_never_ignores_groups_changes_explicit_method_or_accepts_invalid_meas
 @pytest.mark.parametrize("aggregation",["sum","mean"])
 def test_ab_unit_aggregation_precedes_independent_or_paired_design(engine,aggregation):
     from data_agent.tools.statistics import ab_test
-    loop,_=engine;loop.context.workspace.add("orders",_ab_frame("unpaired_units"))
-    result=json.loads(ab_test("orders","group","amount",method="ttest",unit_col="unit",unit_aggregation=aggregation))
+    loop,_=engine;persist_original_data(loop, "orders",_ab_frame("unpaired_units"))
+    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount",method="ttest",unit_col="unit",unit_aggregation=aggregation))
     assert result["design"]=="independent" and result["analysis_unit"]=="unit"
     assert result["groups"]["A"]["n"]==result["groups"]["B"]["n"]==2
     expected=4.5 if aggregation=="sum" else 3.5
@@ -272,8 +273,8 @@ def test_ab_unit_aggregation_precedes_independent_or_paired_design(engine,aggreg
 @pytest.mark.parametrize("case",["paired","one_pair","degenerate"])
 def test_ab_paired_or_degenerate_sample_does_not_fabricate_inference(engine,case):
     from data_agent.tools.statistics import ab_test
-    loop,_=engine;loop.context.workspace.add("orders",_ab_frame(case))
-    result=json.loads(ab_test("orders","group","amount",method="ttest",unit_col="unit" if case!="degenerate" else ""))
+    loop,_=engine;persist_original_data(loop, "orders",_ab_frame(case))
+    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount",method="ttest",unit_col="unit" if case!="degenerate" else ""))
     assert result["difference"]["absolute"]==({"paired":3,"one_pair":1,"degenerate":1}[case])
     json.dumps(result,allow_nan=False)
     if case=="paired":
@@ -297,8 +298,8 @@ def test_ab_each_public_method_has_independent_numeric_oracle_and_actual_method(
     from data_agent.tools.statistics import ab_test
     loop,_=engine;frame=_ab_frame()
     if method=="chi2":frame=pd.DataFrame({"group":["A"]*10+["B"]*10,"amount":[0]*8+[1]*2+[0]*2+[1]*8})
-    loop.context.workspace.add("orders",frame)
-    result=json.loads(ab_test("orders","group","amount",method=method))
+    persist_original_data(loop, "orders",frame)
+    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount",method=method))
     assert result["requested_method"]==method and result["design"]=="independent"
     assert result["metric_col"]=="amount" and result["test"]["p_value"] is not None
     if method in {"auto","ttest"}:
@@ -327,7 +328,7 @@ def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engi
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
-    loop,_=engine;loop.context.workspace.add("orders",_ab_frame(case))
+    loop,_=engine;persist_original_data(loop, "orders",_ab_frame(case))
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     params={"ab_method":"ttest"};scope={"datasets":["orders"],"metrics":["amount"]}
@@ -352,7 +353,7 @@ def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engi
 @pytest.mark.parametrize("fault",["metric","method","difference","p_value","degenerate_p","wrong_goal_method","wrong_goal_metric"])
 def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(engine,fault):
     from tests.test_r3_comparison_host_claims import _tamper
-    loop,cfg=engine;loop.context.workspace.add("orders",_ab_frame("degenerate" if fault=="degenerate_p" else "independent"))
+    loop,cfg=engine;persist_original_data(loop, "orders",_ab_frame("degenerate" if fault=="degenerate_p" else "independent"))
     scope={"datasets":["orders"],"metrics":["cost" if fault=="wrong_goal_metric" else "amount"],"quantity":"difference","parameters":{"ab_method":"mannwhitneyu" if fault=="wrong_goal_method" else "ttest","ab_output":"difference"}}
     _s1_register(loop,"交付指定指标和方法的A/B差值",[{"kind":"measurement","scope":scope}])
     rid,result=execute(loop,"ab_test",{"name":"orders","group_col":"group","metric_col":"amount","method":"ttest"})
@@ -369,8 +370,8 @@ def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(en
 @pytest.mark.parametrize("values",[[1,2,4,5],[1,1,2,2],[1,1,1,1]])
 def test_ab_auto_unassessed_normality_uses_existing_rank_test_without_inventing_assumptions(engine,values):
     from data_agent.tools.statistics import ab_test
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","A","B","B"],"amount":values}))
-    result=json.loads(ab_test("orders","group","amount"))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"group":["A","A","B","B"],"amount":values}))
+    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount"))
     assert result["method"]=="mannwhitneyu" and result["requested_method"]=="auto"
     assert all(row["status"]=="unassessed" and row["p_value"] is None for row in result["normality"].values())
     assert "不足" in result["selection_reason"] and result["test"]["p_value"] is not None
@@ -387,8 +388,8 @@ def test_ab_auto_unassessed_normality_uses_existing_rank_test_without_inventing_
 ])
 def test_distribution_degenerate_and_finite_ranges_keep_each_actual_column(engine,values,mean,std,skew,kurt,reason):
     from data_agent.tools.eda import distribution_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
-    raw=distribution_analysis("orders","amount");result=json.loads(raw)
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
+    raw=native_method_call(loop, 'distribution_analysis', "orders","amount");result=json.loads(raw)
     json.loads(raw,parse_constant=lambda value:pytest.fail("nonfinite JSON "+value))
     row=result["amount"]
     assert (row["mean"],row["std"],row["skewness"],row["kurtosis"])==(mean,std,skew,kurt)
@@ -405,15 +406,15 @@ def test_distribution_degenerate_and_finite_ranges_keep_each_actual_column(engin
 @pytest.mark.parametrize("columns",["missing","amount,amount","text","amount,text"])
 def test_distribution_explicit_invalid_column_selection_is_rejected_as_a_whole(engine,columns):
     from data_agent.tools.eda import distribution_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,2.],"text":["a","b"]}))
-    result=json.loads(distribution_analysis("orders",columns))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[1.,2.],"text":["a","b"]}))
+    result=json.loads(native_method_call(loop, 'distribution_analysis', "orders",columns))
     assert result["error_type"]=="invalid_parameter" and "amount" not in result
 
 
 def test_distribution_shapiro_upper_bound_remains_unassessed_with_descriptive_values(engine):
     from data_agent.tools.eda import distribution_analysis
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":range(5000)}))
-    row=json.loads(distribution_analysis("orders","amount"))["amount"]
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":range(5000)}))
+    row=json.loads(native_method_call(loop, 'distribution_analysis', "orders","amount"))["amount"]
     assert row["count"]==5000 and row["mean"]==2499.5 and row["normality_test"]["reason"]=="sample_limit"
     assert row["normality_test"]["p_value"] is None
 
@@ -421,7 +422,7 @@ def test_distribution_shapiro_upper_bound_remains_unassessed_with_descriptive_va
 @pytest.mark.parametrize("case,expected,partial",[("single",7.,False),("missing",None,True),("nonfinite",2.,True)])
 def test_distribution_actual_mean_keeps_unknown_or_excluded_scope_in_original_goal(engine,case,expected,partial):
     loop,_=engine;values={"single":[7.],"missing":[None,None],"nonfinite":[1.,float("inf"),3.]}[case]
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
+    persist_original_data(loop, "orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
     _s1_register(loop,"交付amount均值",[{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}])
     rid,result=execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"})
     host=component_snapshot(loop).as_dict();req=host["requirements"][0]
@@ -436,7 +437,7 @@ def test_distribution_closed_adapter_rejects_scope_or_inference_tampering(engine
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,2.,3.,4.]}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[1.,2.,3.,4.]}))
     rid,result=execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"});original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,result,binding=original(**kw)
@@ -462,7 +463,7 @@ def test_distribution_closed_adapter_rejects_scope_or_inference_tampering(engine
 @pytest.mark.parametrize("values,expected",[([1.,2.,3.,4.],[1.,1.75,2.5,3.25,4.]),([7.],[7.]*5),([None,None],[None]*5)])
 def test_distribution_promised_five_number_summary_has_linear_quantiles_and_original_claims(engine,values,expected):
     from data_agent.agent.publication.native import resolve_native_products
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
     rid,result=execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"});row=result["amount"]
     assert row["quantile_interpolation"]=="linear"
     keys=["min","25%","50%","75%","max"]
@@ -477,16 +478,16 @@ def test_distribution_promised_five_number_summary_has_linear_quantiles_and_orig
 @pytest.mark.parametrize("args",[{"features":"amount,x"},{"features":"x,x"},{"features":"missing"},{"unit_col":"absent"},{"time_col":"absent"}])
 def test_factor_explicit_leakage_duplicate_missing_columns_refuse(engine,args):
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_factor_frame())
-    kw=_factor_args();kw.update(args);raw=attribution_analysis(**kw)
+    loop,_=engine;persist_original_data(loop, "orders",_factor_frame())
+    kw=_factor_args();kw.update(args);raw=native_method_call(loop, 'attribution_analysis', **kw)
     assert "error" in json.loads(raw),raw
 
 
 @pytest.mark.parametrize("case",["constant","short","collinear"])
 def test_factor_undefined_inference_is_strict_unknown_with_specific_gap(engine,case):
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_factor_frame(case))
-    raw=attribution_analysis(**_factor_args());r=json.loads(raw,parse_constant=lambda v:(_ for _ in ()).throw(ValueError(v)))
+    loop,_=engine;persist_original_data(loop, "orders",_factor_frame(case))
+    raw=native_method_call(loop, 'attribution_analysis', **_factor_args());r=json.loads(raw,parse_constant=lambda v:(_ for _ in ()).throw(ValueError(v)))
     assert r["status"]=="limited" and r["completion_gaps"] and r["claim_ceiling"]=="associational"
     if case=="constant":
         assert r["reason_code"]=="constant_target"
@@ -498,8 +499,8 @@ def test_factor_original_ols_hc3_holm_vif_has_independent_balanced_oracle(engine
     import math
     from scipy.stats import norm
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;loop.context.workspace.add("orders",_factor_frame())
-    r=json.loads(attribution_analysis(**_factor_args()));rows={v["feature"]:v for v in r["estimates"]}
+    loop,_=engine;persist_original_data(loop, "orders",_factor_frame())
+    r=json.loads(native_method_call(loop, 'attribution_analysis', **_factor_args()));rows={v["feature"]:v for v in r["estimates"]}
     # Orthogonal balanced design: standardized beta=[2,3]/sqrt(14), HC3 variance=(16/13)^2/(16*14).
     se=1/(math.sqrt(16*14)*(1-3/16));critical=norm.ppf(.975)
     for col,beta in {"x":2/math.sqrt(14),"z":3/math.sqrt(14)}.items():
@@ -512,8 +513,8 @@ def test_factor_original_ols_hc3_holm_vif_has_independent_balanced_oracle(engine
 
 def test_factor_real_complete_cases_excluded_features_and_scope_metadata(engine):
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;frame=_factor_frame("scope");frame["constant"]=1.;frame["text"]="unknown";loop.context.workspace.add("orders",frame)
-    r=json.loads(attribution_analysis(**dict(_factor_args(unit_col="unit",time_col="time"),features="x,z,constant,text")))
+    loop,_=engine;frame=_factor_frame("scope");frame["constant"]=1.;frame["text"]="unknown";persist_original_data(loop, "orders",frame)
+    r=json.loads(native_method_call(loop, 'attribution_analysis', **dict(_factor_args(unit_col="unit",time_col="time"),features="x,z,constant,text")))
     assert r["excluded_features"]=={"constant":"constant_or_non_numeric","text":"constant_or_non_numeric"}
     assert r["observation"]["effective_rows"]==16
     assert r["unit_observation"]["missing_rows"]==1 and r["unit_observation"]["distinct_units"]==8 and r["unit_observation"]["repeated_units"]==7
@@ -524,8 +525,8 @@ def test_factor_real_complete_cases_excluded_features_and_scope_metadata(engine)
 
 def test_factor_joint_exclusions_are_disclosed_without_changing_numeric_coercion(engine):
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;frame=_factor_frame();frame["z"]=frame.z.astype(object);frame.loc[0,"x"]=None;frame.loc[1,"amount"]=float("inf");frame.loc[2,"z"]="bad";loop.context.workspace.add("orders",frame)
-    r=json.loads(attribution_analysis(**_factor_args()))
+    loop,_=engine;frame=_factor_frame();frame["z"]=frame.z.astype(object);frame.loc[0,"x"]=None;frame.loc[1,"amount"]=float("inf");frame.loc[2,"z"]="bad";persist_original_data(loop, "orders",frame)
+    r=json.loads(native_method_call(loop, 'attribution_analysis', **_factor_args()))
     assert r["observation"]["source_rows"]==16 and r["observation"]["effective_rows"]==13 and r["observation"]["excluded_rows"]==3
     assert r["observation"]["columns"]["x"]["missing_rows"]==1 and r["observation"]["columns"]["amount"]["nonfinite_rows"]==1 and r["observation"]["columns"]["z"]["non_numeric_rows"]==1
     assert r["completion_gaps"]
@@ -536,7 +537,7 @@ def test_factor_closed_adapter_rejects_forged_inference_scope_or_method(engine,m
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine;loop.context.workspace.add("orders",_factor_frame())
+    loop,_=engine;persist_original_data(loop, "orders",_factor_frame())
     rid,_=execute(loop,"attribution_analysis",_factor_args(unit_col="unit",time_col="time"));original=native.load_receipt_result;mutations=[]
     def changed(**kw):
         context,receipt,r,binding=original(**kw)
@@ -569,7 +570,7 @@ def test_factor_exact_dispatch_and_business_parameters(engine,tmp_path,fault):
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record
-    loop,_=engine;loop.context.workspace.add("orders",_factor_frame())
+    loop,_=engine;persist_original_data(loop, "orders",_factor_frame())
     params={"factor_features":["x","z"],"factor_unit_col":"unit","factor_time_col":"time","factor_output":"estimates"}
     if fault=="features":params["factor_features"]=["x"]
     if fault=="unit":params["factor_unit_col"]=""
@@ -629,21 +630,21 @@ def test_factor_exact_dispatch_and_business_parameters(engine,tmp_path,fault):
 
 def test_factor_auto_features_and_original_ratio_identity_exclusion_remain_explicit(engine):
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;frame=_factor_frame();loop.context.workspace.add("orders",frame)
-    r=json.loads(attribution_analysis("orders","amount",unit_col="unit",time_col="time"))
+    loop,_=engine;frame=_factor_frame();persist_original_data(loop, "orders",frame)
+    r=json.loads(native_method_call(loop, 'attribution_analysis', "orders","amount",unit_col="unit",time_col="time"))
     assert r["parameters"]["features"]==["x","z","noise"] and r["parameters"]["target"]=="amount"
     assert len(r["bivariate_associations"])==3
     frame=pd.DataFrame({"events":[float(i*i+1) for i in range(1,17)],"users":[float(i) for i in range(1,17)]});frame["ratio"]=frame.events/frame.users
-    loop.context.workspace.add("orders",frame)
-    r=json.loads(attribution_analysis("orders","ratio",features="events,users"))
+    persist_original_data(loop, "orders",frame)
+    r=json.loads(native_method_call(loop, 'attribution_analysis', "orders","ratio",features="events,users"))
     assert r["excluded_features"]["events"]=="mathematical_identity_with_target" and r["completion_gaps"]
     assert r["observation"]["effective_rows"]==16 and r["observation"]["columns"]["events"]["used_for_filter"] is False
 
 
 def test_factor_features_constant_after_joint_filter_do_not_create_nan_design(engine):
     from data_agent.tools.ml import attribution_analysis
-    loop,_=engine;frame=_factor_frame();frame.loc[frame.x<0,"z"]=None;loop.context.workspace.add("orders",frame)
-    r=json.loads(attribution_analysis(**_factor_args()),parse_constant=lambda v:(_ for _ in ()).throw(ValueError(v)))
+    loop,_=engine;frame=_factor_frame();frame.loc[frame.x<0,"z"]=None;persist_original_data(loop, "orders",frame)
+    r=json.loads(native_method_call(loop, 'attribution_analysis', **_factor_args()),parse_constant=lambda v:(_ for _ in ()).throw(ValueError(v)))
     assert r["excluded_features"]["x"]=="constant_after_complete_case_filter"
     assert r["observation"]["effective_rows"]==8 and r["observation"]["excluded_rows"]==8
     assert all(row["feature"]!="x" for row in r["estimates"])
@@ -655,8 +656,8 @@ def test_diagnostic_does_not_assert_method_readiness_or_block_independent_column
     from data_agent.tools.registry import registry
     loop,_=engine
     frame=pd.DataFrame({"amount":pd.Series(dtype="float64")}) if case=="empty" else pd.DataFrame({"amount":[1.,float("inf"),3.]}) if case=="infinite" else pd.DataFrame({"amount":[10.,20.,30.],"unused":[None]*3})
-    loop.context.workspace.add("orders",frame)
-    result=json.loads(registry.execute(tool,{"name":"orders"}).summary)
+    persist_original_data(loop, "orders",frame)
+    result=json.loads(native_method_result(loop, tool,{"name":"orders"}).summary)
     assert result["readiness" if tool=="quick_profile" else "overall"]==("blocked" if case=="empty" else "ready_with_warnings"),result
     assert result["method_preconditions_verified"] is False
     if case=="infinite":assert result["column_diagnostics"]["amount"]["nonfinite_count"]==1
@@ -665,10 +666,13 @@ def test_diagnostic_does_not_assert_method_readiness_or_block_independent_column
 
 def test_quick_profile_same_shape_new_version_does_not_reuse_old_missingness(engine):
     from data_agent.tools.registry import registry
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,2.,3.]}))
-    first=json.loads(registry.execute("quick_profile",{"name":"orders"}).summary)
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None,None]}))
-    second=json.loads(registry.execute("quick_profile",{"name":"orders"}).summary)
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[1.,2.,3.]}))
+    first=json.loads(native_method_result(loop, "quick_profile",{"name":"orders"}).summary)
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[1.,None,None]}))
+    native_operation_request(loop,'核对当前新版orders的缺失情况。',['quick_profile'])
+    second=json.loads(native_method_result(loop, "quick_profile",{"name":"orders"}).summary)
     assert second["columns"][0]["missing_pct"]==pytest.approx(66.67)
     assert second!=first
 
@@ -676,8 +680,8 @@ def test_quick_profile_same_shape_new_version_does_not_reuse_old_missingness(eng
 @pytest.mark.parametrize("compact",[False,True])
 def test_quick_profile_quality_counts_all_missing_columns_not_only_threshold_failures(engine,compact):
     from data_agent.tools.registry import registry
-    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,2.,3.,None]}))
-    result=json.loads(registry.execute("quick_profile",{"name":"orders","compact":compact}).summary)
+    loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[1.,2.,3.,None]}))
+    result=json.loads(native_method_result(loop, "quick_profile",{"name":"orders","compact":compact}).summary)
     assert result["quality"]["missing"]==1,result
 
 

@@ -370,11 +370,11 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
                     return authorization_response(doc,permitted=(),history_answer_id=latest_ref['answer_id'])
                 if not is_publication_review(system):
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                    if not view.get('rewrite_material'):
-                        slot,=[slot for slot,aid in view['answer_slots'].items() if aid==latest_ref['answer_id']]
-                        return Response(tool_calls=[ToolCall('latest-book-rewrite','rewrite_answer',
-                            {'source_answer':slot,'audience':'plain','scope':'turn'})])
-                    assert view['rewrite_material']['answer_id']==latest_ref['answer_id']
+                    from tests.support.rewrite_author import rewrite_response, supplied_material
+                    slot,=[slot for slot,aid in view['answer_slots'].items() if aid==latest_ref['answer_id']]
+                    assert supplied_material(view,messages,slot)['answer_id']==latest_ref['answer_id']
+                    return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
+                                            content=[],call_id='latest-book-rewrite')
                 return super().chat(messages,system=system,tools=tools,**kwargs)
         loop.client=loop.auxiliary_llm_client=LatestBookRewrite()
         declare_review_original(loop,original='保留原口径与结果，将最新账本答复改写为简述，不新增计算。')

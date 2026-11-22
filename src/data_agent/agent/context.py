@@ -392,7 +392,6 @@ del _execution_scope_bootstrap
 @dataclass(slots=True, weakref_slot=True, eq=False, init=False)
 class AgentContext:
     active_tool_groups: set[str] = field(default_factory=lambda: {"core"})
-    executed_tools: set[str] = field(default_factory=set)
     analysis_state: object | None = None
     turn_state: object | None = None
     turn_receipt_ids: list[str] = field(default_factory=list)
@@ -414,7 +413,6 @@ class AgentContext:
         owning loop resets receipts explicitly at the start of a new turn.
         """
         self.active_tool_groups = {"core"}
-        self.executed_tools.clear()
         self.turn_state = None
 
     def reset_tool_groups(self) -> None:
@@ -425,7 +423,6 @@ class AgentContext:
         budget guard (P7-L3/B06).  Use the narrower reset for routing.
         """
         self.active_tool_groups = {"core"}
-        self.executed_tools.clear()
 
 def _create_agent_context_type(
     cls,
@@ -443,7 +440,6 @@ def _create_agent_context_type(
         project_name: Optional[str] = None,
         workspace: object | None = None,
         active_tool_groups: set[str] | None = None,
-        executed_tools: set[str] | None = None,
         analysis_state: object | None = None,
         turn_state: object | None = None,
         turn_receipt_ids: list[str] | None = None,
@@ -456,7 +452,6 @@ def _create_agent_context_type(
     ) -> None:
         identity_operation(self, "initialize", session_id, project_name)
         object.__setattr__(self, "active_tool_groups", {"core"} if active_tool_groups is None else active_tool_groups)
-        object.__setattr__(self, "executed_tools", set() if executed_tools is None else executed_tools)
         object.__setattr__(self, "analysis_state", analysis_state)
         object.__setattr__(self, "turn_state", turn_state)
         object.__setattr__(self, "turn_receipt_ids", [] if turn_receipt_ids is None else list(turn_receipt_ids))

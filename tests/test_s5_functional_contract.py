@@ -106,21 +106,18 @@ def test_located_tool_issue_keeps_public_results_and_global_fault_still_stops(or
     assert private in loop.messages[-1]['content']
 
 
-def test_timeout_and_legacy_json_share_one_typed_result_and_do_not_acquire_success():
+def test_timeout_and_error_result_do_not_acquire_a_success():
     import time
-    from data_agent.tools.registry import ToolResult,ToolRegistry
+    import pytest
+    from data_agent.tools.registry import ToolResult,ToolRegistry,ToolTimeoutError
     result=ToolResult(summary='{"error":"column text is not a policy"}')
     assert result.is_error and result.data['recoverability']=='stop'
-    registry=ToolRegistry();registry.add('slow','closed timeout',lambda:time.sleep(.02))
-    registry.set_timeout('slow',.001)
-    timeout=registry.execute('slow',{})
-    assert timeout.is_error and timeout.data['code']=='tool_timeout' and timeout.data['recoverability']=='stop'
-    assert not registry._get_executed_tools()
-    registry.add('bad_result','not successful',lambda:ToolResult(summary='{"error":"closed failure"}'))
-    seen=[]
-    registry.add('dependent','requires actual success',lambda:seen.append(True),requires=['bad_result'])
-    assert registry.execute('bad_result',{}).is_error
-    assert registry.execute('dependent',{}).data['code']=='tool_prerequisite' and not seen
+    # The scheduler's actual timeout remains, without registering a retired
+    # dynamic tool or manufacturing a name-only dependency success.
+    registry=ToolRegistry()
+    with pytest.raises(ToolTimeoutError):
+        registry._run_with_timeout(lambda:time.sleep(.02),{},.001)
+    assert not hasattr(registry,'_executed_tools') and not hasattr(registry,'add')
 
 
 def test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registration(original_request):

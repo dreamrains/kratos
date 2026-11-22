@@ -394,7 +394,7 @@ EXECUTION_DOMAINS = {
 
 
 class ToolDefinition:
-    __slots__ = ("name", "description", "func", "parameters", "origin", "recovery_hint", "requires", "capability", "declare", "input_fields")
+    __slots__ = ("name", "description", "func", "parameters", "origin", "recovery_hint", "capability", "declare", "input_fields")
 
     def __init__(
         self,
@@ -404,7 +404,6 @@ class ToolDefinition:
         parameters: dict,
         origin: str = "native",
         recovery_hint: str = "",
-        requires: list[str] | None = None,
         capability: ToolCapability | dict[str, Any] | None = None,
     ):
         self.name = name
@@ -413,7 +412,6 @@ class ToolDefinition:
         self.parameters = parameters
         self.origin = origin
         self.recovery_hint = recovery_hint
-        self.requires = requires or []
         self.capability = ToolCapability.from_dict(capability) if isinstance(capability, dict) else capability
         self.declare = None
         self.input_fields = None
@@ -573,7 +571,6 @@ class ToolRegistry:
         # Middleware hooks
         self._before_hooks: list[Callable] = []
         self._after_hooks: list[Callable] = []
-        self._executed_tools: set[str] = set()
         self._capabilities: dict[str, ToolCapability] = {}
 
     def _ensure_discovered(self) -> None:
@@ -603,9 +600,6 @@ class ToolRegistry:
         """激活指定的工具分组。"""
         self._get_active_groups().update(groups - {"core"})
 
-    def activate_groups_for_text(self, text: str) -> set[str]:
-        """Fence the former keyword-based group activation."""
-        raise RuntimeError("Tool routing was retired. Use the current Registry offer and admission.")
 
     def reset_groups(self) -> None:
         """重置活跃工具分组为默认状态（仅 core）。应在每轮 turn 开始时调用。
@@ -618,7 +612,6 @@ class ToolRegistry:
             ctx.reset_tool_groups()
             return
         self._active_groups = {"core"}
-        self._executed_tools.clear()
 
     def _current_context(self):
         try:
@@ -633,11 +626,6 @@ class ToolRegistry:
             return ctx.active_tool_groups
         return self._active_groups
 
-    def _get_executed_tools(self) -> set[str]:
-        ctx = self._current_context()
-        if ctx is not None:
-            return ctx.executed_tools
-        return self._executed_tools
 
     def _active_tool_names(self) -> set[str]:
         """获取当前活跃的所有工具名称。"""
@@ -681,7 +669,6 @@ class ToolRegistry:
         parameters: Optional[dict] = None,
         schema_overrides: Optional[dict[str, dict]] = None,
         recovery_hint: Optional[str] = None,
-        requires: Optional[list[str]] = None,
         capability: ToolCapability | dict[str, Any] | None = None,
         output_contract: dict[str, Any] | None = None,
         declare: Callable | None = None,
@@ -692,7 +679,6 @@ class ToolRegistry:
         schema_overrides: 可选的参数增强，格式 {"param_name": {"description": "...", "enum": [...]}}
         仅在未手动提供 parameters 时生效，会 merge 到自动生成的 schema 中。
         recovery_hint: 可选的工具自定义错误恢复提示。
-        requires: 可选的前置条件，列出必须先执行的工具名。
         """
 
         def decorator(func: Callable) -> Callable:
@@ -731,7 +717,6 @@ class ToolRegistry:
                 parameters=tool_params,
                 origin="native",
                 recovery_hint=recovery_hint or "",
-                requires=requires or [],
                 capability=capability or DEFAULT_TOOL_CAPABILITIES.get(tool_name),
             )
             self._tools[tool_name].declare = declare
@@ -747,31 +732,6 @@ class ToolRegistry:
 
         return decorator
 
-    def add(
-        self,
-        name: str,
-        description: str,
-        func: Callable,
-        parameters: Optional[dict] = None,
-        origin: str = "native",
-        recovery_hint: str = "",
-        requires: Optional[list[str]] = None,
-        capability: ToolCapability | dict[str, Any] | None = None,
-    ):
-        """直接注册一个工具函数。"""
-        tool_params = parameters or _build_schema(func)
-        self._tools[name] = ToolDefinition(
-            name=name,
-            description=description,
-            func=func,
-            parameters=tool_params,
-            origin=origin,
-            recovery_hint=recovery_hint,
-            requires=requires or [],
-            capability=capability or DEFAULT_TOOL_CAPABILITIES.get(name),
-        )
-        if self._tools[name].capability is not None:
-            self._capabilities[name] = self._tools[name].capability
 
     def set_capability(self, tool_name: str, capability: ToolCapability | dict[str, Any]) -> None:
         cap = ToolCapability.from_dict(capability) if isinstance(capability, dict) else capability
@@ -828,10 +788,23 @@ class ToolRegistry:
             admission = getattr(loop, '_native_admission_state', None)
             dispatch = admission[2] if admission and len(admission) == 3 and admission[0] is frame else None
             definition = self.get(name)
-            if (not isinstance(dispatch, dict) or dispatch.get('method') != name
-                    or not dispatch.get('execution_binding_ref')
-                    or definition.effective_arguments(dispatch.get('method_parameters', {})) != definition.effective_arguments(params)):
+            try:
+                matched=(isinstance(dispatch,dict) and dispatch.get('method')==name
+                    and dispatch.get('execution_binding_ref')
+                    and definition.effective_arguments(dispatch.get('method_parameters',{}))==definition.effective_arguments(params))
+            except (TypeError,ValueError,KeyError):
+                matched=False
+            if not matched:
                 raise ContractError('execution_dispatch_binding', '实际执行须消费本次请求已保存的准确派发原件。')
+            # Reuse the receipt owner's exact original reader before producer
+            # effects too; a mutable in-memory ref alone is not a dispatch.
+            from data_agent.agent.publication.facts import load_execution_binding
+            try:
+                load_execution_binding(loop.context,{**dispatch,'tool_name':name,
+                    'arguments':dispatch['method_parameters']})
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                if isinstance(exc,ContractError):raise
+                raise ContractError('execution_dispatch_binding','实际派发原件不能读取或核定。') from exc
 
     def execute(self, name: str, params: dict[str, Any]) -> ToolResult:
         """执行指定工具，返回 ToolResult。带前置条件检查、超时保护和中间件钩子。"""
@@ -857,22 +830,6 @@ class ToolRegistry:
 
         self._require_current_call(name, params)
 
-        # 前置条件检查
-        if tool.requires:
-            executed = self._get_executed_tools()
-            missing = [r for r in tool.requires if r not in executed]
-            if missing:
-                return ToolResult(
-                    summary=json.dumps({
-                        "error": f"前置条件未满足: 需要先执行 {missing}",
-                        "error_type": "tool_prerequisite", "phase": "admission",
-                        "fault_scope": "call", "recoverability": "correct_proposal",
-                        "requires": tool.requires,
-                        "missing": missing,
-                    }, ensure_ascii=False),
-                    suggested_next=missing[0],
-                )
-
         # Before hooks
         for hook in self._before_hooks:
             try:
@@ -891,8 +848,6 @@ class ToolRegistry:
                 result = tool.func(**params)
 
             tool_result = _to_tool_result(result)
-            if not tool_result.is_error:
-                self._get_executed_tools().add(name)
 
         except ToolTimeoutError:
             tool_result = ToolResult(

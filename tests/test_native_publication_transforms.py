@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.publication_inputs import persist_original_data,read_original_frame
 from tests.support.source_units import external_source_write
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
@@ -50,7 +51,7 @@ def test_cleaning_actual_filled_and_remaining_counts_match_created_object(engine
     from data_agent.tools.data_clean import clean_data
     loop,_=engine;frame=pd.DataFrame({"amount":[1.,None],"text":["a",None]})
     persist_original_data(loop,"orders",frame)
-    result=json.loads(clean_data("orders",missing_strategy=strategy,fill_value="0"))
+    result=json.loads(native_method_call(loop, 'clean_data', "orders",missing_strategy=strategy,fill_value="0"))
     actual=read_original_frame(loop,result["dataset"])
     report=result["missing_handling"]
     assert report["strategy"]==strategy and [r["column"] for r in report["columns"]]==list(frame.columns)
@@ -66,7 +67,7 @@ def test_cleaning_actual_filled_and_remaining_counts_match_created_object(engine
 def test_cleaning_all_missing_column_remains_unknown_without_false_filled(engine,strategy):
     from data_agent.tools.data_clean import clean_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"amount":[float("nan")]*2}))
-    result=json.loads(clean_data("orders",missing_strategy=strategy))
+    result=json.loads(native_method_call(loop, 'clean_data', "orders",missing_strategy=strategy))
     assert result["missing_handling"]["filled"]==0 and result["missing_handling"]["remaining"]==2
     assert result["status"]=="partial" and result["missing_handling"]["columns"][0]["reason"]
 
@@ -154,7 +155,7 @@ def test_cleaning_nullable_integer_fraction_does_not_round_or_change_strategy(en
     from data_agent.tools.data_clean import clean_data
     loop,_=engine;frame=pd.DataFrame({"amount":pd.Series([1,2,None],dtype="Int64")})
     persist_original_data(loop,"orders",frame)
-    result=json.loads(clean_data("orders",missing_strategy="fill_mean"))
+    result=json.loads(native_method_call(loop, 'clean_data', "orders",missing_strategy="fill_mean"))
     assert result["status"]=="partial" and result["missing_handling"]["filled"]==0
     assert "原列类型" in result["missing_handling"]["columns"][0]["reason"]
     assert read_original_frame(loop,result["dataset"]).equals(frame)
@@ -180,7 +181,7 @@ def test_cleaning_iqr_modes_preserve_original_algorithm_and_truthful_rows(engine
     from data_agent.tools.data_clean import clean_data
     loop,_=engine;frame=pd.DataFrame({"amount":[1.,2.,3.,4.,100.]})
     persist_original_data(loop,"orders",frame)
-    result=json.loads(clean_data("orders",outlier_strategy=strategy))
+    result=json.loads(native_method_call(loop, 'clean_data', "orders",outlier_strategy=strategy))
     actual=read_original_frame(loop,result["dataset"])["amount"].tolist()
     assert actual==([1.,2.,3.,4.,7.] if strategy=="cap" else [1.,2.,3.,4.] if strategy=="drop" else frame["amount"].tolist())
     assert result["rows_removed"]==(1 if strategy=="drop" else 0) and result["status"]=="complete"
@@ -190,7 +191,7 @@ def test_cleaning_iqr_modes_preserve_original_algorithm_and_truthful_rows(engine
 def test_cleaning_selected_scope_excludes_unrequested_missing_column(engine):
     from data_agent.tools.data_clean import clean_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
-    result=json.loads(clean_data("orders",columns="amount",missing_strategy="fill_mean"))
+    result=json.loads(native_method_call(loop, 'clean_data', "orders",columns="amount",missing_strategy="fill_mean"))
     assert result["status"]=="complete" and result["missing_handling"]["remaining"]==0
     assert result["missing_handling"]["filled"]==1 and read_original_frame(loop,result["dataset"])["text"].isna().sum()==1
 
@@ -212,7 +213,7 @@ def test_type_conversion_actual_values_and_audit_preserve_original_bad_value_pol
     # nullable integer keeps the valid calendar code intact for this native format.
     frame=pd.DataFrame({"value":pd.Series(values,dtype="Int64") if kind=="date_int_to_datetime" else values})
     persist_original_data(loop,"orders",frame)
-    result=json.loads(apply_type_conversion("orders",column="value",target_type=kind))
+    result=json.loads(native_method_call(loop, 'apply_type_conversion', "orders",column="value",target_type=kind))
     actual=read_original_frame(loop,result["dataset"])["value"]
     if "datetime" in kind:
         actual=[v.strftime("%Y-%m-%d") if pd.notna(v) else None for v in actual]
@@ -274,17 +275,17 @@ def test_transform_structured_arguments_follow_public_priority_including_explici
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"key":[1,2],"amount":[10.,20.]}))
     if case=="filter":
-        result=json.loads(transform_data("orders","filter",params='{"condition":"amount > 0"}',condition="amount > 10"))
+        result=json.loads(native_method_call(loop, 'transform_data', "orders","filter",params='{"condition":"amount > 0"}',condition="amount > 10"))
         assert read_original_frame(loop,result["dataset"])["amount"].tolist()==[20.]
     elif case=="sort":
-        result=json.loads(transform_data("orders","sort",params='{"by":["amount"],"ascending":false}',ascending=True))
+        result=json.loads(native_method_call(loop, 'transform_data', "orders","sort",params='{"by":["amount"],"ascending":false}',ascending=True))
         assert read_original_frame(loop,result["dataset"])["amount"].tolist()==[10.,20.]
     elif case=="aggregate":
-        result=json.loads(transform_data("orders","group_aggregate",params='{"group_by":["key"],"agg":{"amount":"sum"}}',group_by=["key"],aggregations=[{"column":"amount","functions":["mean"]}]))
+        result=json.loads(native_method_call(loop, 'transform_data', "orders","group_aggregate",params='{"group_by":["key"],"agg":{"amount":"sum"}}',group_by=["key"],aggregations=[{"column":"amount","functions":["mean"]}]))
         assert "amount_mean" in result["columns"] and "amount_sum" not in result["columns"]
     else:
         persist_original_data(loop,"second",pd.DataFrame({"key":[2,3],"extra":[100,200]}))
-        result=json.loads(transform_data("orders","merge",params='{"other_name":"second","on":"key","how":"outer"}',merge_how="inner"))
+        result=json.loads(native_method_call(loop, 'transform_data', "orders","merge",params='{"other_name":"second","on":"key","how":"outer"}',merge_how="inner"))
         assert result["rows"]==1
 
 
@@ -294,7 +295,7 @@ def test_transform_merge_all_methods_keep_both_actual_parent_versions(engine,how
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"key":[1,2],"amount":[10.,20.]}))
     persist_original_data(loop,"second",pd.DataFrame({"key":[2,3],"extra":[100,200]}))
     expected=[loop.context.workspace._publication_data_identity(n)["version_id"] for n in ["orders","second"]]
-    result=json.loads(transform_data("orders","merge",other_name="second",merge_on="key",merge_how=how))
+    result=json.loads(native_method_call(loop, 'transform_data', "orders","merge",other_name="second",merge_on="key",merge_how=how))
     assert result["rows"]==rows
     assert loop.context.workspace._publication_data_identity(result["dataset"])["parent_version_ids"]==expected
 
@@ -351,13 +352,13 @@ def test_transform_remaining_modes_have_actual_operation_effect_and_original_val
 def test_transform_invalid_legacy_json_is_structured_failure_without_new_object(engine,raw):
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;before=loop.context.workspace.list_datasets()
-    result=json.loads(transform_data("orders","filter",params=raw))
+    result=json.loads(native_method_call(loop, 'transform_data', "orders","filter",params=raw))
     assert result["error_type"]=="invalid_parameter" and loop.context.workspace.list_datasets()==before
 
 
 def test_transform_self_merge_records_one_actual_source_identity(engine):
     from data_agent.tools.data_transform import transform_data
-    loop,_=engine;result=json.loads(transform_data("orders","merge",other_name="orders",merge_on="day"))
+    loop,_=engine;result=json.loads(native_method_call(loop, 'transform_data', "orders","merge",other_name="orders",merge_on="day"))
     assert loop.context.workspace._publication_data_identity(result["dataset"])["parent_version_ids"]==[loop.context.workspace._publication_data_identity("orders")["version_id"]]
 
 
@@ -385,8 +386,8 @@ def test_transform_facts_and_effect_use_same_closed_source_and_parameter_validat
 def test_transform_legacy_count_and_size_match_structured_nonmissing_or_rows(engine,method,expected):
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","A","B","B","C"],"amount":[1.,None,None,None,100.]}))
-    old=json.loads(transform_data("orders","group_aggregate",params=json.dumps({"group_by":["group"],"agg_func":method,"agg_col":"amount"})))
-    new=json.loads(transform_data("orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
+    old=json.loads(native_method_call(loop, 'transform_data', "orders","group_aggregate",params=json.dumps({"group_by":["group"],"agg_func":method,"agg_col":"amount"})))
+    new=json.loads(native_method_call(loop, 'transform_data', "orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
     old_values=[r["count"] for r in old["measurement_records"]]
     assert old_values==expected==[r["amount_"+method] for r in new["measurement_records"]]
 
@@ -394,7 +395,7 @@ def test_transform_legacy_count_and_size_match_structured_nonmissing_or_rows(eng
 def test_transform_legacy_count_without_column_refuses_implicit_rows(engine):
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;before=loop.context.workspace.list_datasets()
-    result=json.loads(transform_data("orders","group_aggregate",params='{"group_by":["amount"],"agg_func":"count"}'))
+    result=json.loads(native_method_call(loop, 'transform_data', "orders","group_aggregate",params='{"group_by":["amount"],"agg_func":"count"}'))
     assert "error" in result and "size" in result["error"] and "列" in result["error"]
     assert loop.context.workspace.list_datasets()==before
 
@@ -408,7 +409,7 @@ def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine
     else:args.update(date_col="day",freq="D")
     if wire=="structured":args["resample_agg"]={"amount":"sum"}
     if wire=="multiple":args["params"]='{"agg":{"amount":["sum","count","size"]}}'
-    result=json.loads(transform_data(**args));metric="amount_sum" if wire=="multiple" else "amount"
+    result=json.loads(native_method_call(loop, 'transform_data', **args));metric="amount_sum" if wire=="multiple" else "amount"
     assert [r[metric] for r in result["measurement_records"]]==[1.,None,None,0.]
     assert result["resample_audit"]=={"source_rows":6,"effective_rows":4,"excluded_rows":2,"missing_date_rows":1,"invalid_date_rows":1}
     assert result["status"]=="partial" and result["rows"]==4
@@ -594,7 +595,7 @@ def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(eng
 def test_transform_all_public_aggregations_have_independent_actual_values(engine,method,expected):
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A"]*3,"amount":[1.,3.,None]}))
-    result=json.loads(transform_data("orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
+    result=json.loads(native_method_call(loop, 'transform_data', "orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
     assert result["measurement_records"][0]["amount_"+method]==pytest.approx(expected)
 
 
@@ -602,7 +603,7 @@ def test_transform_all_public_aggregations_have_independent_actual_values(engine
 def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_identity(engine,freq,days,values):
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"day":["2026-10-01","2026-10-02"],"amount":[1.,3.]}))
-    result=json.loads(transform_data("orders","resample",date_col="day",freq=freq,resample_agg={"amount":"sum"}))
+    result=json.loads(native_method_call(loop, 'transform_data', "orders","resample",date_col="day",freq=freq,resample_agg={"amount":"sum"}))
     assert [r["day"][:10] for r in result["measurement_records"]]==days
     assert [r["amount"] for r in result["measurement_records"]]==values
     assert result["resample_audit"]["excluded_rows"]==0 and result["status"]=="complete"

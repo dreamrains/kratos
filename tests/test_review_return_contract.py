@@ -315,7 +315,7 @@ def test_first_question_tools_carry_on_demand_contracts(engine):
     # The sealed 8fb5051 first question measured 83,679 compact bytes.
     assert total < 60_000, total
     for witness in ('tool_search', 'describe_dataset', 'preview_data', 'start_analysis',
-                    'submit_answer', 'rewrite_answer'):
+                    'submit_answer'):
         assert witness in by_name, witness
 
 

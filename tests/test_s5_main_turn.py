@@ -206,7 +206,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert 'describe_dataset' in next(c for c in replay.calls if c['role']=='main')['offered_tools']
     tools = [t for c in replay.calls if c['role']=='main' for t in c['tools']]
     assert tools == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + [
-        'submit_answer', 'rewrite_answer', 'submit_answer']
+        'submit_answer', 'submit_answer']
     assert replay.authorization_requests[0]['proposed_rewrite']['answer_ref'] == original_ref
     assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
     assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']

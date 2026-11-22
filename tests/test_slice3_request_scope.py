@@ -688,7 +688,7 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
                 return super().chat(messages,system=system,tools=tools,**kw)
             offered={(tool.get('function') or tool)['name'] for tool in tools or []}
             if (is_publication_review(system) or self.actions or tools is None
-                    or offered and offered.issubset({'submit_answer','rewrite_answer'})):
+                    or offered and offered.issubset({'submit_answer'})):
                 return super().chat(messages,system=system,tools=tools,**kw)
             self.permissions+=1
             if self.permissions>8:self.safety_cap=True;raise RuntimeError('bounded counterexample cap;host failed to end repeated permission calls')

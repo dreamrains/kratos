@@ -375,21 +375,10 @@ class ExactContinuationRewrite(_NativeProductModel):
         view = json.loads(system.split(marker,1)[1])
         slots = [slot for slot, aid in view['answer_slots'].items() if aid == self.answer['answer_id']]
         assert len(slots) == 1
-        if not view.get('rewrite_material'):
-            # The current contract: propose the exact rewrite, then the host
-            # supplies the material for the terminal write.
-            resubmitted = getattr(self, '_rewrite_proposed', False)
-            self._rewrite_proposed = True
-            assert not resubmitted, 'the host did not supply rewrite material after the decision'
-            return Response(tool_calls=[ToolCall('rewrite_exact_proposal', 'rewrite_answer', {
-                'source_answer': slots[0], 'audience': 'plain', 'scope': 'turn'})])
-        material = view['rewrite_material']
-        assert material['answer_id'] == self.answer['answer_id']
-        assert material['scope'] == 'turn' and material['audience'] == 'plain'
-        claims = [dict(zip(view['claim_fields'], row)) for row in view['claims']]
-        sum_ids = {row['id'] for row in claims
-                   if view['catalog_context']['targets'][row['target_ref']].get('statistic') == 'sum'
-                   and view['catalog_context']['targets'][row['target_ref']].get('metric') == 'amount'}
+        from tests.support.rewrite_author import supplied_material
+        material = supplied_material(view, messages, slots[0])
+        sum_ids = {c['id'] for c in material['claims']
+                   if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
         ref, = [key for key, row in _current_answer_references(view).items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
         assert _current_answer_references(view)[ref]['value'] == 180
@@ -402,6 +391,7 @@ class ExactContinuationRewrite(_NativeProductModel):
         self.submitted_text = text
         start = text.index('180')
         return Response(tool_calls=[ToolCall('rewrite_exact_continuation','submit_answer',{
+            'source_answer':slots[0], 'scope':'turn', 'audience':'plain',
             'content':[{'purpose':'interpretation','text':text,
                         'literal_references':[{'start':start,'end':start+3,'value':{'ref':ref}}]}]
         })])

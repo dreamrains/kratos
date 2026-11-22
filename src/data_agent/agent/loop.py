@@ -2197,17 +2197,7 @@ class AgentLoop:
                             'content': 'Suspended for user confirmation. confirmation_id=' +
                                        (suspension.confirmation_id or suspension.suspension_id)})
                         return events + [self._suspended_event(suspension)]
-                if not admission and registry.get(tc.name).declare is None:
-                    # Metadata and optional annotations belong to this request.
-                    # They do not execute the previous producer's active step.
-                    root = next(r for r in self.context.analysis_state.answer_requirements
-                        if r.get('request_root') and r.get('source_message_ref') == frame.request_id
-                        and r.get('lifecycle_status') == 'active')
-                    binding = {
-                        'requirement_ids':[root['id']], 'required_delivery_ids':[],
-                        'execution_deliveries':[], 'input_data_identities':{}}
-                else:
-                    binding = operation_effects.capture_execution_binding(self, tc.name, args)
+                binding=operation_effects.capture_execution_binding(self,tc.name,args,admission=admission)
                 if isinstance(admission, dict):
                     binding.update(admission)
                 request=next(r for r in self.context.analysis_state.answer_requirements

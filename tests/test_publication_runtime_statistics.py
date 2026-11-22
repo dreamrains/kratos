@@ -666,9 +666,10 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
         def chat(self,messages,system='',tools=None,**kwargs):
             if '</accepted_answer_contract>\n' in system:
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                if view.get('rewrite_material'):
-                    self.material=view['rewrite_material']
-                    assert self.material['answer_id']==old['answer_id']
+                from tests.support.rewrite_author import supplied_material
+                slot,=[s for s,aid in view['answer_slots'].items() if aid==old['answer_id']]
+                self.material=supplied_material(view,messages,slot)
+                assert self.material['answer_id']==old['answer_id']
             return super().chat(messages,system=system,tools=tools,**kwargs)
     author=FieldRewrite();sdk=[]
     loop.client=loop.auxiliary_llm_client=fixed_client(author,sdk)

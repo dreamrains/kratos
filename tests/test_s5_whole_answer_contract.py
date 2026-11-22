@@ -177,7 +177,7 @@ def test_first_request_style_and_rewrite_have_distinct_baseline_requirements(eng
     before=deepcopy(loop.context.analysis_state.__dict__)
     payload={'source_answer':'answer_0','audience':'business','scope':'turn','content':[]} if rewrite else {
         'content':[{'purpose':'limitation','text':'当前答复保留原范围与限制。'}]}
-    response=Response(tool_calls=[ToolCall('style','rewrite_answer' if rewrite else 'submit_answer',payload)])
+    response=Response(tool_calls=[ToolCall('style','submit_answer',payload)])
     response.request_frame=frame
     if rewrite:
         with pytest.raises(ContractError):prepare_terminal_draft(loop,response)

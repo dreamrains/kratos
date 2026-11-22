@@ -566,7 +566,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
             offered={(tool['function'] if 'function' in tool else tool)['name'] for tool in tools or []}
             # Exhaustion closes execution while the same typed publication
             # contract remains available; a None tool list is the old protocol.
-            self.closed.append(offered.issubset({'submit_answer','rewrite_answer'}))
+            self.closed.append(offered.issubset({'submit_answer'}))
             if tools is not None and not self.closed[-1] and (self.actions or self.ticket and not self.loaded):
                 return super().chat(messages,system=system,tools=tools,**kw)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -746,22 +746,22 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
     assert read_answer(sid, original_ref) == original
     # Current public rewrite schema rejects illegal preference scopes before
     # changing obligations, persisted preferences, answer bytes or permission.
-    from data_agent.agent.publication.turns import RequestFrame, terminal_tool_definition, _select_rewrite_source
+    from data_agent.agent.publication.turns import RequestFrame, terminal_tool_definition, _authorize_terminal_source
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import ToolCall
     current_loop = manager.get(sid)
     with use_agent_context(current_loop.context):
         _publication_owner.publication_prompt(current_loop)
-        frame = RequestFrame.capture(current_loop, tools=[terminal_tool_definition(current_loop, rewrite=True)])
+        frame = RequestFrame.capture(current_loop, tools=[terminal_tool_definition(current_loop)])
         before_state = deepcopy(current_loop.context.analysis_state.__dict__)
         before_history = load_session(sid)
         before_requests = len(model.authorization_requests), len(model.audit_requests)
         for invalid_scope in ('project', 'global', '', None, 7):
-            invalid = Response(tool_calls=[ToolCall('invalid_scope', 'rewrite_answer',
-                dict(source_answer='answer_0', audience='plain', scope=invalid_scope))])
+            invalid = Response(tool_calls=[ToolCall('invalid_scope', 'submit_answer',
+                dict(source_answer='answer_0', audience='plain', scope=invalid_scope, content=[]))])
             invalid.request_frame = frame
             with pytest.raises(ContractError) as rejected:
-                _select_rewrite_source(current_loop, invalid)
+                _authorize_terminal_source(current_loop, invalid)
             assert rejected.value.code == 'typed_terminal_schema'
             assert current_loop.context.analysis_state.__dict__ == before_state
             assert load_session(sid) == before_history

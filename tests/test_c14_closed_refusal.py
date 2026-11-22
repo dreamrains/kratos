@@ -35,7 +35,7 @@ def test_stable_closed_nonpermission_reaches_original_answer_without_execution(e
 
 
 @pytest.mark.parametrize('fault', ['description', 'callable', 'code_filename', 'declare', 'input_fields',
-                                  'origin', 'requires', 'response_sha', 'source', 'history', 'rules', 'permission_owner', 'scope_guard', 'frame_guard', 'inspector'])
+                                  'origin', 'response_sha', 'source', 'history', 'rules', 'permission_owner', 'scope_guard', 'frame_guard', 'inspector'])
 def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(engine, monkeypatch, fault):
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.turns import RequestFrame
@@ -59,8 +59,6 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
                 monkeypatch.setattr(tool.func, '__code__', tool.func.__code__.replace(co_filename='changed-owner.py'))
             elif fault in {'declare', 'input_fields'}:
                 monkeypatch.setattr(tool, fault, lambda *a, **kw: [])
-            elif fault == 'requires':
-                monkeypatch.setattr(tool, 'requires', ['different_prerequisite'])
             elif fault == 'response_sha':
                 root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization'))
                 p = cfg.sessions_resolved / loop.session_id / root['execution_authorization']['response_ref']['path']
@@ -124,26 +122,26 @@ def test_batch_hard_fence_prevents_even_an_earlier_independent_dispatch(engine, 
     assert 'Not dispatched' in next(m['content'] for m in results if m['tool_call_id'] == 'files')
 
 
-def test_local_refusal_keeps_independent_call_and_blocks_declared_dependency(engine, monkeypatch):
-    from data_agent.tools.registry import registry, ToolDefinition
+def test_local_refusal_preserves_independent_metadata_and_real_model_prerequisite(engine, monkeypatch):
     from data_agent.llm.client import ToolCall
-    loop, cfg = engine
-    invoked = []
-    child = ToolDefinition('c14_child', 'Explicit dependency witness', lambda: invoked.append('child'),
-        {'type': 'object', 'properties': {}}, requires=['describe_dataset'])
-    monkeypatch.setitem(registry._tools, 'c14_child', child)
-    cfg.project_resolved.mkdir(parents=True, exist_ok=True)
-    (cfg.project_resolved / 'right.txt').write_text('independent', encoding='utf-8')
-    frame = _kernel(loop, monkeypatch, ['list_files', 'c14_child'], ('list_files', 'c14_child'))
-    calls = [ToolCall('denied', 'describe_dataset', {'name': 'orders'}),
-             ToolCall('dependent', 'c14_child', {}), ToolCall('independent', 'list_files', {'pattern': '*.txt'})]
-    events = list(loop._process_tool_calls(_response(loop, frame, calls), 1))
-    assert not invoked and not any(e['type'] == 'error' for e in events)
-    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts] == ['list_files']
-    child_message = next(m for m in loop.messages if m.get('tool_call_id') == 'dependent')
-    assert child_message['tool_issue']['code'] == 'tool_dependency_unavailable'
-    assert child_message['tool_issue']['phase'] == 'dependency'
-    assert loop.context.turn_state.tool_calls == 1
+    loop,_=engine
+    from data_agent.tools import ml
+    monkeypatch.setattr(ml,'_trained_models',{})
+    monkeypatch.setattr(ml,'_trained_model_metadata',{})
+    frame=_kernel(loop,monkeypatch,['shap_analysis','list_data'],('shap_analysis','list_data'))
+    calls=[ToolCall('denied','describe_dataset',{'name':'orders'}),
+           ToolCall('no_model','shap_analysis',{'name':'orders','target_col':'amount'}),
+           ToolCall('independent','list_data',{})]
+    events=list(loop._process_tool_calls(_response(loop,frame,calls),1))
+    assert not any(r['tool_name']=='shap_analysis' for r in loop.context.analysis_state.tool_receipts)
+    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['list_data']
+    refused=next(m for m in loop.messages if m.get('tool_call_id')=='denied')
+    assert refused['tool_issue']['code']=='execution_not_authorized'
+    missing=next(m for m in loop.messages if m.get('tool_call_id')=='no_model')
+    payload=json.JSONDecoder().raw_decode(missing['content'])[0]
+    assert payload.get('error') and not payload.get('shap_importance')
+    assert payload.get('error_type') not in {'execution_not_authorized','request_frame_missing'}
+    assert any(e['type']=='tool_result' and e['name']=='list_data' for e in events)
 
 
 def test_repeated_closed_refusals_keep_the_original_error_limit_without_physical_calls(engine, monkeypatch):

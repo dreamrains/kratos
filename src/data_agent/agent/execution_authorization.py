@@ -211,7 +211,6 @@ def _create_execution_authorization_owner():
         from inspect import Parameter, signature
         contract['defaults'] = {name: param.default for name, param in signature(definition.func).parameters.items()
                                 if param.default is not Parameter.empty}
-        contract['requires'] = definition.requires
         return contract
 
 

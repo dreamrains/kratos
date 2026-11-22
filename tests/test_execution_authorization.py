@@ -965,3 +965,28 @@ def test_missing_frame_rejects_before_registered_producer_reads_or_effects(engin
     assert reads == []
     assert loop.context.workspace._publication_source_identities() == before
     assert not loop.context.analysis_state.tool_receipts
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_changed_dispatch_original_rejects_before_native_reads(engine,monkeypatch,route):
+    from data_agent.agent import operation_effects
+    from data_agent.tools.registry import registry
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.test_native_business_contracts import seed
+    loop,cfg=engine
+    seed(loop)
+    native_operation_request(loop,'报告orders的实际记录数。',['describe_dataset'])
+    original=operation_effects.seal_execution_binding
+    changed=[]
+    def seal(owner,binding):
+        sealed=original(owner,binding)
+        path=cfg.sessions_resolved/loop.session_id/sealed['execution_binding_ref']['path']
+        path.write_bytes(path.read_bytes()+b' ')
+        changed.append(path)
+        return sealed
+    monkeypatch.setattr(operation_effects,'seal_execution_binding',seal)
+    before=list(loop.context.analysis_state.tool_receipts)
+    rid,result=native_tool_receipt(loop,route,'describe_dataset',
+        {'name':'orders','record_count':True,'sum_columns':[]})
+    assert changed and not rid and result['error_type']=='execution_dispatch_binding',result
+    assert loop.context.analysis_state.tool_receipts==before

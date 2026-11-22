@@ -27,28 +27,36 @@ def _effective_requirement(loop, root):
 
 
 def scoped_child_permission(loop, root, name, arguments):
-    """An actual same-request filter may supply only the bound child measurement."""
-    if name != 'describe_dataset' or not isinstance(arguments, dict) or not isinstance(arguments.get('name'), str):
-        return None
-    bound = analysis_obligation_sources(root)
-    restricted = {dataset for dataset in bound
-                  if any(_restricted(m) for m in root['local_analysis_binding'][dataset]['measurements'])}
-    if not restricted:
-        return None
-    child = arguments['name']
-    identity = loop.context.workspace._publication_data_identity(child)
-    ancestors = set((identity or {}).get('ancestor_version_ids', []))
-    parents = {dataset for dataset in restricted if bound[dataset].get('version_id') in ancestors}
-    if not parents:
-        return None
+    """Prove bounded child inputs; C14 owns the actual method/field grant."""
+    if not isinstance(arguments,dict):return None
+    bound=analysis_obligation_sources(root)
+    restricted={dataset for dataset in bound
+        if any(_restricted(m) for m in root['local_analysis_binding'][dataset]['measurements'])}
+    if not restricted:return None
+    from data_agent.agent.execution_scope import dataset_arguments_for_tool
+    from data_agent.agent.operation_contracts import operation_sources, INPUT_OPERATIONS
+    from data_agent.tools.registry import registry
+    if name in INPUT_OPERATIONS:return None
+    tool=registry.get(name)
+    if tool is None or tool.argument_errors(arguments):return None
+    actual=tool.effective_arguments(arguments)
+    inputs=set(dataset_arguments_for_tool(registry,name,actual))|set(operation_sources(name,actual))
+    # A valid child cannot launder an additional unbounded parent in a joint read.
+    if inputs & restricted:return None
+    proved=False
     from data_agent.agent.publication.source_archives import verified_filter_scope
-    _, proof = verified_filter_scope(loop.context, child, [root['id']], request_requirement_id=root['id'])
-    if (proof is None or parents != {proof['source_dataset']}
-            or bound[proof['source_dataset']] != proof['source_data_identity']):
-        return False
-    return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
-
-
+    for child in inputs:
+        identity=loop.context.workspace._publication_data_identity(child)
+        ancestors=set((identity or {}).get('ancestor_version_ids',()))
+        parents={dataset for dataset in restricted if bound[dataset].get('version_id') in ancestors}
+        if not parents:continue
+        _,proof=verified_filter_scope(loop.context,child,[root['id']],request_requirement_id=root['id'])
+        if (proof is None or parents!={proof['source_dataset']}
+                or bound[proof['source_dataset']]!=proof['source_data_identity']
+                or not scoped_measurements(loop,root,proof['source_dataset'],proof['parameters'])):
+            return False
+        proved=True
+    return True if proved else None
 
 
 def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None):
@@ -124,9 +132,8 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
                 'ask_user_question'}:
         return
     _,bindings=request_analysis_delivery_bindings(root)
-    historical=root.get('business_continuation',{}).get('measurement_binding',{}).get('bindings',{})
     restricted={dataset for dataset,binding in bindings.items()
-        if dataset in historical or any(_restricted(m) for m in binding['measurements'])}
+        if any(_restricted(m) for m in binding['measurements'])}
     if not restricted:return
     tool=registry.get(name)
     if tool is None or tool.argument_errors(arguments):return
@@ -138,7 +145,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
         if name == 'describe_dataset' and _measurement_arguments(
                 arguments, [m for m in measures if not _restricted(m)]):
             continue
-        if dataset not in historical and name == 'transform_data' and arguments.get('name') == dataset:
+        if name == 'transform_data' and arguments.get('name') == dataset:
             from data_agent.tools.data_transform import literal_date_filter_scope
             actual = literal_date_filter_scope(arguments)
             if actual and scoped_measurements(loop, root, dataset, actual['parameters']):

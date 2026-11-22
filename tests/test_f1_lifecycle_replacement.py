@@ -170,10 +170,11 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 slot = next((k for k, v in view['answer_slots'].items() if v == self.original_id))
                 content = [{'purpose': 'knowledge', 'text': method_text}, {'purpose': 'limitation', 'text': '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。'}]
-                if material:=view.get('rewrite_material'):
-                    assert material['answer_id']==self.original_id and all(part['text'] in material['body'] for part in content)
-                    baseline,=[b for b in view['reusable_answers'] if b['answer_id']==material['answer_id']]
-                    self.followup_content_witness = dict(source_answer=slot, answer_id=material['answer_id'], public_content_sha256=baseline['content_sha256'], selected_content=deepcopy(content))
+                from tests.support.rewrite_author import supplied_material
+                material=supplied_material(view,messages,slot)
+                assert material['answer_id']==self.original_id and all(part['text'] in material['body'] for part in content)
+                baseline,=[b for b in view['reusable_answers'] if b['answer_id']==material['answer_id']]
+                self.followup_content_witness = dict(source_answer=slot, answer_id=material['answer_id'], public_content_sha256=baseline['content_sha256'], selected_content=deepcopy(content))
                 return rewrite_response(view, source_answer=slot, audience='analyst', scope='turn', content=[method_part(),content[1]], call_id='p6_exact_rewrite_' + str(len(messages)))
             if self.delegate_phase != self.phase:
                 copies = []

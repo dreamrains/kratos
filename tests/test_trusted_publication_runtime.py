@@ -383,12 +383,11 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
             if '</accepted_answer_contract>\n' not in system:
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            if material := view.get('rewrite_material'):
-                self.material.append(material)
-                return Response(tool_calls=[ToolCall('exact_submit', 'submit_answer', {'content':[]})])
-            slots = [slot for slot, answer in view['answer_slots'].items() if answer == selected['answer_id']]
-            return Response(tool_calls=[ToolCall('exact_reword', 'rewrite_answer', {
-                'source_answer':slots[0] if slots else 'answer_99999', 'audience':'plain', 'scope':'turn'})])
+            from tests.support.rewrite_author import supplied_material, rewrite_response
+            slot, = [slot for slot, answer in view['answer_slots'].items() if answer == selected['answer_id']]
+            self.material.append(supplied_material(view, messages, slot))
+            return rewrite_response(view, source_answer=slot, audience='plain', scope='turn',
+                                    content=[], call_id='exact_reword')
 
     model = Rewrite()
     loop.client = loop.auxiliary_llm_client = model

@@ -99,8 +99,9 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
                 baseline, = view['reusable_answers']
                 assert 'body' not in baseline
                 slot, = [s for s, aid in view['answer_slots'].items() if aid == baseline['answer_id']]
-                if material:=view.get('rewrite_material'):
-                    assert material['body']==ORIGINAL and material['answer_id']==self.source_answer_id
+                from tests.support.rewrite_author import supplied_material
+                material=supplied_material(view,messages,slot)
+                assert material['body']==ORIGINAL and material['answer_id']==self.source_answer_id
                 return rewrite_response(view, source_answer=slot, audience='plain', scope=scope, content=[{'purpose': 'knowledge', 'text': REWRITE}], call_id='actual_rewrite')
             return Response(tool_calls=[ToolCall('consultation', 'submit_answer', {
                 'content': [{'purpose': 'knowledge', 'text': ORIGINAL}]})])

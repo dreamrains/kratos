@@ -80,7 +80,7 @@ def test_native_contract_removes_model_registration_and_repeated_parameters(engi
     from data_agent.agent.request_context import ensure_request_root
     ensure_request_root(loop)
     before={t['name'] for t in loop._tools_for_current_round()}
-    assert 'rewrite_answer' in before
+    assert 'submit_answer' in before and 'rewrite_answer' not in before
     from data_agent.agent.execution_authorization import authorize_once
     from tests.support.execution_authorization import FixedAuthorizationClient
     front=FixedAuthorizationClient(permitted=('describe_dataset',))
@@ -97,7 +97,7 @@ def test_native_contract_removes_model_registration_and_repeated_parameters(engi
     tools = {t['name']: t for t in loop._tools_for_current_round()}
     assert 'record_analysis_plan' not in registry.tool_names
     assert {'describe_dataset', 'submit_answer'} <= tools.keys()
-    assert 'rewrite_answer' not in tools  # The execution round cannot combine a pure rewrite.
+    assert 'rewrite_answer' not in tools  # All answers share the same terminal.
     params = tools['describe_dataset']['parameters']['properties']
     assert {'name', 'record_count', 'sum_columns'} <= params.keys()
     assert not {'source_ref', 'plan_json', 'business_spec', 'delivery_refs'} & params.keys()
@@ -251,7 +251,7 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     assert len(transport.audit_requests) == 2
     ref, = [r for r in transport.authorization_requests if r.get('proposed_rewrite')]
     assert ref['proposed_rewrite']['answer_ref']['answer_id'] == first['answer_id']
-    materials = [view['rewrite_material'] for view in transport.main_views if view.get('rewrite_material')]
+    materials = transport.rewrite_materials
     assert len(materials) == (2 if fault == 'diag12_upgrade' else 1)
     assert all(m['body'] == first['body'] and m['answer_id'] == first['answer_id'] for m in materials)
     expected = 2 if fault == 'split_calls' else 1

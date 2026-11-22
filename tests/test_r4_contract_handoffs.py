@@ -152,8 +152,9 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
             if view.get('reusable_answers'):
                 baseline, = view['reusable_answers']
                 slot,=view['answer_slots']
-                if material:=view.get('rewrite_material'):
-                    assert material['body']==ORIGINAL and material['answer_id']==self.source_answer_id
+                from tests.support.rewrite_author import supplied_material
+                material=supplied_material(view,messages,slot)
+                assert material['body']==ORIGINAL and material['answer_id']==self.source_answer_id
                 return rewrite_response(view, source_answer=next(iter(view['answer_slots'])), audience='plain', scope='turn', content=[{'purpose': 'knowledge', 'text': REWRITE}], call_id='rewrite')
             return Response(tool_calls=[ToolCall('original','submit_answer', {
                 'content':[{'purpose':'knowledge','text':ORIGINAL}]})])

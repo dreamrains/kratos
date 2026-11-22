@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.publication_inputs import persist_original_data,read_original_frame
 from tests.support.source_units import external_source_write
 """Native model training, explanations, feature engineering, optimization, and sensitivity."""
@@ -58,7 +59,7 @@ def test_actual_shap_keeps_model_prerequisite_and_current_identity(engine,monkey
 def test_ml_classification_all_methods_preserve_original_label_mapping_and_confusion_oracle(engine,method,folds):
     from data_agent.tools.ml import classification
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True))
-    result=json.loads(classification("orders","target","x,z",method,folds))
+    result=json.loads(native_method_call(loop, 'classification', "orders","target","x,z",method,folds))
     assert result["method"]=={"auto":"GradientBoostingClassifier","logistic":"LogisticRegression","rf":"RandomForestClassifier"}[method]
     assert result["requested_method"]==method and result["target_col"]=="target" and result["feature_cols"]==["x","z"]
     assert result["label_mapping"]==[{"encoded":0,"label":2},{"encoded":1,"label":3}] and result["positive_class"]==3
@@ -85,7 +86,7 @@ def test_ml_regression_all_methods_match_independent_holdout_metric_oracle(engin
     import math
     from data_agent.tools.ml import regression_analysis
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame())
-    result=json.loads(regression_analysis("orders","target","x,z",method,folds))
+    result=json.loads(native_method_call(loop, 'regression_analysis', "orders","target","x,z",method,folds))
     assert result["method"]=={"auto":"GradientBoostingRegressor","gbrt":"GradientBoostingRegressor","rf":"RandomForestRegressor","linear":"ElasticNet"}[method]
     truth=result["evaluation"]["y_true"];pred=result["evaluation"]["y_pred"];n=len(truth)
     mean=sum(truth)/n;sse=sum((a-b)**2 for a,b in zip(truth,pred));sst=sum((a-mean)**2 for a in truth)
@@ -115,13 +116,13 @@ def test_shap_preserves_every_class_and_uses_explicit_equal_weight_aggregation(e
     import numpy as np,shap
     from data_agent.tools.ml import classification
     from data_agent.tools.statistics import shap_analysis
-    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True));classification("orders","target","x,z","rf")
+    loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True));native_method_call(loop, 'classification', "orders","target","x,z","rf")
     values=np.tile(np.array([[[1,-3],[-2,4]]],dtype=float),(40,1,1))
     class Explainer:
         def __init__(self,model):pass
         def shap_values(self,frame):return values if shape=="array" else [values[:,:,i] for i in range(2)]
     monkeypatch.setattr(shap,"TreeExplainer",Explainer)
-    result=json.loads(shap_analysis("orders","target"))
+    result=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"))
     assert result["aggregation"]=="equal_weight_mean_across_classes"
     assert result["per_class_importance"]==[{"label":2,"importance":[{"feature":"z","mean_abs_shap":2.0},{"feature":"x","mean_abs_shap":1.0}]},{"label":3,"importance":[{"feature":"z","mean_abs_shap":4.0},{"feature":"x","mean_abs_shap":3.0}]}]
     assert result["shap_importance"]==[{"feature":"z","mean_abs_shap":3.0},{"feature":"x","mean_abs_shap":2.0}]
@@ -135,7 +136,7 @@ def test_actual_tree_shap_keeps_supported_model_kind_labels_and_current_data(eng
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame(kind!="regression",labels=(2,3,4) if kind=="multiclass" else (2,3)))
     trainer=regression_analysis if kind=="regression" else classification
     trained=json.loads(trainer("orders","target","x,z","rf"));assert "error" not in trained,trained
-    result=json.loads(shap_analysis("orders","target"));assert "error" not in result,result
+    result=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert "error" not in result,result
     assert result["status"]=="supported" and {row["feature"] for row in result["shap_importance"]}=={"x","z"}
     assert all(row["mean_abs_shap"]>=0 for row in result["shap_importance"])
     if kind!="regression":assert [row["label"] for row in result["per_class_importance"]]==([2,3,4] if kind=="multiclass" else [2,3])
@@ -149,24 +150,26 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
     from data_agent.tools.statistics import shap_analysis
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;frame=_ml_frame();persist_original_data(loop,"orders",frame)
-    trained=json.loads(regression_analysis("orders","target","x,z","rf"));assert "error" not in trained
-    with use_agent_context(AgentContext(session_id="other_model_owner",workspace=Workspace())) as other:
-        other.workspace.add("orders",frame)
-        result=json.loads(shap_analysis("orders","target"))
+    trained=json.loads(native_method_call(loop, 'regression_analysis', "orders","target","x,z","rf"));assert "error" not in trained
+    from data_agent.agent.loop import AgentLoop
+    other=AgentLoop(client=object(),session_id='other_model_owner')
+    persist_original_data(other,'orders',frame)
+    with use_agent_context(other.context):
+        result=json.loads(native_method_call(other, 'shap_analysis', "orders","target"))
         assert "error" in result and "shap_importance" not in result
-        result=what_if_simulation("orders",mode="predict",target_col="target",feature_changes='{"x":10}')
-        assert isinstance(result,str) and "Error" in result
-    result=json.loads(shap_analysis("orders","target"));assert "error" not in result
+        result=json.loads(native_method_call(other, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":10}'))
+        assert result.get('error') and not result.get('predictions')
+    result=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert "error" not in result
 
 
 def test_shap_auto_requires_unique_current_model_and_explicit_kind_chooses_exact_estimator(engine):
     from data_agent.tools.ml import classification,regression_analysis
     from data_agent.tools.statistics import shap_analysis
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True))
-    classification("orders","target","x,z","rf");regression_analysis("orders","target","x,z","rf")
-    auto=json.loads(shap_analysis("orders","target"));assert auto["error_type"]=="ambiguous_current_model"
+    native_method_call(loop, 'classification', "orders","target","x,z","rf");native_method_call(loop, 'regression_analysis', "orders","target","x,z","rf")
+    auto=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert auto["error_type"]=="ambiguous_current_model"
     for kind in ("classification","regression"):
-        result=json.loads(shap_analysis("orders","target",kind));assert "error" not in result,result
+        result=json.loads(native_method_call(loop, 'shap_analysis', "orders","target",kind));assert "error" not in result,result
         assert result["model_identity"]["kind"]==kind and result["model_type"]==("RandomForestClassifier" if kind=="classification" else "RandomForestRegressor")
 
 
@@ -320,20 +323,20 @@ def test_ml_current_subset_features_are_reused_by_predict_and_stale_model_is_not
     from data_agent.tools.statistics import shap_analysis
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;frame=_ml_frame();persist_original_data(loop,"orders",frame)
-    regression_analysis("orders","target","x","linear")
-    predicted=what_if_simulation("orders",mode="predict",target_col="target",feature_changes='{"x":0}')
+    native_method_call(loop, 'regression_analysis', "orders","target","x","linear")
+    predicted=native_method_call(loop, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":0}')
     assert predicted.data["model_identity"]["feature_cols"]==["x"] and predicted.data["impact"]["absolute"]==0
     persist_original_data(loop,"orders",_ml_frame(True))
-    stale=json.loads(shap_analysis("orders","target","regression"));assert stale["error_type"]=="stale_model_data_identity"
-    classification("orders","target","x,z","rf")
-    current=json.loads(shap_analysis("orders","target"));assert current["model_identity"]["kind"]=="classification"
+    stale=json.loads(native_method_call(loop, 'shap_analysis', "orders","target","regression"));assert stale["error_type"]=="stale_model_data_identity"
+    native_method_call(loop, 'classification', "orders","target","x,z","rf")
+    current=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert current["model_identity"]["kind"]=="classification"
 
 
 @pytest.mark.parametrize("method",["auto","logistic","rf"])
 def test_ml_multiclass_string_labels_keep_all_class_metrics_and_coefficients(engine,method):
     from data_agent.tools.ml import classification
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame(True,labels=("beta","alpha","gamma")))
-    result=json.loads(classification("orders","target","x,z",method,3))
+    result=json.loads(native_method_call(loop, 'classification', "orders","target","x,z",method,3))
     assert [r["label"] for r in result["label_mapping"]]==["alpha","beta","gamma"] and result["positive_class"] is None
     assert [r["label"] for r in result["class_metrics"]]==["alpha","beta","gamma"]
     if method=="logistic":assert [r["label"] for r in result["coefficients_by_class"]]==["alpha","beta","gamma"]
@@ -353,7 +356,7 @@ def test_feature_invalid_declared_input_is_atomic_and_cannot_report_a_fake_colum
     if fault=="unknown_type":kind="typo"
     if fault=="collision":frame["x_rolling2_mean"]=[99.,99.,99.]
     persist_original_data(loop,"orders",frame);before=loop.context.workspace.get_data_identity("orders");names=set(loop.context.workspace.list_datasets())
-    result=json.loads(derive_features("orders",kind,columns,params,"features"))
+    result=json.loads(native_method_call(loop, 'derive_features', "orders",kind,columns,params,"features"))
     assert "error" in result and "new_columns" not in result,result
     assert set(loop.context.workspace.list_datasets())==names and loop.context.workspace.get_data_identity("orders")==before
     pd.testing.assert_frame_equal(loop.context.workspace.get("orders"),frame)
@@ -376,7 +379,7 @@ def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_so
     from data_agent.tools.derive_features import derive_features
     loop,_=engine;frame=pd.DataFrame({"x":[1.,2.,3.],"den":[2.,0.,2.],"group":["A","B","A"],"day":["2026-10-10","2026-10-09","2026-10-11"]})
     persist_original_data(loop,"orders",frame);identity=loop.context.workspace.get_data_identity("orders")
-    result=json.loads(derive_features("orders",kind,columns,params,"features"));assert "error" not in result,result
+    result=json.loads(native_method_call(loop, 'derive_features', "orders",kind,columns,params,"features"));assert "error" not in result,result
     output=loop.context.workspace.get("features")
     assert set(result["new_columns"])==set(expected) and all(col in output for col in result["new_columns"])
     for col,values in expected.items():
@@ -410,7 +413,7 @@ def test_ml_public_cv_schema_and_business_scope_share_the_actual_input_boundary(
 def test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate(engine,values,constraints):
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":values}))
-    raw=what_if_simulation("orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=100,constraints=constraints)
+    raw=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=100,constraints=constraints)
     result=raw.data if hasattr(raw,"data") else json.loads(raw)
     assert result["status"]=="candidate_not_found"
     assert result["breakdown"]==[] and result.get("feasible") is not True
@@ -421,7 +424,7 @@ def test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate(engine,
 def test_optimize_rejects_invalid_basis_or_constraint(engine,values,constraints,goal):
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":values}))
-    raw=what_if_simulation("orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal,constraints=constraints)
+    raw=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal,constraints=constraints)
     result=raw.data if hasattr(raw,"data") else json.loads(raw)
     assert "error" in result and "breakdown" not in result
 
@@ -430,7 +433,7 @@ def test_optimize_rejects_invalid_basis_or_constraint(engine,values,constraints,
 def test_optimize_legal_candidate_retains_exact_arithmetic_and_actual_method(engine,goal):
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":[100.,200.]}))
-    result=what_if_simulation("orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal).data
+    result=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal).data
     assert result["status"]=="candidate_verified" and result["method"]=="share_allocation_sequential_clipping"
     assert result["projected"]==pytest.approx(300*(1+goal/100))
     assert sum(r["required_change"] for r in result["breakdown"])==pytest.approx(3*goal)
@@ -585,7 +588,7 @@ def test_model_scenario_rejects_invalid_change_object_without_inventing_method(e
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame(False))
     execute(loop,"regression_analysis",{"name":"orders","target_col":"target","features":"x,z","method":"rf"})
-    raw=what_if_simulation("orders",mode="predict",target_col="target",feature_changes=changes)
+    raw=native_method_call(loop, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes=changes)
     assert "error" in str(raw).lower(),raw
 
 
