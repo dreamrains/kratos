@@ -2,7 +2,7 @@
 
 更新：2026-11-22（Asia/Shanghai）。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)和原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。本设计负责诊断、目标架构、模块与测试取舍及完整迁移；[用户链设计](2026-11-16-full-user-chain-repair-design.md)负责正常使用与独立见证；当前候选、反馈、授权及下一出口只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
 
-用户已认可核心收敛方向、普通计算取消完整计划／任务图强制依赖，以及证据、竞争假设和建议作为核心保留。本轮更新文档，未来在新会话实施；不做兼容。外围方向认可与具体接口删除分开，未决项见 §6。旧设计与实现状态不能覆盖本文；2026-11-22 前的本文件和唯一计划完整前像保留在 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 及既有冻结原件，不复制平行实施台账。
+用户已认可核心收敛方向、普通计算取消完整计划／任务图强制依赖，以及证据、竞争假设和建议作为核心保留。本轮更新文档，未来在新会话实施；不做兼容。用户进一步明确外围具体删除按本建议执行，§6 已给出确定的删除／保留范围，未来实施无需再逐项请求同一范围确认。旧设计与实现状态不能覆盖本文；2026-11-22 前的本文件和唯一计划完整前像保留在 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 及既有冻结原件，不复制平行实施台账。
 
 ## 1. 诊断、需求依据与取舍
 
@@ -126,7 +126,7 @@ Loop 已保存完整 structured result、SHA、detail ref、actual arguments、d
 | execution_authorization／local_analysis_permission | 重构授权对象和消费；保原独立 C14、权限和预算 | 首批动作列表不再封死后继；每次真实派发核范围／参数／来源／方法／副作用；SDK／直接／分轮／恢复一起切换 |
 | analysis_plan_contracts 中交付类型、method 参数、business scope、result fields | 必要定义迁到现有真实属主，合并重复规则；VP 既有方法不变 | Registry／工具、请求、证据／native 及其消费者直接引用同一合同；不建新总 schema 层 |
 | analysis_plan_contracts 中强制 DAG schema、拒环／步骤配额／formal_plan_required | 删除普通计算职责；缺乏常规用户价值 | 实际请求范围＋真实工具输入／前序／回执取代；保真实资源、1—16 多源与安全上限 |
-| workflow_projection、commit_analysis_plan 普通计算建任务／推进 | 删除其计算控制与自动任务投影职责 | Loop 用真实工具结果继续；模型可直接输出方案，运行进度取 RunStates／事件。普通待办是否整体退出另列 §6 |
+| workflow_projection、commit_analysis_plan 普通计算建任务／推进 | 删除其计算控制与自动任务投影职责 | Loop 用真实工具结果继续；模型可直接输出方案，运行进度取 RunStates／事件。普通待办完整退出见 §6 |
 | execution_scope 的 TaskManager 活动任务／阶段／游标选权 | 删除计算授权载体；保读取与方法边界 | scope 来自当前实际动作许可／真实前序；迁 Workspace／Python／多源／synthesis、子表、错误及恢复路径 |
 | load_execution_plan 与任务 fresh／complete 作为事实必经证明 | 退役强制证明路径 | 原回执绑定当前请求／来源／参数／实际方法；迁 products、snapshots、H、单位、权限及冷读，不能用工作区同值补证 |
 | TaskManager 的分析完成、结算／publication 清任务 | 删除计算副作用；CP 完成由真实交付决定 | 现有 RunStates 管轮次，原请求／AA 管交付；迁状态／页面／CLI／取消和重复效果，不让 task.completed 证明分析完成 |
@@ -137,26 +137,30 @@ Loop 已保存完整 structured result、SHA、detail ref、actual arguments、d
 | 精确原答与 continuation_view | 保留并取消普通改写重复握手；CP 改写／续问 | 可唯一定位时直接给本轮必要成员；不重算、不强制 prepare／再次选答／翻页；保准确 AA／SHA／权限 |
 | 数据加载自动全量 profile／解释／跨表探索 | 改为按需；保必要解析和基础诊断 | 初次加载保真实身份／schema／必要质量反馈，深入分析由实际问题触发。方法必需质量验证不能后移或省略 |
 | 数据方法／多源／受限 Python／真实图／SQL | 保留成熟算法、所有在范围内声明模式与数值 | 只迁执行绑定和结果消费者；不给全盘／任意网络权限，不把任意 stdout 升级为业务事实 |
-| export_output 的纯 data 转发分支 | 合并到 export_data 候选，保实际格式能力 | 统一真实 CSV／Excel／JSON 效果证明及调用者；报告 MD／HTML 仍取准确 AA，不混为数据导出 |
+| export_output 的纯 data 转发分支 | 删除重复入口，调用者直接迁 export_data，保实际格式能力 | 统一真实 CSV／Excel／JSON 效果证明及调用者；报告 MD／HTML 仍取准确 AA，不混为数据导出 |
 | 确认、票据、预算、提交事务、冷恢复 | 核心保留，合并重复消费 | 真歧义原卡、skip 不授权、准确恢复一次；save 失败原子回滚、未知在途停止；源版变更只影响相关成员 |
 
-## 6. 外围功能的逐项取舍
+## 6. 已批准的外围删除与保留范围
 
-用户认可收敛建议，具体删除行为仍以逐项确认和原 77 能力映射为准。以下是方向／未决范围，不是默认“全部保留”或“全部删除”的授权。未来实施包只能纳入已确认具体项；不阻塞已确认核心设计落文档。
+2026-11-22 用户明确：“外围具体删除按照你的建议实施”。据此将此前待定的接口范围落实如下；这是新会话的既定实施范围，不再以“待逐项确认”为阻断。新增加的产品、方法、权限或审核政策变化仍按原规则讨论。本轮只更新文档和提交，没有删除生产功能。
 
-| 外围项 | 收敛建议与确认边界 | 需求影响、替代及删除条件 |
+| 外围项 | 确定取舍与删除闭包 | 保留／替代及需求依据 |
 | --- | --- | --- |
-| 通用待办 create／get／update／list、依赖管理 | 从核心退出；是否删除全部独立 CRUD 需具名落定 | 分析进度由 RunStates／事件，分析方案由答复；若无独立待办用户场景，整套工具／页面／存储执行与专属测试一起退役。历史数据仅存档 |
-| MCP 配置增删改、启停管理 | 建议删除 Agent／Web 内配置管理；真实外部调用另项 | 产品不承担运行环境管理；配置由部署维护。原子文件保存安全作为历史原件保留，不为保测试恢复管理接口 |
-| 外部 MCP 调用与发现 | 待实际需求、目标工具及安全成本确认 | 不等同配置管理。默认禁用维持；必要可信数据访问是否保留需具名决定，不因删管理自动删调用或开放远端 |
-| 动态 Skills 安装／启用／删除／会话加载管理 | 建议退出动态管理；保受控静态方法／参考材料 | 用受版本控制的必要方法材料；确认后同迁 SDK／发现／网页／配置／测试，不能删分析方法与指南 |
-| 知识 CRUD 与项目规则管理 | 独立管理使用价值待确认；检索与核心规则读取保留 | 需区分资料维护 UI、只读参考和计算证据索引。删除 CRUD 时不得删除证据原件／索引或必要规则读取 |
-| 自动记忆候选→确认→晋升 | 建议删除自动长期记忆链；连续聊天与显式当前偏好保留 | 用准确历史、现有压缩、当前请求／确认；拆除 evidence 自动索引顺带抽记忆的耦合，不增新记忆服务 |
-| 任意路径文件读写／编辑助手 | 收敛掉通用编辑；保选定来源读取与受控产物 | 原上传票据、工具输出／导出和受限 Python；精确读写接口及原能力条目确认后直接切换，无任意写入 fallback |
-| 项目／对象管理页面 | 简化管理流程；具体页面待确认 | 保项目／会话命名空间、来源版本、权限隔离和结果定位，不能因删管理 UI 合并所有数据域 |
-| SQL、多源、高级统计、证据／假设／建议 | 保留核心，不列瘦身删除项 | 需求已有分析价值；通过按需加载／供料和旧控制链删除减复杂度，不以删方法换通过 |
+| 通用待办与任务管理 | 删除 task_create／task_get／task_list／task_update、普通待办依赖／CRUD、TaskManager 运行控制／持久读写、tasks API、侧栏与 CLI 管理及独有测试；与计算 DAG 退出一起清全部消费者 | 分析方案直接答复，当前运行进度／停止由现有 RunStates／事件承担，交付完成由真实证据和 AA 承担。VP／IC／CP 不要求独立通用待办产品；保历史任务原件作数据，不保旧任务执行入口 |
+| MCP 配置、目录、连接与通用远端调用 | 删除 add／enable／disable／delete／list_mcp_servers、call_mcp_tool、动态远端工具注册／schema、连接与生命周期、Agent／Web／CLI 管理及专属配置／依赖／测试 | 当前核心用上传文件、既有 SQL 只读能力和本地真实分析工具；无本轮必须保留的具名 MCP 数据源。以后如有具体业务需求再单独设计，不保禁用状态下的兼容运行链或旧目录占位 |
+| 动态 Skills 生命周期 | 删除安装、load／unload／enable／disable／delete_skill、会话 loaded 状态及注入／配置管理、Web／CLI 管理与专属测试 | 保受版本控制的静态分析方法／参考材料与必要按需读取；list_skills 仅作受控静态方法目录，不再声明动态启停或会话加载效果。不建新的方法库服务 |
+| 知识写入与规则管理 | 删除 create_knowledge_item、update_project_rules、知识创建／更新／删除／弃用／恢复 API 与管理 UI、经验确认等写入链；删除仅供这些写入的状态／缓存／测试 | 保 search_knowledge／retrieve_knowledge_context、只读 show_project_rules、必要参考资料与证据索引。材料由版本控制或受控运维维护，Agent 不承担资料后台管理；共享读模型及计算证据存储不得整包删 |
+| 自动长期记忆 | 删除 create／list／extract_memory_candidates、confirm_memory、管理 API／UI、晋升／拒绝／弃用／自动注入与后台存储运行链，拆开证据索引顺带抽取记忆的耦合 | 保连续会话、完整历史／压缩、显式当前偏好、真实确认和准确历史结果。历史记忆存档不自动作为当前规则／许可／计算事实，必要资料按普通只读参考处理，不保旧记忆检索兼容链 |
+| 通用文件编辑及任意路径助手 | 删除 write_file／edit_file 和任意目录写入／编辑／递归扫描的公开合同／权限／效果适配；read_file／list_files 仅保当前有权的选定来源、已有工具原件、受控产物／静态材料读取与目录 | 数据清洗／变换由真实工具，产物写入由受控导出／图表／现有存储。保分页、精确原件／SHA 和当前读权；目录可见不授内容读取或计算权，不保通用文件助手 fallback |
+| 数据导出重复入口 | 删除仅转发 data 的 export_output 与专属接线／schema／别名测试，全部调用者直接迁 export_data | CSV／Excel／JSON 原值／字节／失败回滚能力保留；报告／会话导出仍读准确 AA，不能把重复别名退出当作删除导出功能 |
+| 项目／对象管理 UI | 仅保最小空间新建、列表／选择和会话分组；删除项目重命名／删除、已有会话跨项目搬迁／解绑、独立管理面板及专属接口／命令／测试 | 保项目／会话稳定身份、存储命名空间、来源版本／血缘和隔离；新会话可选空间，已有归属不借 UI 管理重写。业务目标／来源对象所有者仍为核心，不按 objects.py 等文件名整删 |
+| SQL／多源／高级统计、证据／竞争假设／建议 | 明确保留，按核心职责迁移，不列删除 | 对应 VP 有据分析、IC 合法自主工作和 CP 完整交付。删外围不能扩大读写权限、删除算法模式或破坏证据／确认／AA |
 
-原 180／77 文本与独有原件保留。具体删减确认时在原清单标“批准退出／替代”，而非删除原行或填 PASS；未决项暂保现实现，不能为了瘦身目标行数先删。
+本节删除必须同包包含生产者、Registry／SDK／发现、Web／CLI、持久运行读写、配置／依赖、预检／文档及专属验证；不留转发、退休 loader、旧字段、feature flag 或“以后可用”的备用实现。共享存储、原子写入、只读检索与证据索引按实际消费者迁，不能因旧管理功能用过就一并删除。
+
+原 77 条目的确定映射见[能力清单的范围变更表](../../audit/2026-10-10-capability-coverage.md#已批准的外围范围变更2026-11-22)。原行、原数值／方法／模式及历史原件作为追溯保留；标“批准退出／收敛／保留，待实施”，不标通过。已删除产品的专属断言无需伪造等价功能；其中仍支撑核心权限、原子保存、证据／历史／导出的独有断言须先迁移，才删旧测试及实现。
+
+此前已批准的只读元信息交付随范围调整：保 file contents／entries、datasets／transform_history 及静态方法目录；删除 mcp_servers／mcp_health 和动态 Skills loaded／enabled 等运行状态的生产／合同／消费者，不为兼容保空目录／未知状态占位。真实空集合仍可按剩余有权目录完成。
 
 ## 7. 测试保留、合并和删除清单
 
@@ -170,14 +174,14 @@ Loop 已保存完整 structured result、SHA、detail ref、actual arguments、d
 | test_stage3c0b_plan_contracts | 按断言迁移，删图结构专属部分 | 原六图／实际参数／来源／方法／真实上限在新正常链保留；环、步骤编号、结构配额不再当产品要求 |
 | test_stage3c0b_workflow_projection | 退役自动投影专属断言 | 不保“同 plan 重用 tasks”及通用 DAG 投影；其实际计算／依赖／副作用独有断言先迁到真实动作与回执 |
 | test_task_reconcile_completion_owner、test_n2_task_lifecycle_projection、test_publication_task_closure | 去计算 task complete／清理断言 | 正常链真实结果、停止／取消／未知在途、一次效果与准确公开终态改由回执／RunStates／AA 验证 |
-| test_n2c_task_result_references、test_task_manager_scope／versioning | 混合文件逐项拆分 | 原任务 CRUD 未确认删除前保；结果错引用／原件／跨域安全迁实际新载体，不整文件按计划名删除 |
+| test_n2c_task_result_references、test_task_manager_scope／versioning | 混合文件逐项拆分 | 通用任务 CRUD／实例／版本专属断言随已批准产品删除退出；核心结果错引用／原件／跨域安全迁实际新载体，不按混合文件名整删 |
 | test_hypothesis_delivery_lifecycle、test_hypotheses、test_slice3_hypotheses | 核心保留，替换 plan／step／task 断言 | 原完整命题、H20／30 真样本、支持＋反证两顺序、H12 区分性下一步、换版局部失效、旧 AA 不变、一次语义审核 |
 | test_n2c_m04_split_admission | 保合法分轮与越界对照 | 候选与检验各提一次可完成，统计真实执行且不重复；旧许可不能扩大窗口／来源或重复副作用 |
 | test_evidence_receipts、test_evidence_projection_contracts、test_evidence_store | 核心保留并补自动留证链 | 实际回执／完整结果／SHA／重复调用身份，研究备注不授事实，错版／跨会话／坏原件拒绝，索引不等于计算证据，压缩后恢复 |
 | test_shared_contract_normal_chains、test_unknown_first_answer_review、test_completed_business_continuation | 保正常用户链、合并重复机制观察 | 咨询有用、零成本合法、缺必要净值不签完成、换源／撤回只改对应义务、准确原答零重算及冷读／导出；不靠缺前置任意早错代签 |
 | recommendations／conditional_action、trust inspector／workbench | 保产品独有断言，合并重复投影 | 推荐与已执行分离、依据／字段／区分方法、完整 AND／未来窗口／验证停止、无因果保证、同一正式组成 |
 | 旧分类器／退休公开工具／兼容作者专属测试 | 已退役不恢复；剩余确认无独有行为后删除 | 原始输入、否定／混合目标／历史承接等业务 oracle 先迁新正常入口；已删 O01 不重列待删 |
-| 外围管理测试 | 随对应产品决定逐项退役 | 原 77 行具名影响映射、替代见证及历史输入保留；未确认删除不删测试以掩盖失败 |
+| 外围管理测试 | 随对应产品决定逐项退役 | 按 §6 和原 77 变更表删除专属功能测试，迁仍在核心范围内的共享守卫；原输入／历史失败保留，不把批准退出记成修复通过 |
 
 H01—H12 等历史清理审计已指出低层测试不等价覆盖全部用户链，不能以“底层有测”删独有尾链。重复观察合并必须证明输入／模式／oracle 和故障可检出性等价；必要浏览器、持久读取和原方法验收不能被单元测试替代。
 
