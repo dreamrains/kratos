@@ -30,8 +30,8 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKSPACE_DIR", str(tmp_path / "ws"))
     monkeypatch.setenv("SESSIONS_DIR", str(tmp_path / "sessions"))
     monkeypatch.setenv("API_BASE", "http://127.0.0.1:9")
-    monkeypatch.setenv("MCP_ENABLED", "false")
-    monkeypatch.setenv("SKILL_AUTO_DISCOVER", "false")
+
+    monkeypatch.setenv("false")
 
     from data_agent import config as config_module
     from data_agent.config import AgentConfig

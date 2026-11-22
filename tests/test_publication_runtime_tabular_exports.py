@@ -15,7 +15,7 @@ from tests.support.publication_runtime import (
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize("tool", ["export_data", "export_output"])
+@pytest.mark.parametrize("tool", ["export_data"])
 def test_json_export_exact_finite_time_missing_and_native_values(engine, tool):
     from pathlib import Path
     from datetime import date, datetime, time, timezone
@@ -29,7 +29,6 @@ def test_json_export_exact_finite_time_missing_and_native_values(engine, tool):
         "text": ["中文", "", None], "object": [date(2026, 10, 11), datetime(2026, 10, 11, 12, 34, 56, 123456, tzinfo=timezone.utc), time(12, 34, 56, 123456, tzinfo=timezone.utc)]})
     loop.context.workspace.add("exact", frame)
     args = {"name": "exact", "path": str(cfg.workspace_resolved / "data/exact.json"), "fmt": "json"}
-    if tool == "export_output": args["output_type"] = "data"
     result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
     assert "error" not in data, data
     expected = [{"value": float(frame.iloc[i]["value"]), "integer": [9007199254740993, -9007199254740993, None][i],
@@ -42,7 +41,7 @@ def test_json_export_exact_finite_time_missing_and_native_values(engine, tool):
     assert frame.equals(loop.context.workspace.get("exact"))
 
 
-@pytest.mark.parametrize("tool", ["export_data", "export_output"])
+@pytest.mark.parametrize("tool", ["export_data"])
 @pytest.mark.parametrize("case", ["positive_inf", "negative_inf", "decimal", "complex", "bytes", "column_type", "duplicate_columns"])
 def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, case):
     from decimal import Decimal
@@ -60,7 +59,6 @@ def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, 
     destination.write_bytes(b"old immutable working contents")
     before = deepcopy(load_session(loop.session_id))
     args = {"name": "lossy", "path": str(destination), "fmt": "json"}
-    if tool == "export_output": args["output_type"] = "data"
     result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
     assert "error" in data and "JSON" in data["error"], data
     assert destination.read_bytes() == b"old immutable working contents"
@@ -68,8 +66,8 @@ def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, 
     assert load_session(loop.session_id) == before
 
 
-@pytest.mark.parametrize('tool,case', [('export_data', 'csv'), ('export_data', 'excel'), ('export_data', 'json'), ('export_output', 'csv'), ('export_output', 'excel'), ('export_output', 'json'), ('export_data', 'positive_inf'), ('export_output', 'negative_inf'), ('export_data', 'excel_high'), ('export_output', 'excel_time'), ('export_data', 'excel_bytes'), ('export_output', 'excel_bytes')])
-def test_normal_app_export_alias_format_exact_download_sse_refresh_and_saved_identity(engine, tool, case):
+@pytest.mark.parametrize('tool,case', [('export_data', 'csv'), ('export_data', 'excel'), ('export_data', 'json'), ('export_data', 'positive_inf'), ('export_data', 'negative_inf'), ('export_data', 'excel_high'), ('export_data', 'excel_time'), ('export_data', 'excel_bytes')])
+def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(engine, tool, case):
     from pathlib import Path
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
@@ -83,7 +81,6 @@ def test_normal_app_export_alias_format_exact_download_sse_refresh_and_saved_ide
     fmt = "json" if case in {"positive_inf","negative_inf"} else "excel" if case.startswith("excel_") else case
     content = "只将当前experiment完整导出为指定格式文件，提供本次下载。"
     args = {"name": "experiment", "path": "output/current." + {"excel": "xlsx"}.get(fmt, fmt), "fmt": fmt}
-    if tool == "export_output": args["output_type"] = "data"
     specs = [{"kind": "artifact", "scope": {"datasets": ["experiment"]}}]
     ExportModel=_NativeProductModel
     model = ExportModel(content, "experiment", tool, args, specs)
@@ -175,7 +172,7 @@ def test_normal_app_export_alias_format_exact_download_sse_refresh_and_saved_ide
     assert answer["body"] in (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("tool", ["export_data", "export_output"])
+@pytest.mark.parametrize("tool", ["export_data"])
 def test_excel_export_numeric_text_mapping_and_literal_strings(engine, tool):
     from pathlib import Path
     from decimal import Decimal
@@ -188,7 +185,6 @@ def test_excel_export_numeric_text_mapping_and_literal_strings(engine, tool):
         "text": ["=1+1", "plain", "中文"], "decimal": [Decimal("1.234567890123456789"), Decimal("2.5"), None]})
     loop.context.workspace.add("excel_exact", frame)
     args = {"name": "excel_exact", "path": str(cfg.workspace_resolved / "data/exact.xlsx"), "fmt": "excel"}
-    if tool == "export_output": args["output_type"] = "data"
     result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
     assert "error" not in data, data
     workbook = load_workbook(data["destination"], data_only=False); sheet = workbook.active
@@ -208,7 +204,7 @@ def test_excel_export_numeric_text_mapping_and_literal_strings(engine, tool):
     assert loop.context.workspace.get('excel_exact').equals(frame)
 
 
-@pytest.mark.parametrize("tool", ["export_data", "export_output"])
+@pytest.mark.parametrize("tool", ["export_data"])
 def test_excel_export_refuses_silent_text_truncation_before_overwrite(engine, tool):
     import pandas as pd
     from data_agent.tools.registry import registry
@@ -216,14 +212,13 @@ def test_excel_export_refuses_silent_text_truncation_before_overwrite(engine, to
     loop.context.workspace.add('long_text', pd.DataFrame({'text': ['x' * 33000]}))
     destination = cfg.workspace_resolved / 'data/old.xlsx';destination.parent.mkdir(parents=True, exist_ok=True);destination.write_bytes(b'old contents')
     args = {'name': 'long_text', 'path': str(destination), 'fmt': 'excel'}
-    if tool == 'export_output': args['output_type'] = 'data'
     result = registry.execute(tool, args);data = result.data or json.loads(result.summary)
     assert 'error' in data and 'Excel' in data['error'], data
     assert destination.read_bytes() == b'old contents'
     assert not list((cfg.sessions_resolved / loop.session_id / 'output').glob('export_*'))
 
 
-@pytest.mark.parametrize("tool", ["export_data", "export_output"])
+@pytest.mark.parametrize("tool", ["export_data"])
 @pytest.mark.parametrize("case", ["nanoseconds", "aware", "microseconds", "time", "duration", "native_datetime", "native_date", "native_time", "missing", "bytes", "complex", "period"])
 def test_excel_temporal_roundtrip_and_undefined_type_refusal(engine, tmp_path, tool, case):
     from datetime import datetime,date,time
@@ -236,7 +231,6 @@ def test_excel_temporal_roundtrip_and_undefined_type_refusal(engine, tmp_path, t
     loop.context.workspace.add("temporal",frame)
     destination=cfg.workspace_resolved/"data/temporal.xlsx";destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(b"old destination")
     args={"name":"temporal","path":str(destination),"fmt":"excel"}
-    if tool=="export_output":args["output_type"]="data"
     result=registry.execute(tool,args)
     if case in {"bytes","complex","period"}:
         assert result.data["error_type"]=="tool_execution_error" and "Excel导出拒绝" in result.data["error"]
@@ -332,7 +326,6 @@ def test_export_failure_preserves_previous_bytes_artifacts_and_source(engine, mo
     destination = cfg.workspace_resolved / "data" / ("existing." + {"excel": "xlsx"}.get(fmt, fmt))
     destination.parent.mkdir(parents=True, exist_ok=True)
     args = {"name": "orders", "path": str(destination), "fmt": fmt}
-    if tool == "export_output": args["output_type"] = "data"
     own = cfg.sessions_resolved / loop.session_id
     if existing:
         prior = registry.execute(tool, args)
@@ -356,7 +349,7 @@ def test_export_failure_preserves_previous_bytes_artifacts_and_source(engine, mo
     pd.testing.assert_frame_equal(loop.context.workspace.get("orders"), frame)
 
 
-@pytest.mark.parametrize('tool,fmt,phase', [('export_data', 'csv', 'temporary'), ('export_data', 'json', 'snapshot'), ('export_data', 'excel', 'manifest'), ('export_output', 'csv', 'manifest'), ('export_output', 'json', 'temporary'), ('export_output', 'excel', 'snapshot')])
+@pytest.mark.parametrize('tool,fmt,phase', [('export_data', 'csv', 'temporary'), ('export_data', 'json', 'snapshot'), ('export_data', 'excel', 'manifest'), ('export_data', 'csv', 'manifest'), ('export_data', 'json', 'temporary'), ('export_data', 'excel', 'snapshot')])
 def test_normal_app_failed_export_keeps_old_download_after_version_change_refresh_and_restart(engine, monkeypatch, tool, fmt, phase):
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
@@ -369,7 +362,6 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     _, cfg = engine
     content = "只将当前experiment完整导出为指定格式文件，提供本次下载。"
     args = {"name": "experiment", "path": "output/current." + {"excel": "xlsx"}.get(fmt, fmt), "fmt": fmt}
-    if tool == "export_output": args["output_type"] = "data"
     ExportModel=_NativeProductModel
     model = ExportModel(content, "experiment", tool, args, [{"kind": "artifact", "scope": {"datasets": ["experiment"]}}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)

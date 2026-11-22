@@ -221,7 +221,7 @@ def _is_read_only(tool_def) -> bool:
 
     # Fallback: no capability metadata — check against known write-tools
     known_write = {
-        "load_data", "reload_data", "load_sql", "export_data", "export_output",
+        "load_data", "reload_data", "load_sql", "export_data",
         "transform_data", "derive_field", "run_python",
         "ask_user_question", "create_chart",
         "record_data_requirement", "record_analysis_spec",
@@ -229,7 +229,7 @@ def _is_read_only(tool_def) -> bool:
         "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
         "export_conversation",
         "clean_data", "apply_type_conversion",
-        "load_skill", "update_project_rules",
+        "update_project_rules",
         "task_create", "task_update",
     }
     return tool_def.name not in known_write
@@ -250,7 +250,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset()  # Populated lazily
 
 TOOL_GROUPS: dict[str, set[str]] = {
     "core": {
-        "load_data", "load_sql", "list_data", "export_output",
+        "load_data", "load_sql", "list_data", "export_data",
         "transform_data", "derive_field",
         "run_python", "ask_user_question", "create_chart",
         "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
@@ -289,7 +289,7 @@ TOOL_GROUPS: dict[str, set[str]] = {
     },
     "knowledge": {
         "show_project_rules", "update_project_rules",
-        "load_skill", "list_skills",
+        "list_skills",
     },
     "conversation_query": {
         "get_analysis_summary",
@@ -627,7 +627,7 @@ class ToolRegistry:
             group = lookup.get(tool_name, "core")
             if group in active_groups:
                 names.add(tool_name)
-        # 未在分组中定义的工具默认包含（如 MCP 工具）
+        # 未在分组中定义的本地工具默认包含
         for tool_name in self._tools:
             if tool_name not in lookup:
                 names.add(tool_name)

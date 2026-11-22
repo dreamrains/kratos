@@ -11,7 +11,6 @@ from data_agent.tools.registry import registry
 
 from tests.support.publication_records import _current_record_author, record_disk_snapshot as _answer_targets_disk
 from tests.support.publication_runtime import _NativeProductModel, request
-from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine, execute
 
 
@@ -129,10 +128,10 @@ def test_normal_target_selects_original_artifact_or_effect_save_refresh_export(e
     from data_agent.llm.client import Response,ToolCall
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     loop,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)
-    chart=product=='chart';content='加载附件将其命名为orders；比较2026-09-01和2026-09-02的amount，再生成原图并选择精确产物。' if chart else '仅写原文件并选择精确操作效果。'
-    args={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','title':'Original selected chart','purpose':'evidence','scale_mode':'raw'} if chart else {'path':'original.txt','content':'original bytes'}
-    spec={'kind':'chart','scope':{'datasets':['orders']}} if chart else {'kind':'operation','scope':{'operation':{'action':'write_file','arguments':args}}}
-    model=_NativeProductModel(content,'orders' if chart else None,'create_chart' if chart else 'write_file',args,[spec]);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager
+    chart=product=='chart';content='加载附件将其命名为orders；比较2026-09-01和2026-09-02的amount，再生成原图并选择精确产物。' if chart else '只导出本会话并选择精确导出效果。'
+    args={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','title':'Original selected chart','purpose':'evidence','scale_mode':'raw'} if chart else {'title':'original','format':'markdown'}
+    spec={'kind':'chart','scope':{'datasets':['orders']}} if chart else {'kind':'operation','scope':{'operation':{'action':'export_conversation','arguments':args}}}
+    model=_NativeProductModel(content,'orders' if chart else None,'create_chart' if chart else 'export_conversation',args,[spec]);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager
     if chart:
         import pandas as pd
         import plotly.graph_objects as go

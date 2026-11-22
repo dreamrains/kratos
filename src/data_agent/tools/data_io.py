@@ -1126,6 +1126,7 @@ def _serialize_json_export(df: pd.DataFrame) -> str:
     name="export_data",
     declare=lambda ctx,args:[{"kind":"artifact","scope":{"datasets":[args["name"]]}}] if args.get("name") else [],
     description="导出csv/excel/json。JSON保留有限数值及ISO时间精度/时区，缺失为null，无法无损表达的值拒绝；Excel文本不作公式，无法无损保存的数值和时间转文本、时长用ISO文本并逐列披露；未定义类型拒绝。",
+    schema_overrides={"fmt": {"enum": ["csv", "excel", "json"]}},
 )
 def export_data(name: str, path: str, fmt: str = "csv") -> str:
     df = workspace.get(name)
@@ -1205,29 +1206,6 @@ def export_data(name: str, path: str, fmt: str = "csv") -> str:
             return json.dumps(result, ensure_ascii=False)
     except Exception as e:
         return f"Error exporting: {e}"
-
-
-@registry.register(
-    name="export_output",
-    declare=lambda ctx,args:[{"kind":"artifact","scope":{"datasets":[args["name"]]}}] if args.get("name") else [],
-    description="统一导出接口。仅支持data，复用export_data的csv/excel/json及JSON无损编码、Excel数值/时间转文本逐列披露、时长ISO文本与未定义类型拒绝边界。",
-    schema_overrides={
-        "output_type": {"description": "导出类型", "enum": ["data"]},
-        "name": {"description": "数据集名称（output_type=data 时使用）"},
-        "path": {"description": "输出文件路径（output_type=data 时使用）"},
-        "fmt": {"description": "数据格式（output_type=data 时使用）", "enum": ["csv", "excel", "json"]},
-    },
-)
-def export_output(
-    output_type: str,
-    name: str = "",
-    path: str = "",
-    fmt: str = "csv",
-) -> str:
-    if output_type == "data":
-        return export_data(name=name, path=path, fmt=fmt)
-    else:
-        return f"Error: 不支持的 output_type '{output_type}'。可用: data"
 
 
 def catalog_deliveries(context, arguments):

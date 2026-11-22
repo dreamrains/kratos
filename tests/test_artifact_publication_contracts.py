@@ -111,9 +111,12 @@ def test_read_file_pages_survive_agent_compaction_without_recursive_refs(context
 
 
 def test_generated_output_loads_through_same_isolated_reference(context):
-    from data_agent.tools.file_ops import write_file, _safe_path
+    from data_agent.tools.file_ops import _safe_path
+    from data_agent.tools.data_io import export_data
+    import pandas as pd
     from data_agent.tools.data_io import _resolve_source
-    write_file("cohort_paid_active.csv", "cohort,users\n2026-02,45\n")
+    context.workspace.add("cohort",pd.DataFrame({"cohort":["2026-02"],"users":[45]}))
+    assert "Error" not in export_data("cohort","output/cohort_paid_active.csv")
     short = "output/cohort_paid_active.csv"
     assert _resolve_source(short) == _safe_path(short)
     assert _resolve_source(f"sessions/{context.session_id}/{short}") == _safe_path(short)
@@ -277,9 +280,32 @@ def test_formal_chart_rejects_unrelated_or_stale_evidence(context, monkeypatch):
 
 
 def test_explicit_output_write_and_load_share_the_same_reference(context):
-    from data_agent.tools.file_ops import write_file
+    from data_agent.tools.data_io import export_data
+    import pandas as pd
     from data_agent.tools.data_io import load_data
-    written = write_file("output/period_summary.csv", "period,revenue\nA,1818\nB,684\n")
-    assert written.summary.endswith("/output/period_summary.csv")
+    context.workspace.add("period_source",pd.DataFrame({"period":["A","B"],"revenue":[1818,684]}))
+    written = json.loads(export_data("period_source","output/period_summary.csv"))
+    assert written["destination"].replace("\\","/").endswith("/output/period_summary.csv")
     assert "Error" not in load_data("output/period_summary.csv", name="period_summary")
     assert context.workspace.get("period_summary")["revenue"].tolist() == [1818, 684]
+
+
+def test_retired_execution_metadata_is_read_only_historical_answer_data(context):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import SCHEMA, digest
+    from data_agent.config import get_config
+    import hashlib
+    body='原已接受答案保持原文，不恢复已退出的执行。'
+    answer={'schema':SCHEMA,'session_id':context.session_id,'answer_id':'historical-retired',
+            'body':body,'content_sha256':digest(body),
+            'source_snapshot':{'claims':[{'basis_refs':[{'mcp_binding':{'historical':'unchanged'},
+                'skills_binding':{'schema_version':'skills_catalog_binding.v1'}}]}]}}
+    raw=json.dumps(answer,ensure_ascii=False).encode('utf-8')
+    path=get_config().sessions_resolved/context.session_id/'analyses/historical-retired.json'
+    path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+    reference={'path':'analyses/'+path.name,'answer_id':answer['answer_id'],
+               'sha256':'sha256:'+hashlib.sha256(raw).hexdigest(),'content_sha256':digest(body)}
+    assert read_answer(context.session_id,reference)==answer
+    assert path.read_bytes()==raw
+    from data_agent.tools.registry import registry
+    assert registry.get('call_mcp_tool') is None and registry.get('load_skill') is None

@@ -15,7 +15,6 @@ from data_agent.tools.multifile import synthesize_time_series
 from data_agent.tools.registry import registry
 
 from tests.support.publication_records import _current_record_author
-from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -81,7 +80,7 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  from data_agent.tools.report import export_assistant_reply
  from data_agent.llm.client import Response
  from copy import deepcopy
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
+ _,cfg=engine;left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
  specs=[{'kind':'operation','scope':{'datasets':sources,'operation':{'action':'synthesize_time_series','arguments':p}}}] if case=='save_only' else [{'kind':'series','scope':{'datasets':sources}}]
  def select(row):
   if case=='save_only':return row['kind']=='effect'

@@ -67,7 +67,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(en
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_axis_selection_args(case,'experiment');raw=_axis_selection_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -168,7 +168,7 @@ def test_normal_user_chain_s3_chart_funnel_line(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_funnel_line_args(case,'experiment');raw=_s3_funnel_line_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -285,7 +285,7 @@ def test_normal_user_chain_s3_chart_box_axis(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_box_axis_args(case,'experiment');raw=_s3_box_axis_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -367,7 +367,7 @@ def test_normal_user_chain_s3_chart_category_scale(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_category_scale_args(case,'experiment');raw=_s3_category_scale_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -452,7 +452,7 @@ def test_normal_user_chain_s3_chart_unbound_group(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_unbound_group_args(case,'experiment');raw=_s3_unbound_group_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -533,7 +533,7 @@ def test_normal_user_chain_s3_chart_numeric_axis(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_numeric_axis_args(case,'experiment');raw=_s3_numeric_axis_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -662,7 +662,7 @@ def test_normal_user_chain_s3_chart_pie_aggregation(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_pie_aggregation_args(case,'experiment');raw=_s3_pie_aggregation_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -730,7 +730,7 @@ def test_s3_business_tables_normal_agentloop(engine,case,monkeypatch):
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
- _,cfg=engine;E=_s3_business_evidence(cfg);monkeypatch.setattr(cfg,'mcp_enabled',False);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case)
+ _,cfg=engine;E=_s3_business_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case)
  if case=='fourth_group':
   content='分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':dict(params,topn_output=out)}} for out in ['records','observation']]
  else:
@@ -815,7 +815,7 @@ def test_s3_html_literal_normal_agentloop(engine,case,monkeypatch):
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
- _,cfg=engine;E=_s3_html_evidence(cfg);monkeypatch.setattr(cfg,'mcp_enabled',False);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case)
+ _,cfg=engine;E=_s3_html_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case)
  if case=='fourth_group':
   content='分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':dict(params,topn_output=out)}} for out in ['records','observation']]
  else:
@@ -842,4 +842,3 @@ def test_s3_html_literal_normal_agentloop(engine,case,monkeypatch):
  if case=='fourth_group':assert values['records'][0]=={'group':'D onerror=ops','amount':999} and len(values['records'])==4
  else:
   rows={r['dimension']:r['amount'] for r in values['comparisons']};assert rows['D onerror=ops']['exact_aggregates']=={'a':999.,'b':1998.,'diff':999.};assert all('2026-09-01' in c['scope']['time_scope'] and '2026-09-06' in c['scope']['time_scope'] for c in claims)
-

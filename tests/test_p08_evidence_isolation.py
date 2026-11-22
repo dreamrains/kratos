@@ -33,7 +33,7 @@ def _launcher():
 def _restore_environment(monkeypatch):
     # Register every changed variable with pytest before the real helper writes it.
     names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR",
-             "MCP_ENABLED", "SKILL_AUTO_DISCOVER", "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED",
+             "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED",
              "MAX_TOKENS", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS")
     for name in names:
         monkeypatch.setenv(name, os.environ.get(name, ""))
@@ -139,7 +139,6 @@ def test_fresh_preflight_isolates_31_paths_before_first_config_read(tmp_path, mo
         launcher._prepare(tmp_path, run, 120, 8858, diagnostic_turns=FULL_TURNS)
     assert [event for event in events if event != "cache_clear"] == ["config_import", "get_config"]
     assert _tree_state(inherited) == old_state
-    assert os.environ["MCP_ENABLED"] == os.environ["SKILL_AUTO_DISCOVER"] == "false"
     assert not list((run / "sessions").iterdir())
     assert not (run / "provider-calls.jsonl").exists()
     assert not (run / "provider-requests").exists()

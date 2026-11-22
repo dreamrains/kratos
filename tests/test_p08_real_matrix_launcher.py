@@ -278,7 +278,7 @@ def test_real_batch_uses_explicit_64k_output_cap_without_changing_product_defaul
     from scripts.testing.run_regression import EVIDENCE_ENVIRONMENT_NAMES
     launcher = _launcher_module()
     names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR", "MCP_ENABLED",
-             "SKILL_AUTO_DISCOVER", "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED", "MAX_TOKENS",
+             "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED", "MAX_TOKENS",
              "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS")
     assert len(names) == len(set(names)) == 40
     # The real launcher mutates these process variables. Exercise existing and

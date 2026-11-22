@@ -60,7 +60,7 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
  from tests.test_n2_multiturn_context import fixed_client
  from tests.test_n2_publication_simplification import ReceiptAuthor
  from tests.test_shared_contract_normal_chains import _app
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def png_unavailable(*args,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML remains the requested artifact')
  monkeypatch.setattr(go.Figure,'to_image',png_unavailable)
  inputs={'experiment':b'day,amount\n2026-10-01,10\n2026-10-02,20\n'}

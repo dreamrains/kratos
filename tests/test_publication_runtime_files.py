@@ -134,115 +134,12 @@ def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
 
-def _file_write_fault(monkeypatch,destination,phase):
-    from pathlib import Path
-    from data_agent.session import history
-    fired=[];old_read=Path.read_bytes;previous=old_read(destination) if destination.exists() else None
-    if phase=="temporary":
-        method=Path.write_bytes
-        def fail(path,content,*a,**kw):
-            if not fired and path.parent==destination.parent and path.name.startswith(".atomic-"):
-                fired.append(phase);method(path,b"PARTIAL");raise OSError("partial temporary file")
-            return method(path,content,*a,**kw)
-        monkeypatch.setattr(Path,"write_bytes",fail)
-    elif phase in {"before_replace","after_replace"}:
-        method=Path.replace
-        def fail(path,target,*a,**kw):
-            if not fired and Path(target).resolve()==destination.resolve():
-                fired.append(phase)
-                if phase=="after_replace":method(path,target,*a,**kw)
-                raise OSError("injected file replacement failure")
-            return method(path,target,*a,**kw)
-        monkeypatch.setattr(Path,"replace",fail)
-    elif phase=="hash_read":
-        def fail(path,*a,**kw):
-            content=old_read(path,*a,**kw)
-            if not fired and path.resolve()==destination.resolve() and content!=previous:
-                fired.append(phase);raise OSError("injected verification read")
-            return content
-        monkeypatch.setattr(Path,"read_bytes",fail)
-    else:
-        method=history.register_artifact
-        def fail(*a,**kw):
-            result=method(*a,**kw)
-            artifact_type=a[2] if len(a)>2 else kw.get("artifact_type")
-            artifact_path=a[1] if len(a)>1 else kw.get("path","")
-            if not fired and artifact_type=="file" and str(artifact_path).endswith("/output/"+destination.name):
-                fired.append(phase);raise OSError("injected file registration failure")
-            return result
-        monkeypatch.setattr(history,"register_artifact",fail)
-    return fired
 
 
-_FILE_FAILURE_CASES=[("write_file",existing,phase) for existing in [True,False] for phase in ["temporary","before_replace","after_replace","hash_read","manifest"]]+[("edit_file",True,phase) for phase in ["temporary","before_replace","after_replace","hash_read"]]
 
 
-@pytest.mark.parametrize("tool,existing,phase", _FILE_FAILURE_CASES)
-def test_file_write_failure_preserves_old_bytes_manifest_and_no_ghost(engine,monkeypatch,tool,existing,phase):
-    from pathlib import Path
-    from data_agent.tools.registry import registry
-    from data_agent.session.history import register_artifact
-    loop,cfg=engine;own=cfg.sessions_resolved/loop.session_id;destination=own/"output/file.txt";destination.parent.mkdir(parents=True,exist_ok=True)
-    if existing:
-        destination.write_bytes(b"original complete payload");register_artifact(loop.session_id,"sessions/"+loop.session_id+"/output/file.txt","file","original")
-    before={p.relative_to(own).as_posix():p.read_bytes() for p in own.rglob("*") if p.is_file()}
-    args={"path":"output/file.txt","content":"new complete payload"} if tool=="write_file" else {"path":"output/file.txt","old_text":"original","new_text":"new"}
-    with monkeypatch.context() as fault:
-        fired=_file_write_fault(fault,destination,phase);result=registry.execute(tool,args)
-    assert fired==[phase],result.summary
-    assert "error" in result.summary.lower() and not (result.data or {}).get("sha256")
-    assert {p.relative_to(own).as_posix():p.read_bytes() for p in own.rglob("*") if p.is_file()}==before
-    assert not list(destination.parent.glob(".atomic-*.tmp"))
 
 
-@pytest.mark.parametrize("tool,phase",[("write_file","temporary"),("write_file","after_replace"),("write_file","manifest"),("edit_file","temporary"),("edit_file","after_replace")])
-def test_normal_app_file_failure_after_formal_success_preserves_download_save_refresh_restart(engine,monkeypatch,tool,phase):
-    from tests.support.native_publication_cases import _operation_spec
-    from data_agent.web.app import create_app
-    from data_agent.web.agent_manager import AgentManager
-    from data_agent.session.history import load_session
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    _,cfg=engine;initial={"path":"output/document.txt","content":"original complete payload"}
-    content="写入指定文件并完成这次文件操作。"
-    model=_NativeProductModel(content,None,"write_file",initial,[_operation_spec("write_file",initial,[])])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
-    sid="s3_file_failure_"+tool+"_"+phase;own=cfg.sessions_resolved/sid;destination=own/"output/document.txt"
-    def turn(http):
-        response=http.post("/api/chat",json={"session_id":sid,"message":model.content})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-        assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-        return saved,answer
-    with app.test_client() as http:
-        first_saved,first=turn(http);assert first["requirement_outcomes"][-1]["status"]=="answered",first
-        assert len(first["source_snapshot"]["effects"])==1
-        old=destination.read_bytes();url="/api/files/sessions/"+sid+"/output/document.txt";assert http.get(url).data==old
-        old_files=[e for e in json.loads((own/"artifacts.json").read_bytes()) if e["type"]=="file"]
-        loop=manager.get(sid);before={r["id"] for r in loop.context.analysis_state.tool_receipts if r["tool_name"]==tool}
-        args={"path":"output/document.txt","content":"new complete payload"} if tool=="write_file" else {"path":"output/document.txt","old_text":"original","new_text":"new"}
-        model=_NativeProductModel("按当前新要求"+("重写" if tool=="write_file" else "编辑")+"指定文件并交付本次实际效果。",
-            None,tool,args,[_operation_spec(tool,args,[])])
-        loop.client=loop.auxiliary_llm_client=model
-        accepted=deepcopy(loop.context.analysis_state.accepted_answers)
-        with monkeypatch.context() as fault:
-            fired=_file_write_fault(fault,destination,phase)
-            response=http.post("/api/chat",json={"session_id":sid,"message":model.content})
-            events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"]
-        assert fired==[phase] and len(ends)==1 and ends[0]["status"]=="failed",events
-        assert loop.context.analysis_state.accepted_answers==accepted
-        assert destination.read_bytes()==old and http.get(url).data==old
-        assert [e for e in json.loads((own/"artifacts.json").read_bytes()) if e["type"]=="file"]==old_files
-        assert read_answer(sid,first_saved["answer_ref"])==first
-        assert {r["id"] for r in loop.context.analysis_state.tool_receipts if r["tool_name"]==tool}==before
-        assert any(m.get("answer_ref")==first_saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
-        exported=export_assistant_reply(sid,first["body"],"md");assert first["body"] in (own/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
-    app.config["agent_manager"]=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
-    with app.test_client() as http:
-        assert http.get(url).data==old
-        assert any(m.get("answer_ref")==first_saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
 
 
 @pytest.mark.parametrize("structured", [True,False])

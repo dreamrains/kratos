@@ -84,7 +84,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png)
  content='加载上传文件，将其命名为experiment；根据真实注册数据或其已计算回执绘图，JSON只作探索，不得替代上传数据。'

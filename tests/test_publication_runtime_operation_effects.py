@@ -14,7 +14,7 @@ from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize("case",["features","clean","conversion","derive_field","write","edit","load_skill","unload_skill","enable_skill","disable_skill","delete_skill","optimize_good","optimize_not_found","transform_filter","transform_select","transform_rename","transform_sort","transform_group","transform_resample","transform_melt","transform_pivot"])
+@pytest.mark.parametrize("case",['features', 'clean', 'conversion', 'derive_field', 'optimize_good', 'optimize_not_found', 'transform_filter', 'transform_select', 'transform_rename', 'transform_sort', 'transform_group', 'transform_resample', 'transform_melt', 'transform_pivot'])
 def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(engine,case,tmp_path,monkeypatch):
     import io,hashlib
     import pandas as pd
@@ -23,21 +23,11 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
-    _,cfg=engine;dataset="" if case in {"write","edit","load_skill","unload_skill","enable_skill","disable_skill","delete_skill"} else "experiment"
-    if case.endswith("skill"):
-        from data_agent.skills.loader import SkillLoader
-        import data_agent.tools.skill_tools as skill_tools
-        file=tmp_path/"isolated_skills/fixture/SKILL.md";file.parent.mkdir(parents=True)
-        file.write_text("---\nname: fixture\nenabled: true\n---\nfixture instructions",encoding="utf-8")
-        loader=SkillLoader(file.parent.parent);loader.discover();monkeypatch.setattr(skill_tools,"_loader",lambda:loader)
-        if case in {"unload_skill","disable_skill","delete_skill"}:loader.load("fixture")
-        if case=="enable_skill":loader.set_enabled("fixture",False)
+    _,cfg=engine;dataset="experiment"
     calls={"features":("derive_features",{"name":dataset,"feature_type":"lag_features","columns":"amount","save_as":"features"}),
         "clean":("clean_data",{"name":dataset,"deduplicate":True}),
         "conversion":("apply_type_conversion",{"name":dataset,"column":"amount","target_type":"numeric"}),
         "derive_field":("derive_field",{"name":dataset,"field_name":"double","expression":"amount * 2"}),
-        "write":("write_file",{"path":"result.txt","content":"中文操作结果\n"}),
-        "edit":("edit_file",{"path":"output/result.txt","old_text":"before","new_text":"after"}),
         "transform_filter":("transform_data",{"name":dataset,"operation":"filter","condition":"amount > 0"}),
         "transform_select":("transform_data",{"name":dataset,"operation":"select","columns":["amount"]}),
         "transform_rename":("transform_data",{"name":dataset,"operation":"rename","rename_mapping":{"amount":"value"}}),
@@ -46,7 +36,6 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         "transform_resample":("transform_data",{"name":dataset,"operation":"resample","date_col":"day","freq":"W","resample_agg":{"amount":"sum"}}),
         "transform_melt":("transform_data",{"name":dataset,"operation":"pivot","melt_id_vars":["group"],"melt_value_vars":["amount"]}),
         "transform_pivot":("transform_data",{"name":dataset,"operation":"pivot","pivot_index":"group","pivot_columns":"day","pivot_values":"amount"})}
-    if case.endswith("skill"):calls[case]=(case,{"name":"fixture"})
     if case.startswith("optimize"):
         tool="what_if_simulation";constraints='{"A":{"max":5}}' if case=="optimize_not_found" else '{}'
         args={"name":dataset,"mode":"optimize","target_metric":"amount","dimension":"group","goal_pct":100 if case=="optimize_not_found" else 10,"constraints":constraints}
@@ -95,8 +84,6 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app = app_with_manager(manager)
     sid="s3_effect_app_"+case
-    if case=="edit":
-        file=cfg.sessions_resolved/sid/"output/result.txt";file.parent.mkdir(parents=True);file.write_text("before",encoding="utf-8")
     data=pd.DataFrame({"group":["A","B"],"amount":[100.,100.],"day":["2026-10-01","2026-10-02"]}).to_csv(index=False).encode("utf-8")
     with app.test_client() as http, observe_review(auxiliary if case.startswith("optimize") else model):
         uploads=[]
@@ -132,11 +119,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         assert published_refs(answer,'effect') and not req["claim_ids"]
         effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
         assert effect["action"]==tool and effect["session_id"]==sid and "操作完成" in answer["body"]
-        if case=="write":assert (cfg.sessions_resolved/sid/"output/result.txt").read_text(encoding="utf-8")==args["content"]
-        elif case=="edit":assert (cfg.sessions_resolved/sid/"output/result.txt").read_text(encoding="utf-8")=="after"
-        elif case.endswith("skill"):
-            assert effect["object"]["kind"]=="skill" and not effect["data_identities"]
-        else:assert effect["object"]["identity"]["parent_version_ids"]==[effect["before"]["source_data_identities"][dataset]["version_id"]]
+        assert effect["object"]["identity"]["parent_version_ids"]==[effect["before"]["source_data_identities"][dataset]["version_id"]]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     if case.startswith("optimize"):
         from data_agent.agent.context import use_agent_context
@@ -260,45 +243,6 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         _s3_distribution_id_save("simulation_allocation_"+case+"_complete",dict(args=args,raw_hex=data.hex(),ticket=ticket,events=events,receipt=receipt,raw=raw,binding=binding,plan=plan,detail=detail,plan_originals=plan_originals,visible_product=visible_product,answer=answer,saved=saved,refreshed=refreshed,md=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,provider_calls=0,session_dir=str(cfg.sessions_resolved/sid)))
 
 
-def test_normal_app_skill_session_loading_global_admin_and_visible_effects(engine,tmp_path,monkeypatch):
-    import data_agent.agent.loop as module
-    import data_agent.config_resolver as resolver
-    from data_agent.skills.loader import SkillLoader
-    from data_agent.web.agent_manager import AgentManager
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.session.history import load_session
-    from tests.support.native_publication_cases import _operation_spec
-    file=tmp_path/"session_skills/fixture/SKILL.md";file.parent.mkdir(parents=True)
-    file.write_text("---\nname: fixture\nenabled: true\n---\nPRIVATE_SESSION_INSTRUCTION",encoding="utf-8")
-    owner=SkillLoader(file.parent.parent);owner.discover();monkeypatch.setattr(module,"_skill_loader",owner)
-    monkeypatch.setattr(resolver,"resolve_skills_dirs",lambda:[file.parent.parent])
-    class Observe(_NativeProductModel):
-        def __init__(self,*a):super().__init__(*a);self.systems=[]
-        def chat(self,*a,**kw):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):return super().chat(*a,**kw)
-            self.systems.append(kw.get("system",""));return super().chat(*a,**kw)
-    specs=[("load_skill",{"name":"fixture"}),("write_file",{"path":"separate.txt","content":"session B"})]
-    models=[Observe("只完成指定操作", "",tool,args,[_operation_spec(tool,args)]) for tool,args in specs]
-    pending=iter(models);current=[]
-    def factory(**kw):current[:]=[next(pending)];return current[0]
-    manager=AgentManager(client_factory=factory,auxiliary_client_factory=lambda:current[0])
-    app = app_with_manager(manager)
-    with app.test_client() as http:
-        for sid in ("skill_app_a","skill_app_b"):
-            response=http.post("/api/chat",json={"session_id":sid,"message":"只完成指定操作"})
-            events=[json.loads(b.split("\ndata: ",1)[1]) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event: turn_end")]
-            assert len(events)==1 and events[0]["status"]=="completed"
-            saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-            assert answer["requirement_outcomes"][0]["status"]=="answered" and answer["body"]==events[0]["reply_content"]
-            assert any(m.get("answer_ref")==saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
-        assert any("PRIVATE_SESSION_INSTRUCTION" in s for s in models[0].systems)
-        assert all("PRIVATE_SESSION_INSTRUCTION" not in s for s in models[1].systems)
-        assert manager.get("skill_app_a")._skill_loader.list_loaded()
-        assert not manager.get("skill_app_b")._skill_loader.list_loaded()
-        http.post("/api/skills/fixture/disable")
-        assert not manager.get("skill_app_a")._skill_loader.list_loaded()
-        assert not manager.get("skill_app_a")._skill_loader.get_prompt_injections()
 
 
 @pytest.mark.parametrize("strategy",["keep","drop","fill_mean","fill_mode","fill_constant"])

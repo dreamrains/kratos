@@ -67,7 +67,7 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
  from data_agent.agent.publication.facts import load_receipt_result
  from data_agent.agent.context import use_agent_context
  from data_agent.tools.report import export_assistant_reply
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);proxy=_S3OriginalScopeProxy();manager=AgentManager(client_factory=lambda **kw:proxy,auxiliary_client_factory=lambda:proxy);app=create_app();app.config['agent_manager']=manager;sid='original_receipt_scope';turns=[];first=None
+ _,cfg=engine;proxy=_S3OriginalScopeProxy();manager=AgentManager(client_factory=lambda **kw:proxy,auxiliary_client_factory=lambda:proxy);app=create_app();app.config['agent_manager']=manager;sid='original_receipt_scope';turns=[];first=None
  with app.test_client() as h:
   for i in range(1,6):
    name='q'+str(i);text='分析上传数据，将其命名为'+name+'；按amount降序交付全部四组记录，保留原值。';args={'name':name,'sort_by':'amount','ascending':False,'n':4,'columns':'group,amount'};params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=_NativeProductModel(text,name,'top_n',args,[{'kind':'table','scope':{'datasets':[name],'metrics':['group','amount'],'parameters':params}}]);raw=('group,amount\nA,1\nB,2\nC,3\nD,'+str(999*i)+'\n').encode();ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;proxy.active=model;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(x.split('\n',1)[0][7:],json.loads(x.split('\ndata: ',1)[1])) for x in resp.get_data(as_text=True).split('\n\n') if x.startswith('event:')];msg=load_session(sid)['messages'][-1];answer=read_answer(sid,msg['answer_ref']);turns.append({'name':name,'raw_hex':raw.hex(),'ticket':ticket,'events':events,'answer':answer,'calls':model.calls})
@@ -211,7 +211,7 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     from data_agent.tools.task_tools import task_manager as workflow_manager
     assert workflow_manager is tasks.task_manager, "test fixture must use the original single task owner"
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
+
     monkeypatch.setattr(tasks.task_manager,"_dir",tmp_path/"tasks");monkeypatch.setattr(tasks.task_manager,"_next_id_val",0)
     raw=b"amount,orders\n10,1\n20,2\n30,3\n";source=cfg.workspace_resolved/"inbox"/"experiment.csv";source.parent.mkdir(parents=True);source.write_bytes(raw)
     content="载入experiment.csv为experiment，按我随后选择的字段计算合计。"

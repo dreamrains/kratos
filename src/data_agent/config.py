@@ -49,9 +49,6 @@ class AgentConfig(BaseSettings):
     log_level: str = Field(alias="LOG_LEVEL", default="INFO")
     log_file: Optional[str] = Field(alias="LOG_FILE", default=None)
 
-    # MCP / Skill
-    mcp_enabled: bool = Field(alias="MCP_ENABLED", default=True)
-    skill_auto_discover: bool = Field(alias="SKILL_AUTO_DISCOVER", default=True)
 
     @property
     def global_dir(self) -> Path:
@@ -59,15 +56,7 @@ class AgentConfig(BaseSettings):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    @property
-    def global_skills_dir(self) -> Path:
-        p = self.global_dir / "skills"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
 
-    @property
-    def global_mcp_config_path(self) -> Path:
-        return self.global_dir / "mcp_servers.yaml"
 
     @property
     def global_settings_path(self) -> Path:
@@ -157,15 +146,7 @@ class AgentConfig(BaseSettings):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    @property
-    def mcp_config_path(self) -> Path:
-        """Legacy workspace-level MCP config path kept for migration only."""
-        return self.workspace_resolved / "mcp_servers.yaml"
 
-    @property
-    def skills_dir(self) -> Path:
-        """Legacy workspace-level skills path kept for migration only."""
-        return self.workspace_resolved / "skills"
 
     @property
     def log_file_resolved(self) -> Optional[Path]:

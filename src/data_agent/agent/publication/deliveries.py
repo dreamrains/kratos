@@ -68,7 +68,6 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
             "catalog_binding":deepcopy(claim["basis_refs"][0].get("catalog_binding")),
             "file_binding":deepcopy(claim["basis_refs"][0].get("file_binding")),
             "skills_binding":deepcopy(claim["basis_refs"][0].get("skills_binding")),
-            "mcp_binding":deepcopy(claim["basis_refs"][0].get("mcp_binding")),
             "data_identities":deepcopy(identities),"metrics":sorted(metrics),"quantity":quantity,
             "subject_data_identities":deepcopy(target.get("subject_data_identities")),
             "source_scope":deepcopy(filter_scope),
@@ -231,8 +230,6 @@ def matches(delivery, row, expected, *, explicit=False):
             return False
     if _owned_analysis_plan_contracts.is_file_scope(scope):
         return delivery["kind"]=="table" and isinstance(row.get("file_binding"),dict) and not row["data_identities"] and not scope.get("datasets")
-    if _owned_analysis_plan_contracts.is_catalog_scope(scope) and scope["parameters"]["catalog_output"] in {"mcp_servers","mcp_health"}:
-        return delivery["kind"]=="table" and isinstance(row.get("mcp_binding"),dict) and not row["data_identities"] and not scope.get("datasets")
     if _owned_analysis_plan_contracts.is_catalog_scope(scope) and scope["parameters"]["catalog_output"]=="skills":
         return delivery["kind"]=="table" and isinstance(row.get("skills_binding"),dict) and not row["data_identities"] and not scope.get("datasets")
     if _owned_analysis_plan_contracts.is_catalog_scope(scope):

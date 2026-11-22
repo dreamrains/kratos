@@ -10,198 +10,19 @@ def _reset_config(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "_config", None)
 
 
-def test_skill_resolution_is_global_only(tmp_path, monkeypatch):
-    _reset_config(monkeypatch, tmp_path)
-
-    from data_agent.config import get_config
-    from data_agent.config_resolver import resolve_skills_dirs
-    from data_agent.skills.loader import SkillLoader
-
-    cfg = get_config()
-    (cfg.global_skills_dir / "global_skill").mkdir(parents=True)
-    (cfg.global_skills_dir / "global_skill" / "SKILL.md").write_text(
-        "---\nname: global_skill\ndescription: Global skill\n---\nUse global behavior.",
-        encoding="utf-8",
-    )
-    (cfg.skills_dir / "workspace_skill").mkdir(parents=True)
-    (cfg.skills_dir / "workspace_skill" / "SKILL.md").write_text(
-        "---\nname: workspace_skill\ndescription: Workspace skill\n---\nUse workspace behavior.",
-        encoding="utf-8",
-    )
-
-    assert resolve_skills_dirs() == [cfg.global_skills_dir]
-
-    loader = SkillLoader(resolve_skills_dirs())
-    loader.discover()
-    assert loader.get("global_skill") is not None
-    assert loader.get("workspace_skill") is None
 
 
-def test_disabled_skill_is_not_loaded_or_injected(tmp_path, monkeypatch):
-    _reset_config(monkeypatch, tmp_path)
-
-    from data_agent.config import get_config
-    from data_agent.config_resolver import resolve_skills_dirs
-    from data_agent.skills.loader import SkillLoader
-
-    cfg = get_config()
-    skill_dir = cfg.global_skills_dir / "disabled_skill"
-    skill_dir.mkdir(parents=True)
-    (skill_dir / "SKILL.md").write_text(
-        "---\nname: disabled_skill\ndescription: Disabled\nenabled: false\n---\nSecret instructions.",
-        encoding="utf-8",
-    )
-
-    loader = SkillLoader(resolve_skills_dirs())
-    loader.discover()
-
-    assert loader.get("disabled_skill").enabled is False
-    assert "disabled" in loader.load("disabled_skill").lower()
-    assert loader.get_prompt_injections() == ""
 
 
-def test_mcp_resolution_is_global_only(tmp_path, monkeypatch):
-    _reset_config(monkeypatch, tmp_path)
-
-    from data_agent.config import get_config
-    from data_agent.config_resolver import resolve_mcp_config
-
-    cfg = get_config()
-    cfg.global_mcp_config_path.write_text(
-        "servers:\n"
-        "  - name: global_server\n"
-        "    transport: stdio\n"
-        "    command: global-cmd\n",
-        encoding="utf-8",
-    )
-    cfg.mcp_config_path.write_text(
-        "servers:\n"
-        "  - name: workspace_server\n"
-        "    transport: stdio\n"
-        "    command: workspace-cmd\n",
-        encoding="utf-8",
-    )
-
-    resolved = resolve_mcp_config()
-    assert [server.name for server in resolved.servers] == ["global_server"]
 
 
-def test_mcp_management_tools_edit_global_config(tmp_path, monkeypatch):
-    _reset_config(monkeypatch, tmp_path)
-
-    import data_agent.tools.mcp_tools as mcp_tools
-    from data_agent.config import get_config
-    from data_agent.mcp.config import load_mcp_config
-
-    cfg = get_config()
-    assert "saved globally" in str(mcp_tools.add_mcp_server("fs", "stdio", command="npx"))
-
-    config = load_mcp_config(cfg.global_mcp_config_path)
-    assert config.servers[0].name == "fs"
-    assert config.servers[0].enabled is True
-
-    mcp_tools.disable_mcp_server("fs")
-    config = load_mcp_config(cfg.global_mcp_config_path)
-    assert config.servers[0].enabled is False
-
-    listed = json.loads(mcp_tools.list_mcp_servers())
-    assert listed["servers"][0]["name"] == "fs"
-
-    mcp_tools.delete_mcp_server("fs")
-    config = load_mcp_config(cfg.global_mcp_config_path)
-    assert config.servers == []
 
 
-def test_web_capability_admin_uses_global_scope(tmp_path, monkeypatch):
-    _reset_config(monkeypatch, tmp_path)
-
-    from data_agent.config import get_config
-    from data_agent.web.app import create_app
-
-    cfg = get_config()
-    skill_dir = cfg.global_skills_dir / "web_skill"
-    skill_dir.mkdir(parents=True)
-    (skill_dir / "SKILL.md").write_text(
-        "---\nname: web_skill\ndescription: Web Skill\n---\nUse web skill.",
-        encoding="utf-8",
-    )
-
-    app = create_app()
-    client = app.test_client()
-
-    skills = client.get("/api/skills")
-    assert skills.status_code == 200
-    assert skills.get_json()[0]["name"] == "web_skill"
-
-    disabled = client.post("/api/skills/web_skill/disable")
-    assert disabled.status_code == 200
-    assert "disabled" in disabled.get_json()["message"].lower()
-
-    added = client.post(
-        "/api/mcp/servers",
-        json={"name": "web_mcp", "transport": "stdio", "command": "npx"},
-    )
-    assert added.status_code == 200
-
-    servers = client.get("/api/mcp/servers")
-    assert servers.status_code == 200
-    assert servers.get_json()[0]["name"] == "web_mcp"
 
 
-def test_actual_agent_loops_isolate_skill_loading_and_context_dispatch(tmp_path, monkeypatch):
-    _reset_config(monkeypatch, tmp_path)
-    import data_agent.agent.loop as module
-    from data_agent.agent.context import use_agent_context
-    from data_agent.skills.loader import SkillLoader
-    from data_agent.tools import skill_tools
-    file=tmp_path / "skills/fixture/SKILL.md"
-    file.parent.mkdir(parents=True)
-    file.write_text("---\nname: fixture\nenabled: true\n---\nSESSION_PRIVATE_MARKER", encoding="utf-8")
-    owner=SkillLoader(file.parent.parent);owner.discover()
-    monkeypatch.setattr(module,"_skill_loader",owner)
-    monkeypatch.setattr(module,"resolve_skills_dirs",lambda:[file.parent.parent],raising=False)
-    import data_agent.config_resolver as resolver
-    monkeypatch.setattr(resolver,"resolve_skills_dirs",lambda:[file.parent.parent])
-    a=module.AgentLoop(client=object(),session_id="skills_a")
-    b=module.AgentLoop(client=object(),session_id="skills_b")
-    with use_agent_context(a.context):
-        result=skill_tools.load_skill("fixture")
-        assert result.data["state"]["loaded"] is True
-        assert json.loads(skill_tools.list_skills())["skills"][0]["loaded"] is True
-    assert "SESSION_PRIVATE_MARKER" in a._skill_loader.get_prompt_injections()
-    assert b._skill_loader.get_prompt_injections()==""
-    with use_agent_context(b.context):
-        assert json.loads(skill_tools.list_skills())["skills"][0]["loaded"] is False
-        skill_tools.unload_skill("fixture")
-    assert a._skill_loader.list_loaded()
-    with use_agent_context(b.context):skill_tools.load_skill("fixture")
-    with use_agent_context(a.context):skill_tools.unload_skill("fixture")
-    assert not a._skill_loader.list_loaded() and b._skill_loader.list_loaded()
-    assert a._skill_loader._skills is b._skill_loader._skills
 
 
-def test_global_skill_admin_invalidates_all_session_loads_without_resurrection(tmp_path, monkeypatch):
-    _reset_config(monkeypatch,tmp_path)
-    import data_agent.agent.loop as module
-    import data_agent.config_resolver as resolver
-    from data_agent.skills.loader import SkillLoader
-    from data_agent.web.app import create_app
-    file=tmp_path/"skills/fixture/SKILL.md";file.parent.mkdir(parents=True)
-    file.write_text("---\nname: fixture\nenabled: true\n---\nPRIVATE",encoding="utf-8")
-    owner=SkillLoader(file.parent.parent);owner.discover();monkeypatch.setattr(module,"_skill_loader",owner)
-    monkeypatch.setattr(resolver,"resolve_skills_dirs",lambda:[file.parent.parent])
-    a=module.AgentLoop(client=object(),session_id="admin_a");b=module.AgentLoop(client=object(),session_id="admin_b")
-    a._skill_loader.load("fixture");b._skill_loader.load("fixture")
-    with create_app().test_client() as http:
-        assert http.post("/api/skills/fixture/disable").status_code==200
-        assert not a._skill_loader.list_loaded() and not b._skill_loader.list_loaded()
-        assert not a._skill_loader.get_prompt_injections() and not b._skill_loader.get_prompt_injections()
-        http.post("/api/skills/fixture/enable")
-        assert not a._skill_loader.list_loaded() and not b._skill_loader.list_loaded()
-        a._skill_loader.load("fixture");b._skill_loader.load("fixture")
-        assert http.delete("/api/skills/fixture").status_code==200
-        assert not file.exists() and not a._skill_loader.list_loaded() and not b._skill_loader.list_loaded()
-        assert a._skill_loader.get("fixture") is None and b._skill_loader.get("fixture") is None
+
 
 
 # S3 rules: a failed durable update must never become an in-memory prompt rule.
@@ -346,3 +167,44 @@ def test_rule_persistence_shared_writer_exact_merge_and_reload(tmp_path,monkeypa
         else:rules.update_object_rules("source",text);assert rules.migrate_between_objects("source","source","target")=={"migrated":True}
         text="OLD\n---\n"+text;path=rules._object_knowledge_path("target");loaded=rules._load_object_rules("target")
     assert path.read_bytes()==text.encode("utf-8") and loaded==text
+
+
+def test_retired_remote_tools_and_management_have_no_runtime_surface():
+    from data_agent.tools import discover_tools
+    from data_agent.tools.registry import registry
+    from data_agent.config import AgentConfig
+    from data_agent.web.app import create_app
+
+    discover_tools()
+    retired = {'add_mcp_server', 'enable_mcp_server', 'disable_mcp_server',
+               'delete_mcp_server', 'list_mcp_servers', 'call_mcp_tool', 'export_output'}
+    assert retired.isdisjoint(registry.tool_names)
+    assert all(not tool.origin.startswith('mcp:') for tool in registry._tools.values())
+    assert 'mcp_enabled' not in AgentConfig.model_fields
+    app = create_app()
+    assert all('/mcp/' not in route.rule for route in app.url_map.iter_rules())
+    with app.test_client() as client:
+        assert client.get('/api/mcp/servers').status_code == 404
+        assert client.post('/api/mcp/servers', json={'name': 'retired'}).status_code == 404
+        assert '/api/mcp/servers' not in client.get('/api/capabilities').get_json()['endpoints']
+
+
+def test_static_method_directory_and_exact_read_have_no_management_state():
+    from data_agent.skills.catalogue import method_catalogue, method_path
+    from data_agent.tools.skill_tools import list_skills
+    import hashlib
+    rows, originals = method_catalogue()
+    assert {r['name'] for r in rows} == {'full_report','ecommerce_promotion'}
+    assert all(set(r) == {'name','description','version','path','sha256'} for r in rows)
+    assert all(r['description'] for r in rows)
+    assert json.loads(list_skills())['skills'] == rows
+    for r in rows:
+        assert 'sha256:' + hashlib.sha256(method_path(r['path']).read_bytes()).hexdigest() == r['sha256']
+    with pytest.raises(ValueError): method_path('methods/../../config.py')
+    from data_agent.tools.registry import registry
+    assert not {'load_skill','unload_skill','enable_skill','disable_skill','delete_skill','write_file','edit_file'}.intersection(registry.tool_names)
+    from data_agent.web.app import create_app
+    with create_app().test_client() as client:
+        assert client.get('/api/skills').get_json() == rows
+        assert client.post('/api/skills',json={'name':'new','source':'arbitrary'}).status_code == 405
+        assert client.post('/api/skills/full_report/disable').status_code == 404

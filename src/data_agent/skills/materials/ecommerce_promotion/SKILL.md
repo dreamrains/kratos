@@ -34,7 +34,7 @@ tools_required: describe_dataset,detect_data_quality,correlation_analysis,attrib
 - 高价值用户的促销敏感度
 
 ## 输出规范
-- 每条洞察必须包含促销贡献百分比
+- 贡献百分比只在实际方法及数据支持时给出；无法识别时说明缺口，保独立描述性结果。
 - 方法说明需要标明是否控制了季节性因素
 - 结论需区分"相关性"与"因果性"
 - 建议应包含可执行的优化方向

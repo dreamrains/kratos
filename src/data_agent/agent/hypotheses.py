@@ -391,7 +391,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
                                  for name,identity in needed.items()):
                 raise ContractError('hypothesis_execution_context','冷读实际持久来源或权限不可核。')
             cold = AgentContext(session_id=state.session_id,project_name=state.project_name,
-                                analysis_state=deepcopy(state),mcp_visible=False)
+                                analysis_state=deepcopy(state))
             with use_agent_context(cold):
                 for name,identity in needed.items():
                     if (not cold.workspace._restore_persisted_snapshot(name)

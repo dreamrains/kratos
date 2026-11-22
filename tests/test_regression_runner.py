@@ -351,13 +351,11 @@ def test_offline_environment_precedes_test_import_and_runner_import_has_no_side_
         assert all(Path(value).resolve().is_relative_to(run.resolve()) for value in mapping.values())
         assert Path(os.environ["SESSIONS_DIR"]).parent == run
         observed = {name: os.environ[name] for name in (
-            "API_BASE", "API_KEY", "GOLDEN_LIVE_SMOKE", "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED",
-            "MCP_ENABLED", "SKILL_AUTO_DISCOVER")}
+            "API_BASE", "API_KEY", "GOLDEN_LIVE_SMOKE", "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED")}
         assert observed == {
             "API_BASE": "http://127.0.0.1:9", "API_KEY": "data-agent-offline-no-provider",
             "GOLDEN_LIVE_SMOKE": "0",
-            "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED": "0", "MCP_ENABLED": "false",
-            "SKILL_AUTO_DISCOVER": "false"}
+            "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED": "0"}
         (run / "observed-at-import.json").write_text(json.dumps(observed), encoding="utf-8")
 
         def test_import_was_isolated():
@@ -386,7 +384,7 @@ def test_offline_environment_precedes_test_import_and_runner_import_has_no_side_
     dirty_environment.update(
         API_BASE="https://never-contact.invalid", API_KEY="sentinel-not-a-real-key",
         DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED="1",
-        GOLDEN_LIVE_SMOKE="1", MCP_ENABLED="true", SKILL_AUTO_DISCOVER="true",
+        GOLDEN_LIVE_SMOKE="1",
         WORKSPACE_DIR="old-workspace", SESSIONS_DIR="old-sessions",
     )
     completed = _run(repo, "full-offline", "--run-dir", "tmp/env", extra_env=dirty_environment)

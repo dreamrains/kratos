@@ -75,7 +75,7 @@ def test_normal_partial_selectors_user_chain_s3_chart_selectors(engine,monkeypat
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_partial_selectors_args(case,'experiment');raw=_partial_selectors_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -144,7 +144,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(engine
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_parameters_args(case,'experiment');raw=_chart_parameters_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

@@ -2808,17 +2808,17 @@ def record_input_attempt(context, tool_name, tool_args, structured_data, *, fail
 
 def record_operation_delivery_failure(context, tool_name, tool_args, structured_data, *, failed, execution_binding):
     """Update the existing source/operation obligation from its actual execution observation."""
-    from data_agent.agent.operation_contracts import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
+    from data_agent.agent.operation_contracts import CONVERSATION_OPERATIONS, operation_spec
     state = context.analysis_state
     # A typed, predeclared configuration/export failure belongs to its necessary
     # delivery. It grants no successful receipt, effect or data claim.
-    from data_agent.agent.operation_contracts import MCP_CONFIG_OPERATIONS, CONVERSATION_OPERATIONS, operation_spec
-    if state is not None and execution_binding is not None and tool_name in MCP_CONFIG_OPERATIONS | CONVERSATION_OPERATIONS:
+    from data_agent.agent.operation_contracts import CONVERSATION_OPERATIONS, operation_spec
+    if state is not None and execution_binding is not None and tool_name in CONVERSATION_OPERATIONS:
         before_requirements = deepcopy(state.answer_requirements)
         spec = operation_spec(tool_name, tool_args or {})
         bound = execution_binding.get("operation_binding", {})
         exact = (bound.get("session_id") == context.session_id and bound.get("operation") == spec
-                 and bound.get("permission_scope") == ("configured_global_mcp" if tool_name in MCP_CONFIG_OPERATIONS else "current_session_conversation_export"))
+                 and bound.get("permission_scope") == "current_session_conversation_export")
         failure = structured_data if isinstance(structured_data, dict) else {}
         if exact:
             for req in state.answer_requirements:
@@ -2829,7 +2829,7 @@ def record_operation_delivery_failure(context, tool_name, tool_args, structured_
                             or delivery["kind"] != "operation" or delivery["scope"].get("operation") != spec):
                         continue
                     failures = req.setdefault("source_binding", {}).setdefault("operation_failures", {})
-                    if failure.get("error_type") in ({"mcp_server_not_found", "mcp_config_write_failed"} if tool_name in MCP_CONFIG_OPERATIONS else {"conversation_export_failed"}):
+                    if failure.get("error_type") in {"conversation_export_failed"}:
                         failures[delivery["id"]] = {"operation": spec, "code": failure["error_type"], "reason": failure["error"]}
                     elif not failed:
                         failures.pop(delivery["id"], None)

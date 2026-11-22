@@ -1022,13 +1022,6 @@ set_chart_session("")
 _reset_test_data()
 
 
-def test_file_write_read():
-    from data_agent.tools.file_ops import write_file, read_file
-    write_file("unit_test.txt", "hello world")
-    content = json.loads(read_file("unit_test.txt"))["content"]
-    if content != "hello world":
-        return f"content mismatch: {content[:100]}"
-    return True
 
 
 def test_file_read_missing():
@@ -1039,34 +1032,10 @@ def test_file_read_missing():
     return True
 
 
-def test_file_edit():
-    from data_agent.tools.file_ops import write_file, edit_file, read_file
-    write_file("edit_test.txt", "line1\nline2\nline3")
-    result = str(edit_file("edit_test.txt", "line2", "modified"))
-    if "Error" in result:
-        return f"edit failed: {result}"
-    content = json.loads(read_file("edit_test.txt"))["content"]
-    if content != "line1\nmodified\nline3":
-        return "edit should have taken effect"
-    return True
 
 
-def test_file_edit_duplicate_text():
-    from data_agent.tools.file_ops import write_file, edit_file
-    write_file("dup_edit.txt", "aaa\naaa\nbbb")
-    result = edit_file("dup_edit.txt", "aaa", "zzz")
-    if "appears 2 times" not in result and "Error" not in result:
-        return "should error for non-unique text"
-    return True
 
 
-def test_file_edit_not_found():
-    from data_agent.tools.file_ops import write_file, edit_file
-    write_file("noedit.txt", "content")
-    result = edit_file("noedit.txt", "nonexistent text", "replacement")
-    if "not found" not in result:
-        return "should error when text not found"
-    return True
 
 
 def test_file_list():
@@ -1077,11 +1046,7 @@ def test_file_list():
     return True
 
 
-test("file: write+read", test_file_write_read)
 test("file: read missing", test_file_read_missing)
-test("file: edit", test_file_edit)
-test("file: edit duplicate", test_file_edit_duplicate_text)
-test("file: edit not found", test_file_edit_not_found)
 test("file: list", test_file_list)
 
 
@@ -1250,21 +1215,8 @@ def test_export_missing_dataset():
     return True
 
 
-def test_export_output_data_type():
-    from data_agent.tools.data_io import export_output
-    result = export_output(output_type="data", name="test_small",
-                          path=_get_export_path("unit_test_output.csv"), fmt="csv")
-    if "Error" in result:
-        return f"export_output data failed: {result}"
-    return True
 
 
-def test_export_output_unsupported_type():
-    from data_agent.tools.data_io import export_output
-    result = export_output(output_type="xml")
-    if "Error" not in result and "不支持" not in result:
-        return "should reject unsupported output_type"
-    return True
 
 
 test("list_data", test_list_data)
@@ -1273,8 +1225,6 @@ test("export: excel", test_export_excel)
 test("export: json", test_export_json)
 test("export: 不支持格式", test_export_unsupported)
 test("export: 不存在数据集", test_export_missing_dataset)
-test("export_output: data 类型", test_export_output_data_type)
-test("export_output: 不支持类型", test_export_output_unsupported_type)
 
 
 # ============================================================
@@ -1427,4 +1377,3 @@ else:
     print("\n所有工具单元测试通过！")
 
 raise SystemExit(1 if FAIL else 0)
-

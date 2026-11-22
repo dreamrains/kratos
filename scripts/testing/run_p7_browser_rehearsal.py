@@ -35,8 +35,6 @@ def _configure_environment(run_dir: Path) -> None:
             "MODEL_CONTEXT_TOKENS": "200000",
             "MODEL_MAX_OUTPUT_TOKENS": "128000",
             "MODEL_TOKENIZER": "tiktoken:o200k_base",
-            "MCP_ENABLED": "false",
-            "SKILL_AUTO_DISCOVER": "false",
             "WORKSPACE_DIR": str(workspace_dir),
             "SESSIONS_DIR": str(sessions_dir),
         }

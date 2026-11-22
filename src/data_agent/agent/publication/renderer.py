@@ -288,12 +288,9 @@ def _shown_claim_value(claim, *, for_table=False):
     if file and not value:shown="该页文件原文为空（0字符）" if isinstance(value,str) else "该次授权文件枚举为空（0条）；不代表不可见范围为空"
     skills=claim.get("target",{}).get("tool")=="list_skills" and claim["scope"]["dataset"] is None
     if skills and not value:shown="当前宿主Skills目录为空（0项）；加载状态仅属于本会话"
-    mcp=claim.get("target",{}).get("tool")=="list_mcp_servers" and claim["scope"]["dataset"] is None
-    if mcp and isinstance(value,list) and not value:shown="当前全局MCP配置为空（0项）"
-    if mcp and isinstance(value,dict) and value.get("availability")=="unavailable":shown="当前进程无可用MCP管理器；连接状态未知"
     if unit is None and source_unit:
         shown += "（核定源单位：" + label(source_unit["units"][0]) + "）"
-    elif unit is None and not (catalog or file or skills or mcp):
+    elif unit is None and not (catalog or file or skills):
         shown += "（单位未知）"
     elif unit is not None and (literal_unit or unit not in {"proportion", "percent", "hypothesis_status"}):
         shown += " " + (label(unit) if literal_unit else unit)

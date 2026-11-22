@@ -25,7 +25,6 @@ class AgentLifecycle:
         2. 回显当前进程实际生效的 LLM 配置
         3. 自动发现并注册原生工具
         4. 发现技能
-        5. 启动 MCP 并注册 MCP 工具
         """
         if self._initialized:
             return
@@ -77,10 +76,7 @@ class AgentLifecycle:
         registry.add_before_hook(_before_log)
         registry.add_after_hook(_after_log)
 
-        # 4. 技能发现延迟到 AgentLoop.__init__() 中执行（避免重复初始化）
 
-        # 5. MCP 初始化在 AgentLoop.__init__() 中按需执行
-        # （因为 MCP 连接需要与 loop 生命周期绑定）
 
         self._initialized = True
         logger.info("Agent lifecycle initialized")
@@ -90,22 +86,12 @@ class AgentLifecycle:
 
         关闭顺序:
         1. 自动保存会话
-        2. 关闭 MCP 连接
         3. 刷新日志
         """
         if not self._initialized:
             return
 
         logger.info("Agent lifecycle shutting down")
-
-        # 关闭 MCP
-        try:
-            from data_agent.agent.loop import get_mcp_manager
-            mcp_mgr = get_mcp_manager()
-            if mcp_mgr is not None:
-                mcp_mgr.stop()
-        except Exception as e:
-            logger.warning("MCP shutdown error", extra={"extra_data": {"error": str(e)}})
 
         # 刷新日志
         import logging

@@ -29,7 +29,6 @@ from data_agent.agent.execution_authorization import (
 from data_agent.agent.request_context import current_request_message
 from data_agent.agent.publication.turns import dispatch_guard_identity as _frame_guard_identity
 
-from data_agent.skills.loader import SkillLoader
 from data_agent.tools.registry import registry
 from data_agent.utils.logging import get_logger
 from data_agent.agent.compact import CompactState, persist_large_output, micro_compact, estimate_tokens
@@ -241,41 +240,15 @@ def _microcompact(session_id: str, messages: list[dict], *, provided=()) -> None
     micro_compact(session_id, messages, provided=provided)
 
 
-# 模块级 SkillLoader 实例（参考 s_full.py line 546: SKILLS = SkillLoader(SKILLS_DIR)）
-_skill_loader: Optional[SkillLoader] = None
-
-# 模块级 MCP 管理器实例
-_mcp_manager = None
-_mcp_bridge = None
 
 
-def get_skill_loader() -> SkillLoader:
-    """Resolve loading/injection against the current session."""
-    loader = get_global_skill_loader()
-    context = get_current_context()
-    return loader.for_session(context.session_id) if context is not None else loader
 
 
-def get_global_skill_loader() -> SkillLoader:
-    """One catalogue for global administration and all session views."""
-    global _skill_loader
-    from data_agent.config_resolver import resolve_skills_dirs
-    directories = resolve_skills_dirs()
-    if _skill_loader is None or _skill_loader._dirs != directories:
-        _skill_loader = SkillLoader(directories)
-        if get_config().skill_auto_discover:
-            _skill_loader.discover()
-    return _skill_loader
 
 
-def get_mcp_manager():
-    """供 mcp_tools 等模块访问 MCP 管理器。"""
-    return _mcp_manager
 
 
-def get_mcp_bridge():
-    """供 repl 等模块访问 MCP 工具桥。"""
-    return _mcp_bridge
+
 
 
 def _create_loop_context_registry(
@@ -534,7 +507,6 @@ class AgentLoop:
         project_name: Optional[str] = None,
         auxiliary_llm_client=None,
     ):
-        global _skill_loader, _mcp_manager, _mcp_bridge
 
         cfg = get_config()
         self.client = client or LLMClient()
@@ -587,11 +559,7 @@ class AgentLoop:
                 set_active_object(active_project)
                 set_active_session(self.session_id)
 
-        # 初始化 SkillLoader（支持全局 + 项目级目录）
-        self._skill_loader = get_global_skill_loader().for_session(self.session_id)
 
-        # MCP 初始化延迟到首次 _loop() 调用时执行（_ensure_mcp_initialized）
-        self._mcp_initialized = False
 
         # 注入 session_id 到 visualization/report/task_tools
         from data_agent.tools.visualization import set_chart_session
@@ -837,33 +805,6 @@ class AgentLoop:
             }})
             self._prompt_cache_dirty = True
 
-    def _ensure_mcp_initialized(self) -> None:
-        """惰性初始化 MCP 连接。延迟到首次 _loop() 调用。"""
-        global _mcp_manager, _mcp_bridge
-        if self._mcp_initialized:
-            return
-        self._mcp_initialized = True
-
-        cfg = get_config()
-        if not cfg.mcp_enabled:
-            return
-
-        try:
-            from data_agent.config_resolver import resolve_mcp_config
-            from data_agent.mcp.client import MCPClientManager
-            from data_agent.mcp.bridge import MCPToolBridge
-
-            mcp_config = resolve_mcp_config()
-            if mcp_config.servers:
-                _mcp_manager = MCPClientManager(mcp_config)
-                _mcp_bridge = MCPToolBridge(_mcp_manager, registry)
-                _mcp_manager.start()
-                registered = _mcp_bridge.register_all()
-                logger.info("MCP tools registered", extra={"extra_data": {"tools": registered}})
-        except Exception as e:
-            logger.warning("MCP initialization failed", extra={"extra_data": {"error": str(e)}})
-            _mcp_manager = None
-            _mcp_bridge = None
 
     def request_interrupt(self) -> None:
         """请求中断当前正在执行的 turn。"""
@@ -1008,14 +949,6 @@ class AgentLoop:
                     extra={"extra_data": {"session_id": sid, "error": str(exc)}},
                 )
 
-        skill_descriptions = ""
-        skill_instructions = ""
-        if self._skill_loader and self._skill_loader.list_loaded():
-            loaded = self._skill_loader.list_loaded()
-            skill_descriptions = "\n已加载技能:\n" + "\n".join(
-                f"  - {s.name}: {s.description}" for s in loaded
-            )
-            skill_instructions = self._skill_loader.get_prompt_injections()
 
         return build_system_prompt(
             tool_list=tool_list,
@@ -1023,8 +956,6 @@ class AgentLoop:
             domain_knowledge=retrieved_context,
             experience_log="",
             session_context=session_ctx,
-            skill_instructions=skill_instructions,
-            skill_descriptions=skill_descriptions,
             user_input=user_input,
             proficiency=proficiency,
             user_requirements=self.context.user_quality_requirements,
@@ -1832,9 +1763,6 @@ class AgentLoop:
         from data_agent.session.workspace import workspace
 
         datasets = workspace.list_datasets()
-        loaded_skills = []
-        if self._skill_loader and self._skill_loader.list_loaded():
-            loaded_skills = [s.name for s in self._skill_loader.list_loaded()]
 
         return {
             "publication_schema":SCHEMA,
@@ -1845,7 +1773,6 @@ class AgentLoop:
                 name: {"rows": info["rows"], "columns": info["columns"]}
                 for name, info in datasets.items()
             },
-            "loaded_skills": loaded_skills,
             "message_count": len(self.messages),
         }
 
@@ -2844,7 +2771,6 @@ class AgentLoop:
         """Shared normal/resumed execution and durable publication lifecycle."""
         final_text = ""
         round_num = 0
-        self._ensure_mcp_initialized()
         products_changed = None
 
         while True:

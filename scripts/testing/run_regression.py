@@ -144,8 +144,6 @@ def main() -> None:
         API_KEY="data-agent-offline-no-provider",
         GOLDEN_LIVE_SMOKE="0",
         DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED="0",
-        MCP_ENABLED="false",
-        SKILL_AUTO_DISCOVER="false",
         WORKSPACE_DIR=str(run / "workspace"),
         SESSIONS_DIR=str(run / "sessions"),
     )

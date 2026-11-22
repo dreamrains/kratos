@@ -21,7 +21,7 @@ import pytest
 def _make_loop(tmp_path, monkeypatch, sid):
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
-    monkeypatch.setattr(cfg, "skill_auto_discover", False)
+
     return AgentLoop(client=None, session_id=sid)
 
 

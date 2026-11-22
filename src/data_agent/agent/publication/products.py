@@ -104,14 +104,11 @@ def read_products(state, receipt, *, previous=None):
     if current is None or current.session_id != state.session_id:
         # These live session/process states cannot be reconstructed from an
         # owned dataset namespace. Preserve unknown rather than fabricate empty.
-        if (receipt.get("tool_name") in {"list_skills", "list_mcp_servers"}
-                or any(receipt.get(key) is not None for key in ("skills_binding", "mcp_binding"))):
-            raise ContractError("product_currentness_unknown", "缺少同会话实际扩展运行所有者，历史目录不授当前产品资格。")
         # A cold Workbench read has no live turn. Rehydrate only this receipt's
         # owned persisted inputs into an isolated existing context, then use the
         # same verifier. No tools, task changes, saves or additional grants.
         context = AgentContext(session_id=state.session_id, project_name=state.project_name,
-                               analysis_state=deepcopy(state), mcp_visible=False)
+                               analysis_state=deepcopy(state))
         with use_agent_context(context):
             if receipt.get('tool_name') == 'list_data':
                 # This is the existing cold-reader owner, reconstructed from

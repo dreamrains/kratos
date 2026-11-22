@@ -56,7 +56,7 @@ def test_normal_aggregation_user_chain_s3_chart_aggregation(engine,monkeypatch,c
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png)
  content='加载上传文件，将其命名为experiment；按明确指定的聚合方式绘图，保留真实零、未知值和原始来源。';p=_chart_aggregation_args(case,'experiment');f=_chart_aggregation_frame(case);raw=f.to_csv(index=False).encode('utf-8')
@@ -190,7 +190,7 @@ def test_normal_stacked_groups_user_chain_s3_stacked_groups(engine,monkeypatch,c
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按category绘制amount堆叠柱图，按segment分组求和，完整保留所有分组，包括缺失segment的记录。';p=_stacked_groups_args(case,'experiment');raw=_stacked_groups_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

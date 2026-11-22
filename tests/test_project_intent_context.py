@@ -249,7 +249,6 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
 
     old_cfg = config._config
     config._config = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
-    monkeypatch.setattr(loop_module, "_skill_loader", None)
 
     calls = []
 

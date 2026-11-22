@@ -105,7 +105,7 @@ def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按明确参数展示所选列，颜色分组不得改成总体，多指标不得换为其他列；披露真实相关范围和未知。';p=_chart_modes_args(case,'experiment');raw=_chart_modes_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -200,7 +200,7 @@ def test_normal_finite_chart_user_chain_s3_chart_finite(engine,monkeypatch,case)
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；绘制amount图，完整保留请求范围并如实披露非有限值造成的缺口，不能声称原范围全部完成。';p=_finite_chart_args(case,'experiment');raw=_finite_chart_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

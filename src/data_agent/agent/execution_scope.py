@@ -109,7 +109,6 @@ _LEGACY_DATASET_ARGUMENTS: dict[str, frozenset[str]] = {
     "derive_field": frozenset({"name"}),
     "distribution_analysis": frozenset({"name"}),
     "export_data": frozenset({"name"}),
-    "export_output": frozenset({"name"}),
     "interpret_dataset": frozenset({"name"}),
     "segmentation_analysis": frozenset({"name"}),
     "shap_analysis": frozenset({"name"}),
@@ -403,11 +402,6 @@ def _create_scope_enforcement_chain(
         return guard_result_type(True)
 
     def dataset_arguments(registry, tool_name: str, arguments: dict[str, Any]):
-        if (
-            tool_name == "export_output"
-            and normalize_text(arguments.get("output_type")).casefold() != "data"
-        ):
-            return []
         tool = registry.get(tool_name)
         capability = getattr(tool, "capability", None) if tool is not None else None
         capability_id = normalize_text(getattr(capability, "capability_id", ""))

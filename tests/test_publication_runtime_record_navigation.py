@@ -17,7 +17,6 @@ from data_agent.tools.registry import registry
 from tests.support.publication_records import _analysis_summary_invoke, _current_record_author, _evidence_record_invoke, _evidence_record_payload, _planning_actions, _planning_args, _planning_invoke, _planning_payload, _record_row, record_disk_snapshot as _analysis_summary_disk
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.rendered_text import has_numeric_literal
-from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine, execute
 
 
@@ -43,7 +42,7 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
  from data_agent.agent.context import use_agent_context,AgentContext
  from data_agent.agent.analysis_state import AnalysisSessionState
  from data_agent.tools.registry import _is_read_only,get_read_only_tools
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state
+ _,cfg=engine;loop=engine[0];state=loop.context.analysis_state
  if case in {'zero','positive','many'}:
   dataset='observed';frame=pd.DataFrame({'amount':[10,20,30]}) if case=='positive' else pd.DataFrame({'amount':pd.Series([],dtype='float64')});loop.context.workspace.add(dataset,frame);loop._reset_turn_tracking();execute(loop,'describe_dataset',{'name':dataset})
   for i in range(13 if case=='many' else 1):_analysis_summary_annotate(dataset,'ann_'+str(i))
@@ -77,7 +76,7 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
 
 @pytest.mark.parametrize('kind',['measurement','table'])
 def test_analysis_summary_receipt_cannot_complete_data_delivery_s3_analysis_summary(engine,tmp_path,monkeypatch,kind):
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state
+ _,cfg=engine;loop=engine[0];state=loop.context.analysis_state
  state.add_evidence_record({'claim':'记录数为9999的未核备注','method':'description','confidence':'high','sample_size':0});state.save();scope={'datasets':['orders']}
  if kind=='measurement':scope['quantity']='rows'
  request(loop,'报告当前真实记录数',[{'kind':kind,'scope':scope}]);rid,result=execute(loop,'get_analysis_summary',{});snapshot=component_snapshot(loop).as_dict();_analysis_summary_capture(cfg,'no_authority_'+kind,{'kind':kind,'snapshot':snapshot,'result':result,'receipt_id':rid,'provider_calls':0});assert not snapshot['claims'] and not snapshot['requirements'][0]['claim_ids'];assert snapshot['requirements'][0]['gap'] is not None
@@ -94,7 +93,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
  from data_agent.agent.publication.contracts import encode
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);is_sql=case.startswith('sql');database=tmp_path/'observed.sqlite';connection='sqlite:///'+str(database);query='SELECT * FROM incoming'+(' WHERE 1=0' if case=='sql_empty' else '')
+ _,cfg=engine;is_sql=case.startswith('sql');database=tmp_path/'observed.sqlite';connection='sqlite:///'+str(database);query='SELECT * FROM incoming'+(' WHERE 1=0' if case=='sql_empty' else '')
  if is_sql:
   with sqlite3.connect(database) as db:db.execute('CREATE TABLE incoming (amount INTEGER)');db.executemany('INSERT INTO incoming VALUES (?)',[(10,),(20,),(30,)])
  content='载入数据并将其命名为experiment；用摘要导航当前分析上下文，计算并报告真实记录数，登记研究备注后再次读取摘要；摘要不作为数据事实。'

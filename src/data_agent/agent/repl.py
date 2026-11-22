@@ -217,9 +217,6 @@ def _print_help() -> None:
 - `/migrate <filename>` - 将 inbox 文件迁移到当前对象
 - `/tasks` - 列出项目任务（跨会话）
 - `/skill` - 列出可用技能
-- `/skill load <name>` - 加载技能
-- `/skill unload <name>` - 卸载技能
-- `/mcp` - 列出已连接的 MCP 服务器
 - `/save [tag]` - 保存当前会话
 - `/sessions` - 列出已保存的会话
 - `/sessions switch <id>` - 切换到指定会话（保留当前状态）
@@ -773,80 +770,9 @@ def run_repl() -> None:
         return None
 
     def cmd_skill(args: str):
-        from data_agent.agent.loop import get_skill_loader
-        loader = get_skill_loader()
-        if loader is None:
-            console.print("[yellow]Skill system not initialized[/yellow]")
-            return None
-        parts = args.split() if args else []
-        if not parts:
-            console.print(loader.format_list())
-            return None
-        action = parts[0]
-        if action == "load" and len(parts) >= 2:
-            console.print(f"[green]{loader.load(parts[1])}[/green]")
-        elif action == "unload" and len(parts) >= 2:
-            console.print(f"[green]{loader.unload(parts[1])}[/green]")
-        elif action == "enable" and len(parts) >= 2:
-            console.print(f"[green]{loader.set_enabled(parts[1], True)}[/green]")
-        elif action == "disable" and len(parts) >= 2:
-            console.print(f"[green]{loader.set_enabled(parts[1], False)}[/green]")
-        elif action == "install" and len(parts) >= 3:
-            console.print(f"[green]{loader.install(parts[1], parts[2])}[/green]")
-        elif action in ("uninstall", "delete") and len(parts) >= 2:
-            console.print(f"[green]{loader.uninstall(parts[1])}[/green]")
-        else:
-            console.print("[yellow]Usage: /skill [load|unload|enable|disable|install|delete] <name>[/yellow]")
-            console.print(loader.format_list())
-        return None
+        from data_agent.tools.skill_tools import list_skills
+        console.print(list_skills())
 
-    def cmd_mcp(args: str):
-        parts = args.split() if args else []
-        action = parts[0] if parts else "status"
-
-        if action == "status":
-            import json
-            from data_agent.tools.mcp_tools import list_mcp_servers
-
-            data = json.loads(list_mcp_servers())
-            configured = data.get("servers", [])
-            if configured:
-                table = Table(title="MCP Servers")
-                table.add_column("Server", style="cyan")
-                table.add_column("Transport")
-                table.add_column("Enabled")
-                table.add_column("Command/URL", width=40)
-                for server in configured:
-                    table.add_row(
-                        server.get("name", ""),
-                        server.get("transport", ""),
-                        str(server.get("enabled", True)),
-                        server.get("command") or server.get("url") or "",
-                    )
-                console.print(table)
-            else:
-                console.print("[dim]No MCP servers configured[/dim]")
-        elif action == "add" and len(parts) >= 4:
-            from data_agent.tools.mcp_tools import add_mcp_server
-
-            name, transport, target = parts[1], parts[2], parts[3]
-            if transport == "stdio":
-                console.print(add_mcp_server(name, transport, command=target, args=parts[4:] or None))
-            else:
-                console.print(add_mcp_server(name, transport, url=target))
-        elif action in ("enable", "disable", "remove", "delete") and len(parts) >= 2:
-            from data_agent.tools.mcp_tools import delete_mcp_server, disable_mcp_server, enable_mcp_server
-
-            name = parts[1]
-            if action == "enable":
-                console.print(enable_mcp_server(name))
-            elif action == "disable":
-                console.print(disable_mcp_server(name))
-            else:
-                console.print(delete_mcp_server(name))
-        else:
-            console.print("[yellow]Usage: /mcp status | add <name> <stdio|sse|streamable-http> <command-or-url> [args...] | enable|disable|remove <name>[/yellow]")
-        return None
 
     def cmd_object(args: str):
         from data_agent.object_manager import get_object_manager
@@ -1158,7 +1084,6 @@ def run_repl() -> None:
     CMD.register("history", cmd_history, "查看历史分析记录")
     CMD.register("artifacts", cmd_artifacts, "列出或删除会话输出物")
     CMD.register("skill", cmd_skill, "技能管理 (load/unload/install/uninstall)")
-    CMD.register("mcp", cmd_mcp, "MCP 服务器管理")
     CMD.register("object", cmd_object, "对象管理 (create/list/switch/info/archive)，兼容旧命令")
     CMD.register("project", cmd_object, "项目管理 (create/list/switch/info/archive)")
     CMD.register("inbox", cmd_inbox, "切回到 inbox 模式")

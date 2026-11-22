@@ -12,7 +12,7 @@ def _use_tmp_config(monkeypatch, tmp_path):
     cfg = AgentConfig(
         PROJECT_DIR=tmp_path / "project",
         SESSIONS_DIR=tmp_path / "sessions",
-        SKILL_AUTO_DISCOVER=False,
+
     )
     monkeypatch.setattr(config_module, "_config", cfg)
     return cfg

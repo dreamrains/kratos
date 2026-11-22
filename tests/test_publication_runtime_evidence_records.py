@@ -25,7 +25,6 @@ from tests.support.publication_records import (
 )
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.rendered_text import has_numeric_literal
-from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine, execute
 
 
@@ -73,7 +72,7 @@ def _evidence_record_fault(monkeypatch,mode):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('mode',_evidence_record_modes)
 def test_evidence_record_single_write_is_coherent_s3_evidence_record(engine,tmp_path,monkeypatch,form,route,mode):
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state;loop._reset_turn_tracking();state.set_analysis_plan({'id':'unit_evidence_plan'});state.save();execute(loop,'describe_dataset',{'name':'orders'});seed=_evidence_record_invoke(_evidence_record_payload(form),route);assert seed.get('saved'),seed
+ _,cfg=engine;loop=engine[0];state=loop.context.analysis_state;loop._reset_turn_tracking();state.set_analysis_plan({'id':'unit_evidence_plan'});state.save();execute(loop,'describe_dataset',{'name':'orders'});seed=_evidence_record_invoke(_evidence_record_payload(form),route);assert seed.get('saved'),seed
  root=cfg.sessions_resolved/loop.session_id;before_state=deepcopy(state.to_dict());before_disk=_evidence_record_disk(root);error=None;result=None
  with monkeypatch.context() as m:
   fired=_evidence_record_fault(m,mode)
@@ -94,7 +93,7 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);content='加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
+ _,cfg=engine;content='加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
  actions=[('start_analysis',{'datasets':['experiment']}),('describe_dataset',{'name':'experiment','record_count':True})]
  actions.extend(('record_evidence_record',{'record_json':_evidence_record_payload(form,new,'experiment')})
                 for new in (False, True))
@@ -130,7 +129,7 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
 def test_evidence_binding_rejections_preserve_records_s3_evidence_record(engine, tmp_path, monkeypatch, route, case):
     from types import SimpleNamespace
     import pandas as pd
-    cfg, *_ = _mcp_config_setup(engine, tmp_path, monkeypatch)
+    _,cfg=engine
     loop = engine[0]
     loop._reset_turn_tracking()
     execute(loop, "describe_dataset", {"name": "orders"})

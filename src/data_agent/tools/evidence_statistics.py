@@ -10,7 +10,7 @@ DESCRIPTIVE_TOOLS = {"curve_fitting", "compare_periods", "cohort_analysis", "syn
                      "analyze_time_series",
                      "detect_data_quality", "apply_type_conversion", "transform_data", "top_n",
                      "quick_profile", "describe_dataset"}
-SUPPORT_TOOLS = {"create_chart", "read_file", "list_files", "write_file", "preview_data", "list_data"}
+SUPPORT_TOOLS = {"create_chart", "read_file", "list_files", "preview_data", "list_data"}
 
 
 def literal_result(text):

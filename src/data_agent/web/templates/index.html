@@ -803,7 +803,7 @@
                 </button>
             </div>
             <div class="p-5 overflow-y-auto text-sm text-stone-500">
-                <p>技能和 MCP 服务器管理已移至管理中心，请点击侧边栏齿轮图标进入。</p>
+                <p>技能目录已移至管理中心，请点击侧边栏齿轮图标进入。</p>
                 <button @click="capabilityModal.show = false; openManagementCenter('skills')" class="mt-3 px-4 py-2 text-sm rounded-lg bg-brand-600 text-white hover:bg-brand-700">打开管理中心</button>
             </div>
         </div>
@@ -823,10 +823,6 @@
                 <button class="mgmt-nav-item" :class="{ 'active': managementCenter.section === 'skills' }" @click="loadManagementSection('skills')">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                     技能
-                </button>
-                <button class="mgmt-nav-item" :class="{ 'active': managementCenter.section === 'mcp' }" @click="loadManagementSection('mcp')">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.25 14.25h13.5m-13.5 0a3 3 0 01-3-3m3 3a3 3 0 100 6h13.5a3 3 0 100-6m-16.5-3a3 3 0 013-3h13.5a3 3 0 013 3m-19.5 0a4.5 4.5 0 01.9-2.7L5.737 5.1a3.375 3.375 0 012.7-1.35h7.126c1.062 0 2.062.5 2.7 1.35l2.587 3.45a4.5 4.5 0 01.9 2.7m0 0a3 3 0 01-3 3m0 3h.008v.008h-.008v-.008zm0-6h.008v.008h-.008v-.008zm-3 6h.008v.008h-.008v-.008zm0-6h.008v.008h-.008v-.008z"/></svg>
-                    MCP 服务器
                 </button>
                 <button class="mgmt-nav-item" :class="{ 'active': managementCenter.section === 'knowledge' }" @click="loadManagementSection('knowledge')">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/></svg>
@@ -856,14 +852,6 @@
                             <input x-model="managementCenter.globalQuery" type="search" placeholder="全局搜索" @keydown.enter="globalManagementSearch()">
                             <button type="button" @click="globalManagementSearch()" class="mgmt-search-btn">搜索</button>
                         </div>
-                        <button x-show="managementCenter.section === 'skills'" type="button" @click="openSkillDrawer()" class="mgmt-btn-primary">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                            添加技能
-                        </button>
-                        <button x-show="managementCenter.section === 'mcp'" type="button" @click="openMcpDrawer()" class="mgmt-btn-primary">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                            添加服务器
-                        </button>
                         <button x-show="managementCenter.section === 'knowledge'" type="button" @click="openKnowledgeDrawer()" class="mgmt-btn-primary">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
                             新建知识
@@ -901,54 +889,15 @@
                             <div class="mgmt-card-main">
                                 <div class="mgmt-card-head">
                                     <h3 class="mgmt-card-title" x-text="skill.name"></h3>
-                                    <span class="mgmt-badge" :class="skill.enabled ? 'mgmt-badge-success' : 'mgmt-badge-inactive'" x-text="skill.enabled ? '已启用' : '已停用'"></span>
                                 </div>
                                 <p class="mgmt-card-desc" x-text="skill.description || '暂无描述'"></p>
-                            </div>
-                            <div class="mgmt-card-actions">
-                                <button type="button" @click="setSkillEnabled(skill, !skill.enabled)"
-                                        class="mgmt-action-btn"
-                                        x-text="skill.enabled ? '停用' : '启用'"></button>
-                                <button type="button" @click="deleteSkill(skill)" class="mgmt-action-btn mgmt-action-danger">删除</button>
                             </div>
                         </article>
                     </template>
                     <div x-show="capabilityModal.skills.length === 0" class="mgmt-empty">
                         <svg class="w-10 h-10 text-stone-300 dark:text-stone-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                        <p>暂无技能</p>
-                        <span>点击上方按钮添加第一个技能</span>
-                    </div>
-                </div>
-
-                <!-- MCP Servers Section -->
-                <div x-show="!managementCenter.loading && managementCenter.section === 'mcp'" class="mgmt-card-list">
-                    <template x-for="server in capabilityModal.mcpServers" :key="server.name">
-                        <article class="mgmt-card">
-                            <div class="mgmt-card-main">
-                                <div class="mgmt-card-head">
-                                    <h3 class="mgmt-card-title" x-text="server.name"></h3>
-                                    <span class="mgmt-badge" :class="server.enabled ? 'mgmt-badge-success' : 'mgmt-badge-inactive'" x-text="server.enabled ? '已启用' : '已停用'"></span>
-                                </div>
-                                <p class="mgmt-card-desc">
-                                    <span class="inline-flex items-center gap-1">
-                                        <span class="mgmt-badge mgmt-badge-neutral" x-text="server.transport"></span>
-                                        <span x-show="server.command" class="text-stone-400 dark:text-stone-500 truncate" x-text="server.command"></span>
-                                        <span x-show="server.url && !server.command" class="text-stone-400 dark:text-stone-500 truncate" x-text="server.url"></span>
-                                    </span>
-                                </p>
-                            </div>
-                            <div class="mgmt-card-actions">
-                                <button type="button" @click="setMcpEnabled(server, !server.enabled)"
-                                        class="mgmt-action-btn"
-                                        x-text="server.enabled ? '停用' : '启用'"></button>
-                                <button type="button" @click="deleteMcpServer(server)" class="mgmt-action-btn mgmt-action-danger">删除</button>
-                            </div>
-                        </article>
-                    </template>
-                    <div x-show="capabilityModal.mcpServers.length === 0" class="mgmt-empty">
-                        <svg class="w-10 h-10 text-stone-300 dark:text-stone-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.25 14.25h13.5m-13.5 0a3 3 0 01-3-3m3 3a3 3 0 100 6h13.5a3 3 0 100-6m-16.5-3a3 3 0 013-3h13.5a3 3 0 013 3m-19.5 0a4.5 4.5 0 01.9-2.7L5.737 5.1a3.375 3.375 0 012.7-1.35h7.126c1.062 0 2.062.5 2.7 1.35l2.587 3.45a4.5 4.5 0 01.9 2.7m0 0a3 3 0 01-3 3m0 3h.008v.008h-.008v-.008zm0-6h.008v.008h-.008v-.008zm-3 6h.008v.008h-.008v-.008zm0-6h.008v.008h-.008v-.008z"/></svg>
-                        <p>暂无 MCP 服务器</p>
-                        <span>点击上方按钮添加第一个服务器</span>
+                        <p>暂无静态方法材料</p>
+                        <span>方法材料由版本控制维护</span>
                     </div>
                 </div>
 
@@ -1107,52 +1056,6 @@
                 </button>
             </header>
             <div class="mgmt-drawer-body">
-                <!-- Skill Form -->
-                <template x-if="managementDrawer.kind === 'skill'">
-                    <div class="mgmt-form">
-                        <div class="mgmt-field">
-                            <label class="mgmt-label">技能名称</label>
-                            <input x-model="managementDrawer.form.name" type="text" class="mgmt-input" placeholder="输入技能名称">
-                        </div>
-                        <div class="mgmt-field">
-                            <label class="mgmt-label">来源路径或 URL</label>
-                            <input x-model="managementDrawer.form.source" type="text" class="mgmt-input" placeholder="本地路径或远程地址">
-                        </div>
-                        <div class="mgmt-form-actions">
-                            <button type="button" @click="closeManagementDrawer()" class="mgmt-btn-ghost">取消</button>
-                            <button type="button" @click="saveSkillItem()" class="mgmt-btn-primary">添加技能</button>
-                        </div>
-                    </div>
-                </template>
-                <!-- MCP Server Form -->
-                <template x-if="managementDrawer.kind === 'mcp'">
-                    <div class="mgmt-form">
-                        <div class="mgmt-field">
-                            <label class="mgmt-label">服务器名称</label>
-                            <input x-model="managementDrawer.form.name" type="text" class="mgmt-input" placeholder="输入服务器名称">
-                        </div>
-                        <div class="mgmt-field">
-                            <label class="mgmt-label">传输方式</label>
-                            <select x-model="managementDrawer.form.transport" class="mgmt-input">
-                                <option value="stdio">stdio</option>
-                                <option value="sse">SSE</option>
-                                <option value="streamable-http">Streamable HTTP</option>
-                            </select>
-                        </div>
-                        <div class="mgmt-field">
-                            <label class="mgmt-label">命令（stdio 模式）</label>
-                            <input x-model="managementDrawer.form.command" type="text" class="mgmt-input" placeholder="如：npx -y @modelcontextprotocol/server-sqlite">
-                        </div>
-                        <div class="mgmt-field">
-                            <label class="mgmt-label">URL（SSE / HTTP 模式）</label>
-                            <input x-model="managementDrawer.form.url" type="text" class="mgmt-input" placeholder="如：http://localhost:3000/sse">
-                        </div>
-                        <div class="mgmt-form-actions">
-                            <button type="button" @click="closeManagementDrawer()" class="mgmt-btn-ghost">取消</button>
-                            <button type="button" @click="saveMcpServer()" class="mgmt-btn-primary">添加服务器</button>
-                        </div>
-                    </div>
-                </template>
                 <!-- Knowledge Form -->
                 <template x-if="managementDrawer.kind === 'knowledge'">
                     <div class="mgmt-form">

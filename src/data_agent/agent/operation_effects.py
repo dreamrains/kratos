@@ -17,17 +17,6 @@ def _file_state(path):
     if path.exists() and not path.is_file():raise ContractError("operation_file","操作对象不是文件。")
     return {"exists":path.is_file(),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None}
 
-def _operation_path(action,args):
-    from data_agent.tools.file_ops import _safe_path,_get_session_output_dir
-    from data_agent.tools._utils import sanitize_filename
-    if action=="write_file":
-        directory=_get_session_output_dir()
-        if directory is None:raise ContractError("operation_session","文件交付需要当前会话。")
-        path=args["path"].replace("\\","/")
-        resolved=_safe_path(path) if path.startswith(("output/","sessions/")) else directory/sanitize_filename(path)
-        if not resolved.resolve().is_relative_to(directory.resolve()):raise ContractError("operation_permission","写入越过当前会话输出范围。")
-        return resolved
-    return _safe_path(args["path"])
 
 def _global_rule_target():
     from data_agent.config import get_config
@@ -104,13 +93,6 @@ def _resolve_memory_effect(session_id,action,args,before,result):
     return ({"kind":"memory","name":item.id,"identity":identity},
             {"details":{"memory":record,"changed":changed,"transition":{"from":previous["status"] if previous else None,"to":record["status"]}}})
 
-def _skill_state(name):
-    from data_agent.tools.skill_tools import _loader
-    loader=_loader();skill=loader.get(name)
-    if skill is None:return {"exists":False,"enabled":False,"loaded":False,"path":None,"sha256":None}
-    path=skill.path.resolve()
-    if not any(path.is_relative_to(root.resolve()) for root in loader._dirs):raise ContractError("operation_permission","扩展对象不在配置目录内。")
-    return {"exists":True,"enabled":skill.enabled,"loaded":name in loader._loaded,"path":str(path),"sha256":_file_state(path)["sha256"]}
 
 def capture_operation_binding(context,action,arguments, *, frame=None, request_origin=None):
     if not _owner_data_agent_agent_operation_contracts.operation_requested(action,arguments):return None
@@ -178,13 +160,6 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
         else:
             _,source=_conversation_source(context.session_id,args["include_charts"])
             before.update(source_snapshot=source,reports_root=str(_conversation_reports_root(context.session_id)),existing_artifact_paths=[r["path"] for r in list_artifacts(context.session_id)],permission_scope="current_session_conversation_export")
-    elif action in _owner_data_agent_agent_operation_contracts.FILE_OPERATIONS:
-        path=_operation_path(action,args)
-        before.update(object_before=dict(_file_state(path),path=str(path.resolve())),permission_scope="existing_safe_file_path")
-        if action=="edit_file" and path.is_file():
-            content=path.read_text(encoding="utf-8")
-            before["expected_sha256"]=digest(content.replace(args["old_text"],args["new_text"],1)) if content.count(args["old_text"])==1 else None
-        elif action=="write_file":before["expected_sha256"]=digest(args["content"])
     elif action in _owner_data_agent_agent_operation_contracts.MEMORY_OPERATIONS:
         store,root=_global_memory_target()
         old={"root":str(root),"database_path":str(store.db.path.resolve())}
@@ -203,21 +178,11 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
             existing_ids=[r["id"] for r in conn.execute("SELECT id FROM knowledge_items ORDER BY id")]
         before.update(object_before={"root":str(root),"database_path":str(library.db.path.resolve()),"existing_ids":existing_ids},
                       expected_sha256=digest(args["content"]),permission_scope="configured_global_knowledge")
-    elif action in _owner_data_agent_agent_operation_contracts.MCP_CONFIG_OPERATIONS:
-        from data_agent.mcp.config import mcp_config_state
-        from data_agent.config import get_config
-        before.update(object_before=mcp_config_state(get_config().global_mcp_config_path), permission_scope="configured_global_mcp")
     elif action in _owner_data_agent_agent_operation_contracts.RULE_OPERATIONS:
         _,path=_global_rule_target()
         before.update(object_before=dict(_file_state(path),path=str(path)),expected_sha256=digest(args["content"]),permission_scope="configured_global_rules")
     else:
-        state=_skill_state(args["name"])
-        if action=="delete_skill" and state["exists"]:
-            from pathlib import Path
-            from data_agent.tools.skill_tools import _loader
-            loader=_loader();target=(loader._dirs[0]/args["name"]).resolve()
-            if not target.is_relative_to(loader._dirs[0].resolve()) or target/"SKILL.md"!=Path(state["path"]):raise ContractError("operation_permission","删除扩展的实际目录与已发现对象不一致。")
-        before.update(object_before=state,permission_scope="current_session_skills" if action in {"load_skill","unload_skill"} else "configured_global_skills")
+        raise ContractError("operation_action", "Unknown operation binding")
     return before
 
 
@@ -492,13 +457,6 @@ def _operation_effect(context, receipt, result, binding):
             extra['details']['candidates']=[{'statement':h['claim'],'status':h['status']} for h in result['hypothesis_set']['hypotheses']]
     elif action in _owner_data_agent_agent_operation_contracts.CONVERSATION_OPERATIONS:
         obj,extra=_resolve_conversation_effect(session_id,args,before,result)
-    elif action in _owner_data_agent_agent_operation_contracts.FILE_OPERATIONS:
-        path=_operation_path(action,args);current=_file_state(path)
-        if str(path.resolve())!=before["object_before"]["path"] or current["sha256"]!=before.get("expected_sha256") or not current["exists"] or result.get("sha256")!=current["sha256"]:
-            raise ContractError("operation_file","实际文件字节与执行前参数或原回执不一致。")
-        from data_agent.tools.file_ops import _safe_path
-        if _safe_path(result["path"]).resolve()!=path.resolve():raise ContractError("operation_target","文件结果引用与实际对象不同。")
-        obj={"kind":"file","name":result["path"],"identity":current}
     elif action in _owner_data_agent_agent_operation_contracts.MEMORY_OPERATIONS:
         obj,extra=_resolve_memory_effect(session_id,action,args,before,result)
     elif action in _owner_data_agent_agent_operation_contracts.KNOWLEDGE_OPERATIONS:
@@ -523,24 +481,6 @@ def _operation_effect(context, receipt, result, binding):
         metadata={k:v for k,v in record.items() if k!="content"}
         obj={"kind":"file","name":item.path.replace("\\","/"),"identity":dict(current,path=str(path),database_path=str(library.db.path.resolve()),knowledge=metadata)}
         extra={"details":{"knowledge":metadata}}
-    elif action in _owner_data_agent_agent_operation_contracts.MCP_CONFIG_OPERATIONS:
-        from data_agent.mcp.config import MCPConfig, mcp_config_state
-        from data_agent.tools.mcp_tools import _next_mcp_config
-        from data_agent.config import get_config
-        current=mcp_config_state(get_config().global_mcp_config_path);old=before.get("object_before",{})
-        try:
-            expected=_next_mcp_config(MCPConfig(**old["configuration"]),action,args)
-        except (KeyError,TypeError,ValueError) as exc:
-            raise ContractError("operation_mcp","执行前MCP配置无效。") from exc
-        if (before.get("permission_scope")!="configured_global_mcp" or old.get("path")!=current["path"]
-                or set(result)!={"path","before","state"} or result.get("path")!=current["path"]
-                or result.get("before")!=old or result.get("state")!=current or not current["exists"]
-                or expected is None or current["configuration"]!=expected.model_dump(exclude_none=True)
-                or binding["data_identities"]):
-            raise ContractError("operation_mcp","实际MCP配置、文件摘要与执行前对象、完整参数或原回执不一致。")
-        obj={"kind":"file","name":"global/mcp_servers.yaml","identity":deepcopy(current)}
-        extra={"details":{"server":args["name"],"changed":old["configuration"]!=current["configuration"],
-            "boundary":"仅核验全局配置保存；未核验连接、断连或远端执行状态。"}}
     elif action in _owner_data_agent_agent_operation_contracts.RULE_OPERATIONS:
         rules,path=_global_rule_target();current=_file_state(path);old=before.get("object_before",{})
         expected=digest(args["content"])
@@ -552,15 +492,7 @@ def _operation_effect(context, receipt, result, binding):
             raise ContractError("operation_rules","实际全局规则文件、提示内容与执行前对象、参数或原回执不一致。")
         obj={"kind":"file","name":"global/project_rules.md","identity":dict(current,path=str(path))}
     else:
-        current=_skill_state(args["name"]);old=before["object_before"]
-        expected={"load_skill":("loaded",True),"unload_skill":("loaded",False),"enable_skill":("enabled",True),"disable_skill":("enabled",False),"delete_skill":("exists",False)}[action]
-        if not old["exists"] or current[expected[0]]!=expected[1] or result.get("state")!=current:
-            raise ContractError("operation_skill","扩展效果未满足请求状态或原对象不存在。")
-        if action=="delete_skill":
-            from pathlib import Path
-            if Path(old["path"]).exists():raise ContractError("operation_skill","原扩展文件仍存在。")
-        elif old["path"]!=current["path"]:raise ContractError("operation_skill","扩展对象身份变化。")
-        obj={"kind":"skill","name":args["name"],"identity":current}
+        raise ContractError("operation_action", "Unknown operation effect")
     return _owner_data_agent_agent_operation_contracts._effect_record(session_id, receipt_id, spec, obj, before, binding, extra)
 
 def _resolve_conversation_effect(session_id,args,before,result):
@@ -612,7 +544,7 @@ def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None 
     step = next((s for s in plan.get("method_plan", [])
                  if scope is not None and scope.active and s.get("step_id") == scope.step_id), {})
     from data_agent.agent.execution_scope import dataset_arguments_for_tool
-    names = (() if tool_name in {"load_data","reload_data","load_sql","read_file","list_files","list_skills","list_mcp_servers"} else loop.context.workspace.list_datasets() if tool_name == "list_data" else scope.allowed_datasets if scope is not None and scope.active
+    names = (() if tool_name in {"load_data","reload_data","load_sql","read_file","list_files","list_skills"} else loop.context.workspace.list_datasets() if tool_name == "list_data" else scope.allowed_datasets if scope is not None and scope.active
              else loop.context.workspace.list_datasets() if tool_name in {"run_python","interpret_dataset"}
              else dataset_arguments_for_tool(registry, tool_name, arguments or {}))
     catalog = loop.context.workspace._publication_catalog_result() if tool_name == "list_data" else None
@@ -620,8 +552,6 @@ def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None 
     file_binding=_capture_file_binding(loop.context,tool_name,arguments or {}) if tool_name in {"read_file","list_files"} else None
     from data_agent.tools.skill_tools import _capture_skills_binding
     skills_binding=_capture_skills_binding(loop.context) if tool_name=="list_skills" else None
-    from data_agent.tools.mcp_tools import _capture_mcp_catalog_binding
-    mcp_binding=_capture_mcp_catalog_binding(loop.context) if tool_name=="list_mcp_servers" else None
     inputs = {name: identity for name in names
               if (identity := loop.context.workspace.get_data_identity(name))}
     from data_agent.agent.operation_contracts import RECORD_OPERATIONS, BUSINESS_OPERATIONS
@@ -681,7 +611,6 @@ def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None 
         **({"catalog_binding":catalog["binding"]} if catalog is not None else {}),
         **({"file_binding":file_binding} if file_binding is not None else {}),
         **({"skills_binding":skills_binding} if skills_binding is not None else {}),
-        **({"mcp_binding":mcp_binding} if mcp_binding is not None else {}),
         "input_data_identities": catalog["data_identities"] if catalog is not None else inputs,
         "plan_id": plan.get("id", ""),
         "plan_sha256": plan.get("plan_sha256", ""),

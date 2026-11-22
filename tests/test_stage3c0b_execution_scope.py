@@ -548,7 +548,7 @@ def test_unrelated_tool_with_name_argument_is_not_falsely_guarded(tmp_path, monk
     [
         ("create_chart", {"chart_type": "bar", "data": "iap"}),
         (
-            "export_output",
+            "export_data",
             {"output_type": "data", "name": "iap", "path": "data/iap.csv"},
         ),
     ],
@@ -672,30 +672,6 @@ def test_streaming_create_chart_cannot_auto_read_during_synthesis(tmp_path, monk
     assert payload["code"] == "synthesis_cannot_read_raw_dataset"
 
 
-def test_export_output_non_data_mode_is_not_treated_as_dataset_read(tmp_path, monkeypatch):
-    import data_agent.session.task_manager as task_manager_module
-    from data_agent.tools import data_io  # noqa: F401
-
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    _scoped_task(manager)
-    monkeypatch.setattr(task_manager_module, "task_manager", manager)
-    executed = []
-    monkeypatch.setattr(
-        registry,
-        "execute",
-        lambda name, params: executed.append((name, params)) or ToolResult(summary="disabled"),
-    )
-    loop = AgentLoop(client=object(), session_id="s1")
-    tc = ToolCall(
-        id="tc_export_report",
-        name="export_output",
-        arguments={"output_type": "report_md", "name": "iap"},
-    )
-
-    assert loop._current_task_scope_guard(tc.name,tc.arguments)==''
-    events=loop._invoke_tool(tc,0,kernel_request_frame(loop,[tc.name]))
-    assert executed==[]
-    assert next(e['issue']['code'] for e in events if e['type']=='tool_issue')=='invalid_tool_arguments'
 
 
 

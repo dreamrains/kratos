@@ -115,7 +115,7 @@ def _analysis_plan_schema(declaration_schema):
         "required_deliveries":{"type":"array","minItems":1,"maxItems":64,"items":delivery_schema() if declaration_schema is None else declaration_schema}})
     step["allOf"]=[{"if":{"properties":{"combination_mode":{"const":"synthesis"}},"required":["combination_mode"]},
         "then":{"properties":{"dataset_inputs":{"maxItems":0},"required_evidence_step_ids":{"maxItems":8}}},
-        "else":{"if":{"properties":{"required_deliveries":{"items":{"anyOf":[{"required":["kind","scope"],"properties":{"kind":{"const":"table"},"scope":{"required":["parameters"],"properties":{"parameters":{"required":["file_scope","file_output"],"properties":{"file_scope":{"const":"current_readable"},"file_output":{"enum":["content","entries"]}}}}}}},{"properties":{"kind":{"const":"operation"}},"required":["kind"]},{"required":["kind","scope"],"properties":{"kind":{"const":"table"},"scope":{"required":["parameters"],"properties":{"parameters":{"required":["catalog_scope","catalog_output"],"properties":{"catalog_scope":{"const":"current_visible"},"catalog_output":{"enum":["datasets","transform_history","skills","mcp_servers","mcp_health"]}}}}}}},{"type":"object","required":["id"],"properties":{"id":_bounded_text()},"additionalProperties":False}]}}}},
+        "else":{"if":{"properties":{"required_deliveries":{"items":{"anyOf":[{"required":["kind","scope"],"properties":{"kind":{"const":"table"},"scope":{"required":["parameters"],"properties":{"parameters":{"required":["file_scope","file_output"],"properties":{"file_scope":{"const":"current_readable"},"file_output":{"enum":["content","entries"]}}}}}}},{"properties":{"kind":{"const":"operation"}},"required":["kind"]},{"required":["kind","scope"],"properties":{"kind":{"const":"table"},"scope":{"required":["parameters"],"properties":{"parameters":{"required":["catalog_scope","catalog_output"],"properties":{"catalog_scope":{"const":"current_visible"},"catalog_output":{"enum":["datasets","transform_history","skills"]}}}}}}},{"type":"object","required":["id"],"properties":{"id":_bounded_text()},"additionalProperties":False}]}}}},
             "then":{},"else":{"properties":{"dataset_inputs":{"minItems":1}}}}}]
     properties={k:_bounded_text(12000) for k in ("goal","question_type")}
     properties.update({k:_bounded_text() for k in ("id","workflow_id","created_at","review_status","plan_sha256")})
@@ -638,7 +638,7 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
                        ('x_start', 'x_end', 'simulation_change_pct', 'simulation_target', 'goal_pct')})
     parameters["forecast_periods"]["maximum"]=365
     parameters["comparison_formulas"]={"type":"object","maxProperties":32,"additionalProperties":{"type":"object","required":["operator","numerator","denominator"],"additionalProperties":False,"properties":{"operator":{"enum":["ratio_of_sums"]},"numerator":_bounded_text(),"denominator":_bounded_text()}}}
-    parameters["catalog_output"]={"enum":["datasets","transform_history","skills","mcp_servers","mcp_health"]}
+    parameters["catalog_output"]={"enum":["datasets","transform_history","skills"]}
     parameters["catalog_scope"]={"const":"current_visible"}
     from data_agent.agent.publication.source_scope import file_parameter_schema
     parameters.update(file_parameter_schema())
@@ -720,7 +720,7 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
             schema["allOf"].append({"if":ordinary_condition,"then":{},"else":{"required":["datasets"]}})
         schema["allOf"].append({"if":{"required":["parameters"],"properties":{"parameters":{"required":["catalog_scope"]}}},"then":catalog})
         schema["allOf"].append({"if":file_condition,"then":file_declaration})
-        schema["allOf"].append({"if":{"required":["parameters"],"properties":{"parameters":{"required":["catalog_output"],"properties":{"catalog_output":{"enum":["skills","mcp_servers","mcp_health"]}}}}},
+        schema["allOf"].append({"if":{"required":["parameters"],"properties":{"parameters":{"required":["catalog_output"],"properties":{"catalog_output":{"enum":["skills"]}}}}},
             "then":{"properties":{"datasets":{"maxItems":0},"quantity":{"const":"value"}},"not":{"required":["metrics"]}}})
     schema.setdefault("allOf",[]).append({
         "if":{"required":["parameters"],"properties":{"parameters":{"required":["source_unit_columns"]}}},
@@ -731,7 +731,7 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
 
 def is_catalog_scope(value):
     parameters=value.get("parameters",{}) if isinstance(value,dict) else {}
-    return parameters.get("catalog_scope")=="current_visible" and parameters.get("catalog_output") in {"datasets","transform_history","skills","mcp_servers","mcp_health"}
+    return parameters.get("catalog_scope")=="current_visible" and parameters.get("catalog_output") in {"datasets","transform_history","skills"}
 
 def is_file_scope(value):
     p=value.get("parameters",{}) if isinstance(value,dict) else {}
@@ -808,7 +808,6 @@ DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "t
 DESCRIBE_NUMERIC_STATISTICS = ("sum", "mean", "std", "min", "25%", "50%", "75%", "max")
 
 RESULT_FIELDS = {
-    "list_mcp_servers": ("servers","health"),
     "list_skills": ("skills",),
     "read_file": ("content",),
     "list_files": ("entries",),
@@ -843,7 +842,6 @@ RESULT_FIELDS = {
 }
 
 MINIMAL_PRODUCT_CONTRACTS={
-    "list_mcp_servers":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
     "list_skills":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
     "read_file":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
     "list_files":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},

@@ -375,7 +375,7 @@ def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unasse
 
 def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_source(engine,tmp_path):
     from data_agent.tools.data_io import load_data
-    from data_agent.tools.file_ops import write_file
+    from data_agent.tools.data_io import export_data
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.session.history import load_canonical_history
     from tests.test_trusted_publication_runtime import request
@@ -384,8 +384,8 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     source.write_text('amount\n10\n20\n',encoding='utf-8')
     assert 'Error:' not in load_data(str(source),name='uploaded')
     original=loop.context.workspace.get_data_identity('uploaded')
-    write_file('copy.csv',source.read_text(encoding='utf-8'))
-    loaded=load_data('copy.csv',name='copy')
+    assert 'Error' not in export_data('uploaded','output/copy.csv')
+    loaded=load_data('output/copy.csv',name='copy')
     copied=loop.context.workspace.get_data_identity('copy')
     assert original['fingerprint']==copied['fingerprint']
     assert original['version_id']!=copied['version_id']

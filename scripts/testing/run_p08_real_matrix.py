@@ -330,8 +330,6 @@ def _configure_isolation(run_dir: Path, *, network_enabled: bool = False,
     os.environ.update({
         "WORKSPACE_DIR": str(run_dir / "workspace"),
         "SESSIONS_DIR": str(run_dir / "sessions"),
-        "MCP_ENABLED": "false",
-        "SKILL_AUTO_DISCOVER": "false",
         "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED": "1" if network_enabled else "0",
         "MAX_TOKENS": str(P08_OUTPUT_MAX_TOKENS),
     })

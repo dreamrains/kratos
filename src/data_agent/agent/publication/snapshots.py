@@ -2,7 +2,7 @@
 from pathlib import PurePosixPath
 from data_agent.session.artifact_paths import ARTIFACT_DIRS
 from data_agent.agent.publication.contracts import ContractError, GAP_STATUSES, HostSnapshot, PURPOSES, _require_digest, _unique, _validate_gap, encode, fields, prior_delivery_records, refs, source_gap_id, text
-from data_agent.agent.publication.source_scope import retained_use_claims, validate_catalog_binding, validate_file_binding, validate_mcp_catalog_binding, validate_skills_binding
+from data_agent.agent.publication.source_scope import retained_use_claims, validate_catalog_binding, validate_file_binding, validate_skills_binding
 
 def validate_hypothesis_execution_context(part, claims, plan_id, contexts, plan_sha256):
     """Check the host projection shape and its exact same-snapshot claim bases.
@@ -542,14 +542,13 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         catalog=target.get("tool")=="list_data" and product.get("kind")=="table" and product.get("parameters",{}).get("catalog_scope")=="current_visible"
         file=target.get("tool") in {"read_file","list_files"} and product.get("kind")=="table" and product.get("parameters",{}).get("file_scope")=="current_readable"
         skills=target.get("tool")=="list_skills" and product.get("kind")=="table" and product.get("parameters",{})=={"catalog_scope":"current_visible","catalog_output":"skills"}
-        mcp=target.get("tool")=="list_mcp_servers" and product.get("kind")=="table" and product.get("parameters",{}) in ({"catalog_scope":"current_visible","catalog_output":"mcp_servers"},{"catalog_scope":"current_visible","catalog_output":"mcp_health"})
-        dataset = claim["scope"]["dataset"] if catalog or file or skills or mcp else text(claim["scope"]["dataset"],limit=128)
-        if (catalog or file or skills or mcp) and (dataset is not None or claim.get("derivation") or claim["unit"] is not None):
+        dataset = claim["scope"]["dataset"] if catalog or file or skills else text(claim["scope"]["dataset"],limit=128)
+        if (catalog or file or skills) and (dataset is not None or claim.get("derivation") or claim["unit"] is not None):
             raise ContractError("catalog_scope","目录元数据不能冒充数据测量。")
         if not isinstance(claim["basis_refs"],list) or not claim["basis_refs"]:
             raise ContractError("missing_basis", "数据事实没有成功回执来源。")
         for proof in claim["basis_refs"]:
-            fields(proof, {"receipt_id","session_id","tool_name","result_sha256","data_identities","result_path"}, {"catalog_binding"} if catalog else {"file_binding"} if file else {"skills_binding"} if skills else {"mcp_binding"} if mcp else set())
+            fields(proof, {"receipt_id","session_id","tool_name","result_sha256","data_identities","result_path"}, {"catalog_binding"} if catalog else {"file_binding"} if file else {"skills_binding"} if skills else set())
             if catalog:
                 validate_catalog_binding(proof.get("catalog_binding"),session_id)
                 if proof["tool_name"]!="list_data" or proof["result_path"] not in (["datasets"],["transform_history"]) or product["parameters"].get("catalog_output")!=proof["result_path"][0]:
@@ -563,11 +562,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 validate_skills_binding(proof.get("skills_binding"),session_id)
                 if proof["tool_name"]!="list_skills" or proof["result_path"]!=["skills"] or proof["data_identities"]:
                     raise ContractError("skills_scope","Skills目录不能冒充数据测量或其他结果。")
-            if mcp:
-                validate_mcp_catalog_binding(proof.get("mcp_binding"),session_id)
-                expected_key="servers" if product["parameters"]["catalog_output"]=="mcp_servers" else "health"
-                if proof["tool_name"]!="list_mcp_servers" or proof["result_path"]!=[expected_key] or proof["data_identities"]:
-                    raise ContractError("mcp_scope","MCP目录不能冒充数据测量或其他结果。")
             rid = text(proof["receipt_id"],limit=128)
             _require_digest(proof['result_sha256'], 'invalid_basis_digest', '原结果摘要无效。')
             identities = proof["data_identities"]
@@ -582,7 +576,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     # Business subject is the parent window; the actual
                     # native read remains this exact child, not a fake parent read.
                     execution_dataset=filtered['child_dataset']
-            if proof["session_id"] != session_id or not isinstance(identities,dict) or not (catalog or file or skills or mcp) and execution_dataset not in identities:
+            if proof["session_id"] != session_id or not isinstance(identities,dict) or not (catalog or file or skills) and execution_dataset not in identities:
                 raise ContractError("basis_scope", "事实不属于当前会话或数据范围。")
             if any(not isinstance(v,dict) or not v.get("version_id") or not v.get("fingerprint") or data_identities.get(k)!=v
                    for k,v in identities.items()):
@@ -1595,7 +1589,7 @@ def _verify_publication_products(loop, host, read):
         for proof in claim['basis_refs']:
             _, receipt, _, binding = original(proof['receipt_id'])
             if receipt['tool_name'] != proof['tool_name'] or any(binding.get(key) != proof.get(key) for key in (
-                    'result_sha256', 'data_identities', 'catalog_binding', 'file_binding', 'skills_binding', 'mcp_binding')):
+                    'result_sha256', 'data_identities', 'catalog_binding', 'file_binding', 'skills_binding')):
                 raise ContractError('publication_receipt', '终局生成后原结果已变化。')
         if source := claim.get('derivation', {}).get('source_artifact'):
             if sum(r.get('id') == source['id'] and r.get('sha256') == source['sha256']

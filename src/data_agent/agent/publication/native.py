@@ -164,15 +164,10 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         facts[-1]["limitations"]=["仅证明该文件原文或枚举快照；文件内部数据结论未经核验。", "目录新增对象不属于此枚举时点；当前会话与路径读取权限已核。"]
         if key=="entries" and result["skipped_entries"]:
             facts[-1]["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"枚举时有不可访问或瞬时消失条目；未覆盖范围不称为空。"}
-    elif receipt["tool_name"] == "list_mcp_servers":
-        for key,label in (("servers","当前全局MCP配置目录"),("health","当前进程MCP连接记录")):
-            add([key],result[key],label)
-            facts[-1]["scope"].update(population="当前会话绑定的全局配置文件及当前进程内存快照",grain="MCP目录元数据")
-            facts[-1]["limitations"]=["配置保存不表示该配置已应用于当前连接；连接记录与配置分别核验。", "连接记录只来自当前进程缓存，未主动探活或调用远端；无管理器时连接状态未知。", "连接记录中的工具字段是原摘要；完整工具发现另核，不授予远端执行权限或数据事实。"]
     elif receipt["tool_name"] == "list_skills":
-        add(["skills"],result["skills"],"当前全局Skills及本会话加载目录")
-        facts[-1]["scope"].update(population="当前会话绑定的全局目录及文件摘要",grain="Skills目录元数据")
-        facts[-1]["limitations"]=["安装/启用为全局状态；加载状态只属于当前会话。", "按宿主现有发现规则注册的目录元数据，不核验Skills正文所述数据结论或授予执行权限。"]
+        add(["skills"],result["skills"],"静态分析方法材料目录")
+        facts[-1]["scope"].update(population="受版本控制的方法材料及文件摘要",grain="Skills目录元数据")
+        facts[-1]["limitations"]=["此目录仅列静态参考材料及版本，不提供安装、启停或运行加载。", "按宿主现有发现规则注册的目录元数据，不核验Skills正文所述数据结论或授予执行权限。"]
     elif receipt["tool_name"] == "list_data":
         for key, label in (("datasets", "当前授权范围完整数据集目录"), ("transform_history", "当前可见对象间完整变换历史")):
             add([key], result[key], label)
@@ -1026,7 +1021,7 @@ def _minimal_business_product(claim,receipt,result):
             kind = 'table'
             parameters = (deepcopy(receipt['file_binding']['parameters']) if METADATA_RECEIPT_BINDINGS[tool] == 'file_binding'
                           else {'catalog_scope': 'current_visible',
-                                'catalog_output': 'mcp_' + path[0] if tool == 'list_mcp_servers' else path[0]})
+                                'catalog_output': path[0]})
     elif tool=="describe_dataset":
         kind="measurement"
         # Date derivations retain their separate original operand proof.

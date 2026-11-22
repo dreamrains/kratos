@@ -61,7 +61,7 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(engine,monk
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
+ _,cfg=engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_error_args(case,'experiment');p.update({'y_col':'b'} if case=='scatter_independent' else {});raw=_chart_error_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

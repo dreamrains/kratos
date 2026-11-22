@@ -615,7 +615,7 @@ def _patch_direct_question_tool(monkeypatch, tmp_path):
 
     cfg = loop_module.get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
-    monkeypatch.setattr(cfg, "skill_auto_discover", False)
+
     monkeypatch.setattr(loop_module, "get_config", lambda: cfg)
     monkeypatch.setattr(loop_module.registry, "expand_from_tool_call", lambda _name: None)
     monkeypatch.setattr(loop_module.registry, "execute", _raise_direct_question)
@@ -916,8 +916,8 @@ def test_s3_business_reuse_has_one_disposition_across_adapters(tmp_path, monkeyp
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     cfg = module.get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
-    monkeypatch.setattr(cfg, "mcp_enabled", False)
-    monkeypatch.setattr(cfg, "skill_auto_discover", False)
+
+
     loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="reuse_" + entry + "_" + mode)
     payload = {
         "question": "净收益的成本是否包含券成本？",
@@ -975,7 +975,7 @@ def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
     discover_tools();cfg=module.get_config()
-    monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
+    monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");
     loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="batch_"+route)
     cost={"question":"净收益的成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}]}
     window={"question":"比较窗口采用近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}
@@ -1048,7 +1048,7 @@ def test_s3_multi_question_rejects_unbound_answers_without_transition(tmp_path,m
 def test_s3_confirmed_state_action_has_one_owner_on_resume(tmp_path,monkeypatch):
     import data_agent.agent.loop as module
     from data_agent.agent.analysis_state import AnalysisSessionState
-    cfg=module.get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
+    cfg=module.get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");
     loop=AgentLoop(client=None,session_id="single_action")
     loop._reset_turn_tracking()
     text='选择业务范围，确认后应用原状态操作一次。'
@@ -1088,7 +1088,7 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
     cfg=module.get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
+
     manager=task_module.TaskManager(tasks_dir=tmp_path/"tasks")
     monkeypatch.setattr(task_module,"task_manager",manager)
     loop=AgentLoop(client=None,session_id=session_id)

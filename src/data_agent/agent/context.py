@@ -455,8 +455,6 @@ del _execution_scope_bootstrap
 class AgentContext:
     active_tool_groups: set[str] = field(default_factory=lambda: {"core"})
     executed_tools: set[str] = field(default_factory=set)
-    loaded_skills: list[str] = field(default_factory=list)
-    mcp_visible: bool = True
     analysis_state: object | None = None
     turn_state: object | None = None
     turn_receipt_ids: list[str] = field(default_factory=list)
@@ -517,8 +515,6 @@ def _create_agent_context_type(
         workspace: object | None = None,
         active_tool_groups: set[str] | None = None,
         executed_tools: set[str] | None = None,
-        loaded_skills: list[str] | None = None,
-        mcp_visible: bool = True,
         analysis_state: object | None = None,
         turn_state: object | None = None,
         turn_receipt_ids: list[str] | None = None,
@@ -532,8 +528,6 @@ def _create_agent_context_type(
         identity_operation(self, "initialize", session_id, project_name)
         object.__setattr__(self, "active_tool_groups", {"core"} if active_tool_groups is None else active_tool_groups)
         object.__setattr__(self, "executed_tools", set() if executed_tools is None else executed_tools)
-        object.__setattr__(self, "loaded_skills", [] if loaded_skills is None else loaded_skills)
-        object.__setattr__(self, "mcp_visible", mcp_visible)
         object.__setattr__(self, "analysis_state", analysis_state)
         object.__setattr__(self, "turn_state", turn_state)
         object.__setattr__(self, "turn_receipt_ids", [] if turn_receipt_ids is None else list(turn_receipt_ids))

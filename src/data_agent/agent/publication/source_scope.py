@@ -206,8 +206,8 @@ def validate_file_binding(value,session_id):
 def validate_skills_binding(value,session_id):
     """Shape check for the existing receipt's system catalogue authority."""
     fields(value,{"schema_version","session_id","permission_scope","directories","files","snapshot_sha256"})
-    if value["schema_version"]!="skills_catalog_binding.v1" or value["session_id"]!=session_id or value["permission_scope"]!="global_catalog_current_session_loading":
-        raise ContractError("skills_scope","Skills目录没有当前会话及全局目录权限绑定。")
+    if value["schema_version"]!="skills_catalog_binding.v2" or value["session_id"]!=session_id or value["permission_scope"]!="static_method_materials":
+        raise ContractError("skills_scope","方法材料目录缺少当前会话及受控静态来源绑定。")
     if not isinstance(value["directories"],list) or not isinstance(value["files"],list):raise ContractError("skills_scope","Skills目录范围格式无效。")
     for row in value["directories"]:
         fields(row,{"path","exists"});text(row["path"],limit=4096)
@@ -218,18 +218,6 @@ def validate_skills_binding(value,session_id):
         _require_digest(sha, 'skills_digest', 'Skills目录/文件摘要无效。')
     return value
 
-def validate_mcp_catalog_binding(value,session_id):
-    fields(value,{"schema_version","session_id","permission_scope","configuration","runtime","snapshot_sha256"})
-    if value["schema_version"]!="mcp_catalog_binding.v1" or value["session_id"]!=session_id or value["permission_scope"]!="configured_global_mcp_catalog":
-        raise ContractError("mcp_scope","MCP目录缺少当前会话及配置读取权限。")
-    config=value["configuration"];fields(config,{"path","exists","sha256","configuration"});text(config["path"],limit=4096)
-    if type(config["exists"]) is not bool or not isinstance(config["configuration"],dict):raise ContractError("mcp_scope","MCP配置来源格式无效。")
-    if not config["exists"] and config["sha256"] is not None:raise ContractError("mcp_scope","不存在的配置文件不能有文件摘要。")
-    runtime=value["runtime"];fields(runtime,{"process_id","manager_available","snapshot_sha256"})
-    if type(runtime["process_id"]) is not int or runtime["process_id"]<=0 or type(runtime["manager_available"]) is not bool:raise ContractError("mcp_scope","MCP进程快照格式无效。")
-    for sha in [value["snapshot_sha256"],runtime["snapshot_sha256"]]+([config["sha256"]] if config["exists"] else []):
-        _require_digest(sha, 'mcp_digest', 'MCP目录/配置/进程快照摘要无效。')
-    return value
 
 
 from copy import deepcopy

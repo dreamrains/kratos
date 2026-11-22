@@ -19,10 +19,10 @@ def test_accepted_state_and_all_context_injections_share_one_role():
 
     prompt=build_system_prompt(tool_list='describe_dataset',
         project_rules='Rule A',domain_knowledge='Domain B',experience_log='Experience C',
-        skill_instructions='Skill D',skill_descriptions='Skill E',user_requirements='Requirement F',
+        user_requirements='Requirement F',
         session_context='rows=100')
-    for value in ('Rule A','Domain B','Experience C','Skill D','Skill E','Requirement F','rows=100',
-                  'describe_dataset','<loaded_skills>'):
+    for value in ('Rule A','Domain B','Experience C','Requirement F','rows=100',
+                  'describe_dataset'):
         assert value in prompt
     assert '<accepted_turn>' not in prompt
     for field in ('requested_outputs','measurement_mappings','upload_bindings'):

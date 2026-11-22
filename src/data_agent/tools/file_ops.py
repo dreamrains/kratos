@@ -5,14 +5,15 @@ import json
 from pathlib import Path
 from typing import Optional, Literal
 
-from data_agent.utils.atomic_files import rollback_atomic_writes, write_bytes_atomic
 from data_agent.config import get_config
-from data_agent.tools._utils import sanitize_filename
-from data_agent.tools.registry import registry, ToolResult
+from data_agent.tools.registry import registry
 
 
 def _safe_path(p: str) -> Path:
     """确保路径在工作空间内，防止路径穿越。"""
+    if p.replace("\\", "/").startswith("methods/"):
+        from data_agent.skills.catalogue import method_path
+        return method_path(p)
     cfg = get_config()
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.tools.visualization import current_session_id
@@ -20,16 +21,6 @@ def _safe_path(p: str) -> Path:
                              sessions=cfg.sessions_resolved, session_id=current_session_id() or "")
 
 
-def _get_session_output_dir() -> Optional[Path]:
-    """获取当前会话的 output 目录，无会话时返回 None。"""
-    from data_agent.tools.visualization import current_session_id
-    session_id = current_session_id()
-    if not session_id:
-        return None
-    from data_agent.config import get_config
-    d = get_config().sessions_resolved / session_id / "output"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 
 def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000, expected_sha256="") -> dict:
@@ -60,9 +51,6 @@ def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000
             "line_limit_basis":"从offset开始的行片段计为一行，保留行结束符；行数与字符上限先到者为准"}
 
 
-def file_operation_deliveries(context, arguments, action):
-    from data_agent.agent.operation_effects import operation_deliveries
-    return operation_deliveries(context,arguments,action)
 
 
 def file_deliveries(context, tool, arguments):
@@ -102,68 +90,8 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
         return f"Error: {e}"
 
 
-@registry.register(
-    name="write_file",
-    declare=lambda context,arguments:file_operation_deliveries(context,arguments,"write_file"),
-    capability={"capability_id":"system.write_file","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
-    description="写入内容到文件。path 为相对路径。文件会保存到当前会话的 output 目录中，并自动注册到会话清单。",
-)
-def write_file(path: str, content: str) -> str | ToolResult:
-    from data_agent.tools.visualization import current_session_id
-
-    safe_name = sanitize_filename(path)
-    session_dir = _get_session_output_dir()
-    if session_dir:
-        session_id = current_session_id()
-        normalized = path.replace("\\", "/")
-        if normalized.startswith(("output/", "sessions/")):
-            fp = _safe_path(path)
-            if not fp.is_relative_to(session_dir.resolve()):
-                raise ValueError("write_file may only write current-session output artifacts")
-        else:
-            fp = session_dir / safe_name
-        fp.parent.mkdir(parents=True, exist_ok=True)
-        with rollback_atomic_writes():
-            write_bytes_atomic(fp, content.encode("utf-8"))
-
-            # 注册到会话 artifact 清单
-            from data_agent.session.history import register_artifact
-            artifact_path = f"sessions/{session_id}/output/{fp.relative_to(session_dir).as_posix()}"
-            register_artifact(session_id, artifact_path, "file", path)
-            return ToolResult(summary=f"Wrote {len(content.encode('utf-8'))} bytes to {artifact_path}",data={"path":artifact_path,"sha256":"sha256:"+hashlib.sha256(fp.read_bytes()).hexdigest()})
-    else:
-        fp = _safe_path(path)
-        fp.parent.mkdir(parents=True, exist_ok=True)
-        with rollback_atomic_writes():
-            write_bytes_atomic(fp, content.encode("utf-8"))
-            return ToolResult(summary=f"Wrote {len(content.encode('utf-8'))} bytes to {path}",data={"path":path,"sha256":"sha256:"+hashlib.sha256(fp.read_bytes()).hexdigest()})
 
 
-@registry.register(
-    name="edit_file",
-    declare=lambda context,arguments:file_operation_deliveries(context,arguments,"edit_file"),
-    capability={"capability_id":"system.edit_file","category":"data_write"},
-    output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"]},
-    description="精确替换文件中的文本。old_text 必须在文件中唯一存在。",
-)
-def edit_file(path: str, old_text: str, new_text: str) -> str | ToolResult:
-    fp = _safe_path(path)
-    if not fp.exists():
-        return f"Error: File not found: {path}"
-    try:
-        content = fp.read_text(encoding="utf-8")
-        count = content.count(old_text)
-        if count == 0:
-            return f"Error: Text not found in {path}"
-        if count > 1:
-            return f"Error: Text appears {count} times in {path}, must be unique"
-        new_content = content.replace(old_text, new_text, 1)
-        with rollback_atomic_writes():
-            write_bytes_atomic(fp, new_content.encode("utf-8"))
-            return ToolResult(summary=f"Edited {path}: replaced 1 occurrence",data={"path":path,"sha256":"sha256:"+hashlib.sha256(fp.read_bytes()).hexdigest()})
-    except Exception as e:
-        return f"Error: {e}"
 
 
 def _file_arguments(tool, arguments):

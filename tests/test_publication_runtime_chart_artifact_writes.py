@@ -84,7 +84,7 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(engine,monkeypatch
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);fired=_inject_chart_write_faults(monkeypatch,fault);content='加载上传文件，将其命名为experiment；绘制真实amount柱图，失败时不能留下可下载的半成品。';p={'chart_type':'bar','data':'experiment','x_col':'group','y_col':'amount','title':'Owned chart'};raw=b'group,amount\nA,10\nB,20\n'
+ _,cfg=engine;fired=_inject_chart_write_faults(monkeypatch,fault);content='加载上传文件，将其命名为experiment；绘制真实amount柱图，失败时不能留下可下载的半成品。';p={'chart_type':'bar','data':'experiment','x_col':'group','y_col':'amount','title':'Owned chart'};raw=b'group,amount\nA,10\nB,20\n'
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)

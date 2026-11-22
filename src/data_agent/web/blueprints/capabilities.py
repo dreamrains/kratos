@@ -38,10 +38,10 @@ def get_capabilities():
             },
             {
                 "name": "capabilities",
-                "cli": ["skill tools", "mcp tools"],
-                "api": ["/api/skills", "/api/mcp/servers"],
-                "ui": ["capabilities modal"],
-                "variants": ["add", "enable", "disable", "delete"],
+                "cli": ["/skill"],
+                "api": ["/api/skills"],
+                "ui": ["static method materials"],
+                "variants": ["list", "read"],
             },
             {
                 "name": "analysis",
@@ -91,7 +91,6 @@ def get_capabilities():
             "/api/tasks",
             "/api/projects",
             "/api/skills",
-            "/api/mcp/servers",
             "/api/uploads",
         ],
     })

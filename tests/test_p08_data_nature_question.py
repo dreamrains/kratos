@@ -148,7 +148,7 @@ def test_loop_returns_guidance_response_instead_of_suspension(tmp_path, monkeypa
 
     cfg = loop_module.get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
-    monkeypatch.setattr(cfg, "skill_auto_discover", False)
+
     monkeypatch.setattr(loop_module, "get_config", lambda: cfg)
     monkeypatch.setattr(loop_module.registry, "expand_from_tool_call", lambda _name: None)
 

@@ -4,9 +4,7 @@ import json
 
 DATASET_OPERATIONS=frozenset({"derive_features","derive_field","clean_data","apply_type_conversion","transform_data","top_n","synthesize_time_series"})
 
-FILE_OPERATIONS=frozenset({"write_file","edit_file"})
 
-SKILL_OPERATIONS=frozenset({"load_skill","unload_skill","enable_skill","disable_skill","delete_skill"})
 
 RULE_OPERATIONS=frozenset({"update_project_rules"})
 
@@ -14,7 +12,6 @@ KNOWLEDGE_OPERATIONS=frozenset({"create_knowledge_item"})
 
 MEMORY_OPERATIONS=frozenset({"create_memory_candidate","confirm_memory"})
 
-MCP_CONFIG_OPERATIONS=frozenset({"add_mcp_server","enable_mcp_server","disable_mcp_server","delete_mcp_server"})
 
 CONVERSATION_OPERATIONS=frozenset({"export_conversation"})
 
@@ -29,7 +26,7 @@ RECORD_OPERATIONS={'record_data_requirement':('data_requirement','requirement_id
     'record_analysis_spec':('analysis_spec','analysis_spec_id'),
     'record_evidence_record':('evidence_record','evidence_id')}
 
-OPERATION_TOOLS=CONVERSATION_OPERATIONS | MCP_CONFIG_OPERATIONS | DATASET_OPERATIONS | FILE_OPERATIONS | SKILL_OPERATIONS | RULE_OPERATIONS | KNOWLEDGE_OPERATIONS | MEMORY_OPERATIONS | INPUT_OPERATIONS | BUSINESS_OPERATIONS | PROGRAM_OPERATIONS | TASK_OPERATIONS | RECORD_OPERATIONS.keys()
+OPERATION_TOOLS=CONVERSATION_OPERATIONS | DATASET_OPERATIONS | RULE_OPERATIONS | KNOWLEDGE_OPERATIONS | MEMORY_OPERATIONS | INPUT_OPERATIONS | BUSINESS_OPERATIONS | PROGRAM_OPERATIONS | TASK_OPERATIONS | RECORD_OPERATIONS.keys()
 
 def operation_requested(action,arguments):
     return action in OPERATION_TOOLS and (action not in {"top_n","synthesize_time_series"} or bool(arguments.get("save_as")))

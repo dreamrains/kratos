@@ -402,7 +402,7 @@ class TestCliSuspensionHandling:
         from data_agent.agent.loop import AgentLoop, FinalResponse
         from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
         from data_agent.config import get_config
-        cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
+        cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");
         questions=[{"question":"Q1","options":[{"label":"A1"},{"label":"B1"}]},{"question":"Q2","options":[{"label":"A2"},{"label":"B2"}]}]
         loop=AgentLoop(client=None,session_id="cli_multi_question_test")
         observed={}
@@ -441,7 +441,7 @@ class TestCliSuspensionHandling:
         from data_agent.agent.loop import AgentLoop, FinalResponse
         from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
         from data_agent.config import get_config
-        cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
+        cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");
         loop=AgentLoop(client=None,session_id="cli_multi_select_test")
         observed={}
         def advance(user_input):

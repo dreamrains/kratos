@@ -14,7 +14,7 @@ PURPOSES = frozenset({"knowledge", "interpretation", "limitation", "conditional_
 GAP_STATUSES = frozenset({"not_computed", "evidence_insufficient", "needs_confirmation", "failed"})
 MAX_DRAFT_BYTES = 128_000
 METADATA_RECEIPT_BINDINGS = {'list_data': 'catalog_binding', 'read_file': 'file_binding',
-    'list_files': 'file_binding', 'list_skills': 'skills_binding', 'list_mcp_servers': 'mcp_binding'}
+    'list_files': 'file_binding', 'list_skills': 'skills_binding'}
 METHOD_SCOPE_GUIDANCE = (
     '方法可计算性、统计推断前提和业务行动条件分别判断；'
     '一种方法或一个推断量退化/未知，不代表其他描述性计算不成立，也不能扩成全部方法禁用。'

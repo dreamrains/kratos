@@ -858,7 +858,7 @@ def test_original_e01_reused_six_questions_normal_current_app(engine,tmp_path,ca
  from data_agent.llm.client import Response,ToolCall,StreamTextDelta,StreamComplete
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
  E=tmp_path
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);spans=[f'问题{i}：将source{i}.csv命名为q{i}，计算amount合计。' for i in range(1,7)];content='\n'.join(spans);tickets=[];raws=[]
+ _,cfg=engine;spans=[f'问题{i}：将source{i}.csv命名为q{i}，计算amount合计。' for i in range(1,7)];content='\n'.join(spans);tickets=[];raws=[]
  from tests.support.publication_runtime import _NativeProductModel
  class Model(_NativeProductModel):
   def __init__(self):

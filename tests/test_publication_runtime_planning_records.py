@@ -27,7 +27,6 @@ from tests.support.publication_records import (
 )
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.rendered_text import has_numeric_literal
-from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -70,7 +69,7 @@ def _planning_fault(monkeypatch,action,mode):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('mode',['ok','state_after','artifact_after','manifest_after','readback'])
 def test_planning_record_single_write_is_coherent_s3_planning(engine,tmp_path,monkeypatch,action,route,mode):
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state
+ _,cfg=engine;loop=engine[0];state=loop.context.analysis_state
  for a in _planning_actions:assert _planning_invoke(a,_planning_payload(a,'old_'+a),'direct').get('saved')
  root=cfg.sessions_resolved/loop.session_id;before_state=deepcopy(state.to_dict());before_disk=_planning_disk(root);error=None;result=None
  with monkeypatch.context() as m:
@@ -89,7 +88,7 @@ def test_planning_record_single_write_is_coherent_s3_planning(engine,tmp_path,mo
 @pytest.mark.parametrize('route',['classification','registry_set'])
 def test_planning_controls_are_writers_not_readonly_s3_planning(action,route,engine,tmp_path,monkeypatch):
  from data_agent.tools.registry import _is_read_only,get_read_only_tools
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
+ _,cfg=engine
  actual=_is_read_only(registry.get(action)) if route=='classification' else action in get_read_only_tools(registry)
  _planning_capture(cfg,'scheduler_'+action+'_'+route,{'action':action,'route':route,'read_only':actual,'provider_calls':0})
  assert actual is False
@@ -104,7 +103,7 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(engine,tm
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
+ _,cfg=engine
  content='加载上传数据并将其命名为experiment；先登记分析需求或展示草案作为规划上下文，再报告当前真实记录数。'
  actions=[(action,_planning_args(action,_planning_payload(action,'new_'+action))),
           ('start_analysis',{'datasets':['experiment']}),
@@ -138,7 +137,7 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(engine,tm
 @pytest.mark.parametrize("value", [None, [], "text", 1])
 def test_planning_json_requires_object_s3_planning(engine, tmp_path, monkeypatch, action, route, value):
     from data_agent.tools import analysis_flow
-    cfg, *_ = _mcp_config_setup(engine, tmp_path, monkeypatch)
+    _,cfg=engine
     state = engine[0].context.analysis_state
     root = cfg.sessions_resolved / engine[0].session_id
     before_state, before_disk = deepcopy(state.to_dict()), _planning_disk(root)
@@ -162,7 +161,7 @@ def test_saved_planning_record_has_original_effect_without_business_or_data_fact
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session,list_artifacts
     from data_agent.agent.publication.accepted_answers import read_answer
-    cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
+    _,cfg=engine
     payload=_planning_payload(action,'save_only_'+action)
     payload['goal']='保存原草案；其中记录数9999只是未核声明。'
     arguments=_planning_args(action,payload)

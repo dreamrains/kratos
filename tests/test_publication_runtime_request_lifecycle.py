@@ -15,7 +15,6 @@ from data_agent.tools.registry import registry
 
 from tests.support.execution_authorization import authorization_response, is_authorization_request
 from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events
-from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -76,7 +75,7 @@ def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(e
  from data_agent.agent.context import use_agent_context
  from data_agent.tools.report import export_assistant_reply
  from data_agent.llm.client import Response,ToolCall
- cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
+ _,cfg=engine
  content='加载上传数据并命名为experiment，先询问业务口径；我答复后再按全表计算真实记录数。若询问参数有错先明确报告，不能把缺失问题当作已回答。'
  args=_askq_inputs(case);corrected=dict(_askq_inputs('one'));corrected['questions']=json.dumps([{'question':'修正后业务口径：是否采用全部上传记录？','options':[{'label':'全表','value':'all'},{'label':'另选','value':'custom'}]}],ensure_ascii=False)
  original_args=deepcopy(args)
@@ -129,10 +128,10 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     _,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)
-    entered=threading.Event();release=threading.Event();sid='shared_overlap';content='仅写first.txt原文件并保留操作效果。'
+    entered=threading.Event();release=threading.Event();sid='shared_overlap';content='仅导出当前会话为first并保留导出效果。'
     def model_for(content,path):
-        args=dict(path=path,content='Original '+path);spec=dict(kind='operation',scope=dict(operation=dict(action='write_file',arguments=args)))
-        return _NativeProductModel(content,None,'write_file',args,[spec])
+        args=dict(title=path,format='markdown');spec=dict(kind='operation',scope=dict(operation=dict(action='export_conversation',arguments=args)))
+        return _NativeProductModel(content,None,'export_conversation',args,[spec])
     class Gate:
         def __init__(self):self.delegate=model_for(content,'first.txt');self.blocked=False;self.classifications=0;self.authorization_requests=[]
         def chat(self,messages,system='',**kw):
@@ -141,7 +140,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
                 self.authorization_requests.append(deepcopy(request))
                 # Each original request permits its named file write and the
                 # existing discovery needed to offer that action; no analysis.
-                return authorization_response(request,permitted=('tool_search','write_file'))
+                return authorization_response(request,permitted=('tool_search','export_conversation'))
             if system=='你是一个JSON输出器，只返回JSON，不要其他内容。':self.classifications+=1
             elif not self.blocked:
                 self.blocked=True;entered.set();assert release.wait(15),'overlap oracle did not release original request'
@@ -174,12 +173,12 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw.split('\n\n') if b.startswith('event:')];ends=[v for k,v in events if k=='turn_end']
     first_message=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,first_message['answer_ref']);originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     assert status==200 and len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    assert [name for name in model.delegate.calls if name!="tool_search"]==["write_file"] and answer['requirement_outcomes'][0]['status']=='answered'
+    assert [name for name in model.delegate.calls if name!="tool_search"]==["export_conversation"] and answer['requirement_outcomes'][0]['status']=='answered'
     assert manager.runs.snapshot(sid)['status']=='completed'
-    model.delegate=model_for('仅写second.txt原文件，保留独立操作效果。','second.txt');status,raw_after=send(dict(session_id=sid,message=model.delegate.content))
+    model.delegate=model_for('仅导出当前会话为second并保留导出效果。','second.txt');status,raw_after=send(dict(session_id=sid,message=model.delegate.content))
     after_events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw_after.split('\n\n') if b.startswith('event:')];after_ends=[v for k,v in after_events if k=='turn_end']
     assert status==200 and len(after_ends)==1 and after_ends[0]['status']=='completed' and after_ends[0]['turn_id']!=ends[0]['turn_id']
-    assert [name for name in model.delegate.calls if name!="tool_search"]==["write_file"] and all(p.read_bytes()==v for p,v in originals.items())
+    assert [name for name in model.delegate.calls if name!="tool_search"]==["export_conversation"] and all(p.read_bytes()==v for p,v in originals.items())
     assert len(model.authorization_requests)==2 and model.authorization_requests[1]['current_request']['text']==model.delegate.content
     with use_agent_context(manager.get(sid).context):export=export_assistant_reply(sid,answer['body'],'md',reply_id=first_message['reply_id'])
     app.config['agent_manager']=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)

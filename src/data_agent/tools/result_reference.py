@@ -57,12 +57,7 @@ def verify_result_binding(context, receipt, payload, reference, digest):
         from data_agent.tools.skill_tools import _verify_skills_binding
         _verify_skills_binding(context,receipt,payload)
     elif skills_binding is not None:raise ValueError("Only list_skills can bind Skills catalogue metadata")
-    mcp_binding=receipt.get("mcp_binding")
-    if receipt.get("tool_name")=="list_mcp_servers":
-        from data_agent.tools.mcp_tools import _verify_mcp_catalog_binding
-        _verify_mcp_catalog_binding(context,receipt,payload)
-    elif mcp_binding is not None:raise ValueError("Only list_mcp_servers can bind MCP catalogue metadata")
-    return {**({"mcp_binding":mcp_binding} if mcp_binding is not None else {}),**({"skills_binding":skills_binding} if skills_binding is not None else {}),**({"file_binding":file_binding} if file_binding is not None else {}),**({"catalog_binding":catalog} if catalog is not None else {}),"receipt_id": receipt["id"], "result_ref": reference,
+    return {**({"skills_binding":skills_binding} if skills_binding is not None else {}),**({"file_binding":file_binding} if file_binding is not None else {}),**({"catalog_binding":catalog} if catalog is not None else {}),"receipt_id": receipt["id"], "result_ref": reference,
                      "result_sha256": digest, "data_identities": identities}
 
 def load_chart_result_reference(reference, *, dataset=""):
@@ -77,4 +72,3 @@ def load_chart_result_reference(reference, *, dataset=""):
     if not isinstance(payload, dict) or not isinstance(payload.get("chart_data"), list):
         raise ValueError("Result has no chart_data array")
     return payload, binding, name
-

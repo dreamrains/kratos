@@ -38,13 +38,6 @@ function chatApp() {
         capabilityModal: {
             show: false,
             skills: [],
-            mcpServers: [],
-            newSkillName: '',
-            newSkillSource: '',
-            newMcpName: '',
-            newMcpTransport: 'stdio',
-            newMcpCommand: '',
-            newMcpUrl: '',
             loading: false,
         },
         managementCenter: {
@@ -428,80 +421,23 @@ function chatApp() {
             this.capabilityModal.show = true;
             this.capabilityModal.loading = true;
             try {
-                const [skillsRes, mcpRes] = await Promise.all([
-                    fetch('/api/skills'),
-                    fetch('/api/mcp/servers'),
-                ]);
+                const skillsRes = await fetch('/api/skills');
                 this.capabilityModal.skills = await skillsRes.json();
-                this.capabilityModal.mcpServers = await mcpRes.json();
             } catch (e) {
                 this.showToast('Capabilities load failed');
             }
             this.capabilityModal.loading = false;
         },
 
-        async addSkill() {
-            if (!this.capabilityModal.newSkillName || !this.capabilityModal.newSkillSource) return;
-            await fetch('/api/skills', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: this.capabilityModal.newSkillName,
-                    source: this.capabilityModal.newSkillSource,
-                }),
-            });
-            this.capabilityModal.newSkillName = '';
-            this.capabilityModal.newSkillSource = '';
-            await this.loadCapabilityAdmin();
-        },
 
-        async setSkillEnabled(skill, enabled) {
-            await fetch(`/api/skills/${encodeURIComponent(skill.name)}/${enabled ? 'enable' : 'disable'}`, { method: 'POST' });
-            await this.loadCapabilityAdmin();
-        },
 
-        async deleteSkill(skill) {
-            if (!confirm(`确定删除技能「${skill.name}」？`)) return;
-            await fetch(`/api/skills/${encodeURIComponent(skill.name)}`, { method: 'DELETE' });
-            await this.loadCapabilityAdmin();
-            if (this.managementCenter.show) await this.loadManagementSection('skills');
-        },
 
-        async addMcpServer() {
-            if (!this.capabilityModal.newMcpName) return;
-            await fetch('/api/mcp/servers', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: this.capabilityModal.newMcpName,
-                    transport: this.capabilityModal.newMcpTransport,
-                    command: this.capabilityModal.newMcpCommand,
-                    url: this.capabilityModal.newMcpUrl,
-                    enabled: true,
-                }),
-            });
-            this.capabilityModal.newMcpName = '';
-            this.capabilityModal.newMcpCommand = '';
-            this.capabilityModal.newMcpUrl = '';
-            await this.loadCapabilityAdmin();
-        },
 
-        async setMcpEnabled(server, enabled) {
-            await fetch(`/api/mcp/servers/${encodeURIComponent(server.name)}/${enabled ? 'enable' : 'disable'}`, { method: 'POST' });
-            await this.loadCapabilityAdmin();
-        },
 
-        async deleteMcpServer(server) {
-            if (!confirm(`确定删除 MCP 服务器「${server.name}」？`)) return;
-            await fetch(`/api/mcp/servers/${encodeURIComponent(server.name)}`, { method: 'DELETE' });
-            await this.loadCapabilityAdmin();
-            if (this.managementCenter.show) await this.loadManagementSection('mcp');
-        },
 
         managementTitle() {
             return {
-                skills: '技能',
-                mcp: 'MCP 服务器',
+                skills: '分析方法材料',
                 knowledge: '知识',
                 memory: '记忆',
                 evidence: '会话搜索',
@@ -510,8 +446,7 @@ function chatApp() {
 
         managementSubtitle() {
             return {
-                skills: '管理全局可复用能力',
-                mcp: '连接外部工具和数据源',
+                skills: '查看静态分析方法材料',
                 knowledge: '维护用户确认的正式知识',
                 memory: '审查从会话中提取的候选记忆',
                 evidence: '跨会话检索历史内容和证据',
@@ -528,7 +463,7 @@ function chatApp() {
             this.managementCenter.section = section;
             this.managementCenter.loading = true;
             try {
-                if (section === 'skills' || section === 'mcp') {
+                if (section === 'skills') {
                     await this.loadCapabilityAdmin();
                     this.capabilityModal.show = false;
                 } else if (section === 'knowledge') {
@@ -551,61 +486,9 @@ function chatApp() {
             this.managementDrawer = { show: false, kind: '', title: '', form: {} };
         },
 
-        openSkillDrawer() {
-            this.managementDrawer = {
-                show: true,
-                kind: 'skill',
-                title: '添加技能',
-                form: { name: '', source: '' },
-            };
-        },
 
-        async saveSkillItem() {
-            const form = this.managementDrawer.form || {};
-            if (!form.name || !form.source) return;
-            const res = await fetch('/api/skills', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: form.name, source: form.source }),
-            });
-            if (!res.ok) {
-                this.showToast('技能添加失败');
-                return;
-            }
-            this.closeManagementDrawer();
-            await this.loadManagementSection('skills');
-        },
 
-        openMcpDrawer() {
-            this.managementDrawer = {
-                show: true,
-                kind: 'mcp',
-                title: '添加 MCP 服务器',
-                form: { name: '', transport: 'stdio', command: '', url: '' },
-            };
-        },
 
-        async saveMcpServer() {
-            const form = this.managementDrawer.form || {};
-            if (!form.name) return;
-            const res = await fetch('/api/mcp/servers', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: form.name,
-                    transport: form.transport || 'stdio',
-                    command: form.command || '',
-                    url: form.url || '',
-                    enabled: true,
-                }),
-            });
-            if (!res.ok) {
-                this.showToast('服务器添加失败');
-                return;
-            }
-            this.closeManagementDrawer();
-            await this.loadManagementSection('mcp');
-        },
 
         openKnowledgeDrawer(item = null) {
             this.managementDrawer = {

@@ -147,9 +147,8 @@ project/          用户数据工作区
   inbox/          上传的原始文件
   knowledge/      领域知识、经验日志、项目规则
   objects/        按项目组织的分析对象
-  skills/         项目级技能模板
 sessions/         会话数据（分析记录、图表、知识）
-src/data_agent/   源代码
+src/data_agent/   源代码（skills/materials 为受版本控制的只读方法材料）
 ```
 
 ## 🔍 名字的由来
