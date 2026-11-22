@@ -14,10 +14,10 @@ from tests.test_filter_scope_proof import _frame, _run_filter_actions, CONDITION
 
 
 class WindowReview:
-    def __init__(self, original, declaration, statement, *, missing_chart=False, wrong_window=False):
+    def __init__(self, original, declaration, statement, *, missing_chart=False, wrong_window=False, chart_declaration=None):
         from tests.support.publication_runtime import _NativeProductModel
         self.guard = _NativeProductModel('', None, None, None, [], review_original=original,
-                                         review_proposals=[declaration])
+                                         review_proposals=[declaration, *([chart_declaration] if chart_declaration else [])])
         self.guard.review_hypotheses.add(statement)
         self.original, self.statement = original, statement
         self.missing_chart, self.wrong_window = missing_chart, wrong_window
@@ -82,11 +82,15 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     requested = dict(WINDOW, start_date='2026-09-06') if wrong_window else dict(WINDOW)
     statement = 'original在' + requested['start_date'] + '至2026-09-12的amount均值为30。'
     original = ('读取literal-original.csv并命名为original，精确筛选原窗口；检验命题“' + statement +
-                '”并交付当前证据，不把子表均值当成全表均值。' + ('还需交付原窗口图。' if missing_chart else ''))
+                '”并交付当前证据，不把子表均值当成全表均值。' + ('还需交付原窗口图。' if missing_chart else
+                '另交付当前分析数据的独立图，图件不作为命题的证据依赖。' if lose_optional_chart else ''))
     declaration = dict(kind='hypothesis', scope=dict(datasets=['original'], metrics=['amount'], parameters=requested))
+    chart_declaration = (dict(kind='chart', scope=dict(datasets=['original'], metrics=['amount']))
+                         if missing_chart or lose_optional_chart else None)
     actions = [
         ('load_data', dict(source=str(path), name='original')),
-        ('start_analysis', dict(datasets=['original'], obligations=[dict(declaration, source_text=original)])),
+        ('start_analysis', dict(datasets=['original'], obligations=[dict(item, source_text=original)
+            for item in [declaration, *([chart_declaration] if chart_declaration else [])]])),
         ('propose_hypotheses', dict(data='original', candidates=[dict(statement=statement,
             claim_type='descriptive', target_metrics=['amount'])])),
         ('transform_data', dict(name='original', operation='filter', condition=CONDITION, save_as='native_child')),
@@ -143,7 +147,8 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     task, = [item for item in task_manager.list_active_for_scope(session_id=loop.session_id)
              if item.get('step_id') == 'formal_hypothesis']
     assert task['status'] != 'completed'
-    reviewer = WindowReview(original, declaration, statement, missing_chart=missing_chart, wrong_window=wrong_window)
+    reviewer = WindowReview(original, declaration, statement, missing_chart=missing_chart, wrong_window=wrong_window,
+                            chart_declaration=chart_declaration)
     sdk = []
     loop.auxiliary_llm_client = fixed_client(reviewer, sdk)
     with use_agent_context(loop.context):
@@ -182,6 +187,24 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
     answer_path = cfg.sessions_resolved / loop.session_id / reference['path']
     original_answer = answer_path.read_bytes()
     current = manager.get(task['id'])
+    if case == 'complete':
+        # Read-only diagnosis of the exact current task catalogue. These
+        # observations supply no review vote and do not change the oracle.
+        from data_agent.agent.publication.products import collect_products
+        inputs = manager._task_delivery_inputs(current)
+        assert inputs is not None
+        state, sid, requirements, originals = inputs
+        limited = collect_products(state, sid, receipt_originals=originals, hypothesis_refs=state.hypothesis_sets)
+        complete = collect_products(state, sid, hypothesis_refs=state.hypothesis_sets)
+        complete_projection = collect_products(state, sid, hypothesis_refs=state.hypothesis_sets,
+                                                _task_requirements=requirements)
+        observed = dict(task=current, original_receipt_ids=list(originals),
+            limited_claim_ids=[claim['id'] for claim in limited[0]],
+            complete_claim_ids=[claim['id'] for claim in complete[0]],
+            reviewed_claim_ids=answer['source_snapshot']['hypotheses'][0]['claim_refs'],
+            task_projection=manager._task_delivery_projection(current), complete_projection=complete_projection)
+        (tmp_path / 'task-measurements-diagnostic.json').write_text(
+            json.dumps(observed, ensure_ascii=False, indent=2), encoding='utf-8')
     traces = [part for part in answer['render_trace'] if part['kind'] == 'hypothesis']
     assert len(traces) == 1
     if case == 'blocked_chart':
@@ -211,9 +234,12 @@ def test_current_hypothesis_synthesis_parent_window_dependency_and_cold_proofs(e
     cold = TaskManager(tasks_dir=manager.dir)
     assert cold.get(task['id']) == manager.get(task['id'])
     from data_agent.web.agent_manager import AgentManager
-    restored = AgentManager(client_factory=lambda **_: object(), auxiliary_client_factory=lambda: object()).get_or_create(loop.session_id)
-    with use_agent_context(restored.context):
-        projection = cold._task_delivery_projection(cold.get(task['id']))
+    from contextvars import Context
+    def cold_read():
+        restored = AgentManager(client_factory=lambda **_: object(), auxiliary_client_factory=lambda: object()).get_or_create(loop.session_id)
+        with use_agent_context(restored.context):
+            return cold._task_delivery_projection(cold.get(task['id']))
+    projection = Context().run(cold_read)
     if case=='complete':
         assert all(projection[key]['gap'] is None for key in task['required_delivery_ids'])
     else:
