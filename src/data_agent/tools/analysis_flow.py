@@ -706,21 +706,14 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
             dataset_contracts = hydrate_refs(list(getattr(state, "dataset_contracts", []) or []),metadata_selection=None)
         from data_agent.session.history import load_canonical_history
         from data_agent.agent.context import get_current_context
-        from data_agent.agent.request_requirements import business_input_current
+        from data_agent.agent.request_requirements import plan_business_inputs
         ctx=get_current_context()
-        names={n for step in payload.get('method_plan',[]) for n in step.get('dataset_inputs',[])}
-        # Business membership includes its original current sources even
-        # when synthesis consumes only receipt metadata. Raw read scope still
-        # comes exclusively from each step's dataset_inputs.
-        business_inputs={r['id']:{n for n in names | set(r.get('source_data_identities', {}))
-            if business_input_current(state,r,n,ctx.workspace._publication_data_identity(n))}
-            for r in state.answer_requirements if r.get('request_root') and r.get('business_requirement_id')==r['id']}
         validation = validate_analysis_plan_contract(
             payload, dataset_contracts=dataset_contracts,
             answer_requirements=state.answer_requirements if state is not None else None,
             requirement_revision=state.requirement_revision if state is not None else None,
             canonical_history=load_canonical_history(state.session_id) if state is not None else None,
-            business_inputs=business_inputs,
+            business_inputs=plan_business_inputs(state, payload, ctx.workspace),
         )
         if not validation.ok:
             from data_agent.agent.publication.contracts import ContractError

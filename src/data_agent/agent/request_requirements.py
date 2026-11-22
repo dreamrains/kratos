@@ -871,6 +871,21 @@ def business_input_current(state, business, name, identity, _seen=frozenset()):
         and business_receipt_current(state, receipt, _seen, business_id=business['id'])
         for receipt in state.tool_receipts)
 
+def plan_business_inputs(state, plan, workspace):
+    """Project current business membership without changing raw step inputs.
+
+    Admission and live plan readers use the same original-source/actual-child
+    proof. Synthesis may consume receipt metadata about an original source
+    while its raw dataset_inputs stays empty.
+    """
+    names = {name for step in plan.get('method_plan', [])
+             for name in step.get('dataset_inputs', [])}
+    return {root['id']: {name for name in names | set(root.get('source_data_identities', {}))
+        if business_input_current(state, root, name, workspace._publication_data_identity(name))}
+        for root in state.answer_requirements if root.get('request_root')
+        and root.get('business_requirement_id') == root['id']}
+
+
 def require_business_effects(requirement, effects):
     """Validate only effects fixed by the original request transaction."""
     from data_agent.tools import analysis_flow  # register original domain contracts

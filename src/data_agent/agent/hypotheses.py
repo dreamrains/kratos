@@ -456,9 +456,11 @@ def candidate_execution_scope(state, candidate, execution_contexts):
         if live.active_business_requirement_id == owner_id:
             current = live.analysis_plan or {}
             from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+            from data_agent.agent.request_requirements import plan_business_inputs
             checked = validate_analysis_plan_contract(deepcopy(current),
                 answer_requirements=live.answer_requirements,
-                requirement_revision=current.get('requirement_revision'))
+                requirement_revision=current.get('requirement_revision'),
+                business_inputs=plan_business_inputs(live, current, context.workspace))
             if not checked.ok or encode(checked.plan) != encode(current):
                 raise ContractError('hypothesis_execution_context','当前计划合同不能复核。')
             current_steps = {step['step_id']:step for step in current.get('method_plan', [])}

@@ -780,9 +780,11 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
     # None is the original pre-plan/retired-plan state, not a broken claimed
     # plan. All owned source and immutable receipt checks below still apply.
     if state.analysis_plan is not None:
+        from data_agent.agent.request_requirements import plan_business_inputs
         checked = validate_analysis_plan_contract(deepcopy(current),
             answer_requirements=state.answer_requirements,
-            requirement_revision=current.get('requirement_revision'))
+            requirement_revision=current.get('requirement_revision'),
+            business_inputs=plan_business_inputs(state, current, context.workspace))
         if not checked.ok or encode(checked.plan) != before:
             raise ContractError('hypothesis_execution_context', '当前原执行计划没有同一可核合同。')
     receipts = {}

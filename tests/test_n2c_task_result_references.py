@@ -179,7 +179,7 @@ def test_same_c14_task_result_survives_real_choice_and_cold_resume(engine,cold,f
             assert len(feedback)==1,final
             assert feedback[0]['tool_call_id']!=producer['tool_call_id']
             assert len([r for r in state.tool_receipts if r['tool_name']=='task_create'])==1
-            created=json.loads((cfg.sessions_resolved/sid/producer['detail_ref']['path']).read_text('utf-8'))['task']
+            created=json.loads((cfg.sessions_resolved/sid/producer['detail_ref']['path']).read_text('utf-8'))
             assert task_manager.get(task_id)['instance_id']==created['instance_id']
         assert task_manager.get(task_id)['status']==('completed' if fault=='none' else 'pending')
         answer=read_answer(sid,state.accepted_answers[-1])

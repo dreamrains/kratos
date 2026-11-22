@@ -38,7 +38,11 @@ def load_execution_plan(context,receipt):
     import json
     def validate(plan,requirements=None):
         if not isinstance(plan,dict):return None
-        check=validate_analysis_plan_contract(deepcopy(plan),answer_requirements=requirements,requirement_revision=plan.get('requirement_revision'))
+        from data_agent.agent.request_requirements import plan_business_inputs
+        check=validate_analysis_plan_contract(deepcopy(plan),answer_requirements=requirements,
+            requirement_revision=plan.get('requirement_revision'),
+            business_inputs=plan_business_inputs(context.analysis_state, plan, context.workspace)
+                if requirements is not None else None)
         return check.plan if check.ok and check.plan.get('id')==receipt.get('plan_id') and check.plan.get('plan_sha256')==receipt.get('plan_sha256') else None
     current=context.analysis_state.analysis_plan or {}
     if current.get('id')==receipt.get('plan_id') and current.get('plan_sha256')==receipt.get('plan_sha256'):

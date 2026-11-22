@@ -730,19 +730,11 @@ def build_necessary_scope_metadata_authority(context, scope, owner, names):
         # digest; original receipt readers independently verify sealed plans.
         from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
         live_plan = state.analysis_plan or {}
-        # Reuse admission's current business/producer proof. Plan-declared
-        # inputs are candidates only; they cannot grant their own membership.
-        plan_inputs = {name for step in live_plan.get('method_plan', [])
-                       for name in step.get('dataset_inputs', [])}
-        business_inputs = {root['id']: {name for name in plan_inputs
-            if business_input_current(state, root, name,
-                context.workspace._publication_data_identity(name))}
-            for root in state.answer_requirements if root.get('request_root')
-            and root.get('business_requirement_id') == root['id']}
+        from data_agent.agent.request_requirements import plan_business_inputs
         checked_plan = validate_analysis_plan_contract(deepcopy(live_plan),
             answer_requirements=state.answer_requirements,
             requirement_revision=live_plan.get('requirement_revision'),
-            business_inputs=business_inputs)
+            business_inputs=plan_business_inputs(state, live_plan, context.workspace))
         last_task = max(tasks, key=lambda t: int(t['id']))
         if (not checked_plan.ok or checked_plan.plan.get('id') != last_task.get('analysis_plan_id')
                 or checked_plan.plan.get('plan_sha256') != last_task.get('plan_sha256')):
