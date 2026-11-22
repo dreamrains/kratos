@@ -64,12 +64,17 @@ def engine(tmp_path,monkeypatch):
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
     loop=AgentLoop(client=object(),session_id="native_contract")
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}))
+    from data_agent.session.workspace import Workspace
+    store = Workspace()
+    store.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}))
+    store.persist_dataset(loop.session_id, 'orders')
+    store.save_meta(loop.session_id)
+    loop.context.workspace = store
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    # Explicit component input, cleared by every normal request's reset.
+    loop._AgentLoop__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
+        phase='execution', session_id=loop.session_id, allowed_datasets=frozenset({'orders'})))
     with use_agent_context(loop.context):
-        # Sealed products and cold Workbench reads require the same durable
-        # original source used by normal request snapshots, not a memory-only table.
-        loop.context.workspace.persist_dataset(loop.session_id,'orders')
-        loop.context.workspace.save_meta(loop.session_id)
         yield loop,cfg
 
 

@@ -296,7 +296,7 @@ def _create_loop_context_registry(
                     scope = current.workspace_scope
                     if scope is None:
                         scope = current.refresh_workspace_scope()
-                    if scope.phase != "legacy":
+                    if scope.phase != "idle":
                         raise PermissionError(
                             "workspace_context_mutation: cannot replace the active "
                             f"agent context while scope phase is {scope.phase}"
@@ -558,32 +558,6 @@ class AgentLoop:
             state.save()
         self.invalidate_prompt_cache()
         return {'analysis_projection':before}
-
-    @contextmanager
-    def _bound_upload_ingestion_scope(self, uploads):
-        """Keep the existing host intake action separate from model execution."""
-        from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
-        from data_agent.session.uploads import BoundUpload, _read_upload_record, _verify_upload_payload
-        own=(get_config().sessions_resolved/self.session_id/'uploads').resolve()
-        with self._tool_lock:
-            for upload in uploads:
-                if (not isinstance(upload,BoundUpload) or upload.session_id!=self.session_id
-                        or not upload.record_path.resolve().is_relative_to(own)):
-                    raise PermissionError('upload_ingestion_owner')
-                record=_read_upload_record(upload.record_path.parent,upload.upload_id)
-                _verify_upload_payload(upload.record_path.parent,record)
-                if (record.get('session_id')!=self.session_id or record['filename']!=upload.filename
-                        or record['sha256']!=upload.sha256
-                        or upload.path.resolve()!=(upload.record_path.parent/upload.filename).resolve()):
-                    raise PermissionError('upload_ingestion_original')
-            previous=self.__context_operation('refresh')
-            self.__context_operation('bind_dispatch',WorkspaceScopeSnapshot(
-                session_id=self.session_id,project_name=self.context.project_name or ''))
-            try:
-                yield
-            finally:
-                self.__context_operation('bind_dispatch',previous)
-
 
     def rollback_bound_upload(self, retirement: dict) -> dict:
         """Restore only this invocation's optional research projection."""
@@ -1122,6 +1096,9 @@ class AgentLoop:
         self._post_commit_export_events=[]
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
+        from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+        self.__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
+            session_id=self.session_id, project_name=self.context.project_name or ''))
 
     _continuation_tracking_fields=('_turn_tools_used','_turn_successful_substantive_tools',
         '_turn_successful_publication_tools','_turn_loaded_data','_turn_finalization_mode',
@@ -1585,12 +1562,12 @@ class AgentLoop:
             # publishing the terminal. No broader storage access is granted.
             from data_agent.session.workspace import workspace
             scope = self.context.workspace_scope
-            names=list(workspace.list_datasets()) if persist_workspace and scope is not None and scope.phase in {'legacy','execution'} else []
+            names=list(workspace.list_datasets()) if persist_workspace and scope is not None and scope.phase == 'execution' else []
             # Native input/derived producers own durable writes. A hot save
             # must never restore older RAM over another actual source version.
             source_drift=scope is not None and scope.phase=='execution' and any(
                 not workspace._receipt_identity_matches(name,workspace._publication_data_identity(name)) for name in names)
-            if persist_workspace and scope is not None and scope.phase in {"legacy", "execution"} and not source_drift:
+            if persist_workspace and scope is not None and scope.phase == "execution" and not source_drift:
                 for name in names:
                     workspace.persist_dataset(self.session_id, name)
                 if names:
@@ -2025,7 +2002,7 @@ class AgentLoop:
         if not declarations:
             from data_agent.agent.execution_scope import dataset_arguments_for_tool
             sources = set(dataset_arguments_for_tool(registry, tool.name, arguments))
-        if scope.phase != 'legacy' and not sources.issubset(scope.allowed_datasets):
+        if not sources.issubset(scope.allowed_datasets):
             raise ContractError('dataset_outside_current_task_scope', '生产者声明来源不属于当前真实读取域。')
         decisions = current_field_decisions(self.context.analysis_state, sources)
         if not decisions:
@@ -2037,7 +2014,7 @@ class AgentLoop:
             # I/O/effect and professional-result verifiers retain their roles.
             return None
         if not isinstance(resolved, dict) or any(not isinstance(name, str) or name not in sources
-                or (scope.phase != 'legacy' and name not in scope.allowed_datasets)
+                or (name not in scope.allowed_datasets)
                 for name, columns in resolved.items()):
             raise ContractError('producer_field_contract', '生产者输入字段合同与实际读取域不一致。')
         fields = normalize_declared_field_uses(resolved)
@@ -2242,6 +2219,7 @@ class AgentLoop:
                     binding['execution_authorization_ref'] = permission['request_ref']
                 binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
                 binding=operation_effects.seal_execution_binding(self,binding)
+                frame.accept_admission(self, binding)
                 if turn_state is not None:
                     turn_state.record_tool_call(tc.name, args, source_version=source_version)
             with self.__context_operation("use"), bind_turn_owner(self, frame):

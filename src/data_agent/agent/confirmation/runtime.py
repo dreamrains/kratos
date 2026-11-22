@@ -500,10 +500,6 @@ def historical_confirmation_payloads(state, messages, records, *, active_id, con
                         names.update(params.get(binding, {}).get(field, {}))
                     if dataset := params.get('measurement_mapping', {}).get('dataset'):
                         names.add(dataset)
-                    # Ticket validation also checks the snapshot of the newly
-                    # loaded attachment, which is separate from the old targets.
-                    uploads = params.get('upload_object_binding', {}).get('uploads', {})
-                    names.update(ticket['loaded_dataset'] for ticket in uploads.values())
                     for name in sorted(names - restored):
                         context.workspace._restore_persisted_snapshot(name)
                     restored.update(names)
@@ -864,7 +860,7 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
                 if root is not None:
                     confirmed = next(r for r in load_confirmed_scope_requirements(state, history) if r['id'] == root['id'])
                     if (confirmed.get('confirmed_necessary_scope') and _full_table_count_requirements([confirmed], confirmed=True)
-                            and (scope.phase == 'legacy' or confirmed['source_data_identities'].keys() <= scope.allowed_datasets)
+                            and (confirmed['source_data_identities'].keys() <= scope.allowed_datasets)
                             and all(context.workspace._receipt_identity_matches(n, i)
                                     for n, i in confirmed['source_data_identities'].items())):
                         params['host_nonblocking_reason'] = '用户已确认的完整必要范围仅为当前来源全表记录数，不依赖时间窗口；继续原请求。'
@@ -1009,7 +1005,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None):
         mapping = record.resolution_params.get('measurement_mapping', {})
         dataset = mapping.get('dataset')
         if (record.session_id != context.session_id or scope is None or scope.phase == 'error'
-                or (scope.phase != 'legacy' and dataset not in scope.allowed_datasets)):
+                or (dataset not in scope.allowed_datasets)):
             return False
         try:
             current = context.workspace._publication_measurement_candidate(

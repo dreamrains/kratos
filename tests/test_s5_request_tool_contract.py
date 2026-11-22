@@ -12,7 +12,7 @@ from tests.test_trusted_publication_semantics import engine
 def _original_business(loop):
     from io import BytesIO
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
     from data_agent.agent.publication.turns import admit_native_call
     from data_agent.tools.registry import registry,EXECUTION_DOMAINS
     from data_agent.llm.client import ToolCall
@@ -23,7 +23,7 @@ def _original_business(loop):
     with create_app().test_client() as http:
         upload=http.post('/api/upload',data={'file':(BytesIO(asset.read_bytes()),asset.name)})
     assert upload.status_code==200;ticket=upload.get_json()
-    turn_context=ingest_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[ticket]))
+    turn_context=stage_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[ticket]))
     loop._reset_turn_tracking()
     loop._begin_turn_input(original,turn_context=turn_context)
     loop._prepare_analysis_turn(original)

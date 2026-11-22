@@ -21,7 +21,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
     """Real old objects/answers and HTTP-uploaded tickets; no supplied success proof."""
     from data_agent.web.app import create_app
     from data_agent.session.uploads import (bind_uploads_to_session, build_upload_object_binding_candidate,
-                                                   ingest_bound_uploads)
+                                                   stage_bound_uploads)
     loop, cfg = engine
     amounts = {'m06_promo':10, 'other':20}
     initial = list(amounts) if upload_count == 2 else ['m06_promo']
@@ -33,18 +33,19 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
                 f'amount\n{amounts[name]}\n'.encode()), f'{name}.csv')})
             assert response.status_code == 200
             old_tickets.append(response.get_json())
-    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, old_tickets))
-    actions = [('start_analysis', {'datasets': initial})]
+    stage_bound_uploads(loop, bind_uploads_to_session(loop.session_id, old_tickets))
+    actions = [('load_data', {'source':'upload:'+ticket['upload_id'], 'name':ticket['filename'].removesuffix('.csv')}) for ticket in old_tickets]
+    actions.append(('start_analysis', {'datasets': initial}))
     actions += [('describe_dataset', {'name': name, 'record_count': False, 'sum_columns': ['amount']}) for name in initial]
     model = _NativeProductModel('', None, None, None, [], actions, expected_root_kind='result',
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'), batch_actions=True)
+        authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'), batch_actions=True)
     model.coalesce_tools = {'start_analysis', 'describe_dataset'}
     loop.client = loop.auxiliary_llm_client = model
-    declare_review_original(loop,original=''.join(
-        f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial))
-    original = loop.run_turn_structured(''.join(
-        f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial))
+    request = '载入 m06_promo.csv 为 m06_promo，载入 other.csv 为 other。' + ''.join(
+        f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial)
+    declare_review_original(loop, original=request)
+    original = loop.run_turn_structured(request)
     assert original.content and len(loop.context.analysis_state.accepted_answers) == 1
     from data_agent.agent.publication.accepted_answers import read_answer
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[0])
@@ -56,7 +57,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
             ('amount\n' + str(100 * (index + 1)) + '\n').encode()), filename if filename else 'new-' + str(index) + '.csv')},
             content_type='multipart/form-data').get_json() for index in range(upload_count)]
     tickets = bind_uploads_to_session(loop.session_id, references)
-    ingest_bound_uploads(loop, tickets)
+    stage_bound_uploads(loop, tickets)
     pending_uploads = deepcopy(loop._current_uploads)
     assert pending_uploads.get('request_id') is None
     loop._reset_turn_tracking()
@@ -535,7 +536,7 @@ def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(e
 
 def _single_business_upload(loop, amount, filename, *, dated=False):
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     raw = (f'date,amount\n2026-01-01,{amount // 2}\n2026-01-02,{amount - amount // 2}\n' if dated
            else f'amount\n{amount}\n').encode()
     with create_app().test_client() as http:
@@ -543,7 +544,7 @@ def _single_business_upload(loop, amount, filename, *, dated=False):
         assert response.status_code == 200
         reference = response.get_json()
     ticket, = bind_uploads_to_session(loop.session_id, [reference])
-    ingest_bound_uploads(loop, [ticket])
+    stage_bound_uploads(loop, [ticket])
     return ticket
 
 

@@ -27,11 +27,13 @@ def install_requirement_fixtures(state, records):
     return [record['id'] for record in records]
 def persist_original_data(loop,name,frame):
     """Install the test author's independent input before native request admission."""
-    result=loop.context.workspace.add(name,frame)
-    assert not result.startswith('Error:'),result
-    assert loop.context.workspace.persist_dataset(loop.session_id,name)
-    loop.context.workspace.save_meta(loop.session_id)
-    return result
+    from tests.support.source_units import external_source_write
+    external_source_write(loop, name, frame)
+    assert loop.context.workspace._restore_persisted_snapshot(name)
+    actual = loop.context.workspace._publication_data_identity(name)
+    from data_agent.session.workspace import Workspace
+    assert actual['fingerprint'] == Workspace._frame_fingerprint(frame)
+    return 'Test original persisted without granting model access.'
 
 
 def read_original_frame(loop,name):

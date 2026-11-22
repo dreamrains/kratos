@@ -192,9 +192,17 @@ def _create_execution_authorization_owner():
             code = getattr(value, '__code__', None)
             if code is None:
                 code = getattr(getattr(type(value), '__call__', None), '__code__', None)
+            from inspect import unwrap
+            implementation = unwrap(value)
+            implementation_code = getattr(implementation, '__code__', code)
+            if code is not None and implementation_code is not code:
+                identity = [_code_digest(code), _code_digest(implementation_code)]
+                fingerprint = hashlib.sha256(encode(identity).encode('utf-8')).hexdigest()
+            else:
+                fingerprint = _code_digest(code) if code is not None else None
             return {'module': getattr(value, '__module__', type(value).__module__),
                     'qualname': getattr(value, '__qualname__', type(value).__qualname__),
-                    'code_sha256': _code_digest(code) if code is not None else None}
+                    'code_sha256': fingerprint}
         capability = definition.capability
         contract = {'definition': definition.to_llm_schema(), 'origin': definition.origin,
                 'capability': capability.to_dict() if capability is not None else None,
@@ -741,7 +749,8 @@ def _create_execution_authorization_owner():
         allowed=set(scope['datasets'])
         if sources is not None:
             allowed.update(name for name,identity in sources.items()
-                           if original['source_identities_original'].get(name)!=identity)
+                           if original['source_identities_original'].get(name)!=identity
+                           and identity not in original['source_identities_original'].values())
         if not names<=allowed:return False
         if sources is not None and any(not loop.context.workspace._receipt_identity_matches(n,sources.get(n)) for n in names):
             raise ContractError('stale_request_source','实际读取来源版本与本请求已核范围不一致。',fault_scope='call',recoverability='correct_proposal')
@@ -1109,17 +1118,16 @@ def _create_execution_authorization_owner():
 
     def authorize_rewrite(loop, frame, arguments):
         canonical = _canonical(loop)
-        root = canonical[1]
-        if root.get('request_upload_sources') or _current_record(loop, canonical) is not None:
-            return
         frame.validate(loop)
         answer = json.loads(frame.view_json).get('answer_slots', {}).get(arguments['source_answer'])
         baseline = json.loads(frame.products_json).get('baseline_views', {}).get(answer)
         if not baseline:
             return
-        authorize_once(loop, rewrite={'answer_ref': baseline['answer_ref'],
-                                      'scope': arguments['scope'], 'audience': arguments['audience']})
-        _accept_authorization_frame(loop, frame)
+        if _current_record(loop, canonical) is None:
+            authorize_once(loop, rewrite={'answer_ref': baseline['answer_ref'],
+                                          'scope': arguments['scope'], 'audience': arguments['audience']})
+            _accept_authorization_frame(loop, frame)
+        require_resolved_reference(loop, baseline['answer_ref'], arguments=arguments)
         return baseline['answer_ref']
 
     def _bind_workspace_scope(loop, record, sources):
@@ -1127,7 +1135,8 @@ def _create_execution_authorization_owner():
         scope=record['business_scope']
         names=set(scope['datasets']) if scope['decision']=='allow' else set()
         names.update(n for n,v in sources.items()
-                     if record['request_original']['source_identities_original'].get(n)!=v)
+                     if record['request_original']['source_identities_original'].get(n)!=v
+                     and v not in record['request_original']['source_identities_original'].values())
         loop._AgentLoop__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
             phase='execution',session_id=loop.session_id,project_name=loop.context.project_name or '',
             allowed_datasets=frozenset(names)))

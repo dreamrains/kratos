@@ -1,9 +1,8 @@
 ---
 name: ecommerce_promotion
 description: "电商促销归因分析模板 - 评估促销活动对关键业务指标的影响，识别主要贡献因素"
-version: "1.0"
+version: "1.1"
 trigger_keywords: "促销,大促,活动,折扣,营销效果,归因"
-tools_required: describe_dataset,detect_data_quality,correlation_analysis,attribution_analysis
 ---
 
 # 电商促销归因分析
@@ -11,10 +10,12 @@ tools_required: describe_dataset,detect_data_quality,correlation_analysis,attrib
 ## 分析目标
 评估促销活动对关键业务指标（GMV、订单量、客单价）的影响，识别主要贡献因素。
 
-## 分析步骤
+按原问、有效业务口径和实际数据选择必要方法；以下是可选方向，不是强制调用顺序，也不授予数据权限。
+
+## 可选分析方向
 
 ### 1. 数据质量检查
-- 排除退款、测试订单、异常数据
+- 按用户已确定口径处理退款、测试订单与异常；没有有效依据时不自动排除。
 - 确认促销标记字段准确（is_promotion / promotion_type）
 - 检查时间字段完整性
 
@@ -26,7 +27,7 @@ tools_required: describe_dataset,detect_data_quality,correlation_analysis,attrib
 ### 3. 归因分析
 - 使用相关性分析和归因分析工具
 - 识别对 GMV 变化贡献最大的因素
-- 控制季节性和长期趋势的影响
+- 仅在实际方法支持且已执行时说明控制季节性和长期趋势；否则明确未控制及解释局限。
 
 ### 4. 用户分群差异
 - 参与促销 vs 未参与促销的用户行为差异
@@ -37,4 +38,4 @@ tools_required: describe_dataset,detect_data_quality,correlation_analysis,attrib
 - 贡献百分比只在实际方法及数据支持时给出；无法识别时说明缺口，保独立描述性结果。
 - 方法说明需要标明是否控制了季节性因素
 - 结论需区分"相关性"与"因果性"
-- 建议应包含可执行的优化方向
+- 用户需要时给基于真实证据的下一步，列所需字段、窗口、区分方法和就绪性；条件行动保对象、未来窗口、完整触发、验证与停止，不保证收益。

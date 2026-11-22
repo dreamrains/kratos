@@ -243,14 +243,13 @@ def chat():
     try:
         from data_agent.session.uploads import (
             UploadBindingError,
-            UploadIngestionError,
             bind_uploads_to_session,
-            ingest_bound_uploads,
+            stage_bound_uploads,
         )
 
         bound_uploads = bind_uploads_to_session(sid, upload_references)
-        upload_turn_context = ingest_bound_uploads(agent_loop, bound_uploads)
-    except (UploadBindingError, UploadIngestionError) as exc:
+        upload_turn_context = stage_bound_uploads(agent_loop, bound_uploads)
+    except UploadBindingError as exc:
         if runs is not None:
             runs.finish(sid, turn_id, "failed", reason="upload_rejected")
         response = jsonify({"error": str(exc), "session_id": sid})

@@ -47,8 +47,16 @@ def persist_detail(session_id: str, tool_call_id: str, data: dict) -> Path:
     detail_dir = cfg.sessions_resolved / session_id / "tool_outputs"
     detail_dir.mkdir(parents=True, exist_ok=True)
     path = detail_dir / f"{sanitize_filename(tool_call_id)}_detail.json"
-    from data_agent.utils.atomic_files import write_text_atomic
-    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2, default=str))
+    raw = json.dumps(data, ensure_ascii=False, indent=2, default=str).encode('utf-8')
+    if path.exists():
+        original = path.read_bytes()
+        if original != raw and original != raw.replace(b'\n', b'\r\n'):
+            raise ValueError('Immutable tool detail identity collision')
+        return path
+    from data_agent.utils.atomic_files import write_bytes_atomic
+    write_bytes_atomic(path, raw)
+    if path.read_bytes() != raw:
+        raise OSError('Tool detail readback differs from the saved original')
     return path
 
 

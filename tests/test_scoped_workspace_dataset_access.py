@@ -121,26 +121,20 @@ def test_opaque_workspace_capability_operations_still_enforce_scope(
     assert store.get("generic_new") is None
 
 
-def test_planning_exposes_schema_quality_and_bounded_preview_only(monkeypatch):
+def test_ungranted_context_cannot_preview_or_read_metadata(monkeypatch):
     store = Workspace()
-    store.add("orders", pd.DataFrame({"order_id": [1, 2, 3], "amount": [10, 20, 30]}))
-    store.set_metadata("orders", "quality", {"missing": 0})
-    ctx = AgentContext(session_id="s1", workspace=store)
-
-    with use_agent_context(ctx):
-        with ctx.planning_workspace_scope(["orders"], preview_rows=2):
-            assert workspace.get("orders") is None
-            assert workspace.planning_schema("orders") == ["order_id", "amount"]
-            assert workspace.planning_quality("orders") == {"missing": 0}
-            preview = workspace.planning_preview("orders", rows=100)
-            assert list(preview) == [
-                {"order_id": 1, "amount": 10},
-                {"order_id": 2, "amount": 20},
-            ]
+    frame = pd.DataFrame({'order_id':[1,2,3], 'amount':[10,20,30]})
+    store.add('orders', frame)
+    store.set_metadata('orders', 'quality', {'missing':0})
+    with use_agent_context(AgentContext(session_id='s1', workspace=store)):
+        assert workspace.get('orders') is None
+        assert workspace.get_metadata('orders') == {}
+        assert workspace.list_datasets() == {}
+    pd.testing.assert_frame_equal(store.get('orders'), frame)
 
 
 @pytest.mark.parametrize("surface", ["public", "opaque"])
-@pytest.mark.parametrize("phase", ["planning", "error"])
+@pytest.mark.parametrize("phase", ["error"])
 def test_restricted_scope_blocks_every_workspace_mutator_and_persistence(
     tmp_path,
     monkeypatch,
@@ -160,15 +154,8 @@ def test_restricted_scope_blocks_every_workspace_mutator_and_persistence(
     ctx = AgentContext(session_id="s1", workspace=store)
 
     with use_agent_context(ctx):
-        scope = (
-            ctx.planning_workspace_scope(["orders"])
-            if phase == "planning"
-            else ctx.bind_workspace_scope(WorkspaceScopeSnapshot(
-                phase=phase,
-                allowed_datasets=frozenset({"orders"}),
-                error_type="scope_error" if phase == "error" else "",
-            ))
-        )
+        scope = ctx.bind_workspace_scope(WorkspaceScopeSnapshot(
+            phase=phase, session_id=ctx.session_id, allowed_datasets=frozenset(), error_type='scope_error'))
         with scope:
             if surface == "public":
                 calls = [
@@ -256,7 +243,7 @@ def test_execution_scope_blocks_project_identity_mutations(
     assert store.active_project is None
 
 
-def test_planning_metadata_and_raw_views_expose_only_explicit_allowlist():
+def test_ungranted_metadata_and_raw_views_do_not_expose_stored_details():
     store = Workspace()
     store.add("orders", pd.DataFrame({"order_id": [1], "amount": [10]}))
     store.set_metadata("orders", "schema", {"grain": "one row per order"})
@@ -266,24 +253,20 @@ def test_planning_metadata_and_raw_views_expose_only_explicit_allowlist():
     store.set_metadata("orders", "raw_notes", "do not disclose")
 
     with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        with ctx.planning_workspace_scope(["orders"]):
-            metadata = workspace.get_metadata("orders")
-            metadata_view = workspace._metadata
-            datasets_view = workspace._datasets
+        metadata = workspace.get_metadata("orders")
+        metadata_view = workspace._metadata
+        datasets_view = workspace._datasets
 
-    assert metadata == {
-        "schema": {"grain": "one row per order"},
-        "quality": {"missing": 0},
-    }
-    assert metadata_view == {"orders": metadata}
-    assert datasets_view == {"orders": None}
+    assert metadata == {}
+    assert metadata_view == {}
+    assert datasets_view == {}
     exposed = repr((metadata, metadata_view, datasets_view))
     assert "private planning context" not in exposed
     assert "9876" not in exposed
     assert "do not disclose" not in exposed
 
 
-def test_planning_list_datasets_exposes_only_approved_summary_fields():
+def test_ungranted_dataset_inventory_does_not_disclose_private_metadata():
     store = Workspace()
     store.add("orders", pd.DataFrame({"order_id": [1], "amount": [10]}))
     store.set_metadata("orders", "quality", {"missing": 0})
@@ -291,10 +274,9 @@ def test_planning_list_datasets_exposes_only_approved_summary_fields():
     store.set_metadata("orders", "context", "private planning notes")
 
     with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        with ctx.planning_workspace_scope(["orders"]):
-            info = workspace.list_datasets()["orders"]
+        info = workspace.list_datasets()
 
-    assert set(info) == {"rows", "columns", "column_names", "derived_from"}
+    assert info == {}
     assert "9876" not in repr(info)
     assert "private planning notes" not in repr(info)
 

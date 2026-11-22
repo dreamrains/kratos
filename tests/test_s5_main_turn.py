@@ -398,7 +398,7 @@ def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguo
     from pathlib import Path
     from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     import pandas as pd
 
     loop, _ = engine
@@ -406,7 +406,7 @@ def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguo
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(b'order_id,amount\nO01,400\n'), 'M01-sales.csv')},
                            content_type='multipart/form-data')
         assert ticket.status_code == 200
-    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
+    stage_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
     loop.context.workspace.add('other_orders', pd.DataFrame({'order_id': ['O02'], 'amount': [999]}))
     question = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(
         encoding='utf-8'))['scenario_inputs']['M05']['prompts'][0]

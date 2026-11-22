@@ -283,7 +283,7 @@ def necessary_scope_binding(context, scope, payload, *, history=None, current_re
     expected=(context.workspace._publication_source_identities() if request_owned
               else owner.get('source_data_identities',{}))
     if scope is None or scope.phase == 'error' or not set(names).issubset(expected):return None
-    if scope.phase!='legacy' and not set(names).issubset(scope.allowed_datasets):return None
+    if not set(names).issubset(scope.allowed_datasets):return None
     objects = {n:context.workspace._publication_data_identity(n) for n in names}
     if any(not i.get('version_id') or not i.get('fingerprint')
            or not context.workspace._receipt_identity_matches(n,expected[n]) for n,i in objects.items()):return None

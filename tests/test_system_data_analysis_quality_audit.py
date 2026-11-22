@@ -181,7 +181,6 @@ def test_memory_and_retrieval_do_not_pollute_analysis_context_from_ordinary_real
     cfg, _ctx = audit_env
 
     from data_agent.knowledge.evidence import EvidenceStore
-    from data_agent.knowledge.memory import MemoryStore
     from data_agent.knowledge.retrieval import KnowledgeRetrievalService
     from data_agent.session.history import save_session
 
@@ -204,8 +203,8 @@ def test_memory_and_retrieval_do_not_pollute_analysis_context_from_ordinary_real
     indexed = evidence.search("内购收入 ARPU ARPPU", project_id="game", limit=5)
     assert indexed
 
-    memories = MemoryStore(cfg.knowledge_dir).list(status="candidate")
-    assert memories == []
+    assert not hasattr(evidence, "memory_store")
+    assert {item.kind.value for item in indexed} <= {"message", "tool_call", "analysis_result", "user_correction", "report"}
 
     service = KnowledgeRetrievalService(root=cfg.knowledge_dir, sessions_dir=cfg.sessions_resolved)
     without_budget = service.retrieve(

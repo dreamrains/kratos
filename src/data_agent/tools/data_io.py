@@ -157,7 +157,9 @@ def _persist_trust_record(session_id: str, dataset: str, kind: str, record: dict
     from data_agent.config import get_config
     path = get_config().sessions_resolved / safe_session_id / 'tool_outputs' / (key+'_detail.json')
     if path.exists():
-        if path.read_bytes() != raw: raise ValueError('Immutable source metadata identity collision')
+        existing = path.read_bytes()
+        if existing != raw and existing != raw.replace(b'\n', b'\r\n'):
+            raise ValueError('Immutable source metadata identity collision')
         return path
     return persist_detail(safe_session_id, key, record)
 
@@ -344,14 +346,14 @@ def _register_loaded_data_bundle(
     contract: dict[str, Any],
     user_input: str = "",
 ) -> None:
-    from data_agent.agent.data_bundle import classify_file_relationship, stable_file_id
+    from data_agent.agent.data_bundle import stable_file_id
 
     field_roles = contract.get("field_roles") if isinstance(contract.get("field_roles"), dict) else {}
     data_identity = workspace.get_data_identity(dataset)
     source_path = str(workspace.get_metadata(dataset, "_source_path") or path.resolve())
     file_id = stable_file_id(path.name, dataset)
     previous_bundle = state.active_bundle() if hasattr(state, "active_bundle") else None
-    file_ref = state.add_data_pool_file({
+    state.add_data_pool_file({
         "file_id": file_id,
         "filename": path.name,
         "dataset": dataset,
@@ -367,22 +369,6 @@ def _register_loaded_data_bundle(
         "status": "loaded",
     })
 
-    active_file_ids = set()
-    if isinstance(previous_bundle, dict):
-        active_file_ids = {str(item) for item in previous_bundle.get("file_ids", []) if item}
-    existing_files = [
-        item for item in state.data_pool
-        if item.get("file_id") != file_id and str(item.get("file_id") or "") in active_file_ids
-    ]
-    relationship = classify_file_relationship([file_ref], existing_files, user_input=user_input)
-    existing_file_ids = [item.get("file_id") for item in existing_files]
-    relationship["relationship_id"] = f"rel_{file_id}"
-    relationship["file_ids"] = _unique_values(existing_file_ids + [file_id])
-    relationship["diagnostic_only"] = True
-    relationship["requires_confirmation"] = False
-    relationship["confirmation_type"] = ""
-    state.add_file_relationship(relationship)
-
     if previous_bundle:
         file_ids = _unique_values(list(previous_bundle.get("file_ids") or []) + [file_id])
         dataset_names = _unique_values(list(previous_bundle.get("dataset_names") or []) + [dataset])
@@ -391,7 +377,6 @@ def _register_loaded_data_bundle(
             "file_ids": file_ids,
             "dataset_names": dataset_names,
             "version": int(previous_bundle.get("version") or 1) + 1,
-            "relationship_status": "diagnostic_only",
         })
     else:
         state.set_active_bundle({
@@ -400,7 +385,6 @@ def _register_loaded_data_bundle(
             "file_ids": [file_id],
             "dataset_names": [dataset],
             "version": 1,
-            "relationship_status": "diagnostic_only",
         })
 
     _save_trust_state(state, session_id)
@@ -411,13 +395,7 @@ def _validate_native_input_commit(action, arguments):
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.turns import current_turn_owner
-    try:
-        loop, frame = current_turn_owner()
-    except ContractError as exc:
-        if exc.code != 'request_frame':
-            raise
-        # Bare/host ingestion retains its original scope and producer controls.
-        return
+    loop, frame = current_turn_owner()
     if get_current_context() is not loop.context:
         raise ContractError('request_frame', 'Input producer does not belong to this native context.')
     frame.validate_admission(loop)
@@ -442,6 +420,8 @@ def _load_data(
 ) -> str:
     from data_agent.agent.publication.contracts import ContractError
     try:
+        _validate_native_input_commit('reload_data' if replace_existing else 'load_data',
+            {'source':source,'name':name,'fmt':fmt,'context':context})
         validate_dataset_alias(name)
         if replace_existing and not workspace.exists(name):
             raise ValueError(f"数据集 '{name}' 不存在；reload_data 只更新已有数据集。")
@@ -548,6 +528,16 @@ def _load_data(
                 workspace.set_metadata(dataset_name, "context", context)
             workspace.set_metadata(dataset_name, "_source_path", str(path))
             workspace.set_metadata(dataset_name, "_source_fmt", detected_fmt)
+            if origin_kind == "uploaded_file":
+                from data_agent.session.uploads import _object_ticket
+                relative = resolved.relative_to(own)
+                ticket = _object_ticket(agent_context, relative.parts[1])
+                if ticket['sha256'] != source_origin['file_sha256']:
+                    raise ValueError('Upload bytes changed during input execution')
+                for loaded_name in (raw_dataset_name, dataset_name):
+                    workspace.set_metadata(loaded_name, '_upload_id', ticket['upload_id'])
+                    workspace.set_metadata(loaded_name, '_original_filename', ticket['filename'])
+                    workspace.set_metadata(loaded_name, '_source_sha256', ticket['sha256'])
 
             # === 阶段化输出：紧凑摘要入上下文，完整分析持久化到磁盘 ===
             summary_parts = [load_msg]
@@ -556,21 +546,7 @@ def _load_data(
             quality_data: dict[str, Any] = {}
             detail_path = ""
 
-            # Data quality scan and feature card
-            try:
-                from data_agent.utils.data_features import (
-                    scan_data_quality,
-                    build_data_characteristics_card,
-                    set_cached_features,
-                )
-                quality_data = scan_data_quality(df)
-                card = build_data_characteristics_card(dataset_name, df, quality_data)
-                set_cached_features(dataset_name, card)
-                detail_sections["quality_card"] = card
-                summary_parts.append(card)
-            except Exception:
-                pass
-
+            # Deeper profiling is an explicit tool action, never a load side effect.
             # 持久化完整分析详情到磁盘
             if detail_sections:
                 from data_agent.agent.context import get_current_context
@@ -731,6 +707,8 @@ def reload_data(source: str, name: str = "main", fmt: str = "", context: str = "
 )
 def load_sql(connection_string: str, query: str, name: str = "main") -> str:
     try:
+        _validate_native_input_commit('load_sql',
+            {'connection_string':connection_string,'query':query,'name':name})
         validate_dataset_alias(name)
         if name in workspace.list_datasets():
             return f"Error: 数据集 '{name}' 已存在；请指定新别名以保留已有版本。"

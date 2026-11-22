@@ -27,7 +27,7 @@ def publication_prompt(loop, *, base_prompt=""):
 def _publication_prompt(loop, snapshot, baselines, base_prompt):
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
-完成计算后调用submit_answer提交终稿，解释、限制及建议放入content的原purpose/text项；下一步分析与条件性业务行动均用conditional_action，保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行；直接散文不会进入审核、保存或正式答案。改写用rewrite_answer选择本次answer_slots中的准确原答、受众和范围。选择或终稿各自独立提交。
+完成计算后调用submit_answer提交终稿，解释、限制及建议放入content的原purpose/text项；下一步分析与条件性业务行动均用conditional_action，保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行；直接散文不会进入审核、保存或正式答案。改写在同一次submit_answer中提交source_answer、scope、audience及content；使用本次answer_materials中的准确正文。确有多解时用source_answers列全部候选并提交空content，沿原卡选择。
 product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案。submit_answer.products可聚焦本轮已提供的产品；原问必需产品仍由宿主保留，未显式选择时按默认集合交付。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。已核改写沿同一终稿通道保留原答案实际交付的适用产品。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
@@ -78,17 +78,18 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     uploads = current_request_uploads(loop, source['request_id'])
     context['current_uploads'] = {k:v for k,v in uploads.items() if k != 'request_id'}
     context['upload_alias_sources'] = [
-        {'source':'upload:'+row['upload_id'], 'intake_dataset':row['dataset'],
-         'name_origin':'host_intake', 'alias_operation':'load_data', 'alias_parameter':'name'}
+        {'source':'upload:'+row['upload_id'], 'suggested_dataset':row['dataset'],
+         'name_origin':'ticket_suggestion', 'alias_operation':'load_data', 'alias_parameter':'name'}
         for row in uploads.get('uploads', [])]
     loop._publication_request_source = source
     from data_agent.agent.publication.products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
-    context['reusable_answer_policy'] = ('改写用 rewrite_answer 选择一次与本轮请求明确对应的准确原答槽、范围和受众。'
-        '同名且确有多份时提供本轮所有对应槽供原卡选择，等待用户选定。'
-        'original_requests 为空的远距条目仅提供身份，须从本轮请求核实实际所指。'
-        '获准后从 rewrite_material 和本轮 answer_references 撰写，用 submit_answer 提交正文。'
-        '用户明确查阅详情时使用 read_file，沿 answer_details 的路径、SHA 和范围分页。已完成义务无需重算。')
+    context['reusable_answer_policy'] = ('准确原答正文与引用按本轮必要候选提供。'
+        '改写在同次 submit_answer 提交 source_answer、scope、audience、content，沿原一次C14与审核。'
+        'answer_materials是历史语境；body_in_history指本次messages（不计system）的零基位置，同一原答正文只供一份。'
+        '选择后宿主核当前来源、方法和正式成员，未选择的旧值不授当前事实。'
+        '确有多个影响结果的候选时用 source_answers 和空content沿原卡确认。'
+        '用户明确查阅详情才按 answer_details 使用 read_file，普通改写不要求prepare、重选或强制分页。')
     if read.rewrite_material is not None:
         context['rewrite_material'] = read.rewrite_material
     if carried:
@@ -176,6 +177,28 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     reference_catalog = {ref: row for ref, row in reference_catalog.items()
                          if row.get('claim_id') not in source_ids or ref in source_catalog}
     reference_catalog.update(source_catalog)
+    from data_agent.agent.publication.answer_source import build_view
+    context['answer_materials'] = {}
+    historical_catalog = {}
+    for slot, aid in context['answer_slots'].items():
+        summary = next(b for b in context['reusable_answers'] if b['answer_id'] == aid)
+        if len(context['answer_slots']) != 1 and not summary.get('original_requests') and aid not in source['text']:
+            continue
+        original = accepted_answers.read_answer(loop.session_id, registered[aid])
+        material, catalog = build_view(original, 'turn')
+        supplied = [index for index, message in enumerate(provider_messages)
+                    if message.get('role') == 'assistant' and message.get('content') == material['body']]
+        body = ({'body_in_history': supplied[0]} if supplied else {'body': material['body']})
+        context['answer_materials'][slot] = {'answer_id': aid, **body,
+            'body_sha256': digest(material['body']), 'context_only': True,
+            'claim_ids': [c['id'] for c in material['claims']],
+            'outcomes': deepcopy(original['requirement_outcomes'])}
+
+        for ref, operand in catalog.items():
+            if ref in reference_catalog and reference_catalog[ref] != operand:
+                raise ContractError('answer_source_conflict', '当前与历史引用的准确身份冲突。')
+            historical_catalog[ref] = operand
+    reference_catalog.update(historical_catalog)
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}

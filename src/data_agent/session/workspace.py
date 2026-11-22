@@ -526,21 +526,6 @@ class Workspace:
                 "source_writes": {key: copy.deepcopy(self.get_data_identity(key))
                                   for key in (name, raw_name, archived) if key}}
 
-    def rebind_uploaded_objects(self, moves, persist) -> None:
-        """Own namespace mutation and roll it back if adapter persistence fails."""
-        with self._namespace_transaction():
-            for source, target, replace in moves:
-                if source == target:
-                    continue
-                if replace:
-                    archived = self.archive_version(target)
-                    if archived.startswith("Error:"):
-                        raise ValueError(archived)
-                result = self.relabel_dataset(source, target)
-                if result.startswith("Error:"):
-                    raise ValueError(result)
-            persist()
-
     def archive_version(self, name: str, label: str = "history") -> str:
         """Move an active dataset to an immutable, addressable history name.
 
@@ -606,7 +591,6 @@ def _create_workspace_registry(
         "derive_multi",
         "archive_version",
         "relabel_dataset",
-        "rebind_uploaded_objects",
         "install_loaded_data",
         "commit_ingestion",
         "remove",
@@ -648,8 +632,7 @@ def _create_workspace_registry(
         return storage, owner, scope
 
     def readable(scope,name,storage):
-        if scope.phase=='legacy':return True
-        if scope.phase not in {'execution','planning'}:return False
+        if scope.phase != 'execution':return False
         if name in scope.allowed_datasets:return True
         current=input_transaction.get()
         return bool(current is not None and current['storage'] is storage
@@ -660,30 +643,20 @@ def _create_workspace_registry(
         if scope.phase in {"error"}:
             return {}
         visible = storage.list_datasets()
-        if scope.phase == "legacy":
-            return copy.deepcopy(visible)
         result = {
             name: copy.deepcopy(info)
             for name, info in visible.items()
             if readable(scope,name,storage)
         }
-        if scope.phase == "planning":
-            approved = {"rows", "columns", "column_names", "derived_from"}
-            result = {
-                name: {key: value for key, value in info.items() if key in approved}
-                for name, info in result.items()
-            }
         for info in result.values():
             if info.get("derived_from") not in scope.allowed_datasets:
                 info["derived_from"] = None
         return result
 
     def visible_history(storage, scope):
-        if scope.phase in {"error", "planning"}:
+        if scope.phase != "execution":
             return []
         log = storage.get_transform_log()
-        if scope.phase == "legacy":
-            return copy.deepcopy(log)
         allowed = {name for name in storage._datasets if readable(scope,name,storage)}
         return copy.deepcopy([
             entry for entry in log
@@ -704,7 +677,7 @@ def _create_workspace_registry(
                 "result":result,"data_identities":{n:storage.get_data_identity(n) for n in visible}}
 
     def write_error(scope, name, derived=False):
-        if scope.phase in {"error"}:
+        if scope.phase != "execution":
             return f"Error: {scope.phase}_cannot_mutate_raw_data"
         if scope.phase == "execution" and name not in scope.allowed_datasets:
             return "Error: derived_scope_not_registered" if derived else "Error: dataset_outside_current_task_scope"
@@ -731,7 +704,8 @@ def _create_workspace_registry(
             return "Error: execution_cannot_change_project_identity"
         if (
             operation in mutating_operations
-            and scope.phase in {"planning", "error"}
+            and scope.phase != "execution"
+            and operation not in {"set_project", "clear_project"}
         ):
             return f"Error: {scope.phase}_cannot_mutate_raw_data"
         if operation == "restore_persisted_snapshot":
@@ -744,7 +718,7 @@ def _create_workspace_registry(
             return scope
         if operation == "get":
             name = args[0]
-            if not readable(scope, name, storage) or scope.phase == "planning":
+            if not readable(scope, name, storage):
                 return None
             frame = storage.get(name)
             return frame.copy(deep=True) if frame is not None else None
@@ -758,13 +732,10 @@ def _create_workspace_registry(
             if not readable(scope, name, storage) or scope.phase in {"error"}:
                 return None if key else {}
             meta = copy.deepcopy(storage.get_metadata(name))
-            if scope.phase == "planning":
-                safe = {k: v for k, v in meta.items() if k in {"quality", "schema"}}
-                return safe.get(key) if key else safe
             return meta.get(key) if key else meta
         if operation == "data_identity":
             name = args[0]
-            if not readable(scope, name, storage) or scope.phase in {"error", "planning"}:
+            if not readable(scope, name, storage):
                 return {}
             return storage.get_data_identity(name)
         if operation == "publication_measurement":
@@ -965,7 +936,7 @@ def _create_workspace_registry(
             except (AssertionError, ValueError, TypeError, KeyError, OSError, PermissionError):
                 return None
         if operation == "register_dataset_contract":
-            if owner is None or scope.phase in {"planning","error"}:return False
+            if owner is None or scope.phase != "execution":return False
             receipt_id=args[0];receipt=next((r for r in owner.analysis_state.tool_receipts if r.get("id")==receipt_id),{})
             from data_agent.agent.publication.source_archives import verified_dataset_contract_producer
             effect=verified_dataset_contract_producer(owner,None,receipt_id)
@@ -1105,27 +1076,9 @@ def _create_workspace_registry(
             return True
         if operation == "next_analysis_name":
             source, label = args
-            if not readable(scope, source, storage) or scope.phase in {"error", "planning"}:
+            if not readable(scope, source, storage):
                 return ""
             return storage.next_analysis_name(source, label)
-        if operation == "planning_schema":
-            name = args[0]
-            if scope.phase != "planning" or not readable(scope, name, storage):
-                return []
-            frame = storage.get(name)
-            return list(frame.columns) if frame is not None else []
-        if operation == "planning_quality":
-            name = args[0]
-            if scope.phase != "planning" or not readable(scope, name, storage):
-                return {}
-            return copy.deepcopy(storage.get_metadata(name, "quality") or {})
-        if operation == "planning_preview":
-            name, rows = args
-            if scope.phase != "planning" or not readable(scope, name, storage):
-                return []
-            limit = max(0, min(int(rows), int(getattr(owner, "planning_preview_rows", 5)), 20))
-            frame = storage.get(name)
-            return copy.deepcopy(frame.head(limit).to_dict("records")) if frame is not None else []
         if operation == "add":
             name, frame, origin = args
             return write_error(scope, name) or storage.add(name, frame, source_origin=origin)
@@ -1133,7 +1086,7 @@ def _create_workspace_registry(
             if operation=="derive":source_arg,name,frame,expression,column_algebra=args
             else:source_arg,name,frame,expression=args;column_algebra=None
             sources=[source_arg] if operation=="derive" else source_arg
-            if scope.phase in {"error","planning"}:return f"Error: {scope.phase}_cannot_mutate_raw_data"
+            if scope.phase != "execution":return f"Error: {scope.phase}_cannot_mutate_raw_data"
             if not sources or any(not readable(scope,n,storage) for n in sources):return "Error: dataset_outside_current_task_scope"
             if name in storage._datasets and not readable(scope,name,storage):return "Error: dataset_outside_current_task_scope"
             if owner is not None and owner.session_id:
@@ -1158,8 +1111,6 @@ def _create_workspace_registry(
             name = args[0]
             return write_error(scope, name) or storage.remove(name)
         if operation == 'commit_ingestion':
-            if scope.phase=='legacy':
-                return storage.commit_ingestion(args[0],getattr(owner,'analysis_state',None))
             if scope.phase!='execution':raise ValueError('file_ingestion_requires_ingestion_scope')
             binding=native_input(owner)
             marker=input_transaction.set({'storage':storage,'binding':binding,'identities':{}})
@@ -1167,23 +1118,17 @@ def _create_workspace_registry(
             finally:input_transaction.reset(marker)
         if operation == 'install_loaded_data':
             current=input_transaction.get()
-            if scope.phase!='legacy':
-                if current is None or current['storage'] is not storage:
-                    raise ValueError('file_ingestion_requires_ingestion_scope')
-                binding=native_input(owner)
-                if current['binding']!=binding or args[0]!=binding['method_parameters'].get('name','main'):
-                    raise PermissionError('input_dispatch_target_changed')
+            if current is None or current['storage'] is not storage:
+                raise ValueError('file_ingestion_requires_ingestion_scope')
+            binding=native_input(owner)
+            if current['binding']!=binding or args[0]!=binding['method_parameters'].get('name','main'):
+                raise PermissionError('input_dispatch_target_changed')
             result=storage.install_loaded_data(*args)
             if current is not None and current['storage'] is storage:
                 current['identities'].update(copy.deepcopy(result['source_writes']))
             return result
-        if operation == "rebind_uploaded_objects":
-            if scope.phase != "legacy":
-                raise ValueError("upload_object_binding_requires_ingestion_scope")
-            return storage.rebind_uploaded_objects(*args)
         if operation == "relabel_dataset":
             source,target=args
-            if scope.phase=="planning":return "Error: planning_cannot_relabel_data"
             return write_error(scope,source) or write_error(scope,target,True) or storage.relabel_dataset(source,target)
         if operation == "archive_version":
             name, label = args
@@ -1199,13 +1144,13 @@ def _create_workspace_registry(
         if operation == "transform_log":
             return visible_history(storage, scope)
         if operation == "save_meta":
-            names = None if scope.phase == "legacy" else tuple(name for name in storage._datasets if readable(scope,name,storage))
+            names = tuple(name for name in storage._datasets if readable(scope,name,storage))
             if scope.phase in {"error"}:
                 names = ()
             return storage.save_meta(args[0], names, namespace_authorized=(
-                scope.phase in {"legacy", "execution"}
+                scope.phase == "execution"
                 and (names is None or set(names) == set(storage._datasets))),
-                permitted_names=names if scope.phase in {"legacy", "execution"} else ())
+                permitted_names=names if scope.phase == "execution" else ())
         if operation == "persist":
             session_id, name = args
             return storage.persist_dataset(session_id, name) if readable(scope, name, storage) else None
@@ -1302,15 +1247,13 @@ class WorkspaceProxy:
 
     def _readable(self, name: str) -> bool:
         scope = self._scope()
-        if scope.phase == "legacy":
-            return True
-        if scope.phase in {"execution", "planning"}:
+        if scope.phase == "execution":
             return name in scope.allowed_datasets
         return False
 
     def _write_error(self, name: str, *, derived: bool = False) -> str:
         scope = self._scope()
-        if scope.phase in {"error"}:
+        if scope.phase != "execution":
             return f"Error: {scope.phase}_cannot_mutate_raw_data"
         if scope.phase == "execution" and name not in scope.allowed_datasets:
             return "Error: derived_scope_not_registered" if derived else "Error: dataset_outside_current_task_scope"
@@ -1470,14 +1413,6 @@ class WorkspaceProxy:
     def next_analysis_name(self, source: str, label: str = "analysis") -> str:
         return self.__operate("next_analysis_name", source, label)
 
-    def planning_schema(self, name: str) -> list[str]:
-        return self.__operate("planning_schema", name)
-
-    def planning_quality(self, name: str) -> Any:
-        return self.__operate("planning_quality", name)
-
-    def planning_preview(self, name: str, *, rows: int = 5) -> list[dict[str, Any]]:
-        return self.__operate("planning_preview", name, rows)
 
     def add(self, name: str, df: pd.DataFrame, *, source_origin: dict[str, Any] | None = None) -> str:
         return self.__operate("add", name, df, source_origin)
@@ -1497,8 +1432,6 @@ class WorkspaceProxy:
     def install_loaded_data(self, name, raw_df, analysis_df, source_origin, expression, replace_existing=False):
         return self.__operate("install_loaded_data", name, raw_df, analysis_df, source_origin, expression, replace_existing)
 
-    def rebind_uploaded_objects(self, moves, persist) -> None:
-        return self.__operate("rebind_uploaded_objects", moves, persist)
 
     def relabel_dataset(self, source: str, target: str) -> str:
         return self.__operate("relabel_dataset",source,target)

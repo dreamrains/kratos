@@ -21,7 +21,6 @@ def _create_context_state_registry():
         __slots__ = ("__weakref__",)
 
     scope_vars = weakref.WeakKeyDictionary()
-    preview_vars = weakref.WeakKeyDictionary()
     owners = weakref.WeakKeyDictionary()
     context_tokens = weakref.WeakKeyDictionary()
     workspace_tokens = weakref.WeakKeyDictionary()
@@ -42,7 +41,6 @@ def _create_context_state_registry():
     def bind_owner(owner):
         token = ScopeToken()
         scope_vars[token] = ContextVar("data_agent_workspace_scope", default=None)
-        preview_vars[token] = ContextVar("data_agent_planning_preview_rows", default=5)
         owners[token] = weakref.ref(owner)
         available_authorities[token] = ResolverAuthority()
         context_tokens[owner] = token
@@ -64,22 +62,22 @@ def _create_context_state_registry():
             current_value = identity[index]
             if current_value == value:
                 return None
-            invalidate_legacy = False
+            invalidate_idle = False
             if owner in context_tokens and operate_scope(owner, "identity_ready"):
                 current_scope = operate_scope(owner, "get")
                 if current_scope is None:
                     current_scope = operate_scope(owner, "ensure")
-                if current_scope is not None and current_scope.phase != "legacy":
+                if current_scope is not None and current_scope.phase != "idle":
                     raise PermissionError(
                         f"workspace_identity_mutation: cannot change {name} "
                         f"while scope phase is {current_scope.phase}"
                     )
-                invalidate_legacy = current_scope is not None
+                invalidate_idle = current_scope is not None
             updated = list(identity)
             updated[index] = value
             identities[owner] = tuple(updated)
-            if invalidate_legacy:
-                operate_scope(owner, "invalidate_legacy")
+            if invalidate_idle:
+                operate_scope(owner, "invalidate_idle")
             return None
         raise ValueError(f"Unsupported agent context identity operation: {operation}")
 
@@ -98,10 +96,10 @@ def _create_context_state_registry():
             or not isinstance(target, workspace_scope_snapshot_type)
         ):
             reject_escalation("scope bindings require an immutable snapshot")
-        if current is None or current.phase == "legacy":
+        if current is None:
             return
-        if target.phase == "legacy":
-            reject_escalation("an active scoped phase cannot bind legacy access")
+        if target.phase == "idle" and current.phase != "idle":
+            reject_escalation("an active scoped phase cannot bind idle access")
 
         identity_fields = ("session_id", "project_name")
         changed = [
@@ -115,14 +113,14 @@ def _create_context_state_registry():
             reject_escalation("allowed datasets expanded")
         access_rank = {
             "error": 0,
-            "planning": 1,
+            "idle": 0,
             "execution": 2,
         }
         if access_rank[target.phase] > access_rank[current.phase]:
             reject_escalation(f"unsafe phase transition: {current.phase} -> {target.phase}")
 
     def validate_authoritative_transition(current, target):
-        if current is None or current.phase == "legacy" or target.phase != "legacy":
+        if current is None or current.phase == "idle" or target.phase != "idle":
             return target
         return workspace_scope_snapshot_type(
             phase="error",
@@ -154,10 +152,9 @@ def _create_context_state_registry():
     def operate_scope(owner, operation, *args):
         token = scope_token(owner)
         scope_var = scope_vars.get(token)
-        preview_var = preview_vars.get(token)
         owner_ref = owners.get(token)
         registered_owner = owner_ref() if owner_ref is not None else None
-        if scope_var is None or preview_var is None or registered_owner is not owner:
+        if scope_var is None or registered_owner is not owner:
             raise RuntimeError("Agent context scope binding is no longer available")
         if operation == "identity_ready":
             return token in identity_ready_tokens
@@ -196,18 +193,12 @@ def _create_context_state_registry():
         if operation == "reset":
             scope_var.reset(args[0])
             return None
-        if operation == "invalidate_legacy":
+        if operation == "invalidate_idle":
             current = scope_var.get()
-            if current is not None and current.phase != "legacy":
-                reject_escalation("only legacy scope can be invalidated after identity change")
+            if current is not None and current.phase != "idle":
+                reject_escalation("only idle scope can be invalidated after identity change")
+            dispatch_scopes.pop(token, None)
             scope_var.set(None)
-            return None
-        if operation == "preview_get":
-            return preview_var.get()
-        if operation == "preview_bind":
-            return preview_var.set(max(0, min(int(args[0]), 20)))
-        if operation == "preview_reset":
-            preview_var.reset(args[0])
             return None
         raise ValueError(f"Unsupported agent context scope operation: {operation}")
 
@@ -299,7 +290,7 @@ def _create_context_state_registry():
             current = operate_scope(owner, "get")
             if current is None:
                 current = operate_scope(owner, "ensure")
-            if current.phase != "legacy":
+            if current.phase != "idle":
                 raise PermissionError(
                     "workspace_binding_mutation: cannot replace the active workspace "
                     f"while scope phase is {current.phase}"
@@ -346,7 +337,7 @@ def _create_context_state_registry():
             current_scope = operate_scope(current, "get")
             if current_scope is None:
                 current_scope = operate_scope(current, "ensure")
-            if current_scope.phase != "legacy":
+            if current_scope.phase != "idle":
                 raise PermissionError(
                     "workspace_context_mutation: cannot replace the active "
                     f"agent context while scope phase is {current_scope.phase}"
@@ -495,9 +486,6 @@ def _create_agent_context_type(
     def get_workspace_scope(self):
         return scope_operation(self, "get")
 
-    def get_planning_preview_rows(self):
-        return scope_operation(self, "preview_get")
-
     def refresh_workspace_scope(self):
         return scope_operation(self, "refresh")
 
@@ -508,22 +496,6 @@ def _create_agent_context_type(
             yield snapshot
         finally:
             scope_operation(self, "reset", token)
-
-    @contextmanager
-    def planning_workspace_scope(self, datasets, *, preview_rows=5):
-        from data_agent.agent.execution_scope import planning_workspace_scope_snapshot
-
-        snapshot = planning_workspace_scope_snapshot(
-            get_session_id(self),
-            get_project_name(self) or "",
-            allowed_datasets=list(datasets),
-        )
-        rows_token = scope_operation(self, "preview_bind", preview_rows)
-        try:
-            with bind_workspace_scope(self, snapshot):
-                yield snapshot
-        finally:
-            scope_operation(self, "preview_reset", rows_token)
 
     def reject_copy(self):
         raise TypeError("AgentContext instances cannot be copied or pickled")
@@ -541,10 +513,8 @@ def _create_agent_context_type(
     cls.session_id = property(get_session_id, set_session_id)
     cls.project_name = property(get_project_name, set_project_name)
     cls.workspace_scope = property(get_workspace_scope)
-    cls.planning_preview_rows = property(get_planning_preview_rows)
     cls.refresh_workspace_scope = refresh_workspace_scope
     cls.bind_workspace_scope = bind_workspace_scope
-    cls.planning_workspace_scope = planning_workspace_scope
     cls.workspace = property(get_workspace, bind_workspace)
     cls.__copy__ = reject_copy
     cls.__deepcopy__ = reject_deepcopy

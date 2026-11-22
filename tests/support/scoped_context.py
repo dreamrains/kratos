@@ -20,6 +20,14 @@ def scoped_context(context, *, datasets=('bound',), phase='execution'):
     snapshot=WorkspaceScopeSnapshot(phase=phase,session_id=context.session_id,
         project_name=context.project_name or '',allowed_datasets=frozenset(datasets),
         error_type='scope_error' if phase=='error' else '')
-    with use_agent_context(context):
-        with context.bind_workspace_scope(snapshot):
+    from data_agent.agent.context import _claim_authoritative_scope_controller
+    # This is an explicit component scope input, never a model/C14 witness.
+    current = context.workspace_scope or context.refresh_workspace_scope()
+    if current == snapshot:
+        with use_agent_context(context):
             yield context
+        return
+    _, _, _, bind = _claim_authoritative_scope_controller(context)
+    bind(snapshot)
+    with use_agent_context(context):
+        yield context

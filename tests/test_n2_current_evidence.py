@@ -794,7 +794,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     from plotly.graph_objects import Figure
     loop, cfg = engine
     def png_unavailable(*args, **kwargs):
@@ -813,7 +813,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             assert ticket.status_code == 200
             assert ticket.get_json()['sha256'] == 'sha256:' + manifest[member]['sha256']
             uploads.append(ticket.get_json())
-    turn_context = ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, uploads))
+    turn_context = stage_bound_uploads(loop, bind_uploads_to_session(loop.session_id, uploads))
     names = [Path(f).stem for f in matrix['fixtures']]
     actions = [('tool_search', {'keyword':'create_chart'}), ('tool_search', {'keyword':'compare_periods'})]
     from tests.test_n2_publication_simplification import comparison_registration

@@ -465,7 +465,7 @@ def bind_trust_record(path, *, state, dataset, frame, producer_receipt_id=None):
     identity = ctx.workspace._publication_data_identity(dataset)
     scope = ctx.workspace_scope
     derived = verified_dataset_contract_producer(ctx, dataset, producer_receipt_id) if producer_receipt_id else None
-    if scope.phase == "error" or (scope.phase != "legacy" and not ctx.workspace.exists(dataset) and derived is None):
+    if scope.phase == "error" or (not ctx.workspace.exists(dataset) and derived is None):
         return None
     if producer_receipt_id and derived is None:return None
     if not identity or identity.get("fingerprint") != Workspace._frame_fingerprint(frame):
@@ -545,7 +545,7 @@ def _hydrate_current_trust_ref(item, *, metadata_selection=None):
     derived = verified_dataset_contract_producer(ctx, dataset, binding.get("producer_receipt_id")) if binding.get("producer_receipt_id") else None
     if binding.get("producer_receipt_id") and derived is None:
         return unavailable("Original supported child producer/parent/child receipt cannot be verified.")
-    if permission.get("phase") != "legacy" and dataset not in permission.get("allowed_datasets", []) and derived is None:
+    if dataset not in permission.get("allowed_datasets", []) and derived is None:
         return unavailable("Original producer had no declared dataset permission.")
     aliases = item.get("host_aliases", {})
     if not isinstance(aliases, dict):
@@ -564,8 +564,7 @@ def _hydrate_current_trust_ref(item, *, metadata_selection=None):
         if current_identity != expected and not historical_route:
             return unavailable("Current object/version or read permission no longer matches.")
         scope = ctx.workspace_scope
-        if scope.phase == "error" or (scope.phase not in {"legacy"}
-                and current not in scope.allowed_datasets
+        if scope.phase == "error" or (current not in scope.allowed_datasets
                 and not _receipt_bound_metadata_current(ctx, current, current_identity,metadata_selection=metadata_selection)):
             return unavailable("Current scope cannot read this original.")
         own = cfg.sessions_resolved.resolve() / ctx.session_id

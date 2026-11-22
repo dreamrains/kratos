@@ -12,7 +12,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from data_agent.session.history import load_canonical_history
 
-from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, strict_loads, prior_delivery_products
+from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, strict_loads, prior_delivery_products, digest
 from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission
 
 _owner = ContextVar("main_response_owner", default=None)
@@ -82,20 +82,8 @@ def _replacement_schema(content_item, parts=None):
                 'content': content_item}}}
 
 
-def terminal_tool_definition(loop=None, *, rewrite=False):
-    """The actual terminal business contract, independent of plan stages."""
-    if rewrite:
-        answer_slot = {'type': 'string', 'pattern': r'^answer_[0-9]+$'}
-        return {'name': 'rewrite_answer',
-                'description': '选择本次准确原答及范围、受众。原问明确指向同一标题而确有多份原答时，提交全部对应槽供原卡确认。宿主核准后提供材料，用 submit_answer 交付。',
-                'parameters': {'type': 'object', 'additionalProperties': False,
-                    'required': ['audience', 'scope'],
-                    'oneOf': [{'required': ['source_answer']}, {'required': ['source_answers']}],
-                    'properties': {'source_answer': answer_slot,
-                                   'source_answers': {'type':'array', 'minItems':2, 'maxItems':8,
-                                                      'uniqueItems':True, 'items':answer_slot},
-                                   'audience': {'enum': ['business', 'analyst', 'manager', 'plain', 'technical']},
-                                   'scope': {'enum': ['turn', 'session']}}}}
+def terminal_tool_definition(loop=None):
+    """One terminal submits both ordinary answers and exact source rewrites."""
     string = {'type':'string','minLength':1,'maxLength':12000}
     content_item = {
         'type':'object','additionalProperties':False,'required':['purpose','text'],
@@ -130,6 +118,12 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
     content_item['dependencies'] = {'literal_references': ['text']}
     properties = {'content': {'type':'array','maxItems':256,'items':content_item}}
     required=['content']
+    properties.update({
+        'source_answer': {'type':'string','pattern':r'^answer_[0-9]+$'},
+        'source_answers': {'type':'array','minItems':2,'maxItems':8,'uniqueItems':True,
+                           'items':{'type':'string','pattern':r'^answer_[0-9]+$'}},
+        'audience': {'enum':['business','analyst','manager','plain','technical']},
+        'scope': {'enum':['turn','session']}})
     properties['products'] = {'type':'array','uniqueItems':True,'maxItems':2048,
         'items':{'type':'string','pattern':r'^product_[0-9]+$'},
         'description':'选择本次product_slots实际需要的真实产品身份；宿主从回执绑定值、类型、指标、窗口、单位与来源。included_by_default=true的产品已按有效原问及回执纳入，不需再次选择。选择不能缩小原问分母或改变方法、权限。'}
@@ -139,17 +133,19 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
             'replacements': _replacement_schema(content_item, repair['parts'])}
         required = ['repair_of', 'replacements']
     parameters = {'type':'object','additionalProperties':False,'required':required,'properties':properties}
+    if repair is None:
+        parameters['oneOf'] = [
+            {'not': {'anyOf': [{'required':[key]} for key in ('source_answer','source_answers','scope','audience')]}},
+            {'required':['source_answer','scope','audience'],'not':{'required':['source_answers']}},
+            {'required':['source_answers','scope','audience'],'not':{'required':['source_answer']},
+             'properties':{'content':{'maxItems':0},'products':{'maxItems':0}}}]
     return {'name': TERMINAL_CHANNEL,
             'description':'提交解释、限制和条件建议。宿主按已核义务纳入必答产品，products可附加需要展示的产品。终稿独立提交，开放内容沿原一次审核。',
             'parameters':parameters}
 
 
 def terminal_tool_definitions(loop=None):
-    root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages) if loop is not None else None
-    if getattr(loop, '_terminal_repair', None) is not None or (
-            root and root.get('execution_authorization', {}).get('status') in {'decided', 'rejected'}):
-        return [terminal_tool_definition(loop)]
-    return [terminal_tool_definition(loop), terminal_tool_definition(loop,rewrite=True)]
+    return [terminal_tool_definition(loop)]
 
 
 def terminal_recovery_checkpoint(loop):
@@ -253,7 +249,7 @@ def _assemble_part_repair(repair, raw):
 
 
 def is_terminal_response(response):
-    return not response.tool_calls or any(c.name in {TERMINAL_CHANNEL,'rewrite_answer'} for c in response.tool_calls)
+    return not response.tool_calls or any(c.name == TERMINAL_CHANNEL for c in response.tool_calls)
 
 
 def answer_owner(requirements, request_id):
@@ -377,6 +373,8 @@ class RequestFrame:
         view = json.loads(self.view_json)
         visible = {kind: [p['id'] if isinstance(p, dict) else p[0] for p in view.get(key, [])]
                    for kind, key in (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
+        for material in view.get('answer_materials', {}).values():
+            visible['claim'].extend(material.get('claim_ids', ()))
         if view.get('model_view_issue'):
             for row in view.get('product_slots',{}).values():
                 visible[row['kind']].append(row['ref'])
@@ -737,9 +735,12 @@ def _stage_rewrite(loop, frame, arguments, view, products):
         require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
     selection = frame._read_baseline(loop, arguments['source_answer'])
     _, _, baseline = selection
-    material = view.get('rewrite_material', {})
-    material_matches = material.get('answer_id') == baseline['answer_id'] and all(
-        material.get(key) == arguments[key] for key in ('scope', 'audience'))
+    material = view.get('rewrite_material') or view.get('answer_materials', {}).get(arguments['source_answer'], {})
+    material_matches = (material.get('answer_id') == baseline['answer_id']
+        and (material.get('context_only') is True or all(material.get(key) == arguments[key] for key in ('scope', 'audience')))
+        and (material.get('body') == selection[1]['body']
+             or type(material.get('body_in_history')) is int
+             and material.get('body_sha256') == digest(selection[1]['body'])))
     if not material_matches:
         raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
     history = load_canonical_history(loop.session_id)
@@ -768,7 +769,7 @@ def prepare_terminal_draft(loop, response):
     """Keep source/style transitions atomic with complete local admission."""
     from data_agent.utils.atomic_files import rollback_atomic_writes
     with loop._tool_lock:
-        selection = _select_rewrite_source(loop, response)
+        selection = _authorize_terminal_source(loop, response)
         if selection:
             return None if selection is True else selection
         with terminal_state_transaction(loop):
@@ -815,11 +816,11 @@ def _terminal_submission(loop, response):
     calls = getattr(response, 'tool_calls', [])
     if not calls:
         raise ContractError('typed_terminal_required', '终稿须通过本次提供的 submit_answer 结构化通道提交，不能从散文提取JSON。')
-    if len(calls) != 1 or calls[0].name not in {TERMINAL_CHANNEL, 'rewrite_answer'}:
+    if len(calls) != 1 or calls[0].name != TERMINAL_CHANNEL:
         raise ContractError('typed_terminal_envelope', '终稿提交须独立，不能混入执行工具。')
     call, = calls
     offered = next((d for d in json.loads(response.request_frame.tools_json) if d['name'] == call.name), None)
-    if offered is None or encode(offered) != encode(terminal_tool_definition(loop, rewrite=call.name == 'rewrite_answer')):
+    if offered is None or encode(offered) != encode(terminal_tool_definition(loop)):
         raise ContractError('terminal_contract', '终稿通道没有在本次实际请求提供或合同已变化。')
     return call, offered
 
@@ -832,18 +833,20 @@ def _terminal_arguments(call):
     return raw
 
 
-def _select_rewrite_source(loop, response):
+def _authorize_terminal_source(loop, response):
     from jsonschema import Draft7Validator
     from data_agent.agent.execution_authorization import authorize_rewrite, require_resolved_reference
 
     calls = getattr(response, 'tool_calls', [])
-    if len(calls) != 1 or calls[0].name != 'rewrite_answer':
+    if len(calls) != 1 or calls[0].name != TERMINAL_CHANNEL:
         return False
     call, offered = _terminal_submission(loop, response)
     arguments = _terminal_arguments(call)
+    if not {'source_answer', 'source_answers'}.intersection(arguments):
+        return False
     error = next(Draft7Validator(offered['parameters']).iter_errors(arguments), None)
     if error is not None:
-        raise ContractError('typed_terminal_schema', '请选择本次原答、范围和受众。该工具不接收正文。', path=list(error.absolute_path))
+        raise ContractError('typed_terminal_schema', '请同时提交准确原答、范围、受众和终稿；真实多解时仅提交全部候选。', path=list(error.absolute_path))
     if 'source_answers' in arguments:
         import json
         from data_agent.agent.confirmation.models import SuspendedForConfirmation
@@ -851,7 +854,7 @@ def _select_rewrite_source(loop, response):
 
         frame = response.request_frame
         root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
-        if not root or root.get('request_upload_sources') or root.get('execution_authorization'):
+        if not root or root.get('execution_authorization'):
             raise ContractError('execution_rewrite_scope', '本次请求还有独立来源或已裁定的执行范围。')
         candidate = build_rewrite_choice(loop, frame, arguments,
                                          json.loads(frame.view_json), json.loads(frame.products_json))
@@ -866,7 +869,7 @@ def _select_rewrite_source(loop, response):
         raise ContractError('execution_rewrite_scope', '本次原答选择或当前许可不可核。')
     require_resolved_reference(loop, selected, arguments=arguments)
     loop._prompt_cache_dirty = True
-    return True
+    return False
 
 
 def _validate_terminal_origin(loop, frame):
@@ -1002,6 +1005,11 @@ def _prepare_terminal_draft(loop, response):
             local_diagnostics.append({'code': exc.code, 'reason': str(exc),
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     rewrite = view.get('rewrite_material')
+    if raw.get('source_answer'):
+        material = view.get('answer_materials', {}).get(raw['source_answer'])
+        if material is None:
+            raise ContractError('answer_source_unavailable', '本次准确原答材料不可用，不能凭历史摘要改写。')
+        rewrite = {'answer_id': material['answer_id'], 'scope': raw['scope'], 'audience': raw['audience']}
     if not rewrite:
         from data_agent.agent.execution_authorization import verified_rewrite_selection
         root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)

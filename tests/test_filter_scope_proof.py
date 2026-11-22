@@ -344,7 +344,7 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
     from data_agent.agent.publication.source_scope import project_filter_claim_subject
     from data_agent.agent.publication.source_archives import revalidate_filter_source_scope
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     loop, cfg, _, mean = _native_describe(engine)
     proof = mean['target']['source_scope']
     selected = project_filter_claim_subject(mean, _scope('original', WINDOW), {'original': proof['source_data_identity']})
@@ -356,7 +356,7 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
         uploaded = http.post('/api/upload', data={'file': (BytesIO(new_source.read_bytes()), new_source.name)})
     assert uploaded.status_code == 200
     ticket, = bind_uploads_to_session(loop.session_id, [uploaded.get_json()])
-    ingest_bound_uploads(loop, [ticket])
+    stage_bound_uploads(loop, [ticket])
     _, ((rid, loaded), (replaced_id, replaced)) = _run_filter_actions(loop,
         '同一original业务改用literal-new.csv，保留实际旧子表的原始记录。', [
             ('reload_data', {'source': 'upload:' + ticket.upload_id, 'name': 'original'}),

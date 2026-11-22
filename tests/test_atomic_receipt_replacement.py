@@ -62,3 +62,40 @@ def test_non_windows_permission_failure_is_not_retried(tmp_path, monkeypatch):
     monkeypatch.setattr('data_agent.utils.atomic_files.time.sleep', lambda _: pytest.fail('must not retry'))
     with pytest.raises(PermissionError):
         replace_file(tmp_path/'source', tmp_path/'destination')
+
+
+def test_atomic_text_preserves_declared_utf8_bytes_and_line_endings(tmp_path):
+    from data_agent.utils.atomic_files import write_text_atomic
+    content = '原件\n下一行\r\n保留原始换行\n'
+    path = tmp_path / 'original.json'
+    write_text_atomic(path, content)
+    assert path.read_bytes() == content.encode('utf-8')
+
+
+def test_trust_metadata_reuses_old_windows_bytes_without_overwriting(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.tools.data_io import _persist_trust_record
+    monkeypatch.setattr(get_config(), 'sessions_dir', tmp_path / 'sessions')
+    record = {'dataset': '原数据', 'quality': {'warnings': []}}
+    path = _persist_trust_record('same_original', 'data', 'dataset_contract', record)
+    canonical = json.dumps(record, ensure_ascii=False, indent=2, default=str).encode('utf-8')
+    assert path.read_bytes() == canonical
+    old_windows_bytes = canonical.replace(b'\n', b'\r\n')
+    path.write_bytes(old_windows_bytes)
+    assert _persist_trust_record('same_original', 'data', 'dataset_contract', record) == path
+    assert path.read_bytes() == old_windows_bytes
+    path.write_bytes(old_windows_bytes.replace('原数据'.encode('utf-8'), b'forged'))
+    with pytest.raises(ValueError, match='identity collision'):
+        _persist_trust_record('same_original', 'data', 'dataset_contract', record)
+
+
+def test_detail_identity_never_overwrites_a_different_result(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.tools._utils import persist_detail
+    monkeypatch.setattr(get_config(), 'sessions_dir', tmp_path / 'sessions')
+    path = persist_detail('immutable_detail', 'same_call', {'value':1})
+    original = path.read_bytes()
+    assert persist_detail('immutable_detail', 'same_call', {'value':1}) == path
+    with pytest.raises(ValueError, match='identity collision'):
+        persist_detail('immutable_detail', 'same_call', {'value':2})
+    assert path.read_bytes() == original

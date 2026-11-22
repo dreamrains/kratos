@@ -81,7 +81,7 @@ def test_pending_upload_can_be_cancelled_without_deleting_claimed_data(isolated_
     assert bound.path.is_file()
 
 
-def test_chat_binds_and_loads_upload_before_the_model_turn(isolated_storage):
+def test_chat_stages_exact_tickets_without_reading_before_the_model_turn(isolated_storage):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
     from data_agent.session.workspace import workspace
@@ -123,13 +123,13 @@ def test_chat_binds_and_loads_upload_before_the_model_turn(isolated_storage):
 
     assert response.status_code == 200
     assert "analysis started" in response.get_data(as_text=True)
-    assert "retention" in observed["datasets"]
-    assert "retention__raw" in observed["datasets"]
+    assert observed['datasets'] == {}
+    assert loop.context.workspace._publication_source_identities() == {}
     assert "retention.csv" in observed["turn_context"]
-    assert 'server verified these attachment tickets' in observed['turn_context']
+    assert 'Their contents have not been read or loaded.' in observed['turn_context']
     assert 'upload_id='+uploaded['upload_id'] in observed['turn_context']
-    assert 'load_source=upload:'+uploaded['upload_id'] in observed['turn_context']
-    assert "Do not ask for file paths or reload into the same name." in observed["turn_context"]
+    assert 'source=upload:'+uploaded['upload_id'] in observed['turn_context']
+    assert 'suggested_name=retention' in observed['turn_context']
     bound_file = (
         isolated_storage.sessions_resolved
         / "upload-session"
@@ -192,6 +192,8 @@ def test_upload_context_does_not_promote_repeated_ids_or_reclassify_prices(isola
     context = observed["context"]
     assert 'upload_id='+uploaded['upload_id'] in context and uploaded['sha256'] in context
     from data_agent.agent.context import use_agent_context
+    assert loop.context.workspace._publication_source_identities() == {}
+    _upload_native_input(loop, uploaded, 'orders', user='加载 orders.csv 为 orders，保留原始订单值。')
     with use_agent_context(loop.context):
         loaded=loop.context.workspace.get('orders').copy()
     assert loaded['user_id'].map(str).tolist()==[str(700000000000000000+i%2) for i in range(20)]
@@ -414,17 +416,17 @@ def test_structured_upload_mapping_uses_exact_user_alias_and_retains_old_version
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     from data_agent.session.workspace import workspace
     loop=AgentLoop(client=object(),session_id="object_binding")
     with use_agent_context(loop.context),create_app().test_client() as client:
         if relation=="replace":
             old=_upload(client,"original.csv",b"amount\n10\n")
-            bound=bind_uploads_to_session(loop.session_id,[old]);ingest_bound_uploads(loop,bound)
+            bound=bind_uploads_to_session(loop.session_id,[old]);stage_bound_uploads(loop,bound)
             _upload_native_input(loop,old,"business")
             old_identity=workspace.get_data_identity("business")
         ticket=_upload(client,"not-a-version-heuristic.csv",b"amount\n20\n")
-        bound=bind_uploads_to_session(loop.session_id,[ticket]);ingest_bound_uploads(loop,bound)
+        bound=bind_uploads_to_session(loop.session_id,[ticket]);stage_bound_uploads(loop,bound)
         before_ticket=bound[0].record_path.read_bytes()
         result,receipt=_upload_native_input(loop,ticket,"business",replace=relation=="replace",
             user="这是同一业务对象新版" if relation=="replace" else "请加载为 business",select=relation=="replace")
@@ -437,7 +439,7 @@ def test_structured_upload_mapping_uses_exact_user_alias_and_retains_old_version
             assert receipt["operation_binding"]["target_before"]==old_identity
         assert bound[0].record_path.read_bytes()==before_ticket
         record=json.loads(before_ticket)
-        assert record["dataset_name"]==loop._current_uploads["uploads"][0]["dataset"]
+        assert record["status"] == "claimed" and "dataset_name" not in record
         assert record["sha256"]==ticket["sha256"]
         assert receipt["arguments"]["name"]=="business"
 
@@ -449,7 +451,7 @@ def test_upload_mapping_failure_cannot_replace_data_or_ticket(isolated_storage,m
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads,build_upload_object_binding_candidate
+    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads,build_upload_object_binding_candidate
     from data_agent.session.workspace import workspace
     from data_agent.tools.data_io import load_data
     from tests.support.publication_runtime import native_tool_receipt
@@ -461,7 +463,7 @@ def test_upload_mapping_failure_cannot_replace_data_or_ticket(isolated_storage,m
             assert json.loads(load_data(str(path),name))["status"]=="loaded"
         with create_app().test_client() as client:
             ticket=_upload(client,"source.csv",b"amount\n20\n")
-            bound=bind_uploads_to_session(loop.session_id,[ticket]);ingest_bound_uploads(loop,bound)
+            bound=bind_uploads_to_session(loop.session_id,[ticket]);stage_bound_uploads(loop,bound)
         frame=_upload_native_request(loop,"新附件对应的旧对象尚未明确，请先选择。")
         view=json.loads(frame.view_json)
         row={"upload_id":ticket["upload_id"],"relation":"replace","candidates":view["current_uploads"]["prior_objects"]}
@@ -515,7 +517,7 @@ def test_object_mapping_persistence_failure_restores_exact_namespace_metadata_an
         assert json.loads(load_data(str(source),"business"))["status"]=="loaded"
         with create_app().test_client() as client:
             ticket=_upload(client,"replacement.csv",b"amount\n20\n")
-            bound=adapter.bind_uploads_to_session(loop.session_id,[ticket]);adapter.ingest_bound_uploads(loop,bound)
+            bound=adapter.bind_uploads_to_session(loop.session_id,[ticket]);adapter.stage_bound_uploads(loop,bound)
         args={"source":"upload:"+ticket["upload_id"],"name":"business"}
         frame=_upload_native_request(loop,"用 replacement.csv 替换 business，保留其他对象与历史。",
             proposed=[ToolCall('actual-atomic-input','reload_data',args)])
@@ -532,7 +534,7 @@ def test_object_mapping_persistence_failure_restores_exact_namespace_metadata_an
         def retired_ticket_writer(*args,**kwargs):
             ticket_writes.append(True)
             raise AssertionError("New C19 input must not rewrite its original ticket")
-        monkeypatch.setattr(adapter,"_update_ingestion_record",retired_ticket_writer)
+        monkeypatch.setattr(adapter,"_write_json_atomic",retired_ticket_writer)
         if fault=="ticket":
             # The replaced ticket-rewrite site is retired. Challenge the real
             # replacement snapshot write, while proving zero ticket writes.
@@ -580,7 +582,7 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads,build_upload_object_binding_candidate
+    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads,build_upload_object_binding_candidate
     from data_agent.session.workspace import workspace
     from tests.support.publication_runtime import native_tool_receipt
     material=json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m06_explicit_replacement"]
@@ -588,7 +590,7 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
     with use_agent_context(loop.context),create_app().test_client() as client:
         for name,content in [(material["other_object"],b"sales\n120\n"),(material["object"],b"incremental_revenue,coupon_cost,channel_cost\n110,14,10\n")]:
             initial=_upload(client,name+".csv",content)
-            ingest_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[initial]))
+            stage_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[initial]))
             # Filename-derived original aliases already are the exact targets.
         original_id=workspace.get_data_identity(material["object"])
         other_id=workspace.get_data_identity(material["other_object"])
@@ -599,7 +601,7 @@ def test_recorded_m06_explicit_replacement_with_other_loaded_object(isolated_sto
         assert rid and result["status"]=="started",result
         ticket=_upload(client,material["filename"],material["csv"].encode("utf-8"))
         assert ticket["sha256"]==material["csv_sha256"]
-        bound=bind_uploads_to_session(loop.session_id,[ticket]);ingest_bound_uploads(loop,bound)
+        bound=bind_uploads_to_session(loop.session_id,[ticket]);stage_bound_uploads(loop,bound)
         frame=_upload_native_request(loop,material["user_input"],proposed=[
             ToolCall('actual-m06-input','reload_data',{'source':'upload:'+ticket['upload_id'],'name':material['object']}),
             ToolCall('actual-m06-replace','replace_current_analysis_source',{'data':material['object'],'replacement':material['object']})])
@@ -657,7 +659,7 @@ def test_s1_upload_alias_contract_requires_actual_source_version_and_result_proo
     loop=AgentLoop(client=object(),session_id='s1_alias_contract')
     with use_agent_context(loop.context),create_app().test_client() as client:
         ticket=_upload(client,'original.csv',b'amount\n10\n20\n')
-        adapter.ingest_bound_uploads(loop,adapter.bind_uploads_to_session(loop.session_id,[ticket]))
+        adapter.stage_bound_uploads(loop,adapter.bind_uploads_to_session(loop.session_id,[ticket]))
         _,receipt=_upload_native_input(loop,ticket,'business')
         original_identity=deepcopy(receipt['data_identities']['business'])
         unit_request(loop,'Count the current original business rows.')
@@ -694,14 +696,14 @@ def test_s2_new_upload_discovers_prior_objects_after_actual_compute(isolated_sto
     loop=AgentLoop(client=object(),session_id='s2_upload_after_compute')
     with use_agent_context(loop.context),create_app().test_client() as client:
         initial=_upload(client,'business.csv',b'date,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,20\n')
-        adapter.ingest_bound_uploads(loop,adapter.bind_uploads_to_session(loop.session_id,[initial]))
+        adapter.stage_bound_uploads(loop,adapter.bind_uploads_to_session(loop.session_id,[initial]))
         _upload_native_input(loop,initial,'business')
         unit_request(loop,'Count the current business rows.')
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'business','record_count':True})
         assert rid and result['shape']['rows']==3
         original=workspace._publication_data_identity('business')
         ticket=_upload(client,'business-v2.csv',b'date,amount\n2026-09-01,99\n2026-09-02,99\n2026-09-03,99\n')
-        bound=adapter.bind_uploads_to_session(loop.session_id,[ticket]);adapter.ingest_bound_uploads(loop,bound)
+        bound=adapter.bind_uploads_to_session(loop.session_id,[ticket]);adapter.stage_bound_uploads(loop,bound)
         assert loop._current_uploads['prior_objects']==['business']
         reached=[]
         if fault:

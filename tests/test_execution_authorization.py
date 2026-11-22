@@ -365,7 +365,7 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from tests.support.m05_transport import M05Transport, _original_prompts
     from tests.test_native_business_contracts import seed
@@ -438,7 +438,7 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     with create_app().test_client() as http:
         ticket = http.post('/api/upload', data={'file': (BytesIO((assets / filename).read_bytes()), filename)})
     assert ticket.status_code == 200
-    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
+    stage_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
     loop.auxiliary_llm_client = loop.client.for_purpose()
     run(loop, first, True)
     original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
@@ -931,3 +931,37 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
     answer=read_answer(loop.session_id,reference);raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     assert '180' in answer['body'] and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
     assert not any(resolve_operation_effect(session_id=loop.session_id,receipt_id=r['id']) for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_conversation')
+
+
+@pytest.mark.parametrize('route', ['registry', 'direct'])
+@pytest.mark.parametrize('name,args', [
+    ('load_data', {'source':'unpermitted.csv', 'name':'forbidden'}),
+    ('run_python', {'code':'result = {"value": 1}', 'inputs':[], 'outputs':[]}),
+    ('create_chart', {'chart_type':'bar', 'data_json':'[{"x":1,"y":2}]'}),
+    ('read_file', {'path':'unpermitted.csv'}),
+])
+def test_missing_frame_rejects_before_registered_producer_reads_or_effects(engine, monkeypatch, route, name, args):
+    from pathlib import Path
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.contracts import ContractError
+    loop, cfg = engine
+    original = cfg.workspace_resolved / 'unpermitted.csv'
+    original.parent.mkdir(parents=True, exist_ok=True)
+    original.write_bytes(b'x\n1\n')
+    reads = []
+    read = Path.read_bytes
+    def observe(path):
+        if path.resolve() == original.resolve():
+            reads.append(str(path))
+        return read(path)
+    monkeypatch.setattr(Path, 'read_bytes', observe)
+    before = loop.context.workspace._publication_source_identities()
+    with pytest.raises(ContractError) as rejected:
+        if route == 'registry':
+            registry.execute(name, args)
+        else:
+            registry.get(name).func(**args)
+    assert rejected.value.code == 'request_frame'
+    assert reads == []
+    assert loop.context.workspace._publication_source_identities() == before
+    assert not loop.context.analysis_state.tool_receipts

@@ -85,10 +85,6 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     loop._active_request_frame=frame
     if proposed:
         frame.bind_proposed_actions(proposed)
-        from data_agent.agent.publication.turns import bind_start_obligations
-        for call in proposed:
-            if call.name=='start_analysis':
-                bind_start_obligations(loop,frame,call.arguments)
         from data_agent.agent.execution_authorization import authorize_proposed_actions
         from tests.support.execution_authorization import FixedAuthorizationClient
         oracle=FixedAuthorizationClient(permitted='all')
@@ -163,6 +159,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             binding['request_requirement_id']=root['id']
             binding['requirement_ids']=list(dict.fromkeys([root['id']]+binding.get('requirement_ids',[])))
             binding=operation_effects.seal_execution_binding(loop,binding)
+            frame.accept_admission(loop, binding)
             with bind_turn_owner(loop,frame):
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
             from data_agent.tools.registry import ToolResult
@@ -509,21 +506,11 @@ class _NativeProductModel:
         # Direct-client tests receive LLMClient's flat tool definitions; raw
         # transport tests receive the actual SDK function envelope.
         offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
-        def offered_input(name,ticket):
-            # This directory identifies the already named input. It is no
-            # execution receipt/grant: start and every real data action still
-            # go together to the original C14 and physical source guards.
-            return any(row.get('dataset')==name and all(row.get(key)==ticket.get(key)
-                for key in ('upload_id','filename','sha256'))
-                for row in view.get('current_uploads',{}).get('uploads',[]))
-        for name,ticket in self.tickets.items():
-            if offered_input(name,ticket):self.loaded_names.add(name)
-        if self.ticket and self.dataset and offered_input(self.dataset,self.ticket):
-            self.loaded=True
-        pending_uploads = [(name, ticket) for name, ticket in getattr(self, 'tickets', {}).items()
-            if name not in self.loaded_names and not offered_input(name,ticket)]
-        loading=bool(pending_uploads or self.ticket and self.dataset and not self.loaded
-            and not offered_input(self.dataset,self.ticket))
+        # Tickets are metadata. Only this author's explicit load proposal can
+        # produce a dataset; seeing a suggested alias is never a load receipt.
+        pending_uploads = [(name, ticket) for name, ticket in self.tickets.items()
+                           if name not in self.loaded_names]
+        loading = bool(pending_uploads or self.ticket and self.dataset and not self.loaded)
         if pending_uploads:
             dataset_name, ticket = pending_uploads[0]
             name='reload_data' if dataset_name in self.reload_targets else 'load_data'
@@ -657,12 +644,11 @@ class NativeRewriteModel(_NativeProductModel):
         from data_agent.llm.client import Response, ToolCall
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         self.original_request_source,self.original_request=public_request_original(view)
-        if view.get('rewrite_material'):
-            return Response(tool_calls=[ToolCall('native_rewrite_submit', 'submit_answer', {'content': deepcopy(self.terminal_content or [])})])
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
-        return Response(tool_calls=[ToolCall('native_rewrite', 'rewrite_answer', {
-            'source_answer': next(iter(view['answer_slots'])),
-            'audience': self.audience, 'scope': self.scope})])
+        from tests.support.rewrite_author import rewrite_response
+        return rewrite_response(view, source_answer=next(iter(view['answer_slots'])),
+            audience=self.audience, scope=self.scope, content=self.terminal_content or [], call_id='native_rewrite')
+
 
 
 

@@ -12,7 +12,7 @@
 | [唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md) | 当前完整候选、实际状态、各阶段开发内容、准入与退出 |
 | [操作规程](../testing/acceptance-control-routes.md) | 运行隔离、原件、浏览器、Provider预算与停止条件 |
 
-用户最新明确裁决优先；各文档不再复制另一文档的历史执行状态。旧措辞及全部改写前原件见[原改写归档](../audit/archive/2026-10-25-contract-unification-r1/manifest.json)。实现/验证和Git动作按唯一计划及用户当次授权；本轮仅文档及具名本地文档检查点，不启动生产实施或真实调用。
+用户最新明确裁决优先；各文档不再复制另一文档的历史执行状态。旧措辞及全部改写前原件见[原改写归档](../audit/archive/2026-10-25-contract-unification-r1/manifest.json)。实现/验证和Git动作按唯一计划及用户当次授权；本文维护产品合同；生产实施、验证及具名检查点按唯一计划和当前用户授权，真实调用另须授权。
 
 ## 1. 成功定义与需求
 

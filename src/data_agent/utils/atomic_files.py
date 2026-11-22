@@ -56,7 +56,7 @@ def write_text_atomic(destination: Path, content: str) -> None:
     _remember_destination(destination)
     temporary = destination.with_name(".atomic-" + uuid.uuid4().hex[:16] + ".tmp")
     try:
-        temporary.write_text(content, encoding="utf-8")
+        temporary.write_bytes(content.encode("utf-8"))
         replace_file(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)

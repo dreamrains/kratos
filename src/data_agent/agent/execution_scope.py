@@ -20,14 +20,14 @@ class ExecutionScope:
 class WorkspaceScopeSnapshot:
     """Immutable identity of the raw-data visibility boundary for one context."""
 
-    phase: str = "legacy"
+    phase: str = "idle"
     session_id: str = ""
     project_name: str = ""
     allowed_datasets: frozenset[str] = field(default_factory=frozenset)
     error_type: str = ""
     message: str = ""
     def __post_init__(self) -> None:
-        if self.phase not in {"legacy", "planning", "execution", "error"}:
+        if self.phase not in {"idle", "execution", "error"}:
             raise ValueError(f"Unsupported workspace scope phase: {self.phase}")
         object.__setattr__(self, "session_id", _identity(self.session_id))
         object.__setattr__(self, "project_name", _identity(self.project_name))
@@ -158,23 +158,6 @@ def _text_set(value: Any) -> set[str]:
     return {text for item in value if (text := _text(item))}
 
 
-def planning_workspace_scope_snapshot(
-    session_id: str,
-    project_name: str = "",
-    *,
-    allowed_datasets: Any = (),
-) -> WorkspaceScopeSnapshot:
-    """Create a schema/quality/preview-only scope for deterministic planning."""
-    return WorkspaceScopeSnapshot(
-        phase="planning",
-        session_id=_identity(session_id),
-        project_name=_identity(project_name),
-        allowed_datasets=frozenset(_text_set(allowed_datasets)),
-    )
-
-
-
-
 def current_context_execution_scope() -> ExecutionScope:
     from data_agent.agent.context import get_current_context
 
@@ -189,7 +172,7 @@ def ensure_dataset_allowed_in_current_context(dataset: str) -> ScopeGuardResult:
     from data_agent.agent.context import get_current_context
 
     context = get_current_context()
-    if context is None:return ScopeGuardResult(True)
+    if context is None:return ScopeGuardResult(False, "request_frame", "A current request scope is required.")
     scope=context.workspace_scope or context.refresh_workspace_scope()
     return ensure_dataset_for_snapshot(scope,dataset)
 
@@ -362,7 +345,7 @@ def _create_scope_guards(_text):
         if scope.error_type:
             return ScopeGuardResult(False, scope.error_type, scope.message)
         if not scope.active:
-            return ScopeGuardResult(True)
+            return ScopeGuardResult(False, "request_scope_missing", "No current action grants dataset access.")
         normalized_dataset = _text(dataset)
         if normalized_dataset not in scope.allowed_datasets:
             return ScopeGuardResult(

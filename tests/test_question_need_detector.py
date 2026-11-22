@@ -67,7 +67,9 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
         return old_bytes(p, *args, **kwargs)
     monkeypatch.setattr(Path, "read_text", observed_text)
     monkeypatch.setattr(Path, "read_bytes", observed_bytes)
-    boundary = loop.context.planning_workspace_scope(["other"]) if fault == "revoked_permission" else nullcontext()
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    boundary = loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(
+        phase='execution', session_id=loop.session_id, allowed_datasets=frozenset())) if fault == "revoked_permission" else nullcontext()
     with boundary:
         records = hydrate_refs(state.cleaning_logs, trust_records=True)
         risks = [item['column'] for record in records if record['trust_resolution']['status']=='current'

@@ -1044,9 +1044,9 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
     with app.test_client() as client, observe_review(lambda:loop.auxiliary_llm_client or loop.client):
         for index,(amount,expected) in enumerate([(110,86),(120,96)]):
             if index and ambiguous:
-                from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+                from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
                 other=client.post("/api/upload",data={"file":(io.BytesIO(b"amount\n9\n"),"other.csv")},content_type="multipart/form-data").get_json()
-                ingest_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[other]))
+                stage_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[other]))
             filename="M06-promo.csv" if index==0 else "M06-promo-v2.csv" if explicit else "unrelated-file-name.csv"
             source = inputs / ('M06-promo-v2.csv' if index else 'M06-promo.csv')
             response = client.post("/api/upload", data={"file": (io.BytesIO(source.read_bytes()), filename)},

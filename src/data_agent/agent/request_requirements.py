@@ -1007,7 +1007,7 @@ def scope_amendment_binding(context,scope,payload,*,history=None):
             or any(root.get(k)!=v for k,v in payload['request_source'].items())):return None
     names=sorted({n for row in payload['amendments'] for part in [row['before'],*[r['scope'] for r in row['after']]]
                   for n in part['datasets']})
-    if (scope is None or scope.phase=='error' or (scope.phase!='legacy' and not set(names).issubset(scope.allowed_datasets))
+    if (scope is None or scope.phase=='error' or (not set(names).issubset(scope.allowed_datasets))
             or not set(names).issubset(owner.get('source_data_identities',{}))):return None
     objects={n:context.workspace._publication_data_identity(n) for n in names}
     if any(not i or i!=owner['source_data_identities'][n] or not context.workspace._receipt_identity_matches(n,i)
@@ -1458,13 +1458,15 @@ def _affirmative_clause_span(original, quote, *, whole=False):
     from data_agent.agent.request_language import affirmative_directive
 
     span = _clause_span(original, quote)
-    if span is not None:
-        for clause in _DIRECTIVE_CLAUSES.finditer(original):
-            if (clause.start() <= span[0] and span[1] <= clause.end()
-                    and (not whole or clause[0].strip() == quote)
-                    and affirmative_directive(clause[0].strip())):
-                return span
-    return None
+    if span is None:
+        return None
+    clauses = [clause for clause in _DIRECTIVE_CLAUSES.finditer(original)
+               if clause.start() < span[1] and span[0] < clause.end()]
+    if (not clauses or any(not affirmative_directive(clause[0].strip()) for clause in clauses)
+            or whole and original[clauses[0].start():clauses[-1].end()].strip() != quote):
+        return None
+    return span
+
 
 def _attributed_clause(clauses, spans, offset):
     """Use the shortest uniquely located clause containing the original quote."""
@@ -1498,7 +1500,6 @@ def _implicit_order_measurements(workspace, intake, request_text):
         name for name, identity in workspace._publication_source_identities().items()
         if 'order_id' in (workspace._native_input_schema(name) or {})
         and not (identity['role'] == 'raw'
-                 and identity['version_id'] in uploaded_identity['parent_version_ids']
                  and identity['source_origins'] == uploaded_identity['source_origins'])
     ]
     source = uploaded_name if candidates == [uploaded_name] else None
@@ -1769,7 +1770,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, proposed_calls=
         if request_text[offset:end] != quote:
             raise ContractError('business_obligation_origin', '上传附注不能充当原问义务。', recoverability='correct_proposal')
         upload = intake.get(name, {})
-        identity = upload.get('identity') or workspace._publication_data_identity(name)
+        identity = workspace._publication_data_identity(name)
         if _analysis_source_excluded(request_text, name, intake, alias_rows, identity=identity):
             if (name, quote) in explicit:
                 raise ContractError('business_obligation_origin', '完整原问禁止读取该提议来源。',
@@ -1781,6 +1782,9 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, proposed_calls=
             if upload is None:
                 raise ContractError('input_effect_pending','该别名尚无本请求准确附件的实际载入回执。',
                     fault_scope='call',recoverability='correct_proposal')
+        if upload and (not identity or identity.get('source_origins') != upload['identity'].get('source_origins')):
+            raise ContractError('input_effect_pending', '附件尚无该对象的实际加载版本。',
+                                fault_scope='call', recoverability='correct_proposal')
         filename = upload.get('filename', name)
         sole_upload = bool(upload) and len(intake) == 1
         # A quote carried by a recognized clause binds that clause's duty even
@@ -2742,7 +2746,7 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
         if len(groups) != 1:
             return None
         names, selected = next(iter(groups.items()))
-        if scope.phase != "legacy" and not set(names).issubset(scope.allowed_datasets):
+        if not set(names).issubset(scope.allowed_datasets):
             return None
         objects = {name: context.workspace._publication_data_identity(name) for name in names}
         if any(not value.get("version_id") or not value.get("fingerprint") for value in objects.values()):

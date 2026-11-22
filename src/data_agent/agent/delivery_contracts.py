@@ -5,7 +5,6 @@ from data_agent.session.history import CanonicalHistorySnapshot
 import hashlib
 import json
 from copy import deepcopy
-from functools import lru_cache
 
 
 DELIVERY_KINDS = frozenset({
@@ -14,21 +13,9 @@ DELIVERY_KINDS = frozenset({
 })
 
 
-def _structure_schema_key():
-    """Only structure inputs; no source, request, permission or verdict cache."""
-    from data_agent.agent.operation_contracts import OPERATION_TOOLS
-    return (frozenset(DELIVERY_KINDS),frozenset(OPERATION_TOOLS),frozenset(OPEN_KINDS),frozenset(QUANTITIES),
-            json.dumps(CV_FOLDS_SCHEMA,sort_keys=True),_build_delivery_schema,business_spec_schema,
-            business_scope_schema,_bounded_text,scope_resolution_schema,validate_producer_scope)
 
 
 
-@lru_cache(maxsize=4)
-def _structure_schemas(key):
-    # Private templates are never returned by public schema APIs or factored
-    # in place. Validators remain invocation-local and check every input.
-    declaration = _build_delivery_schema()
-    return declaration
 
 
 def delivery_schema():
@@ -58,7 +45,7 @@ def _normalize_delivery(delivery, declaration_schema, *, declaration_validator=N
     from jsonschema import Draft7Validator
     from data_agent.agent.publication.contracts import ContractError
     if declaration_schema is None:
-        declaration_schema = _structure_schemas(_structure_schema_key())
+        declaration_schema = _build_delivery_schema()
     if declaration_validator is None:
         declaration_validator = Draft7Validator(declaration_schema)
     errors=list(declaration_validator.iter_errors(delivery))
@@ -129,34 +116,6 @@ def business_spec_schema(kind=None):
                                  metadata=kind == 'table')
 
 
-def business_spec_kind_constraints(kind):
-    """Share parameter field declarations once in the public tagged record.
-
-    This is schema factoring only. The original plan field declarations above
-    still decide both SDK admission and runtime validation for every kind.
-    """
-    schema = business_spec_schema(kind)
-    shared = business_spec_schema()
-    params = schema['properties']['parameters']
-    all_fields = business_spec_schema()['properties']['parameters']['properties']
-    allowed = params.pop('properties')
-    params.pop('additionalProperties')
-    params['properties'] = {k: False for k in all_fields if k not in allowed}
-    # The enclosing public business_spec already declares these identical
-    # fields/rules. Keep only kind-specific constraints, never a second copy.
-    schema.pop('additionalProperties')
-    for key in set(shared['properties']) - set(schema['properties']):
-        schema['properties'][key] = False
-    for key in list(schema['properties']):
-        if schema['properties'][key] == shared['properties'].get(key):
-            del schema['properties'][key]
-    if 'allOf' in schema:
-        remaining = [rule for rule in schema['allOf'] if rule not in shared.get('allOf', [])]
-        if remaining:
-            schema['allOf'] = remaining
-        else:
-            schema.pop('allOf')
-    return schema
 
 
 from copy import deepcopy
@@ -323,16 +282,6 @@ def validate_business_scope(value, *, required=False, measurement=False, operati
     return value
 
 
-def scope_resolution_schema():
-    return {"type": "array", "minItems": 1, "maxItems": 32, "items": {
-        "type": "object", "additionalProperties": False,
-        "required": ["requirement_id", "requirement_revision", "proposal_sha256", "source_message_ref", "source_start", "source_end", "scope"],
-        "properties": {"requirement_id": {"type": "string", "minLength": 1},
-            "requirement_revision": {"type": "integer", "minimum": 0},
-            "proposal_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-            "source_message_ref": {"type": "string", "minLength": 1},
-            "source_start": {"type": "integer", "minimum": 0}, "source_end": {"type": "integer", "minimum": 1},
-            "scope": business_scope_schema(required=True)}}}
 
 
 from data_agent.agent.publication.contracts import ContractError

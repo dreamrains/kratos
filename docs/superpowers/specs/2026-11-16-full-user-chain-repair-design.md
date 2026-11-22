@@ -2,7 +2,7 @@
 
 更新：2026-11-22（Asia/Shanghai）。本设计规定简化后正常使用、保留产品结果与独立验证；职责、模块／测试取舍及删除见[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)与原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。状态／授权只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
 
-用户已认可普通计算不强制完整计划和任务图、C14 改业务范围授权、证据／竞争假设／建议核心保留及项目收敛方向。本轮仅文档，后续新会话实施，不做兼容。用户已授权外围具体删除按建议执行，确定范围见核心设计 §6／原 77 变更表，新会话无需重复确认同一范围。旧文档前像保留于 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 和既有冻结原件。
+用户已认可普通计算不强制完整计划和任务图、C14 改业务范围授权、证据／竞争假设／建议核心保留及项目收敛方向。实施按唯一计划与当前用户授权持续推进，不做兼容。用户已授权外围具体删除按建议执行，确定范围见核心设计 §6／原 77 变更表，新会话无需重复确认同一范围。旧文档前像保留于 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 和既有冻结原件。
 
 ## 1. 贯通规则
 

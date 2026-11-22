@@ -31,7 +31,7 @@ def test_workspace_scope_snapshot_is_immutable_and_stably_fingerprinted():
         first.phase = "legacy"
 
 
-def test_fresh_no_plan_context_initializes_legacy_and_preserves_default_behavior(
+def test_fresh_context_has_no_default_dataset_grant(
     tmp_path,
     monkeypatch,
 ):
@@ -46,24 +46,26 @@ def test_fresh_no_plan_context_initializes_legacy_and_preserves_default_behavior
         result = workspace_module._workspace_operation(ownerless, "get", "legacy")
 
     assert result is None
-    assert ctx.workspace_scope.phase == "legacy"
+    assert ctx.workspace_scope.phase == "idle"
 
 
-def test_fresh_no_plan_context_can_bootstrap_planning_scope(tmp_path, monkeypatch):
+def test_fresh_context_cannot_create_a_read_grant_from_a_snapshot(tmp_path, monkeypatch):
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     store = Workspace()
     store.add("orders", pd.DataFrame({"order_id": [1], "amount": [10]}))
     ctx = AgentContext(session_id="s1", workspace=store)
-    assert ctx.workspace_scope is None
-
     with use_agent_context(ctx):
-        with ctx.planning_workspace_scope(["orders"]):
-            assert ctx.workspace_scope.phase == "planning"
-            assert workspace.planning_schema("orders") == ["order_id", "amount"]
+        assert workspace.get('orders') is None
+        assert workspace.list_datasets() == {}
+        with pytest.raises(PermissionError, match='workspace_scope_escalation'):
+            with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(
+                    phase='execution', session_id='s1', allowed_datasets=frozenset({'orders'}))):
+                pass
+        assert workspace.get('orders') is None
+    pd.testing.assert_frame_equal(store.get('orders'), pd.DataFrame({'order_id':[1], 'amount':[10]}))
 
-    assert ctx.workspace_scope.phase == "legacy"
 
-
-def test_scope_binding_rejects_legacy_expansion_identity_change_and_phase_relaxation():
+def test_scope_binding_rejects_expansion_identity_change_and_phase_relaxation():
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
 
     ctx = AgentContext(session_id="s1", project_name="p1", workspace=Workspace())
@@ -89,24 +91,16 @@ def test_scope_binding_rejects_legacy_expansion_identity_change_and_phase_relaxa
         ),
     ]
 
-    with ctx.bind_workspace_scope(execution):
+    from tests.support.scoped_context import scoped_context
+    with scoped_context(ctx, datasets=["bound"]):
         for forged in unsafe:
             with pytest.raises(PermissionError, match="workspace_scope_escalation"):
                 with ctx.bind_workspace_scope(forged):
                     pass
 
-    planning = WorkspaceScopeSnapshot(
-        phase="planning",
-        session_id="s1",
-        project_name="p1",
-        allowed_datasets=frozenset({"bound"}),
-    )
-    with ctx.bind_workspace_scope(planning):
+    failed = AgentContext(session_id='s2', workspace=Workspace())
+    with scoped_context(failed, datasets=[], phase='error'):
         with pytest.raises(PermissionError, match="workspace_scope_escalation"):
-            with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(
-                phase="execution",
-                session_id="s1",
-                project_name="p1",
-                allowed_datasets=frozenset({"bound"}),
-            )):
+            with failed.bind_workspace_scope(WorkspaceScopeSnapshot(
+                    phase='execution', session_id='s2', allowed_datasets=frozenset({'bound'}))):
                 pass

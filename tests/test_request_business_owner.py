@@ -1512,7 +1512,7 @@ def test_named_file_alias_measurement_cannot_borrow_another_ticket_or_prohibitio
 def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_path,case):
     import io
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
     from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
     from data_agent.agent.publication.contracts import ContractError
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
@@ -1525,7 +1525,7 @@ def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_p
         references=[http.post('/api/upload',data={'file':(io.BytesIO(f'amount\n{n}\n'.encode()),filename)},
             content_type='multipart/form-data').get_json() for filename,n in [('source.csv',10),('other.csv',20)]]
     tickets=bind_uploads_to_session(loop.session_id,references)
-    ingest_bound_uploads(loop,tickets)
+    stage_bound_uploads(loop,tickets)
     alias={'old_raw_alias':'orders','old_file_alias':'old_alias','intake_collision':'other','same_name':'source'}.get(case,'q1')
     original=f'问题1：将source.csv命名为{alias}，计算amount合计。'
     root=native_operation_request(loop,original,['load_data','start_analysis'])
@@ -1685,7 +1685,7 @@ def test_coordinated_operation_prohibition_preserves_each_consumers_boundary(ban
 def test_actual_allowed_input_cannot_reenter_analysis_through_either_loaded_fallback(engine,explicit):
     import io
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
     from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
     from data_agent.agent.publication.contracts import ContractError
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
@@ -1694,7 +1694,7 @@ def test_actual_allowed_input_cannot_reenter_analysis_through_either_loaded_fall
         reference=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),'A.csv')},
             content_type='multipart/form-data').get_json()
     tickets=bind_uploads_to_session(loop.session_id,[reference])
-    ingest_bound_uploads(loop,tickets)
+    stage_bound_uploads(loop,tickets)
     root=native_operation_request(loop,'请将A.csv加载为shadow；报告shadow原记录数；不要统计A。',
         ['load_data','start_analysis'])
     receipt,loaded=native_tool_receipt(loop,'automatic','load_data',
@@ -1721,7 +1721,7 @@ def test_actual_allowed_input_cannot_reenter_analysis_through_either_loaded_fall
 def test_actual_upload_origins_and_complete_request_constrain_proposed_source_quotes(engine,name,ban,allowed,explicit):
     import io
     from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,ingest_bound_uploads
+    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
     from data_agent.tools.data_io import load_data
     from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
     from tests.support.publication_runtime import native_operation_request
@@ -1730,7 +1730,7 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
         references=[http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),filename)},
             content_type='multipart/form-data').get_json() for filename in ['A.csv','B.csv']]
     tickets=bind_uploads_to_session(loop.session_id,references)
-    ingest_bound_uploads(loop,tickets)
+    stage_bound_uploads(loop,tickets)
     # Real older workspace objects, from the same actual immutable upload;
     # no identity metadata or receipt is fabricated to create the aliases.
     for alias in ['A.csv','shadow']:

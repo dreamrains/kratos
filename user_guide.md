@@ -24,7 +24,7 @@
 - 统计分析（A/B 测试、因果推断、归因分析）
 - 机器学习（回归、分类、预测、特征重要性分析）
 - 数据可视化（折线图、柱状图、散点图、热力图等）
-- 任务管理与多阶段分析流程
+- 同一主循环中的咨询、真实分析、竞争解释和准确续问，普通计算无需任务图
 
 ---
 
@@ -282,17 +282,15 @@ AI 会综合运用相关性分析、归因分析、特征重要性等方法，�
 | `MODEL_ID` | `gpt-4o` | LLM 模型标识 |
 | `API_BASE` | 无 | API 地址 |
 | `API_KEY` | 无 | API 密钥 |
-| `PROJECT_DIR` | `./project` | 项目数据目录 |
+| `WORKSPACE_DIR` | `./workspace` | 数据工作区；会话和项目保持独立命名空间 |
 | `SESSIONS_DIR` | `./sessions` | 会话存储目录 |
-| `MAX_TOKENS` | `8000` | 单次回复最大 token 数 |
-| `TOKEN_THRESHOLD` | `100000` | 上下文压缩阈值 |
+| `MAX_TOKENS` | 无 | 可选输出上限；省略时由Provider管理，仍受已配置模型容量和运行预算约束 |
+| `TOKEN_THRESHOLD` | `200000` | 上下文压缩阈值；完整请求仍核模型容量 |
 | `SIGNIFICANCE_LEVEL` | `0.05` | 统计显著性水平 |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
 | `DATA_AGENT_WEB_HOST` | `127.0.0.1` | Web 服务监听地址 |
 | `DATA_AGENT_WEB_PORT` | `5001` | Web 服务端口 |
 | `DATA_AGENT_NO_BROWSER` | 无 | 设置为 `1` 禁止自动打开浏览器 |
-| `MCP_ENABLED` | `True` | 是否启用 MCP 工具 |
-| `SKILL_AUTO_DISCOVER` | `True` | 是否自动发现技能模板 |
 
 ---
 
@@ -362,13 +360,9 @@ pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 ## 高级功能
 
-### MCP 工具扩展
+### 静态分析方法材料
 
-可通过 MCP（Model Context Protocol）连接外部工具服务。在 `project/mcp_servers.yaml` 中配置 MCP 服务器。
-
-### 技能模板
-
-项目支持分析技能模板，放置在 `~/.data-agent/skills/`（全局）或 `project/skills/`（项目级）。技能会根据用户意图自动激活。
+`list_skills` 只读 `src/data_agent/skills/materials/` 中受版本控制的方法目录，提供原文件及SHA。材料按问题需要读取，不自动激活、不要求固定工具顺序，也不授予文件读取或计算权限。
 
 ### 领域知识
 
@@ -381,5 +375,5 @@ pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple
 ### 项目管理
 
 - **项目**：用于归类分析会话，每个项目可以有独立的领域知识
-- **会话**：一次完整的分析对话，支持跨项目移动
-- 在侧边栏创建项目，将相关会话归入同一项目进行管理
+- **会话**：一次持续的分析对话，新建时选择所属空间，既有会话归属保持稳定
+- 在侧边栏新建或选择空间，再创建相关会话；来源、版本、历史和权限保持各自命名空间

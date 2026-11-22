@@ -171,7 +171,7 @@ def validate_catalog_binding(value, session_id):
     if any(not isinstance(v,str) for k,v in raw.items() if k not in {"allowed_datasets"}):
         raise ContractError("catalog_scope","目录授权范围类型无效。")
     scope=WorkspaceScopeSnapshot(**raw)
-    if value["session_id"]!=session_id or raw["session_id"]!=session_id or scope.phase not in {"legacy","execution"} or scope.fingerprint!=value["scope_fingerprint"]:
+    if value["session_id"]!=session_id or raw["session_id"]!=session_id or scope.phase not in {"idle","execution"} or scope.fingerprint!=value["scope_fingerprint"]:
         raise ContractError("catalog_scope","目录会话或授权范围摘要不一致。")
     _require_digest(value['snapshot_sha256'], 'catalog_digest', '目录快照摘要无效。')
     return scope

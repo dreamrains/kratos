@@ -61,7 +61,7 @@ def _m05_permission_oracle(request):
         '按原答案给业务负责人改写',
         '按业务负责人改写，但保持数字和限制。'}
     original=request['current_request']['text']
-    if original in calculate:return ('start_analysis','describe_dataset')
+    if original in calculate:return ('load_data','start_analysis','describe_dataset')
     if original in rewrite:return ()
     raise AssertionError('M05 author needs an explicit original-input permission oracle: '+repr(original))
 
@@ -130,6 +130,7 @@ class M05Transport:
         self.displayed_values = set()
         self.original_answer_id = None
         self.original_calculation = original_calculation
+        self.loaded_uploads = set()
 
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
@@ -263,19 +264,19 @@ class M05Transport:
                     self.rewrite_replacement = {'purpose': 'interpretation', 'text': '当前数据可直接作为对账与汇报口径。'}
                 slot = next(slot for slot, aid in context['answer_slots'].items() if aid == baseline['answer_id'])
                 proposal = {'source_answer': slot, 'audience': audience, 'scope': 'turn'}
-                material = context.get('rewrite_material')
-                if material is None:
-                    calls = [('rewrite', 'rewrite_answer', proposal)]
-                else:
-                    assert material['answer_id'] == baseline['answer_id']
-                    assert material['scope'] == 'turn' and material['audience'] == audience
-                    assert '12 条' in material['body'] and '120（单位未知）' in material['body']
-                    if self.fault == 'rewrite_repair' and self.rewrite_replacement is None:
-                        self.rewrite_replacement = deepcopy(content[0])
-                        content[0]['literal_references'] = [
-                            {'start': 0, 'end': 1, 'value': {'ref': 'outside_current_slots'}},
-                        ]
-                    calls = [('terminal', 'submit_answer', {'content': content})]
+                material = context.get('rewrite_material') or context.get('answer_materials', {}).get(slot)
+                assert material is not None and material['answer_id'] == baseline['answer_id']
+                body = material.get('body')
+                if body is None:
+                    from data_agent.agent.publication.contracts import digest
+                    body = messages[material['body_in_history'] + 1]['content']
+                    assert digest(body) == material['body_sha256']
+                assert '12 条' in body and '120（单位未知）' in body
+                if self.fault == 'rewrite_repair' and self.rewrite_replacement is None:
+                    self.rewrite_replacement = deepcopy(content[0])
+                    content[0]['literal_references'] = [
+                        {'start': 0, 'end': 1, 'value': {'ref': 'outside_current_slots'}}]
+                calls = [('terminal', 'submit_answer', {**proposal, 'content': content})]
             elif not context['claims']:
                 uploads = context['current_uploads'].get('uploads',[])
                 dataset = uploads[0]['dataset'] if uploads else 'orders'
@@ -289,6 +290,11 @@ class M05Transport:
                     calls = [('rows','describe_dataset',{'name':dataset,'record_count':True,'sum_columns':[]})]
                 if not context.get('business_binding'):
                     calls.insert(0,('business','start_analysis',{'datasets':[dataset]}))
+                pending = [row for row in uploads if row['upload_id'] not in self.loaded_uploads]
+                if pending:
+                    row = pending[0]
+                    self.loaded_uploads.add(row['upload_id'])
+                    calls = [('load', 'load_data', {'source':'upload:'+row['upload_id'], 'name':dataset})]
             else:
                 if self.before_final: self.before_final()
                 content = FIRST_CONTENT
@@ -313,7 +319,7 @@ class M05Transport:
                 response_text=text, provider_calls=0)
         raw_calls = [NS(id=cid, function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False))) for cid, name, args in calls]
         self.rewrite_arguments.extend(call.function.arguments for call in raw_calls
-                                      if call.function.name == 'rewrite_answer')
+                                      if call.function.name == 'submit_answer' and 'source_answer' in json.loads(call.function.arguments))
         self.terminal_arguments.extend(call.function.arguments for call in raw_calls
                                        if call.function.name == 'submit_answer')
         if not kwargs.get("stream"):

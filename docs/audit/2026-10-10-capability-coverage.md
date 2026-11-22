@@ -5,22 +5,22 @@
 
 ## 已批准的外围范围变更（2026-11-22）
 
-依据用户“外围具体删除按照你的建议实施”的明确授权，以下是目标范围，均**待新会话实施**。与下方原 77 行的原合同／历史证据分开，不能把文档批准标成生产已删除或测试通过。完整删除闭包与测试迁移见[核心设计 §6–7](../superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md#6-已批准的外围删除与保留范围)，实施顺序只归唯一计划。
+依据用户“外围具体删除按照你的建议实施”的明确授权，以下是目标范围，实施和验证均在唯一计划逐项记录。与下方原 77 行的原合同／历史证据分开，不能把文档批准标成生产已删除或测试通过。完整删除闭包与测试迁移见[核心设计 §6–7](../superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md#6-已批准的外围删除与保留范围)，实施顺序只归唯一计划。
 
 | 原条目／关联功能 | 目标状态 | 影响与替代 |
 | --- | --- | --- |
-| task_create、task_get、task_list、task_update | 批准退出，待实施 | 通用待办及任务 CRUD／依赖／运行持久读写／API／UI／CLI 一起删除；RunStates／事件显示运行，真实证据／AA 结算交付，答复可给分析方案 |
-| add_mcp_server、enable_mcp_server、disable_mcp_server、delete_mcp_server、list_mcp_servers、call_mcp_tool | 批准退出，待实施 | 同删 MCP 配置／目录／连接／动态 schema／注册／通用外部调用及管理；核心文件、SQL 和本地分析保留，不保禁用兼容链 |
-| load_skill、unload_skill、enable_skill、disable_skill、delete_skill，及安装管理 | 批准退出，待实施 | 退出动态生命周期、全局配置及会话 loaded 状态；受控静态方法材料、目录和必要按需读取保留 |
-| create_knowledge_item、update_project_rules，及知识更新／删除／弃用／恢复／经验确认写入 API／UI | 批准退出，待实施 | 删除产品内资料管理；保必要参考／规则只读检索，维护由版本控制或受控运维承担，不删除共享证据索引 |
-| create_memory_candidate、list_memory_candidates、extract_memory_candidates、confirm_memory，及晋升／自动注入／管理 | 批准退出，待实施 | 删除自动长期记忆运行链；保连续聊天、精确历史／压缩、显式当前偏好和真实确认；旧记忆只作存档 |
-| write_file、edit_file | 批准退出，待实施 | 不提供任意文件写入／编辑助手；真实分析工具、图表和受控导出承担必要产物，不保旧参数转发 |
-| export_output | 批准退出，待实施 | 当前实现仅把 data 转发给 export_data；调用者直接迁移，CSV／Excel／JSON 全格式及字节／回滚边界保留；报告导出独立保留 |
-| list_skills | 批准收敛，待实施 | 只读受版本控制的静态方法目录；删除动态 enable／loaded／会话加载效果及对应元信息字段 |
-| read_file、list_files | 批准收敛，待实施 | 仅当前有权的选定来源／原件／受控产物／静态材料读取及目录；保分页、原件 SHA、边界与真实权限，删除任意路径助手和递归扫描 |
-| search_knowledge、retrieve_knowledge_context、show_project_rules | 保留并迁消费者，待实施 | 只读参考／规则与证据定位；移除自动长期记忆候选／晋升／注入依赖，检索不授计算事实权威 |
-| 项目／对象管理（关联 UI／API／CLI，不另增原 77 行） | 批准收敛，待实施 | 保最小空间新建／列表／选择／会话分组和命名空间隔离；删项目重命名／删除、已有会话搬迁／解绑及独立管理面板，不删业务目标／来源对象属主 |
-| 只读 catalog 元信息（关联交付合同） | 批准收敛，待实施 | 保有权文件 contents／entries、datasets／transform_history、静态方法目录；删 mcp_servers／mcp_health 与动态 Skills 状态的生产／合同／消费者，不留空表兼容 |
+| task_create、task_get、task_list、task_update | 批准退出；实施／验证见唯一计划 | 通用待办及任务 CRUD／依赖／运行持久读写／API／UI／CLI 一起删除；RunStates／事件显示运行，真实证据／AA 结算交付，答复可给分析方案 |
+| add_mcp_server、enable_mcp_server、disable_mcp_server、delete_mcp_server、list_mcp_servers、call_mcp_tool | 批准退出；实施／验证见唯一计划 | 同删 MCP 配置／目录／连接／动态 schema／注册／通用外部调用及管理；核心文件、SQL 和本地分析保留，不保禁用兼容链 |
+| load_skill、unload_skill、enable_skill、disable_skill、delete_skill，及安装管理 | 批准退出；实施／验证见唯一计划 | 退出动态生命周期、全局配置及会话 loaded 状态；受控静态方法材料、目录和必要按需读取保留 |
+| create_knowledge_item、update_project_rules，及知识更新／删除／弃用／恢复／经验确认写入 API／UI | 批准退出；实施／验证见唯一计划 | 删除产品内资料管理；保必要参考／规则只读检索，维护由版本控制或受控运维承担，不删除共享证据索引 |
+| create_memory_candidate、list_memory_candidates、extract_memory_candidates、confirm_memory，及晋升／自动注入／管理 | 批准退出；实施／验证见唯一计划 | 删除自动长期记忆运行链；保连续聊天、精确历史／压缩、显式当前偏好和真实确认；旧记忆只作存档 |
+| write_file、edit_file | 批准退出；实施／验证见唯一计划 | 不提供任意文件写入／编辑助手；真实分析工具、图表和受控导出承担必要产物，不保旧参数转发 |
+| export_output | 批准退出；实施／验证见唯一计划 | 当前实现仅把 data 转发给 export_data；调用者直接迁移，CSV／Excel／JSON 全格式及字节／回滚边界保留；报告导出独立保留 |
+| list_skills | 批准收敛；实施／验证见唯一计划 | 只读受版本控制的静态方法目录；删除动态 enable／loaded／会话加载效果及对应元信息字段 |
+| read_file、list_files | 批准收敛；实施／验证见唯一计划 | 仅当前有权的选定来源／原件／受控产物／静态材料读取及目录；保分页、原件 SHA、边界与真实权限，删除任意路径助手和递归扫描 |
+| search_knowledge、retrieve_knowledge_context、show_project_rules | 保留并迁消费者；实施／验证见唯一计划 | 只读参考／规则与证据定位；移除自动长期记忆候选／晋升／注入依赖，检索不授计算事实权威 |
+| 项目／对象管理（关联 UI／API／CLI，不另增原 77 行） | 批准收敛；实施／验证见唯一计划 | 保最小空间新建／列表／选择／会话分组和命名空间隔离；删项目重命名／删除、已有会话搬迁／解绑及独立管理面板，不删业务目标／来源对象属主 |
+| 只读 catalog 元信息（关联交付合同） | 批准收敛；实施／验证见唯一计划 | 保有权文件 contents／entries、datasets／transform_history、静态方法目录；删 mcp_servers／mcp_health 与动态 Skills 状态的生产／合同／消费者，不留空表兼容 |
 
 表中涉及 24 个原入口的产品退出，其原行／模式／方法说明和历史原件仍原样保留。剩余条目不按简单减法认定已验：退休公开名字、合并入口、模式与核心行为仍需真实消费者和独立见证。测试中只为已退出产品存在的断言可随功能删除；支撑核心来源／权限／原子存储／证据／历史／导出的共享断言先迁再删，不为保绿恢复退休接口。
 

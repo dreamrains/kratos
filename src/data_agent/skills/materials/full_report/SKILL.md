@@ -1,31 +1,21 @@
 ---
 name: full_report
-description: "完整分析报告模板 — 7 阶段全自动分析流程"
-version: "1.0"
+description: "完整分析报告的可选方法与交付参考"
+version: "1.1"
 trigger_keywords: "报告,完整分析,全面分析,出报告,全量分析"
-tools_required:
-  - describe_dataset
-  - detect_data_quality
-  - assess_readiness
-  - clean_data
-  - analyze_time_series
-  - correlation_analysis
-  - distribution_analysis
-  - attribution_analysis
-  - segmentation_analysis
-  - record_evidence_record
-  - create_chart
 ---
 
 # 完整分析报告模板
 
-## 分析阶段
+只按原问及真实数据需要选用以下方法。材料不授予读取、计算或写入权限；简单统计无需完整报告或假设流程。
+
+## 可选分析方法
 
 ### 阶段 1：数据探索与质量评估
 - describe_dataset：理解表结构、字段类型、数据量
 - detect_data_quality：缺失值、异常值、重复记录检测
 - assess_readiness：数据就绪度综合评估，识别阻塞和警告项
-- 如果 assess_readiness 发现 Block 级问题，必须用 ask_user_question 向用户确认后再继续
+- 方法前提不满足时明确限制；仅会改变业务结果且仍未确定的口径沿原确认卡处理，独立结果继续交付。
 
 ### 阶段 2：趋势与分布分析
 - analyze_time_series：关键指标的趋势、季节性、突变点
@@ -43,6 +33,6 @@ tools_required:
 
 ## 注意事项
 - 按原问所需组织分析；普通计算不创建任务图或强制登记。
-- 如果某工具报错，尝试用替代方法或 ask_user_question 请求指导
-- 分析过程中发现的洞察需要遵循多假设竞争规则
-- 核心指标、核心结论必须尽量包含专业统计学说明，例如 sample_size、calculation_method、significance、correlation、confidence_interval
+- 技术错误按真实工具合同在已许可范围修正参数；缺数据、方法不适用、取消或预算停止准确披露，不为技术修正要求业务确认。
+- 用户要求竞争解释或问题需要原因诊断时，保完整候选、区分性检验、真实支持与反证、限制及下一步；未执行不称已检验。
+- 随真实结果提供相关方法、有效及排除样本、窗口、分母和局限；仅实际算法产生且适用时提供显著性、相关性或区间。
