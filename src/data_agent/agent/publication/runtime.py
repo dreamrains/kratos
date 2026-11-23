@@ -562,11 +562,12 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state):
     evidence = {row['id'] for key in ('claims','artifacts','effects') for row in current.get(key, ())}
     retained = []
     for part in accepted_render_rows(answer, {'text', 'hypothesis'}, visible=True):
-        if part.get('semantic_reviewed') is not True or part.get('inline_claim_refs'):
+        if part.get('semantic_reviewed') is not True:
             continue
         requirements = set(part['requirement_ids'])
         mechanical = part.get('mechanical_sources', {})
-        refs = (set(part.get('claim_refs', ())) | set(part.get('semantic_sources', ()))
+        refs = (set(part.get('claim_refs', ())) | set(part.get('inline_claim_refs', ()))
+                | set(part.get('semantic_sources', ()))
                 | set(mechanical.get('claims', ())) | set(mechanical.get('requirements', ())))
         scope = projected.keys() if part.get('segment_sources_only') is True else unchanged
         if part['kind']=='hypothesis':

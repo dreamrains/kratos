@@ -1018,6 +1018,125 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
     assert '提交前部分产物失效' in answer['body']
 
 
+@pytest.mark.parametrize('fault', ['optional_chart', 'inline_source'])
+def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_path, monkeypatch, fault):
+    import pandas as pd
+    import data_agent.agent.publication.runtime as runtime
+    from contextvars import Context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
+    from data_agent.llm.client import Response
+    from plotly.graph_objects import Figure
+    from tests.support.publication_inputs import persist_original_data, read_original_frame
+    from tests.support.source_units import external_source_write
+    from tests.test_native_business_contracts import seed
+
+    loop, cfg = engine
+    persist_original_data(loop, 'peers', pd.DataFrame({'amount':[2, 4, 6]}))
+    seed(loop)
+    original_orders = read_original_frame(loop, 'orders')
+    prompt = '报告orders和peers各自记录数，绘制orders原值图；解释orders记录数仅限当前观测，不证明因果。'
+    text = 'orders当前记录数为12；这里只解释当前观测，不证明因果。'
+
+    class Main(ReceiptAuthor):
+        def chat(self, messages, system='', **kwargs):
+            if '</accepted_answer_contract>\n' in system:
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                rows = [row for row in view['product_slots'].values()
+                        if row.get('target', {}).get('statistic')=='rows'
+                        and row.get('target', {}).get('dataset')=='orders']
+                if rows and self.actions and self.actions[0][0]=='create_chart':
+                    self.actions[0][1]['evidence_ids'] = rows[0]['ref']
+            response = super().chat(messages, system=system, **kwargs)
+            for call in response.tool_calls:
+                if call.name != 'submit_answer':
+                    continue
+                row, = rows
+                ref, = [key for key, item in _current_answer_references(view).items()
+                        if item.get('claim_id')==row['ref'] and item.get('path')==[] and item['kind']=='quantity']
+                call.arguments['content'] = [{'purpose':'interpretation', 'runs':[
+                    {'text':'orders当前记录数为'}, {'ref':ref},
+                    {'text':'；这里只解释当前观测，不证明因果。'}]}]
+            return response
+
+    class Review(RemainingReview):
+        def chat(self, messages, system='', **kwargs):
+            response = super().chat(messages, system=system, **kwargs)
+            if system == INSTRUCTIONS:
+                result = json.loads(response.text)
+                for slot, part in self.wire[-1]['parts'].items():
+                    if part['kind']=='text':
+                        assert part['text']==text and part['sources']
+                        result['decisions'][slot]['segment_sources_only'] = True
+                return Response(text=json.dumps(result, ensure_ascii=False))
+            return response
+
+    main = Main([('start_analysis', {'datasets':['orders','peers']}),
+        ('describe_dataset', {'name':'orders','record_count':True}),
+        ('describe_dataset', {'name':'peers','record_count':True}),
+        ('create_chart', {'data':'orders','chart_type':'line','x_col':'day','y_col':'amount',
+                          'purpose':'evidence','scale_mode':'raw','title':'current orders'})],
+        lambda row: row['kind']=='artifact' or row.get('target',{}).get('statistic')=='rows')
+    main.batch_actions = False
+    reviewer = Review(originals=[prompt], texts=[text])
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    declare_review_original(loop, original=prompt)
+    monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('Optional PNG')))
+    original_commit = runtime._commit
+    before = []
+
+    def change_actual_product(target, message, body):
+        candidate = deepcopy(target._accepted_answer)
+        assert not before and text in body
+        part, = [p for p in candidate['render_trace'] if p['kind']=='text' and p['disposition']=='accepted']
+        assert part['semantic_reviewed'] and part['inline_claim_refs'] and part['segment_sources_only']
+        assert all(r['status']=='answered' for r in candidate['requirement_outcomes'])
+        before.append(candidate)
+        if fault == 'optional_chart':
+            artifact, = candidate['artifact_refs']
+            path = cfg.sessions_resolved / target.session_id / artifact['path']
+            raw = path.read_bytes()
+            assert artifact['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+            (tmp_path/'chart-before-fault.html').write_bytes(raw)
+            path.write_bytes(raw+b'\n<!-- actual late fault -->')
+        else:
+            identity = candidate['source_snapshot']['data_identities']['orders']
+            assert target.context.workspace._receipt_identity_matches('orders', identity)
+            external_source_write(target, 'orders', original_orders.iloc[:-1])
+            assert not target.context.workspace._receipt_identity_matches('orders', identity)
+        return original_commit(target, message, body)
+
+    monkeypatch.setattr(runtime, '_commit', change_actual_product)
+    result = loop.run_turn_structured(prompt)
+    reference, = loop.context.analysis_state.accepted_answers
+    answer = read_answer(loop.session_id, reference)
+    assert len(before)==len(reviewer.wire)==1, (result, main.errors)
+    assert answer['audit_status']=='unavailable' and not answer['artifact_refs']
+    assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
+    retained = [p for p in answer['render_trace'] if p['kind']=='text' and p['disposition']=='accepted']
+    assert bool(retained) is (fault=='optional_chart')
+    assert (text in answer['body']) is (fault=='optional_chart')
+    if retained:
+        part, = retained
+        assert part['rendered_text']==text and part['semantic_reviewed'] and part['inline_claim_refs']
+        for inline in [p for p in answer['render_trace'] if p.get('inline')]:
+            assert answer['body'][inline['start']:inline['end']]==inline['rendered_text']=='12'
+            assert inline['ref'] in part['inline_claim_refs']
+    products = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
+    assert any(c['value']==3 and c['scope']['dataset']=='peers' for c in products)
+    assert any(c['value']==12 and c['scope']['dataset']=='orders' for c in products) is (fault=='optional_chart')
+    raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
+    assert Context().run(lambda: read_answer(loop.session_id, reference))==answer
+    from data_agent.tools.report import export_session_history
+    exported = Context().run(lambda: export_session_history(loop.session_id, format='markdown'))
+    assert 'error' not in exported, exported
+    markdown = (cfg.sessions_resolved.parent / exported['artifact_path']).read_text(encoding='utf-8')
+    assert answer['body'] in markdown and answer['answer_id'] in markdown
+    if fault == 'optional_chart':
+        assert '### current orders' not in markdown
+    assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()==raw
+
+
 def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_identity(engine, monkeypatch):
     from tests.test_s5_typed_terminal import _submission
     from data_agent.agent.publication.contracts import ContractError

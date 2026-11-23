@@ -148,6 +148,8 @@ def test_chart_exports_keep_values_and_status_without_internal_metadata(tmp_path
                     "evidence_ids": [], "static_image": {"status": "failed"}}
         (charts / "observed.json").write_text(json.dumps(metadata), encoding="utf-8")
         (charts / "observed.html").write_text("chart", encoding="utf-8")
+        from data_agent.session.history import register_artifact
+        register_artifact('export_projection', 'sessions/export_projection/charts/observed.html', 'chart', 'Observed values')
         entry = _validated_chart_entries("export_projection")[0]
         for body in (entry["markdown"], entry["html"]):
             assert "sales" in body and "v_current" in body and "探索图" in body

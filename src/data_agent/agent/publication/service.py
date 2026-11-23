@@ -604,6 +604,28 @@ class PublicationService:
             if 'obligation_checks' in decision:
                 renderer.trace[-1]['obligation_checks']=deepcopy(decision['obligation_checks'])
         inline_delivered = {}
+
+        def add_inline_products(parent, bindings, eligible):
+            """Locate the same bound quantities in new or retained exact text."""
+            parent['host_bindings'] = deepcopy(bindings)
+            inline_refs = {}
+            for binding in bindings:
+                if parent['start'] is None:
+                    continue
+                span = binding['source']
+                for cid in selected_inline_claim_refs([binding]):
+                    owners = eligible.get(cid)
+                    if not owners:
+                        continue
+                    inline_refs[cid] = None
+                    inline_delivered.setdefault(cid, set()).update(owners)
+                    renderer.trace.append({'part_id':parent['part_id']+':inline:'+str(span['start']),
+                        'kind':'claim','ref':cid,'requirement_ids':owners,'disposition':'accepted','reason':'',
+                        'start':parent['start']+span['start'],'end':parent['start']+span['end'],
+                        'rendered_text':binding['literal'],'inline':True,'host_binding':deepcopy(binding)})
+            parent['inline_claim_refs'] = list(inline_refs)
+            published['claim'].update(inline_refs)
+
         for node in nodes:
             pid,kind,rids = node["part_id"],node["kind"],node["requirement_ids"]
             rids = selected_nodes.get(pid, rids)
@@ -645,25 +667,10 @@ class PublicationService:
                 origin = add_text(renderer, node, value=value, reason=reason, disposition=disposition,
                                   reviewed=disposition == 'accepted' and reviewed.get('disposition') == 'accept')
                 parent_trace=renderer.trace[-1]
-                parent_trace['host_bindings'] = deepcopy(node.get('host_bindings', []))
-                inline_refs = {}
                 if 'prior_answer_id' in node:
                     parent_trace.update(prior_answer_id=node['prior_answer_id'], prior_part_id=node['prior_part_id'])
-                for binding in node.get('host_bindings', []) if disposition=='accepted' else []:
-                    if parent_trace['start'] is None:continue
-                    span=binding['source']
-                    for cid in selected_inline_claim_refs([binding]):
-                        owners = part_inline_owners[pid].get(cid)
-                        if not owners:
-                            continue
-                        inline_refs[cid] = None
-                        inline_delivered.setdefault(cid, set()).update(owners)
-                        renderer.trace.append({'part_id':pid+':inline:'+str(span['start']),
-                            'kind':'claim','ref':cid,'requirement_ids':owners,'disposition':'accepted','reason':'',
-                            'start':parent_trace['start']+span['start'],'end':parent_trace['start']+span['end'],
-                            'rendered_text':binding['literal'],'inline':True,'host_binding':deepcopy(binding)})
-                parent_trace['inline_claim_refs'] = list(inline_refs)
-                published['claim'].update(inline_refs)
+                add_inline_products(parent_trace, node.get('host_bindings', []),
+                                    part_inline_owners[pid] if disposition=='accepted' else {})
                 if origin is not None:
                     parent_trace['text_origin'] = {key: value for key, value in origin.items() if key != 'text'}
                 if disposition == 'accepted' and 'correction' in reviewed:
@@ -714,6 +721,10 @@ class PublicationService:
                 ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
                  'segment_sources_only','relation','evidence_refs','limitations','delivery_ids')
                 if key in part})
+            if part['kind'] == 'text':
+                eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]
+                            for cid, rids in admit_inline(owners).items()}
+                add_inline_products(renderer.trace[-1], part.get('host_bindings', []), eligible)
             for rid in owners:
                 delivered_purposes[rid].add(part['purpose'])
         # Host facts remain deliverable even when the model omits or corrupts

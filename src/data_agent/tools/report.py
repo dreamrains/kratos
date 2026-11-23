@@ -251,13 +251,21 @@ def _export_pdf_from_html(session_id: str, html_artifact_path: str, title: str) 
 
 
 def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = None, *, render_instances: bool = False) -> list[dict[str, Any]]:
-    from data_agent.session.history import session_charts_dir
+    from data_agent.session.history import list_artifacts, session_charts_dir
+    from data_agent.agent.publication.facts import artifact_identity_matches
 
     charts_dir = session_charts_dir(session_id)
+    registered = list_artifacts(session_id)
     entries: list[dict[str, Any]] = []
     for meta_path in sorted(charts_dir.glob("*.json")):
         own_path = f"sessions/{session_id}/charts/{meta_path.stem}.html"
         if chart_paths is not None and own_path not in chart_paths:
+            continue
+        # A figure in metadata cannot resurrect a changed or unregistered HTML
+        # original, including as a supplemental chart after commit recovery.
+        if not any(row.get('type') == 'chart' and row.get('path') == own_path
+                   and artifact_identity_matches(session_id, dict(row, session_id=session_id))
+                   for row in registered):
             continue
         if not meta_path.resolve().is_relative_to(charts_dir.resolve()):
             continue
