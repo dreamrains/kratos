@@ -9,56 +9,55 @@ import pandas as pd
 import pytest
 
 from tests.support.real_data_manifest import (
-    REFERENCE_DATA_AVAILABLE,
-    REFERENCE_DATA_DIR,
     reference_data_path,
 )
 
 import data_agent.config as config_module
-from data_agent.agent.context import AgentContext, reset_current_context, set_current_context
+from data_agent.agent.context import use_agent_context
+from data_agent.agent.loop import AgentLoop
+from tests.support.publication_inputs import load_original_input,read_original_frame
+from tests.support.publication_runtime import native_operation_request,native_method_call,native_tool_receipt
 from data_agent.config import AgentConfig
-from data_agent.session.workspace import Workspace, workspace
+from data_agent.session.workspace import Workspace
 
 
-TEST_DOC_DIR = REFERENCE_DATA_DIR
 
 
 @pytest.fixture
 def audit_env(tmp_path: Path, monkeypatch):
     cfg = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
     monkeypatch.setattr(config_module, "_config", cfg)
-    ctx = AgentContext(session_id="system_audit", workspace=Workspace(), project_name="system-audit")
-    token = set_current_context(ctx)
-    try:
-        yield cfg, ctx
-    finally:
-        reset_current_context(token)
+    from data_agent.tools import discover_tools
+    discover_tools()
+    loop=AgentLoop(client=object(),session_id='system_audit',project_name='system-audit')
+    loop.context.workspace=Workspace()
+    with use_agent_context(loop.context):yield cfg,loop
 
 
 def _skip_if_missing(path: Path) -> None:
-    if not path.exists():
-        pytest.skip(f"{path} not found")
+    if not path.is_file():pytest.skip(f'缺必要原件：{path.name}；不计通过')
 
 
 def _load_json_tool_result(raw: str) -> dict:
-    assert not raw.startswith("Error:"), raw
+    from data_agent.tools.registry import ToolResult
+    if isinstance(raw,ToolResult):
+        assert not raw.is_error,raw.summary
+        if raw.data is not None:return raw.data
+        raw=raw.summary
+    assert not raw.startswith('Error:'),raw
     return json.loads(raw)
 
 
-@pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
 def test_game_purchase_analysis_outputs_reproducible_metric_quality(audit_env):
     """Real game revenue analysis should expose reproducible metric relationships."""
-    data_file = TEST_DOC_DIR / "游戏A内购数据.xlsx"
+    _,loop=audit_env
+    data_file = reference_data_path("game_a_in_app_purchase")
     _skip_if_missing(data_file)
 
-    from data_agent.tools.data_io import load_data
-    from data_agent.tools.data_understand import describe_dataset
-    from data_agent.tools.eda import analyze_time_series, correlation_analysis
 
-    load_result = load_data(str(data_file.resolve()), name="game_purchase")
-    assert "Error" not in load_result
-
-    df = workspace.get("game_purchase")
+    receipt,loaded=load_original_input(loop,data_file,'game_purchase')
+    assert receipt and loaded['status']=='loaded'
+    df = read_original_frame(loop,'game_purchase')
     assert df is not None
     required = {"日期", "活跃用户", "新增用户", "付费人数", "内购收入", "内购arpu", "内购arppu"}
     assert required <= set(df.columns)
@@ -68,17 +67,18 @@ def test_game_purchase_analysis_outputs_reproducible_metric_quality(audit_env):
     max_arpu_delta = (recomputed_arpu - valid["内购arpu"]).abs().max()
     assert max_arpu_delta < 0.002
 
-    described = _load_json_tool_result(describe_dataset("game_purchase"))
+    native_operation_request(loop,'描述game_purchase实际字段与记录数，分析日期／内购收入趋势及活跃、新增、付费人数、收入、ARPU／ARPPU相关，保真实范围和方法限制。',['describe_dataset','analyze_time_series','correlation_analysis'])
+    described = _load_json_tool_result(native_method_call(loop,'describe_dataset',"game_purchase"))
     assert described["shape"]["rows"] >= 200
     assert any(field["name"] == "内购收入" for field in described["fields"])
 
-    trend = _load_json_tool_result(analyze_time_series("game_purchase", date_col="日期", value_col="内购收入"))
+    trend = _load_json_tool_result(native_method_call(loop,'analyze_time_series',"game_purchase", date_col="日期", value_col="内购收入"))
     assert trend["data_points"] >= 200
     assert {"direction", "slope", "r_squared", "p_value", "significant"} <= set(trend["trend"])
     assert trend["suggested_next"]
 
     corr = _load_json_tool_result(
-        correlation_analysis(
+        native_method_call(loop,'correlation_analysis',
             "game_purchase",
             columns="活跃用户,新增用户,付费人数,内购收入,内购arpu,内购arppu",
         )
@@ -87,19 +87,16 @@ def test_game_purchase_analysis_outputs_reproducible_metric_quality(audit_env):
     assert "high_correlations" in corr
 
 
-@pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
 def test_retention_analysis_records_quality_limits_for_descriptive_claims(audit_env):
     """Retention findings should be traceable and avoid unqualified high confidence."""
-    data_file = TEST_DOC_DIR / "游戏B留存.xlsx"
+    _,loop=audit_env
+    data_file = reference_data_path("game_b_retention")
     _skip_if_missing(data_file)
 
-    from data_agent.tools.data_io import load_data
-    from data_agent.tools.analysis_flow import record_evidence_record
 
-    load_result = load_data(str(data_file.resolve()), name="game_retention")
-    assert "Error" not in load_result
-
-    df = workspace.get("game_retention")
+    receipt,loaded=load_original_input(loop,data_file,'game_retention')
+    assert receipt and loaded['status']=='loaded'
+    df=read_original_frame(loop,'game_retention')
     assert df is not None
     assert {"日新增", "1天后", "7天后"} <= set(df.columns)
 
@@ -124,7 +121,16 @@ def test_retention_analysis_records_quality_limits_for_descriptive_claims(audit_
         "calculation_method": "weighted retention by 日新增",
         "significance": "unknown",
     }
-    evidence = _load_json_tool_result(record_evidence_record(json.dumps(payload, ensure_ascii=False)))
+    native_operation_request(loop,'核game_retention实际记录数，再保存按日新增加权D1／D7的原研究注解；未执行检验，不把high或显著措辞当统计事实。',['describe_dataset','record_evidence_record'])
+    rid,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'game_retention'})
+    assert rid and actual['shape']['rows']==len(df)
+    rejected=_load_json_tool_result(native_method_call(loop,'record_evidence_record',json.dumps(payload,ensure_ascii=False)))
+    assert rejected['error_type']=='unbound_tool_receipt' and rejected['missing_tool_receipts']==['load_data']
+    evidence=_load_json_tool_result(native_method_call(loop,'record_evidence_record',json.dumps({**payload,'tool_calls':['describe_dataset']},ensure_ascii=False)))
+    saved=loop.context.analysis_state.evidence_records[-1]
+    assert saved['result_summary']==payload['result_summary'] and saved['confidence']=='high'
+    assert saved['tool_receipt_ids']==[rid] and saved['statistical_inference'] is False
+    assert not loop.context.analysis_state.accepted_answers
 
     assert not evidence.get("confidence_auto_downgraded")
     assert not evidence.get("calibration_warnings") and not evidence.get("auto_generated_limitations")
@@ -134,22 +140,20 @@ def test_retention_analysis_records_quality_limits_for_descriptive_claims(audit_
 
 
 
-@pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
 def test_savings_card_order_flow_analysis_has_joinable_user_level_evidence(audit_env):
     """Savings-card analysis should support user-level order/flow joins and repeat metrics."""
+    _,loop=audit_env
     order_file = reference_data_path("savings_card_orders")
     flow_file = reference_data_path("savings_card_user_payments")
     _skip_if_missing(order_file)
     _skip_if_missing(flow_file)
 
-    from data_agent.tools.data_io import load_data
-    from data_agent.tools.data_understand import assess_readiness
 
-    assert "Error" not in load_data(str(order_file.resolve()), name="card_orders")
-    assert "Error" not in load_data(str(flow_file.resolve()), name="recent_flow")
-
-    orders = workspace.get("card_orders")
-    flow = workspace.get("recent_flow")
+    for path,name in ((order_file,'card_orders'),(flow_file,'recent_flow')):
+        receipt,loaded=load_original_input(loop,path,name)
+        assert receipt and loaded['status']=='loaded'
+    orders=read_original_frame(loop,'card_orders')
+    flow=read_original_frame(loop,'recent_flow')
     assert orders is not None and flow is not None
     assert {"user_id", "商品名称", "售价", "支付时间", "创建时间"} <= set(orders.columns)
     assert {"user_id", "下单金额", "实收金额", "支付时间", "创角时间"} <= set(flow.columns)
@@ -166,7 +170,8 @@ def test_savings_card_order_flow_analysis_has_joinable_user_level_evidence(audit
     total_paid = float(orders["售价"].sum())
     assert total_paid > 0
 
-    readiness = _load_json_tool_result(assess_readiness("card_orders", intent="分析省钱卡订单收入和复购"))
+    native_operation_request(loop,'核card_orders对省钱卡订单收入与复购分析的实际数据前提；用户交集及复购率的独立计算保原范围，不把候选提示当已执行关联。',['assess_readiness'])
+    readiness=_load_json_tool_result(native_method_call(loop,'assess_readiness','card_orders',intent='分析省钱卡订单收入和复购'))
     assert readiness["dataset"] == "card_orders"
     assert readiness["rows"] == len(orders)
     assert readiness["cols"] == len(orders.columns)
@@ -175,7 +180,6 @@ def test_savings_card_order_flow_analysis_has_joinable_user_level_evidence(audit
     assert readiness["recommendations"]
 
 
-@pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
 def test_memory_and_retrieval_do_not_pollute_analysis_context_from_ordinary_real_data_session(audit_env):
     """Ordinary analysis sessions should index evidence but not create memory noise."""
     cfg, _ctx = audit_env

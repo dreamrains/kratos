@@ -2,8 +2,9 @@
 import json
 import pytest
 
-from data_agent.agent.context import AgentContext, use_agent_context
-from data_agent.session.workspace import Workspace
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt,native_method_call
 def _measurement(metric: str = "click_rate", value: float = 0.125, unit: str = "ratio") -> dict:
     return {
         "metric": metric,
@@ -46,14 +47,14 @@ def _canonical_evidence(
     return record
 
 
-def test_record_evidence_record_treats_null_measurements_as_legacy_evidence():
-    from data_agent.tools.analysis_flow import record_evidence_record
+def test_record_evidence_record_treats_null_measurements_as_legacy_evidence(engine):
 
-    ctx = AgentContext(
-        session_id="stage3c0b_null_measurements_legacy",
-        project_name=None,
-        workspace=Workspace(),
-    )
+    import pandas as pd
+    loop,_=engine
+    persist_original_data(loop,'banner',pd.DataFrame({'clicks':[1,2,3]}))
+    native_operation_request(loop,'只预览banner并保存原研究注释；null测量不补造统计详情或完成权。',['preview_data','record_evidence_record'])
+    receipt,actual=native_tool_receipt(loop,'registry','preview_data',{'name':'banner'})
+    assert receipt and not actual.get('error')
     legacy_evidence = {
         "claim": "Legacy evidence can carry an explicit null measurements field.",
         "dataset": "banner",
@@ -65,8 +66,12 @@ def test_record_evidence_record_treats_null_measurements_as_legacy_evidence():
         "measurements": None,
     }
 
-    with use_agent_context(ctx):
-        result = json.loads(record_evidence_record(json.dumps(legacy_evidence)))
+    rejected=json.loads(native_method_call(loop,'record_evidence_record',json.dumps(legacy_evidence)))
+    assert rejected['error_type']=='missing_tool_receipt' and not loop.context.analysis_state.evidence_records
+    result=json.loads(native_method_call(loop,'record_evidence_record',json.dumps({**legacy_evidence,'tool_calls':['preview_data']})))
+    record=loop.context.analysis_state.evidence_records[-1]
+    assert record['measurements'] is None and record['tool_receipt_ids']==[receipt]
+    assert record['statistical_inference'] is False and not loop.context.analysis_state.accepted_answers
 
     assert "error" not in result
     assert result["type"] == "evidence_record"
@@ -111,16 +116,25 @@ def test_empty_research_claim_rejected_by_its_own_field_contract():
     assert error and any(row['path']=='record_json.claim' for row in error['details'])
 
 
-def test_concise_measurements_remain_notes_and_retired_plan_fields_are_rejected():
-    from data_agent.tools.analysis_flow import record_evidence_record
+def test_concise_measurements_remain_notes_and_retired_plan_fields_are_rejected(engine):
 
-    ctx=AgentContext(session_id='concise_measurements_ordinary',workspace=Workspace())
+    import pandas as pd
+    loop,_=engine
+    persist_original_data(loop,'sales',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[5,10,15]}))
+    native_operation_request(loop,'分析sales原三条每日amount趋势，再保存slope=5的研究注释，不由测量注解自授正式事实。',['analyze_time_series','record_evidence_record'])
+    receipt,actual=native_tool_receipt(loop,'registry','analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})
+    assert receipt and actual['data_points']==3 and actual['trend']['slope']==pytest.approx(5)
     payload={'claim':'The observed series increased within the loaded window.','dataset':'sales',
         'method':'descriptive trend','tool_calls':[],'result_summary':'slope=5',
         'limitations':['three observations only'],'confidence':'low',
         'measurements':[{'metric':'slope','value':5,'unit':'amount/day'}]}
-    with use_agent_context(ctx):
-        result=json.loads(record_evidence_record(payload))
-        invalid=json.loads(record_evidence_record(dict(payload,plan_id='plan_current')))
+    rejected=json.loads(native_method_call(loop,'record_evidence_record',payload))
+    assert rejected['error_type']=='missing_tool_receipt' and not loop.context.analysis_state.evidence_records
+    payload={**payload,'tool_calls':['analyze_time_series']}
+    result=json.loads(native_method_call(loop,'record_evidence_record',payload))
+    invalid=json.loads(native_method_call(loop,'record_evidence_record',dict(payload,plan_id='plan_current')))
+    saved=loop.context.analysis_state.evidence_records[-1]
+    assert saved['claim']==payload['claim'] and saved['tool_receipt_ids']==[receipt]
+    assert saved['sample_size']==3 and not loop.context.analysis_state.accepted_answers
     assert 'error' not in result and result['type']=='evidence_record'
     assert invalid['error_type']=='invalid_evidence_arguments'
