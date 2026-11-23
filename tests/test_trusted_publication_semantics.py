@@ -13,6 +13,8 @@ import json
 
 import pandas as pd
 import pytest
+from tests.support.publication_inputs import persist_original_data, input_original_result
+from tests.support.source_units import external_source_write
 
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
@@ -119,7 +121,9 @@ def test_native_comparison_cannot_authorize_inconsistent_arithmetic_or_scope(eng
     if fault=="wrong_diff": result["metrics"]["amount"]["diff"]=999
     if fault=="wrong_pct": result["metrics"]["amount"]["change_pct"]=0.277
     if fault=="wrong_days": result["period_a"]["day_count"]=5
-    if fault=="old_version": loop.context.workspace.add("orders",pd.DataFrame({"amount":[9]}))
+    if fault=="old_version":
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[9]}))
+        assert not loop.context.workspace._receipt_identity_matches('orders',receipt['data_identities']['orders'])
     if fault=="wrong_dataset": receipt["arguments"]["name"]="other"
     if fault.startswith("wrong_") and fault!="wrong_dataset":
         path=cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]
@@ -133,7 +137,7 @@ def test_native_comparison_cannot_authorize_inconsistent_arithmetic_or_scope(eng
 def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(engine,fault):
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     loop,_=engine
-    if fault=="flat": loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[20]*12}))
+    if fault=="flat": persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[20]*12}))
     from tests.test_trusted_publication_runtime import request
     request(loop,"核当前描述假设",{'kind':'hypothesis','scope':{'datasets':['orders'],'metrics':['amount']}})
     rid,result=execute(loop,"analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"})
@@ -149,7 +153,9 @@ def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(e
         "verification_level":"verifiable","decision_rule":{"predicate":"changed","metrics":["amount"]}}]}
     record={"id":"ev1","business_requirement_id":business_id,"dataset":"orders","claim":"unrelated phrasing",
         "tool_receipt_ids":[rid],"result_bindings":[{"receipt_id":rid,"result_sha256":receipt["structured_result_sha256"],"data_identities":receipt["data_identities"]}]}
-    if fault=="old_version": loop.context.workspace.add("orders",pd.DataFrame({"amount":[20]*12}))
+    if fault=="old_version":
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[20]*12}))
+        assert not loop.context.workspace._receipt_identity_matches('orders',receipt['data_identities']['orders'])
     if fault=="causal": hypothesis_set["hypotheses"][0]["claim_type"]="causal"
     if fault=="fake_status": record["result_bindings"]=[]
     if fault=="wrong_metric": hypothesis_set["hypotheses"][0]["decision_rule"]["metrics"]=["cost"]
@@ -218,36 +224,42 @@ def test_targets_complete_original_question_without_minting_facts(engine):
 
 
 
-@pytest.mark.parametrize("fault", ["version", "dataset", "quantity", "window", "tampered", "python_scope"])
-def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope(engine, fault):
+@pytest.mark.parametrize("fault", ["version", "dataset", "quantity", "window", "tampered", "dispatch_original"])
+def test_explicit_adoption_never_grants_new_source_or_retrospective_execution_proof(engine, fault):
     from tests.support.publication_runtime import request
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.deliveries import catalogue, matches
     from data_agent.session.history import load_canonical_history
     loop, cfg = engine
+    if fault=='dataset':persist_original_data(loop,'foreign',pd.DataFrame({'amount':[180]}))
     execute(loop,"describe_dataset",{"name":"orders"})
     state=loop.context.analysis_state
     scope={"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}
     if fault=="dataset":
-        loop.context.workspace.add("foreign",pd.DataFrame({"amount":[180]}));scope["datasets"]=["foreign"]
+        scope["datasets"]=["foreign"]
     if fault=="quantity":scope["quantity"]="mean"
     if fault=="window":scope["parameters"]={"period_a":"2026-09-01~2026-09-02"}
     request(loop,"必须采用当前范围原合计",{"kind":"measurement","scope":scope})
     claims=collect_products(state,loop.session_id)[0]
     claim=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
     req=state.answer_requirements[-1];did=req["necessary_deliveries"][0]["id"]
-    if fault=="python_scope":
-        row=next(r for r in catalogue(claims) if r["id"]==claim["id"])
-        row["requires_execution_binding"]=True
-        assert not matches(req["necessary_deliveries"][0],row,req["source_data_identities"],explicit=True)
-        return
-    if fault=="version":loop.context.workspace.add("orders",pd.DataFrame({"amount":[180]}))
+    if fault=="dispatch_original":
+        # The retired synthetic Python scope flag has no current consumer.
+        # Actual Python output/scope witnesses live in native_business_contracts
+        # and native_publication_products; here adoption must not replace the
+        # real pre-execution proof of this independently verified original sum.
+        receipt=next(row for row in state.tool_receipts if row['id']==claim['basis_refs'][0]['receipt_id'])
+        original=cfg.sessions_resolved/loop.session_id/receipt['execution_binding_ref']['path']
+        original.write_bytes(original.read_bytes()+b' ')
+    if fault=="version":
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[180]}))
+        assert not loop.context.workspace._receipt_identity_matches('orders',claim['basis_refs'][0]['data_identities']['orders'])
     if fault=="tampered":
         from pathlib import Path
         (cfg.sessions_resolved/loop.session_id/state.tool_receipts[0]["detail_ref"]["path"]).write_text("tampered",encoding="utf-8")
     before=deepcopy(state.answer_requirements)
     current=collect_products(state,loop.session_id)[0]
-    if fault in {'version','tampered'}:
+    if fault in {'version','tampered','dispatch_original'}:
         assert claim['id'] not in {c['id'] for c in current}
     else:
         row=next(r for r in catalogue(current) if r['id']==claim['id'])
@@ -334,11 +346,15 @@ def test_execution_refines_technical_candidate_without_changing_business_bounds(
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     periods={"period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}
+    if fault=='unrelated_dataset':
+        persist_original_data(loop,'other',pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-07']),'amount':[999,999]}))
     request(loop,"比较2026年9月前后两期金额变化",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"difference","parameters":periods}})
     args={"name":"orders","date_col":"day","metrics":"amount",**periods}
     if fault=="changed_window":args["period_b"]=periods["period_a"]
-    if fault=="unrelated_dataset":loop.context.workspace.add("other",pd.DataFrame({"day":[pd.Timestamp("2026-09-01"),pd.Timestamp("2026-09-07")],"amount":[999,999]}));args["name"]="other"
-    execute(loop,"compare_periods",args)
+    if fault=="unrelated_dataset":args["name"]="other"
+    rid,result=execute(loop,"compare_periods",args,allow_error=fault=='unrelated_dataset')
+    if fault=='unrelated_dataset':
+        assert not rid and result.get('code')=='business_source_binding',result
     claims,_,_,_,_=collect_products(state,loop.session_id)
     selected=[c["id"] for c in claims if c.get("target",{}).get("metric")=="amount" and c["basis_refs"][0]["result_path"][-1]==("change_pct" if fault=="changed_statistic" else "diff")]
     from data_agent.agent.publication.deliveries import catalogue,matches
@@ -359,20 +375,20 @@ def test_execution_refines_technical_candidate_without_changing_business_bounds(
     assert [c['value'] for c in claims if c['id'] in projected['claim_ids']]==[60]
 
 
-@pytest.mark.parametrize("mode,fault", [(m,f) for m in ["file_new","file_reload","sql_new"] for f in ["raw","analysis","meta","trust","state","bundle","understanding"] if not (m=="sql_new" and f in {"bundle","understanding"})])
+@pytest.mark.parametrize("mode,fault", [(m,f) for m in ["file_new","file_reload","sql_new"] for f in ["raw","analysis","meta","trust","state","bundle","understanding","raw_readback","analysis_readback","meta_readback","state_readback"] if not (m=="sql_new" and f in {"bundle","understanding"})])
 def test_ingestion_persistence_failure_restores_memory_disk_and_trust(engine, monkeypatch, tmp_path, mode, fault):
     from copy import deepcopy
     import sqlite3
     from pathlib import Path
-    from data_agent.tools.registry import registry
     from data_agent.tools import data_io
     from data_agent.session.workspace import Workspace
     from data_agent.agent.analysis_state import AnalysisSessionState
+    from data_agent.utils import atomic_files
     loop, cfg = engine
     ws = loop.context.workspace
     source = tmp_path / "current.csv"; source.write_text("amount\n10\n20\n", encoding="utf-8")
     if mode == "file_reload":
-        assert not registry.execute("load_data", {"source":str(source),"name":"loaded"}).summary.startswith('{"error"')
+        assert not input_original_result(loop,"load_data", {"source":str(source),"name":"loaded"}).is_error
         source.write_text("amount\n100\n200\n",encoding="utf-8")
     if mode == "sql_new":
         db=tmp_path/"query.sqlite"
@@ -380,27 +396,55 @@ def test_ingestion_persistence_failure_restores_memory_disk_and_trust(engine, mo
             con.execute("CREATE TABLE observations(amount INTEGER)"); con.execute("INSERT INTO observations VALUES (7)")
         args={"name":"loaded","connection_string":"sqlite:///"+str(db.resolve()),"query":"SELECT * FROM observations"}
     else: args={"name":"loaded","source":str(source)}
-    before=deepcopy(ws.list_datasets()); history=deepcopy(ws.get_transform_log()); state=deepcopy(loop.context.analysis_state.to_dict())
     own=cfg.sessions_resolved/loop.session_id
     def files(): return {str(p.relative_to(own)):p.read_bytes() for p in own.rglob("*") if p.is_file()}
-    disk=files(); frames={n:ws.get(n) for n in before}
-    owner,method=(Workspace,"persist_dataset") if fault in {"raw","analysis"} else (Workspace,"save_meta") if fault=="meta" else (AnalysisSessionState,"save") if fault=="state" else (data_io,{"trust":"_persist_trust_record","bundle":"_register_loaded_data_bundle","understanding":"_record_data_understanding_bundle"}[fault])
+    observed=[]; frames={}
+    if fault.endswith('_readback'):
+        owner=atomic_files
+        method='write_bytes_atomic' if fault in {'raw_readback','analysis_readback'} else 'write_text_atomic'
+    else:
+        owner,method=(Workspace,"persist_dataset") if fault in {"raw","analysis"} else (Workspace,"save_meta") if fault=="meta" else (AnalysisSessionState,"save") if fault=="state" else (data_io,{"trust":"_persist_trust_record","bundle":"_register_loaded_data_bundle","understanding":"_record_data_understanding_bundle"}[fault])
     original=getattr(owner,method);calls=[]
     def fail(*a,**kw):
-        value=original(*a,**kw);calls.append(True)
+        value=original(*a,**kw)
+        if fault.endswith('_readback'):
+            target=Path(a[0])
+            if fault in {'raw_readback','analysis_readback'}:
+                selected=target.parent.name=='data' and (target.stem.startswith('loaded__raw')
+                    if fault=='raw_readback' else target.stem=='loaded')
+            else:
+                selected=target.name==('workspace_meta.json' if fault=='meta_readback' else 'analysis_state.json')
+            if selected and not calls:
+                calls.append(True)
+                target.write_bytes(target.read_bytes()+b'changed-after-atomic-write')
+            # The actual writer's readback must detect this; the fault injector
+            # raises nothing and lets its caller make the failure observable.
+            return value
+        calls.append(True)
         if fault=="raw" and len(calls)!=1: return value
         if fault=="analysis" and len(calls)!=2: return value
         raise OSError("injected failure AFTER durable write")
+    actual_commit=Workspace.commit_ingestion
+    def observe_commit(store,commit,state=None):
+        # Observe the ingestion owner after actual request/C14/admission.
+        # Later request failure diagnostics are owned by the normal loop.
+        before=deepcopy(store.list_datasets()); history=deepcopy(store.get_transform_log())
+        trust=deepcopy(state.to_dict()); disk=files()
+        frames.update({name:store.get(name).copy(deep=True) for name in before})
+        try:
+            return actual_commit(store,commit,state)
+        except OSError:
+            assert store.list_datasets()==before and store.get_transform_log()==history
+            assert state.to_dict()==trust and files()==disk
+            for name,frame in frames.items():pd.testing.assert_frame_equal(store.get(name),frame)
+            observed.append(True)
+            raise
     with monkeypatch.context() as patch:
-        patch.setattr(owner,method,fail)
-        result=registry.execute("load_sql" if mode=="sql_new" else "reload_data" if mode=="file_reload" else "load_data",args)
-    assert calls
-    assert result.summary.startswith(("Error",'{"error"')),result.summary
-    assert ws.list_datasets()==before
-    assert ws.get_transform_log()==history
-    assert loop.context.analysis_state.to_dict()==state
-    assert files()==disk
-    for n,frame in frames.items(): pd.testing.assert_frame_equal(ws.get(n),frame)
+        def at_dispatch():
+            patch.setattr(owner,method,fail)
+            patch.setattr(Workspace,'commit_ingestion',observe_commit)
+        result=input_original_result(loop,"load_sql" if mode=="sql_new" else "reload_data" if mode=="file_reload" else "load_data",args,before_execute=at_dispatch)
+    assert calls and observed and result.is_error,result.summary
     if mode=="file_reload":
         restored=Workspace(); assert restored.restore_persisted_snapshot(loop.session_id,"loaded")
         pd.testing.assert_frame_equal(restored.get("loaded"),frames["loaded"])
@@ -423,11 +467,10 @@ def test_ingestion_commit_does_not_bypass_scope(engine, phase):
 
 def test_ingestion_disk_rollback_failure_is_explicit_and_memory_restores(engine, monkeypatch, tmp_path):
     from data_agent.utils import atomic_files
-    from data_agent.tools.registry import registry
     loop,cfg=engine;ws=loop.context.workspace
     source=tmp_path/"current.csv";source.write_text("amount\n10\n20\n",encoding="utf-8")
-    registry.execute("load_data",{"source":str(source),"name":"loaded"})
-    before=ws.get_data_identity("loaded"); original=atomic_files.replace_file
+    assert not input_original_result(loop,"load_data",{"source":str(source),"name":"loaded"}).is_error
+    before=ws._publication_data_identity("loaded"); original=atomic_files.replace_file
     source.write_text("amount\n100\n200\n",encoding="utf-8")
     calls=[]
     def fail(source,destination,**kw):
@@ -439,11 +482,11 @@ def test_ingestion_disk_rollback_failure_is_explicit_and_memory_restores(engine,
             raise OSError("rollback device unavailable")
         return original(source,destination,**kw)
     with monkeypatch.context() as patch:
-        patch.setattr(atomic_files,"replace_file",fail)
-        result=registry.execute("reload_data",{"source":str(source),"name":"loaded"})
-    assert "rollback incomplete" in result.summary
-    assert ws.get_data_identity("loaded")==before
-    assert not ws.exists("loaded__history")
+        def at_dispatch():patch.setattr(atomic_files,"replace_file",fail)
+        result=input_original_result(loop,"reload_data",{"source":str(source),"name":"loaded"},before_execute=at_dispatch)
+    assert calls and result.is_error and "rollback incomplete" in result.summary
+    assert ws._publication_data_identity("loaded")==before
+    assert not ws._publication_dataset_exists("loaded__history")
 
 
 def test_explicit_adoption_cannot_reuse_an_old_write_as_a_new_operation():
@@ -463,7 +506,7 @@ def test_one_native_curve_receipt_across_sections_has_one_complete_visible_produ
     from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import accept_all
     loop,_=engine
-    loop.context.workspace.add("retention",pd.DataFrame({'day':range(1,8),'value':[.55,.42,.31,.24,.18,.13,.10]}))
+    persist_original_data(loop,"retention",pd.DataFrame({'day':range(1,8),'value':[.55,.42,.31,.24,.18,.13,.10]}))
     rid,_=execute(loop,"curve_fitting",{"name":"retention","x_col":"day","y_col":"value","scenario_points":[30]})
     facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     selected=[c for c in facts if c['basis_refs'][0]['result_path'] in [['points'],['fits'],['scenarios']]
@@ -545,7 +588,7 @@ def test_actual_curve_metadata_only_view_keeps_receipt_values_and_one_context(en
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.renderer import Renderer
     loop, _ = engine
-    loop.context.workspace.add('retention',pd.DataFrame({'day':range(1,8),
+    persist_original_data(loop,'retention',pd.DataFrame({'day':range(1,8),
         'value':[.55,.42,.31,.24,.18,.13,.10]}))
     rid, _ = execute(loop,'curve_fitting',{'name':'retention','x_col':'day','y_col':'value',
                                          'scenario_points':[30]})
@@ -604,7 +647,7 @@ def test_one_limit_applicability_group_is_not_repeated_for_each_note():
 def test_native_comparison_uses_original_precision_not_display_rounding(engine,a,b):
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[a]*6+[b]*6}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[a]*6+[b]*6}))
     rid,result=execute(loop,"compare_periods",{"name":"orders","date_col":"day","metrics":"amount",
         "period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"})
     facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]

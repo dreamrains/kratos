@@ -252,7 +252,10 @@ class AnalysisSessionState:
         path = _state_path(self.session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         from data_agent.utils.atomic_files import write_text_atomic
-        write_text_atomic(path, json.dumps(self.to_dict(), ensure_ascii=False, indent=2))
+        serialized = json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
+        write_text_atomic(path, serialized)
+        if path.read_bytes() != serialized.encode('utf-8'):
+            raise OSError('Analysis state readback differs from the saved snapshot')
         return path
 
     def add_data_requirement(self, requirement: dict[str, Any]) -> dict[str, Any]:

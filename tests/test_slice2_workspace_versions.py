@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import pytest
 import pandas as pd
-from tests.support.publication_inputs import persist_original_data,load_original_input
+from tests.support.publication_inputs import persist_original_data,load_original_input,input_original_result
 from tests.support.publication_runtime import native_operation_request,native_method_call,native_tool_receipt
 from tests.support.real_data_manifest import reference_data_path
 from data_agent.session.workspace import Workspace
@@ -36,27 +36,6 @@ def isolated_input_engine(storage_engine):
     loop.context.workspace=store
     with use_agent_context(loop.context):
         yield loop,cfg,store
-
-
-def _input_result(loop,tool,arguments):
-    """Original controlled input proposal through one C14 and actual dispatch."""
-    import hashlib
-    from pathlib import Path
-    from data_agent.llm.client import ToolCall
-    from data_agent.tools.registry import registry,ToolResult
-    from tests.support.execution_authorization import authorize_existing_request
-    native_operation_request(loop,'按当前给定来源与参数执行'+tool+'，保留既有对象、原值及失败原子性。',[tool])
-    options={}
-    if tool=='load_sql':
-        options['sql_connections']=[arguments['connection_string']]
-    else:
-        path=Path(arguments['source']).resolve()
-        if path.is_file():options['files']=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
-    author=authorize_existing_request(loop,permitted=[tool],proposed=[ToolCall('original_input',tool,arguments)],**options)
-    route='automatic' if registry.get(tool).argument_errors(arguments) else 'registry'
-    _,result=native_tool_receipt(loop,route,tool,arguments,result_kind='tool')
-    assert len(author.requests)==1
-    return result if isinstance(result,ToolResult) else ToolResult(summary=json.dumps(result,ensure_ascii=False),data=result)
 
 
 def test_mixed_original_values_restore_from_the_matching_owned_snapshot(tmp_path,monkeypatch):
@@ -275,7 +254,7 @@ def test_file_ingestion_failure_preserves_namespace_identity_metadata_and_log(st
         raise RuntimeError("injected ingestion " + fault)
     monkeypatch.setattr(clean if fault == "clean" else owner, method, fail)
     args = {"source": str(source), "name": "orders" if replace else "new_table"}
-    result = _input_result(loop,"reload_data" if replace else "load_data",args)
+    result = input_original_result(loop,"reload_data" if replace else "load_data",args)
     assert "error" in result.summary.lower(), result.summary
     assert ws.list_datasets() == before
     assert ws.get_transform_log() == log
@@ -290,7 +269,7 @@ def test_reload_requires_existing_target_and_creates_no_objects(storage_engine):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("amount\n99\n", encoding="utf-8")
     before = deepcopy(store.list_datasets())
-    result = _input_result(loop,"reload_data",{"source": str(source), "name": "missing"})
+    result = input_original_result(loop,"reload_data",{"source": str(source), "name": "missing"})
     assert "error" in result.summary.lower(), result.summary
     assert store.list_datasets() == before
 
@@ -303,7 +282,7 @@ def test_file_ingestion_rejects_unsafe_alias_before_namespace_or_persistence(sto
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("amount\n99\n", encoding="utf-8")
     before = deepcopy(store.list_datasets())
-    result = _input_result(loop,"load_data",{"source": str(source), "name": alias})
+    result = input_original_result(loop,"load_data",{"source": str(source), "name": alias})
     assert "error" in result.summary.lower(), result.summary
     assert store.list_datasets() == before
 
@@ -323,15 +302,15 @@ def test_file_formats_bind_exact_source_bytes_raw_parent_and_history(storage_eng
         return frame
     first = root / ("v1." + suffix); second = root / ("v2." + suffix)
     expected = write(first, [11, 29]); write(second, [7, 13])
-    result = _input_result(loop,"load_data",{"source": str(first), "name": "loaded"})
+    result = input_original_result(loop,"load_data",{"source": str(first), "name": "loaded"})
     assert "error" not in result.summary.lower(), result.summary
     ws = store; old = ws.get_data_identity("loaded")
     pd.testing.assert_frame_equal(ws.get("loaded__raw"), expected)
     assert old["parent_version_ids"] == [ws.get_data_identity("loaded__raw")["version_id"]]
     assert old["source_origins"][0]["file_sha256"] == "sha256:" + hashlib.sha256(first.read_bytes()).hexdigest()
-    conflict = _input_result(loop,"load_data",{"source": str(second), "name": "loaded"})
+    conflict = input_original_result(loop,"load_data",{"source": str(second), "name": "loaded"})
     assert "error" in conflict.summary.lower() and ws.get_data_identity("loaded") == old
-    result = _input_result(loop,"reload_data",{"source": str(second), "name": "loaded"})
+    result = input_original_result(loop,"reload_data",{"source": str(second), "name": "loaded"})
     assert "error" not in result.summary.lower(), result.summary
     assert ws.get_data_identity("loaded__history") == old
     assert ws.get("loaded")["amount"].tolist() == [7, 13]
@@ -349,7 +328,7 @@ def test_file_parse_failure_preserves_active_and_all_existing_objects(storage_en
     source.parent.mkdir(parents=True, exist_ok=True)
     if fault != "missing": source.write_text('amount\n"unterminated' if fault == "malformed" else "" if fault == "empty" else "amount\n9\n", encoding="utf-8")
     before, log = deepcopy(ws.list_datasets()), deepcopy(ws.get_transform_log())
-    result = _input_result(loop,"reload_data" if replace else "load_data",{"name": "orders" if replace else "fresh", "source": str(source)})
+    result = input_original_result(loop,"reload_data" if replace else "load_data",{"name": "orders" if replace else "fresh", "source": str(source)})
     assert "error" in result.summary.lower(), result.summary
     if fault=='missing':
         assert result.data['error_type']=='execution_not_authorized' and result.data['phase']=='admission'
@@ -372,7 +351,7 @@ def test_file_gbk_fallback_and_explicit_format_use_exact_input(storage_engine, f
     source.write_bytes(raw)
     args = {"name": "encoded", "source": str(source)}
     if explicit_format: args["fmt"] = fmt.upper()
-    result = _input_result(loop,"load_data",args)
+    result = input_original_result(loop,"load_data",args)
     assert "error" not in result.summary.lower(), result.summary
     assert ws.get("encoded")["label"].tolist() == ["中文"]
     assert ws.get_data_identity("encoded")["source_origins"][0]["file_sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
@@ -416,7 +395,7 @@ def test_sql_ingestion_preserves_sources_types_and_failure_boundaries(storage_en
             original_derive(*a, **kw)
             raise RuntimeError("injected SQL derive failure")
         monkeypatch.setattr(Workspace, "derive", fail)
-    result = _input_result(loop,"load_sql",{"connection_string": connection, "query": query, "name": name})
+    result = input_original_result(loop,"load_sql",{"connection_string": connection, "query": query, "name": name})
     if case in {"collision", "unsafe", "query_failure", "install_failure"}:
         assert "error" in result.summary.lower(), result.summary
         assert ws.list_datasets() == before
@@ -468,7 +447,7 @@ def test_sql_ingestion_does_not_report_success_when_read_or_durability_fails(sto
     if phase == "backup": monkeypatch.setattr(Workspace, "persist_dataset", fail)
     if phase == "metadata": monkeypatch.setattr(Workspace, "save_meta", fail)
     if phase == "trust": monkeypatch.setattr(module, "_record_trust_workflow", fail)
-    result = _input_result(loop,"load_sql",{"connection_string": "sqlite://", "query": "DELETE FROM incoming" if phase == "blocked_query" else "SELECT * FROM incoming", "name": "new_sql"})
+    result = input_original_result(loop,"load_sql",{"connection_string": "sqlite://", "query": "DELETE FROM incoming" if phase == "blocked_query" else "SELECT * FROM incoming", "name": "new_sql"})
     assert "error" in result.summary.lower(), result.summary
     assert "secret-password" not in result.summary
     assert disposed == ([] if phase in {"blocked_query", "connect"} else [True])
@@ -487,7 +466,7 @@ def test_sql_enforced_read_only_prevents_cte_database_mutation(storage_engine, t
         conn.execute("CREATE TABLE incoming(amount INTEGER)")
         conn.executemany("INSERT INTO incoming VALUES (?)", [(7,), (13,), (22,)])
     before = deepcopy(store.list_datasets())
-    result = _input_result(loop,"load_sql",{"connection_string": "sqlite:///" + str(database), "query": "WITH observed AS (SELECT 1) " + operation, "name": "readonly_attempt"})
+    result = input_original_result(loop,"load_sql",{"connection_string": "sqlite:///" + str(database), "query": "WITH observed AS (SELECT 1) " + operation, "name": "readonly_attempt"})
     assert "error" in result.summary.lower() and "只读" in result.summary, result.summary
     with sqlite3.connect(database) as conn:
         assert conn.execute("SELECT amount FROM incoming ORDER BY amount").fetchall() == [(7,), (13,), (22,)]
@@ -504,7 +483,7 @@ def test_sql_unverified_backend_is_rejected_before_driver_or_connection(storage_
         calls.append(a)
         raise RuntimeError("must not connect")
     monkeypatch.setattr(sqlalchemy, "create_engine", connect)
-    result = _input_result(loop,"load_sql",{"connection_string": backend + "://user:secret@example.test/db", "query": "SELECT 1", "name": "unsupported"})
+    result = input_original_result(loop,"load_sql",{"connection_string": backend + "://user:secret@example.test/db", "query": "SELECT 1", "name": "unsupported"})
     assert "error" in result.summary.lower() and "只读" in result.summary and "未支持" in result.summary
     assert not calls and "secret" not in result.summary
 
@@ -530,7 +509,7 @@ def test_sql_unverified_read_only_setting_does_not_execute_query(storage_engine,
         return pd.DataFrame({"amount": [1]})
     monkeypatch.setattr(module.pd, "read_sql", read)
     before = deepcopy(store.list_datasets())
-    result = _input_result(loop,"load_sql",{"connection_string": "sqlite://", "query": "SELECT 1", "name": "unverified"})
+    result = input_original_result(loop,"load_sql",{"connection_string": "sqlite://", "query": "SELECT 1", "name": "unverified"})
     assert "error" in result.summary.lower() and "只读" in result.summary
     assert not calls and disposed == [True]
     assert store.list_datasets() == before

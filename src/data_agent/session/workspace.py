@@ -274,7 +274,10 @@ class Workspace:
                 lineage_known=False,data_identities=previous_state['data_identities'])
         else:
             document=encode_workspace_metadata(datasets_meta,None,None,lineage_known=False)
-        write_text_atomic(meta_path, json.dumps(document, ensure_ascii=False, indent=2))
+        serialized = json.dumps(document, ensure_ascii=False, indent=2)
+        write_text_atomic(meta_path, serialized)
+        if meta_path.read_bytes() != serialized.encode('utf-8'):
+            raise OSError('Workspace metadata readback differs from the saved snapshot')
         logger.info("Workspace meta saved", extra={"extra_data": {"session_id": session_id, "datasets": list(datasets_meta)}})
 
     def persist_dataset(self, session_id: str, name: str) -> str | None:
@@ -302,7 +305,10 @@ class Workspace:
             payload = BytesIO()
             df.to_pickle(payload)
         from data_agent.utils.atomic_files import write_bytes_atomic
-        write_bytes_atomic(path, payload.getvalue())
+        original = payload.getvalue()
+        write_bytes_atomic(path, original)
+        if path.read_bytes() != original:
+            raise OSError('Dataset readback differs from the saved snapshot')
         logger.info("Dataset persisted", extra={"extra_data": {"session_id": session_id, "dataset": name, "path": str(path)}})
         return str(path)
 

@@ -158,3 +158,26 @@ def interpret_original_frames(loop, frames, target):
     receipt,result=native_tool_receipt(loop,'registry','interpret_dataset',{'name':target},result_kind='tool')
     assert receipt and not result.is_error and len(author.requests)==1,result
     return result
+
+
+def input_original_result(loop,tool,arguments,*,before_execute=None):
+    """Original controlled input proposal through one C14 and actual dispatch."""
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    import hashlib
+    import json
+    from pathlib import Path
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.registry import registry,ToolResult
+    from tests.support.execution_authorization import authorize_existing_request
+    native_operation_request(loop,'按当前给定来源与参数执行'+tool+'，保留既有对象、原值及失败原子性。',[tool])
+    options={}
+    if tool=='load_sql':
+        options['sql_connections']=[arguments['connection_string']]
+    else:
+        path=Path(arguments['source']).resolve()
+        if path.is_file():options['files']=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
+    author=authorize_existing_request(loop,permitted=[tool],proposed=[ToolCall('original_input',tool,arguments)],**options)
+    route='automatic' if registry.get(tool).argument_errors(arguments) else 'registry'
+    _,result=native_tool_receipt(loop,route,tool,arguments,result_kind='tool',before_execute=before_execute)
+    assert len(author.requests)==1
+    return result if isinstance(result,ToolResult) else ToolResult(summary=json.dumps(result,ensure_ascii=False),data=result)
