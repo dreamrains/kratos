@@ -898,6 +898,73 @@ def test_same_response_native_chain_uses_real_outputs_and_one_original_owner(eng
     pd.testing.assert_frame_equal(loop.context.workspace.get('orders'),original)
 
 
+@pytest.mark.parametrize('batched',[True,False])
+@pytest.mark.parametrize('recover',[False,True])
+def test_failed_real_predecessor_keeps_independent_result_and_allows_owned_repair(engine,monkeypatch,batched,recover):
+    from functools import wraps
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_execution_binding
+    from tests.support.publication_inputs import read_original_frame
+    loop,_=engine
+    seed(loop)
+    original=read_original_frame(loop,'orders')
+    identity=deepcopy(loop.context.workspace._publication_data_identity('orders'))
+    entered=[]
+    for name in ('transform_data','derive_field','describe_dataset'):
+        definition=registry.get(name)
+        def observe(producer,tool):
+            @wraps(producer)
+            def invoke(*args,**kwargs):
+                entered.append((tool,deepcopy(kwargs)))
+                return producer(*args,**kwargs)
+            return invoke
+        monkeypatch.setattr(definition,'func',observe(definition.func,name))
+    chain=[('transform_data',{'name':'orders','operation':'filter','condition':'amount > 10','save_as':'selected'}),
+        ('derive_field',{'name':'selected','field_name':'scaled','expression':'amount * 2'}),
+        ('describe_dataset',{'name':'selected_scaled','record_count':True,'sum_columns':['scaled']})]
+    independent=('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    broken_chain=deepcopy(chain)
+    broken_chain[0][1]['condition']='amount > "ten"'
+    actions=[*broken_chain,independent]
+    if recover:actions.extend(chain)
+    actions.append(deepcopy(independent))
+    model,result=run(loop,'筛选orders中amount大于10的记录，乘2后报告scaled合计；独立交付源表记录数，保留源表。',
+        actions,partial=not recover,batch_actions=batched)
+    state=loop.context.analysis_state
+    assert len(model.authorization_requests)==1
+    assert len(model.audit_requests)==1 and len(state.accepted_answers)==1,result
+    answer=read_answer(loop.session_id,state.accepted_answers[0])
+    assert [r['status'] for r in answer['requirement_outcomes']]==['answered' if recover else 'partial']
+    assert any(c['value']==12 and c['target'].get('dataset')=='orders'
+        and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
+    assert [(name,args.get('name')) for name,args in entered]==[
+        ('transform_data','orders'),('describe_dataset','orders'),
+        *([('transform_data','orders'),('derive_field','selected'),('describe_dataset','selected_scaled')] if recover else [])]
+    receipts=[r for r in state.tool_receipts if r['tool_name'] in {'transform_data','derive_field','describe_dataset'}]
+    assert len(receipts)==(4 if recover else 1)
+    assert len({r['request_requirement_id'] for r in receipts})==1
+    assert all(load_execution_binding(loop.context,r)['method']==r['tool_name'] for r in receipts)
+    blocked=[m for m in loop.messages if m.get('role')=='tool'
+        and m.get('tool_issue',{}).get('code')=='execution_not_authorized']
+    assert len(blocked)==2 and {m['name'] for m in blocked}=={'derive_field','describe_dataset'}
+    assert sum('already_executed' in m.get('content','') for m in loop.messages if m.get('role')=='tool')==1
+    failure,=[m['tool_issue'] for m in loop.messages if m.get('role')=='tool'
+        and m.get('name')=='transform_data' and m.get('tool_issue')]
+    assert {k:failure[k] for k in ('code','phase','fault_scope','recoverability')}=={
+        'code':'invalid_parameter','phase':'execution','fault_scope':'call','recoverability':'correct_proposal'}
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original)
+    assert loop.context.workspace._receipt_identity_matches('orders',identity)
+    if recover:
+        assert read_original_frame(loop,'selected_scaled')['scaled'].tolist()==[40]*6
+        assert any(c['value']==240 and c['target'].get('metric')=='scaled'
+            and c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
+    else:
+        assert not loop.context.workspace._publication_dataset_exists('selected')
+        assert not loop.context.workspace._publication_dataset_exists('selected_scaled')
+        assert not any(c['target'].get('metric')=='scaled' for c in answer['source_snapshot']['claims'])
+
+
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
 @pytest.mark.parametrize('cite_incomplete',[False,True])
 def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,cite_incomplete):

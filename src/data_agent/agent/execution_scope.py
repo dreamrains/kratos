@@ -59,11 +59,6 @@ class ScopeGuardResult:
     message: str = ""
 
 
-# Same tools can inspect before planning; those receipts have no delivery authority.
-EXPLORATION_TOOLS = frozenset({"load_data","reload_data","load_sql","list_data", "describe_dataset",
-    "preview_data","quick_profile","detect_data_quality","assess_readiness","interpret_dataset","suggest_column_types"})
-
-
 _DATASET_ARGUMENT_NAMES = frozenset({
     "name",
     "dataset",

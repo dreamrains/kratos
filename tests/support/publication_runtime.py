@@ -136,6 +136,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
                   else json.JSONDecoder().raw_decode(message['content'])[0])
         return receipt['id'] if receipt else '',data
     with loop._input_preparation_transaction(frame, call) as (retain, finish):
+        executing=False
         try:
             frame.validate_admission(loop)
             from data_agent.agent.execution_authorization import require_tool_permission
@@ -163,6 +164,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             frame.accept_admission(loop, binding)
             with bind_turn_owner(loop,frame):
                 if before_execute is not None:before_execute()
+                executing=True
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
             from data_agent.tools.registry import ToolResult
             native_result=result
@@ -173,7 +175,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
                 finish(rid)
             return rid,(native_result if result_kind=="native" else result if result_kind=="tool" else data)
         except ContractError as error:
-            return '',error.as_tool_error(phase='admission')
+            return '',error.as_tool_error(phase='execution' if executing else 'admission')
 
 
 

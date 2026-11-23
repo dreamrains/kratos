@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from data_agent.agent.operation_effects import operation_deliveries
+from data_agent.agent.publication.contracts import ContractError
 
 import json
 
@@ -36,8 +37,10 @@ def _transform_parameters(arguments):
     """One interpretation for public structured fields and legacy JSON."""
     raw=arguments.get("params") or ""
     try:p=json.loads(raw) if raw else {}
-    except (TypeError,json.JSONDecodeError) as exc:raise ValueError("params 必须是 JSON 对象") from exc
-    if not isinstance(p,dict):raise ValueError("params 必须是 JSON 对象")
+    except (TypeError,json.JSONDecodeError) as exc:
+        raise ContractError('invalid_parameter','params 必须是 JSON 对象',fault_scope='call',recoverability='correct_proposal') from exc
+    if not isinstance(p,dict):
+        raise ContractError('invalid_parameter','params 必须是 JSON 对象',fault_scope='call',recoverability='correct_proposal')
     fields={"condition":"condition","columns":"columns","rename_mapping":"mapping","sort_by":"by",
         "ascending":"ascending","group_by":"group_by","date_col":"date_col","freq":"freq",
         "resample_agg":"agg","other_name":"other_name","merge_on":"on","merge_how":"how",
@@ -399,7 +402,8 @@ def transform_data(
     df = workspace.get(name)
     if df is None:
         available = list(workspace.list_datasets().keys())
-        return json.dumps({"error": f"数据集 '{name}' 不存在。可用: {available}"}, ensure_ascii=False)
+        raise ContractError('dataset_unavailable',f"数据集 '{name}' 不存在。可用: {available}",
+            fault_scope='call',recoverability='correct_proposal')
 
     # 当 save_as 未指定时，自动生成名称（不覆盖源数据集）
     target_name = save_as
@@ -415,14 +419,15 @@ def transform_data(
     try:
         p=_transform_parameters(locals())
     except (ValueError,KeyError,TypeError) as exc:
-        return json.dumps({"error":str(exc),"error_type":"invalid_parameter"},ensure_ascii=False)
+        raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
 
     try:
         if operation == "merge":
             other_name = p.get("other_name", "")
             other_df = workspace.get(other_name)
             if other_df is None:
-                return json.dumps({"error": f"数据集 '{other_name}' 不存在"}, ensure_ascii=False)
+                raise ContractError('dataset_unavailable',f"数据集 '{other_name}' 不存在",
+                    fault_scope='call',recoverability='correct_proposal')
             on = p.get("on")
             left_on = p.get("left_on")
             right_on = p.get("right_on")
@@ -452,10 +457,10 @@ def transform_data(
         elif operation == "filter":
             condition = p.get("condition", "")
             if not condition:
-                return json.dumps({"error": "filter 需要 condition 参数"}, ensure_ascii=False)
+                raise ContractError('invalid_parameter','filter 需要 condition 参数',fault_scope='call',recoverability='correct_proposal')
             err = validate_pandas_expr(condition)
             if err:
-                return json.dumps({"error": f"条件不安全 — {err}"}, ensure_ascii=False)
+                raise ContractError('invalid_parameter',f"条件不安全 — {err}",fault_scope='call',recoverability='correct_proposal')
             result = df.query(condition)
 
         elif operation == "select":
@@ -464,7 +469,7 @@ def transform_data(
                 columns = [c.strip() for c in columns.split(",") if c.strip()]
             missing = [c for c in columns if c not in df.columns]
             if missing:
-                return json.dumps({"error": f"列不存在: {missing}"}, ensure_ascii=False)
+                raise ContractError('invalid_parameter',f"列不存在: {missing}",fault_scope='call',recoverability='correct_proposal')
             result = df[columns]
 
         elif operation == "rename":
@@ -481,9 +486,9 @@ def transform_data(
 
         elif operation == "group_aggregate":
             if not p.get("agg") and p.get("agg_func", "count") == "count" and not p.get("agg_col"):
-                return json.dumps({"error":"count 需要指定 agg_col 列；计算行数请使用 size", "error_type":"invalid_parameter"},ensure_ascii=False)
+                raise ContractError('invalid_parameter','count 需要指定 agg_col 列；计算行数请使用 size',fault_scope='call',recoverability='correct_proposal')
             if not p.get("agg") and p.get("agg_func", "count") not in {"size", "count", "sum", "mean", "min", "max"}:
-                return json.dumps({"error": f"不支持的聚合函数: {p['agg_func']}"}, ensure_ascii=False)
+                raise ContractError('invalid_parameter',f"不支持的聚合函数: {p['agg_func']}",fault_scope='call',recoverability='correct_proposal')
             result, aggregate_measurements = _group_aggregate_result(df, p)
 
         elif operation == "resample":
@@ -492,9 +497,9 @@ def transform_data(
             agg_spec = p.get("agg", {})
 
             if not date_col:
-                return json.dumps({"error": "resample 需要 date_col 参数"}, ensure_ascii=False)
+                raise ContractError('invalid_parameter','resample 需要 date_col 参数',fault_scope='call',recoverability='correct_proposal')
             if date_col not in df.columns:
-                return json.dumps({"error": f"列 '{date_col}' 不存在"}, ensure_ascii=False)
+                raise ContractError('invalid_parameter',f"列 '{date_col}' 不存在",fault_scope='call',recoverability='correct_proposal')
 
             ts_df,resample_audit = _resample_input(df,date_col)
 
@@ -531,12 +536,13 @@ def transform_data(
             result = df.sort_values(by=by, ascending=ascending)
 
         else:
-            return json.dumps({"error": f"不支持的 operation: {operation}", "error_type": "invalid_parameter",
-                               "allowed": ["filter", "select", "rename", "sort", "group_aggregate", "resample", "pivot", "merge"],
-                               "hint": "宽转长请使用 operation=pivot、melt_id_vars 和 melt_value_vars，无需重新加载数据。"}, ensure_ascii=False)
+            raise ContractError('invalid_parameter',f"不支持的 operation: {operation}；宽转长请使用 operation=pivot、melt_id_vars 和 melt_value_vars，无需重新加载数据。",
+                fault_scope='call',recoverability='correct_proposal')
 
-    except Exception as e:
-        return json.dumps({"error": f"变换失败: {e}"}, ensure_ascii=False)
+    except ContractError:
+        raise
+    except (ValueError,TypeError,KeyError,NameError,SyntaxError,ArithmeticError) as exc:
+        raise ContractError('invalid_parameter',f"变换失败: {exc}",fault_scope='call',recoverability='correct_proposal') from exc
 
     expression = json.dumps(
         {k: v for k, v in p.items() if k in ("group_by", "freq", "date_col", "condition", "agg")},
@@ -546,7 +552,7 @@ def transform_data(
     derive_result = (workspace.derive_multi(sources,target_name,result,expression=f"{operation}: {expression}")
         if operation=="merge" else workspace.derive(name,target_name,result,expression=f"{operation}: {expression}"))
     if derive_result.startswith("Error:"):
-        return json.dumps({"error": derive_result}, ensure_ascii=False)
+        raise ContractError('invalid_parameter',derive_result,fault_scope='call',recoverability='correct_proposal')
     from data_agent.tools.data_understand import _observed_date_scope
     return json.dumps({
         "dataset": target_name,

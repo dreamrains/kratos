@@ -356,7 +356,6 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
         try:
             # Direct-input preparation is owned by admission before its final
             # checkpoint. This original guard still verifies actual permission.
-            from data_agent.agent.execution_scope import EXPLORATION_TOOLS, dataset_arguments_for_tool
             result = loop_context_operation(
                 loop,
                 "guard",
@@ -2217,7 +2216,7 @@ class AgentLoop:
             data = result.data if isinstance(result.data, dict) else {}
             failed = result.is_error
             if failed:
-                if turn_state is not None and data.get('code') != 'registration_dependency_pending':
+                if turn_state is not None:
                     turn_state.record_tool_error(tc.name, args, data)
             # The existing receipt owns the complete original before the
             # active view is shortened. It also owns any readable summary ref.
