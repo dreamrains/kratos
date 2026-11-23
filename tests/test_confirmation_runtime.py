@@ -582,6 +582,10 @@ def _request_runtime_question(loop):
     from tests.support.publication_runtime import kernel_request_frame
     call=_ToolCall()
     frame=kernel_request_frame(loop,[call.name],content='Which metric should be used for the requested calculation?',proposed=[call])
+    loop._publication_turn_id=frame.request_id
+    import json
+    loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
+        'function':{'name':call.name,'arguments':json.dumps(call.arguments)}}]})
     events=loop._invoke_tool(call,0,frame)
     suspended=[e for e in events if e['type']=='suspended']
     assert len(suspended)==1,events
@@ -635,8 +639,13 @@ def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path,
     _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="stream_direct_question")
 
-    from tests.support.publication_runtime import kernel_response
-    events = list(loop._process_tool_calls(kernel_response(loop,[_ToolCall()]), round_num=1))
+    from tests.support.publication_runtime import kernel_response,native_operation_request
+    native_operation_request(loop,'Which metric should be used for the requested calculation?',['ask_user_question'])
+    response=kernel_response(loop,[_ToolCall()])
+    import json
+    loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':_ToolCall.id,'type':'function',
+        'function':{'name':_ToolCall.name,'arguments':json.dumps(_ToolCall.arguments)}}]})
+    events = list(loop._process_tool_calls(response, round_num=1))
     suspended = [event for event in events if event["type"] == "suspended"][0]
 
     assert suspended["confirmation_id"] == suspended["suspension_id"]
@@ -656,6 +665,10 @@ def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,mon
     _configure_question_runtime(monkeypatch,tmp_path)
     loop=AgentLoop(client=None,session_id="loop_no_legacy_pending")
     call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?',proposed=[call])
+    loop._publication_turn_id=frame.request_id
+    import json
+    loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
+        'function':{'name':call.name,'arguments':json.dumps(call.arguments)}}]})
     state=loop.context.analysis_state
     def reject_legacy(payload):raise AssertionError('Direct questions must not write legacy pending_confirmations')
     monkeypatch.setattr(state,'add_confirmation',reject_legacy)
@@ -737,6 +750,8 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     from tests.support.publication_runtime import _NativeProductModel
     model=_NativeProductModel('done',None,None,None,[])
     loop.client=loop.auxiliary_llm_client=model
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original='Which metric should be used?')
     requirements_before = list(loop.context.analysis_state.answer_requirements)
     revision_before = loop.context.analysis_state.requirement_revision
 

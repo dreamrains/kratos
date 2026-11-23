@@ -20,14 +20,9 @@ import pandas as pd
 import pytest
 
 from tests.support.publication_runtime import public_request_original
-from tests.support.publication_inputs import persist_original_data, read_original_frame, load_original_input
+from tests.support.publication_inputs import load_original_text as _component_load, persist_original_data, read_original_frame, load_original_input
 from tests.support.publication_runtime import native_operation_request, native_method_call, native_tool_receipt
 
-
-def _component_load(loop, source, name="main", fmt="", context=""):
-    receipt, result = load_original_input(loop, source, name, fmt=fmt, context=context)
-    assert receipt, result
-    return json.dumps(result, ensure_ascii=False)
 
 from tests.support.real_data_manifest import (
     REFERENCE_DATA_AVAILABLE,
@@ -276,8 +271,6 @@ class TestMultiTurnConversation:
         assert len(model.authorization_requests)==1
         assert [p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()]==[
             'load_data','start_analysis','describe_dataset']
-
-
 
 
 # ============================================================
@@ -815,7 +808,6 @@ class TestSessionPersistence:
         assert all(f'消息{i}' in total_content for i in range(20))
 
 
-
 # ============================================================
 # 七、数据变换操作
 # ============================================================
@@ -1338,7 +1330,6 @@ class TestEdgeCases:
         native_operation_request(loop, '全空列。 请按指定数据与参数执行，保留原结果和限制。', [])
         result = native_method_call(loop, 'describe_dataset', "nullish")
         assert "error" not in json.loads(result), result
-
 
 
 # ============================================================

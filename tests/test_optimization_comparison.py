@@ -25,14 +25,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tests.support.publication_inputs import load_original_input, persist_original_data, read_original_frame
+from tests.support.publication_inputs import load_original_text as _load_original, load_original_input, persist_original_data, read_original_frame
 from tests.support.publication_runtime import native_operation_request, native_method_call, native_tool_receipt, native_method_result
 
-
-def _load_original(loop,source,name):
-    receipt,result=load_original_input(loop,source,name)
-    assert receipt,result
-    return json.dumps(result,ensure_ascii=False)
 
 from tests.support.real_data_manifest import (
     REFERENCE_DATA_AVAILABLE,

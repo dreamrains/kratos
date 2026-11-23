@@ -1,3 +1,6 @@
+from tests.support.publication_inputs import load_original_text,persist_original_data,read_original_frame
+from tests.support.publication_runtime import native_tool_receipt
+from tests.support.source_units import external_source_write
 from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -24,15 +27,14 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['child_bound','ancestor_bound','composite','lookalike'])
 def test_ac25_real_derived_lineage_and_composite_unit_scope_do_not_borrow_parent_authority(engine,tmp_path,route,case):
-    from data_agent.tools.data_io import load_data
     from data_agent.tools.registry import registry
-    loop,cfg=engine;raw=tmp_path/'source.csv';raw.write_text('amount,currency\n10,CNY\n20,CNY\n',encoding='utf-8');loaded=load_data(str(raw),name='sales');assert 'Error:' not in loaded
+    loop,cfg=engine;raw=tmp_path/'source.csv';raw.write_text('amount,currency\n10,CNY\n20,CNY\n',encoding='utf-8');loaded=load_original_text(loop,str(raw),name='sales');assert 'Error:' not in loaded
     parent=loop.context.workspace._publication_data_identity('sales');assert parent['source_origins']
-    args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');result=registry.get('top_n').func(**args) if route=='direct' else registry.execute('top_n',args).summary;result=json.loads(result);assert result.get('dataset')=='ranked',result
+    args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');unit_request(loop,'按sales.amount排序取前2行保存ranked，保原列、原值及真实父源。',dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='top_n',arguments=args))));producer,result,_=_p1_original_call(loop,route,'top_n',args);assert producer and result.get('dataset')=='ranked',result
     child=loop.context.workspace._publication_data_identity('ranked');assert parent['version_id'] in child['ancestor_version_ids'] and child['source_origins']==parent['source_origins']
     name='ranked'
     if case=='lookalike':
-        loop.context.workspace.add('lookalike',loop.context.workspace.get('ranked').copy());name='lookalike';copy=loop.context.workspace._publication_data_identity(name);assert parent['version_id'] not in copy['ancestor_version_ids'] and copy['fingerprint']==child['fingerprint']
+        persist_original_data(loop,'lookalike',read_original_frame(loop,'ranked').copy());name='lookalike';copy=loop.context.workspace._publication_data_identity(name);assert parent['version_id'] not in copy['ancestor_version_ids'] and copy['fingerprint']==child['fingerprint']
     datasets=['ranked'] if case=='child_bound' else ['sales','ranked'] if case=='composite' else ['sales']
     spec=dict(kind='measurement',scope=dict(datasets=datasets,metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     unit_request(loop,'仅对正式交付明确绑定的当前对象核原currency；父对象或复合范围不借派生回执授予新单位。',spec);rid,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name=name,record_count=True,sum_columns=['amount'],source_unit_columns={'amount':'currency'}));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
@@ -86,28 +88,39 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('fault',[False,True])
 def test_ac25_single_parent_derived_snapshot_is_atomic_before_success_receipt(engine,tmp_path,monkeypatch,route,fault):
-    from data_agent.tools.registry import registry
-    import data_agent.session.workspace as storage_module
+    import data_agent.session.workspace as storage
     from tests.support.slice3_publication import _joint_trust_original
-    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
-    root=cfg.sessions_resolved/loop.session_id;before={p:p.read_bytes() for p in root.rglob('*') if p.is_file()};read=storage_module._read_persisted_snapshot;observed=[]
+    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))
+    _joint_trust_original(loop,'sales',frame)
+    args=dict(name='sales',sort_by='amount',n=2,save_as='ranked')
+    unit_request(loop,'按sales.amount排序取前2行生成ranked，必须原子保存准确子快照后才成功。',
+        dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='top_n',arguments=args))))
+    root=cfg.sessions_resolved/loop.session_id;read=storage._read_persisted_snapshot;observed=[];before={}
     def verify(sid,name):
         if name=='ranked':
             observed.append(name)
             if fault:return None
         return read(sid,name)
-    monkeypatch.setattr(storage_module,'_read_persisted_snapshot',verify);args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');error=None;result=None
-    try:
-        call=registry.get('top_n').func(**args) if route=='direct' else registry.execute('top_n',args);result=json.loads(call if isinstance(call,str) else call.summary)
+    monkeypatch.setattr(storage,'_read_persisted_snapshot',verify)
+    def before_producer():
+        before.update({p:p.read_bytes() for p in root.rglob('*') if p.is_file()
+            and (p.name=='workspace_meta.json' or p.parent.name=='data' or p.name.startswith('trust_'))})
+    error=None;result=None;receipt=''
+    try:receipt,result=native_tool_receipt(loop,route,'top_n',args,before_execute=before_producer)
     except ValueError as exc:error=str(exc)
-    (tmp_path/'single-parent-durable.json').write_text(json.dumps(dict(route=route,fault=fault,result=result,error=error,observed=observed,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert observed,'single-parent derived storage never validated a durable original'
+    assert observed and before,'The actual derived writer must reach durable verification after real admission'
+    (tmp_path/'single-parent-durable.json').write_text(json.dumps(dict(route=route,fault=fault,result=result,
+        error=error,receipt=receipt,observed=observed,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if fault:
         assert error or result.get('error') or result.get('error_type')
-        assert not loop.context.workspace.exists('ranked') and {p:p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
+        assert not receipt and not loop.context.workspace._publication_data_identity('ranked')
+        assert all(p.read_bytes()==raw for p,raw in before.items())
+        assert not list((root/'data').glob('ranked.*'))
     else:
-        assert not error and result.get('dataset')=='ranked';saved=read(loop.session_id,'ranked');assert saved is not None and saved[0]['data_identity']==loop.context.workspace._publication_data_identity('ranked')
-        assert saved[1].equals(loop.context.workspace.get('ranked')) and list(saved[1]['amount'])==[20.,10.]
+        assert receipt and not error and result['dataset']=='ranked'
+        saved=read(loop.session_id,'ranked');assert saved is not None
+        assert saved[0]['data_identity']==loop.context.workspace._publication_data_identity('ranked')
+        assert saved[1].equals(read_original_frame(loop,'ranked')) and list(saved[1]['amount'])==[20.,10.]
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -135,7 +148,7 @@ def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_
     child=loop.context.workspace._publication_data_identity('ranked');root=cfg.sessions_resolved/loop.session_id
     if case=='missing_receipt':
         receipt=next(r for r in state.tool_receipts if r['id']==rid);source=root/receipt['detail_ref']['path'];assert source.resolve().is_relative_to(root.resolve());source.rename(source.with_suffix('.preserved-original'))
-    elif case=='changed_parent':loop.context.workspace.add('sales',frame.assign(amount=[99.,99.]))
+    elif case=='changed_parent':external_source_write(loop,'sales',frame.assign(amount=[99.,99.]))
     elif case=='missing_child_snapshot':
         source=next(p for p in (root/'data').glob('ranked.*') if p.suffix in {'.pkl','.parquet'});source.rename(source.with_suffix(source.suffix+'.preserved-original'))
     current=hydrate_refs(refs,trust_records=True)[0];before=__import__('copy').deepcopy(state.to_dict())
@@ -151,19 +164,18 @@ def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['select_drops_unit','merge_parent_scope','merge_composite_scope'])
 def test_ac25_real_arbitrary_transform_and_multi_parent_scope_keep_unit_gap(engine,tmp_path,route,case):
-    from data_agent.tools.data_io import load_data
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.source_archives import verified_dataset_contract_producer
     loop,cfg=engine
     for name,frame in [('left',pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))),('right',pd.DataFrame(dict(key=[1,2],amount_other=[2.,4.],currency_other=['USD','USD'])))]:
-        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_data(str(path),name)
+        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_original_text(loop,str(path),name)
     parents={n:loop.context.workspace._publication_data_identity(n) for n in ['left','right']}
     args=dict(name='left',operation='select',columns=['key','amount'],save_as='changed') if case=='select_drops_unit' else dict(name='left',operation='merge',other_name='right',merge_on='key',save_as='changed')
-    result=registry.get('transform_data').func(**args) if route=='direct' else registry.execute('transform_data',args).summary;result=json.loads(result);assert result.get('dataset')=='changed',result
+    unit_request(loop,'按原参数从left与全部实际父源生成changed，保原值及血缘，不授复合金额单位。',dict(kind='operation',scope=dict(datasets=['left'] if case=='select_drops_unit' else ['left','right'],operation=dict(action='transform_data',arguments=args))));producer,result,_=_p1_original_call(loop,route,'transform_data',args);assert producer and result.get('dataset')=='changed',result
     child=loop.context.workspace._publication_data_identity('changed');assert parents['left']['version_id'] in child['ancestor_version_ids']
     if case!='select_drops_unit':assert parents['right']['version_id'] in child['ancestor_version_ids'] and len(child['source_origins'])==2
     assert loop.context.workspace._publication_persisted_identity_matches('changed',child)
-    assert not [c for c in loop.context.analysis_state.dataset_contracts if c.get('dataset')=='changed'], '118 must not silently expand beyond actual top_n'
+    assert len([c for c in loop.context.analysis_state.dataset_contracts if c.get('dataset')=='changed'])==1, 'The real current child contract does not grant parent or composite monetary units'
     datasets=['changed'] if case=='select_drops_unit' else ['left'] if case=='merge_parent_scope' else ['left','right']
     scope=dict(datasets=datasets,metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}));unit_request(loop,'当前变换的金额不能借父范围或多父复合范围的单位完成；缺原单位字段保留缺口。',dict(kind='measurement',scope=scope));rid,raw,_=_p1_original_call(loop,route,'describe_dataset',dict(name='changed'));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     assert error is None and answer['requirement_outcomes'][0]['status']!='answered'
@@ -252,7 +264,7 @@ def test_ac25_select_current_contract_requires_owned_originals_and_independent_q
     child=loop.context.workspace._publication_data_identity('ranked');root=cfg.sessions_resolved/loop.session_id
     if case=='missing_receipt':
         receipt=next(r for r in state.tool_receipts if r['id']==rid);source=root/receipt['detail_ref']['path'];assert source.resolve().is_relative_to(root.resolve());source.rename(source.with_suffix('.preserved-original'))
-    elif case=='changed_parent':loop.context.workspace.add('sales',frame.assign(amount=[99.,99.]))
+    elif case=='changed_parent':external_source_write(loop,'sales',frame.assign(amount=[99.,99.]))
     elif case=='missing_child_snapshot':
         source=next(p for p in (root/'data').glob('ranked.*') if p.suffix in {'.pkl','.parquet'});source.rename(source.with_suffix(source.suffix+'.preserved-original'))
     current=hydrate_refs(refs,trust_records=True)[0];before=__import__('copy').deepcopy(state.to_dict())
@@ -268,12 +280,11 @@ def test_ac25_select_current_contract_requires_owned_originals_and_independent_q
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['filter','sort','rename','group','resample','pivot_wide','pivot_long','merge'])
 def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_scope(engine,tmp_path,route,case):
-    from data_agent.tools.data_io import load_data
     from data_agent.agent.publication.source_archives import hydrate_refs, verified_dataset_contract_producer
     from data_agent.agent.operation_effects import resolve_operation_effect
     loop,cfg=engine;names,frames,args,metric,unit=_ac25_remaining_transform_input(case)
     for name,frame in zip(names,frames):
-        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_data(str(path),name)
+        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_original_text(loop,str(path),name)
     unit_request(loop,'执行具名变换，当前子对象的结构与质量需独立核定；父单位和复合范围不能自动承接。',dict(kind='operation',scope=dict(datasets=names,operation=dict(action='transform_data',arguments=args))));rid,raw,_=_p1_original_call(loop,route,'transform_data',args);state=loop.context.analysis_state;child=loop.context.workspace._publication_data_identity('current_child');effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid);assert effect and effect['object']['identity']==child and set(effect['before']['source_data_identities'])==set(names)
     assert loop.context.workspace._publication_persisted_identity_matches('current_child',child)
     refs=[c for c in state.dataset_contracts if c.get('dataset')=='current_child'];verified=verified_dataset_contract_producer(loop.context,'current_child',rid)
@@ -343,9 +354,8 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_ac25_actual_auto_named_transform_child_contract_uses_original_effect_target(engine,tmp_path,route):
-    from data_agent.tools.data_io import load_data
     from data_agent.agent.operation_effects import resolve_operation_effect
-    loop,cfg=engine;path=tmp_path/'auto.csv';pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])).to_csv(path,index=False);load_data(str(path),'sales');args=dict(name='sales',operation='sort',sort_by=['amount'],ascending=False);unit_request(loop,'排序并保留工具实际自动命名的新表，其后独立核当前子对象，不凭模型自报名字。',dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args))));rid,raw,_=_p1_original_call(loop,route,'transform_data',args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid);target=raw['dataset'];identity=loop.context.workspace._publication_data_identity(target);assert effect['object']['name']==target and effect['object']['identity']==identity and loop.context.workspace._publication_persisted_identity_matches(target,identity)
+    loop,cfg=engine;path=tmp_path/'auto.csv';pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])).to_csv(path,index=False);load_original_text(loop,str(path),'sales');args=dict(name='sales',operation='sort',sort_by=['amount'],ascending=False);unit_request(loop,'排序并保留工具实际自动命名的新表，其后独立核当前子对象，不凭模型自报名字。',dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args))));rid,raw,_=_p1_original_call(loop,route,'transform_data',args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid);target=raw['dataset'];identity=loop.context.workspace._publication_data_identity(target);assert effect['object']['name']==target and effect['object']['identity']==identity and loop.context.workspace._publication_persisted_identity_matches(target,identity)
     refs=[c for c in loop.context.analysis_state.dataset_contracts if c.get('dataset')==target];(tmp_path/'auto-child-contract.json').write_text(json.dumps(dict(route=route,target=target,receipt_id=rid,effect=effect,contracts=refs,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8');assert len(refs)==1 and refs[0]['source_binding']['producer_receipt_id']==rid
 
 
@@ -353,13 +363,12 @@ def test_ac25_actual_auto_named_transform_child_contract_uses_original_effect_ta
 @pytest.mark.parametrize('fault',['second_parent_changed','second_parent_snapshot_missing','original_permission_changed','child_changed'])
 def test_ac25_multi_parent_current_contract_rechecks_all_originals(engine,tmp_path,route,fault):
     from copy import deepcopy
-    from data_agent.tools.data_io import load_data
     from data_agent.agent.publication.source_archives import hydrate_refs, verified_dataset_contract_producer
     loop,cfg=engine;names,frames,args,_,_=_ac25_remaining_transform_input('merge')
     for name,frame in zip(names,frames):
-        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);load_data(str(path),name)
+        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);load_original_text(loop,str(path),name)
     unit_request(loop,'真实双父原件核定当前子合同；任一父版本、原权限或子快照不能核时只保原记录。',dict(kind='operation',scope=dict(datasets=names,operation=dict(action='transform_data',arguments=args))));rid,_,_=_p1_original_call(loop,route,'transform_data',args);state=loop.context.analysis_state;refs=[c for c in state.dataset_contracts if c.get('dataset')=='current_child'];assert len(refs)==1;root=cfg.sessions_resolved/loop.session_id
-    if fault=='second_parent_changed':loop.context.workspace.add('costs',frames[1].assign(cost=[99.,99.,99.]))
+    if fault=='second_parent_changed':external_source_write(loop,'costs',frames[1].assign(cost=[99.,99.,99.]))
     elif fault=='second_parent_snapshot_missing':
         p=next(p for p in (root/'data').glob('costs.*') if p.suffix in {'.pkl','.parquet'});p.rename(p.with_suffix(p.suffix+'.preserved-original'))
     elif fault=='original_permission_changed':next(r for r in state.tool_receipts if r['id']==rid)['operation_binding']['permission_scope']='another_permission'
@@ -376,11 +385,10 @@ def test_ac25_multi_parent_current_contract_rechecks_all_originals(engine,tmp_pa
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['group','formula','parent','composite'])
 def test_ac25_actual_merged_comparison_cannot_borrow_simple_or_parent_unit_proof(engine,tmp_path,route,case):
-    from data_agent.tools.data_io import load_data
     loop,cfg=engine
     frames=[pd.DataFrame(dict(key=[1,2],day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],segment=['A','A'],orders=[1.,1.])),pd.DataFrame(dict(key=[1,2],cost=[2.,4.],cost_currency=['USD','USD']))]
     for name,frame in zip(['sales','costs'],frames):
-        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);load_data(str(path),name)
+        path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);load_original_text(loop,str(path),name)
     args=dict(name='sales',operation='merge',other_name='costs',merge_on='key',save_as='current_child');unit_request(loop,'按明确key生成真实双父当前子表；独立当前合同不证明复合单位代数。',dict(kind='operation',scope=dict(datasets=['sales','costs'],operation=dict(action='transform_data',arguments=args))));_p1_original_call(loop,route,'transform_data',args)
     metric='cost_per_order' if case=='formula' else 'amount';formulas={metric:dict(operator='ratio_of_sums',numerator='cost',denominator='orders')} if case=='formula' else {};dimensions=['segment'] if case=='group' else [];names=['sales'] if case=='parent' else ['sales','costs'] if case=='composite' else ['current_child'];a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';params=dict(source_unit_columns={metric:'cost_currency' if case=='formula' else 'currency'},comparison_date_col='day',comparison_dimensions=dimensions,comparison_formulas=formulas,period_a=a,period_b=b)
     specs=[dict(kind='measurement',scope=dict(datasets=names,metrics=[metric],quantity='sum',parameters=params)),dict(kind='measurement',scope=dict(datasets=['current_child'],quantity='rows'))];unit_request(loop,'核指定双窗口的当前子表；分组、公式与父/复合范围不借简单单位合同，独立当前行数仍保留。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']])

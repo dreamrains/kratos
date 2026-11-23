@@ -128,3 +128,11 @@ def load_original_input(loop,path,name,*,action='load_data',original=None,fmt=''
     assert len(author.requests)==1
     assert source.read_bytes()==raw
     return rid,result
+
+
+def load_original_text(loop,path,name='main',**options):
+    """Current component load result; require its real successful receipt."""
+    import json
+    receipt,result=load_original_input(loop,path,name,**options)
+    assert receipt,result
+    return json.dumps(result,ensure_ascii=False)

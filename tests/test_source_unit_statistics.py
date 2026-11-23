@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import load_original_text
 from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -20,8 +21,7 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('tool',['distribution_analysis','analyze_time_series'])
 def test_original_distribution_mean_and_time_statistics_positive_source_unit(engine,tmp_path,route,tool):
-    from data_agent.tools.data_io import load_data
-    loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY']));path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');params=dict(source_unit_columns={'amount':'currency'})
+    loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY']));path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_original_text(loop,str(path),'sales');params=dict(source_unit_columns={'amount':'currency'})
     if tool=='distribution_analysis':kind='measurement';scope=dict(datasets=['sales'],metrics=['amount'],quantity='mean',parameters=params);args=dict(name='sales',columns='amount')
     else:kind='table';params.update(time_series_date_col='day',time_series_value_col='amount',time_series_output='statistics');scope=dict(datasets=['sales'],metrics=['amount'],parameters=params);args=dict(name='sales',date_col='day',value_col='amount')
     unit_request(loop,'原需求交付amount分布均值或当前时序四个描述统计；源单位currency，保留原数值与独立行数，同币原单位不能仅因生产者不同被丢弃。',[dict(kind=kind,scope=scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']]);rid,raw,summary=_p1_original_call(loop,route,tool,dict(args,source_unit_columns={'amount':'currency'}))
@@ -37,8 +37,7 @@ def test_original_distribution_mean_and_time_statistics_positive_source_unit(eng
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_distribution_bound_original_scalar_statistics_do_not_label_count_or_inference(engine,tmp_path,route):
-    from data_agent.tools.data_io import load_data
-    loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.,30.,40.],currency=['CNY']*4));path=tmp_path/'distribution.csv';frame.to_csv(path,index=False);load_data(str(path),'sales')
+    loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.,30.,40.],currency=['CNY']*4));path=tmp_path/'distribution.csv';frame.to_csv(path,index=False);load_original_text(loop,str(path),'sales')
     expected={'mean':25.,'std':(125.)**.5,'min':10.,'25%':17.5,'50%':25.,'75%':32.5,'max':40.}
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity=q,parameters=dict(source_unit_columns={'amount':'currency'}))) for q in expected]
     unit_request(loop,'交付当前amount原分布七项同量纲描述统计，源单位currency；计数及正态性推断不能被附上金额单位。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']]);rid,raw,_=_p1_original_call(loop,route,'distribution_analysis',dict(name='sales',columns='amount',source_unit_columns={'amount':'currency'}))
@@ -54,11 +53,10 @@ def test_distribution_bound_original_scalar_statistics_do_not_label_count_or_inf
 @pytest.mark.parametrize('tool',['distribution_analysis','analyze_time_series'])
 @pytest.mark.parametrize('case',['mixed','missing','excluded','other_output'])
 def test_original_distribution_time_unit_failures_keep_independent_rows_and_original_range(engine,tmp_path,route,tool,case):
-    from data_agent.tools.data_io import load_data
     from data_agent.agent.publication.source_units import source_unit_observation
     loop,_=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else None if case=='missing' else 'CNY']))
     if case=='excluded':frame=pd.concat([frame,pd.DataFrame(dict(day=['bad' if tool=='analyze_time_series' else '2026-09-03'],amount=[999. if tool=='analyze_time_series' else float('inf')],currency=['USD']))],ignore_index=True)
-    path=tmp_path/'original.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');params=dict(source_unit_columns={'amount':'currency'});scope=dict(datasets=['sales'],metrics=['amount'],parameters=params)
+    path=tmp_path/'original.csv';frame.to_csv(path,index=False);load_original_text(loop,str(path),'sales');params=dict(source_unit_columns={'amount':'currency'});scope=dict(datasets=['sales'],metrics=['amount'],parameters=params)
     if tool=='distribution_analysis':kind='table' if case=='other_output' else 'measurement';args=dict(name='sales',columns='amount');scope.update({} if kind=='table' else dict(quantity='mean'))
     else:kind='table';args=dict(name='sales',date_col='day',value_col='amount');params.update(time_series_date_col='day',time_series_value_col='amount',time_series_output='trend' if case=='other_output' else 'statistics')
     unit_request(loop,'核当前原产物的实际有效范围与单位，未知或不适用的单位保留缺口，独立行数继续。',[dict(kind=kind,scope=scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']]);rid,raw,_=_p1_original_call(loop,route,tool,dict(args,source_unit_columns={'amount':'currency'}));assert raw is not None
