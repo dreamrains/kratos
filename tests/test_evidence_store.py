@@ -265,3 +265,25 @@ def test_content_ref_must_match_row_session_id(tmp_path: Path):
 
     assert record is not None
     assert record.content == ""
+
+
+@pytest.mark.parametrize('change',['rejected','deleted','unreadable'])
+def test_retrieval_cannot_use_a_stored_summary_after_the_original_disappears_without_reindex(tmp_path,change):
+    sessions=tmp_path/'sessions';session=sessions/'s1';session.mkdir(parents=True)
+    path=session/'conversation.json'
+    message={'role':'assistant','content':'candidate calculation 999 needs verification'}
+    _write_json(path,[message])
+    store=EvidenceStore(tmp_path/'knowledge',sessions_dir=sessions)
+    assert store.index_session('s1')==1
+    assert len(store.search('999'))==1
+    with store.db.connect() as connection:
+        before=dict(connection.execute('SELECT * FROM evidence_records').fetchone())
+    if change=='rejected':_write_json(path,[dict(message,publication_rejected=True)])
+    elif change=='deleted':_write_json(path,[])
+    else:path.write_text('{broken original',encoding='utf-8')
+    # The index itself is preserved as historical data. It cannot manufacture
+    # a retrievable original from a previously matching summary.
+    assert store.get('ev_s1_0').content==''
+    assert store.search('999')==[]
+    with store.db.connect() as connection:
+        assert dict(connection.execute('SELECT * FROM evidence_records').fetchone())==before

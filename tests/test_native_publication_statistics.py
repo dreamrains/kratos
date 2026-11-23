@@ -1,4 +1,5 @@
 from tests.support.publication_runtime import native_method_call, native_method_result
+from tests.support.publication_inputs import persist_original_data
 """Native statistical methods, independent oracles, and method readiness."""
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -635,10 +636,13 @@ def test_factor_auto_features_and_original_ratio_identity_exclusion_remain_expli
     assert r["parameters"]["features"]==["x","z","noise"] and r["parameters"]["target"]=="amount"
     assert len(r["bivariate_associations"])==3
     frame=pd.DataFrame({"events":[float(i*i+1) for i in range(1,17)],"users":[float(i) for i in range(1,17)]});frame["ratio"]=frame.events/frame.users
-    persist_original_data(loop, "orders",frame)
-    r=json.loads(native_method_call(loop, 'attribution_analysis', "orders","ratio",features="events,users"))
-    assert r["excluded_features"]["events"]=="mathematical_identity_with_target" and r["completion_gaps"]
-    assert r["observation"]["effective_rows"]==16 and r["observation"]["columns"]["events"]["used_for_filter"] is False
+    from tests.support.source_units import changed_original_data
+    from tests.support.publication_runtime import native_operation_request
+    with changed_original_data(loop,'orders',frame) as current:
+        native_operation_request(current,'核当前orders中ratio与events、users的数学关系；恒等构造不能解释因果。',['attribution_analysis'])
+        r=json.loads(native_method_call(current,'attribution_analysis','orders','ratio',features='events,users'))
+        assert r['excluded_features']['events']=='mathematical_identity_with_target' and r['completion_gaps']
+        assert r['observation']['effective_rows']==16 and r['observation']['columns']['events']['used_for_filter'] is False
 
 
 def test_factor_features_constant_after_joint_filter_do_not_create_nan_design(engine):
@@ -668,13 +672,13 @@ def test_quick_profile_same_shape_new_version_does_not_reuse_old_missingness(eng
     from data_agent.tools.registry import registry
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"amount":[1.,2.,3.]}))
     first=json.loads(native_method_result(loop, "quick_profile",{"name":"orders"}).summary)
-    from tests.support.publication_inputs import persist_original_data
+    from tests.support.source_units import changed_original_data
     from tests.support.publication_runtime import native_operation_request
-    persist_original_data(loop,'orders',pd.DataFrame({'amount':[1.,None,None]}))
-    native_operation_request(loop,'核对当前新版orders的缺失情况。',['quick_profile'])
-    second=json.loads(native_method_result(loop, "quick_profile",{"name":"orders"}).summary)
-    assert second["columns"][0]["missing_pct"]==pytest.approx(66.67)
-    assert second!=first
+    with changed_original_data(loop,'orders',pd.DataFrame({'amount':[1.,None,None]})) as current:
+        native_operation_request(current,'核对当前新版orders的缺失情况。',['quick_profile'])
+        second=json.loads(native_method_result(current,'quick_profile',{'name':'orders'}).summary)
+        assert second['columns'][0]['missing_pct']==pytest.approx(66.67)
+        assert second!=first
 
 
 @pytest.mark.parametrize("compact",[False,True])

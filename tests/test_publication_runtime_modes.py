@@ -267,84 +267,90 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     from data_agent.session.history import load_canonical_history
     loop, cfg = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m06_derived_formula"]
-    if fault == "stale_prior_derive":
-        older = pd.read_csv(StringIO(material["csv"]))
-        older.loc[0,"incremental_revenue"] = 999
-        persist_original_data(loop,"m06_promo",older)
-        older_root=native_request(loop,"旧版派生",{'kind':'measurement','scope':{'datasets':['m06_promo'],'metrics':['账面净收益'],'quantity':'value'}})
-        older_rid,_=execute(loop,"derive_field",{"name":"m06_promo","field_name":"older_net","expression":"incremental_revenue - coupon_cost - channel_cost"})
-        older_receipt=deepcopy(next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==older_rid))
-    persist_original_data(loop,"m06_promo", pd.read_csv(StringIO(material["csv"])))
-    native_request(loop, material["user_input"], {'kind': 'measurement', 'scope': {'datasets': ['m06_promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
-    from tests.support.execution_authorization import authorize_existing_request
-    from tests.support.publication_runtime import kernel_request_frame
-    from data_agent.llm.client import ToolCall
-    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('current_method','derive_field',material['steps'][0]['arguments'])])
-    kernel_request_frame(loop,['derive_field','transform_data'])
-    history = load_canonical_history(loop.session_id)
-    candidate = build_measurement_mapping_candidate(session_id=loop.session_id, turn_id="runtime_turn", workspace=loop.context.workspace, canonical_history=history,
-        source_message_ref=history.messages[-1]["request_id"], exact_span="账面净收益", dataset="m06_promo", column="incremental_revenue", cost_scopes=[["coupon_cost"], ["coupon_cost", "channel_cost"]])
-    assert candidate is not None
-    service = ConfirmationService(cfg.sessions_resolved, action_registry=build_action_registry())
-    service.request(candidate); record = service.checkpoint(loop.session_id)
-    service.respond(loop.session_id, record.confirmation_id, "unconfirmed" if fault == "unconfirmed" else candidate.options[1].value, record.version, "offline_recorded_formula")
-    derive, aggregate = deepcopy(material["steps"])
-    if fault == "overwritten_input":
-        derive["arguments"].update(field_name="coupon_cost", expression="coupon_cost + 100")
-        aggregate["arguments"]["name"] = "m06_promo_coupon_cost"
-        aggregate["arguments"]["aggregations"] = aggregate["arguments"]["aggregations"][:3]
-    if fault == "filtered_parent":
-        execute(loop,'transform_data',{'name':'m06_promo','operation':'filter',
-            'params':json.dumps({'condition':"order_id == 'P1'"}),'save_as':'filtered'})
-        derive["arguments"]["name"] = "filtered"
-        aggregate["arguments"]["name"] = "filtered_net_book_profit"
-    execute(loop, derive["tool"], derive["arguments"])
-    execute(loop, aggregate["tool"], aggregate["arguments"])
-    if fault == "changed_root":
-        external_source_write(loop,"m06_promo", pd.DataFrame({"incremental_revenue": [999], "coupon_cost": [14], "channel_cost": [10]}))
-    assert loop.context.refresh_workspace_scope().phase=="execution"
-    snap = confirmed_component_snapshot(loop); host = snap.as_dict()
-    facts = [c for c in host["claims"] if c.get("target", {}).get("statistic") == "accounting_net"]
-    calls=[]
-    def audit(payload):
-        calls.append(payload)
-        assert material['user_input'] in [r['source_request'] for r in payload['requirements']]
-        assert [c['value'] for c in payload['claims'] if c.get('target',{}).get('statistic')=='accounting_net']==[c['value'] for c in facts]
-        net_ids={c['id'] for c in payload['claims'] if c.get('target',{}).get('statistic')=='accounting_net'}
-        decisions=[]
-        for part in payload['parts']:
-            supported=net_ids.intersection(part.get('support_refs',[]))
-            decisions.append({'part_id':part['part_id'],
-                'disposition':'reject' if part['kind']=='request' and not supported else 'accept',
-                'reason':('原请求缺少当前已确认公式的净收益；确认、旧版派生和其他算术不代替结果。' if not supported else
-                    '仅核当前原列公式的实际净收益；保留其他原请求的缺口。'),
-                'evidence_refs':list(supported) or part.get('support_refs') or part['requirement_ids']+part.get('claim_refs',[])})
-        return _bind_review(payload,_review_document(payload,decisions))
-    answer = compose_component(PublicationService(snap,auditor=audit), sections=_component_json.loads(draft(snap)).get('sections', [])).as_dict()
-    if fault and fault != "stale_prior_derive":
-        assert len(calls)==1 and answer['audit_status']=='reviewed'
-        assert not facts and answer["requirement_outcomes"][0]["status"] != "answered"
-        assert not any(t['kind']=='request' and t['disposition']=='accepted' for t in answer['render_trace'])
-    else:
-        assert len(calls)==1 and answer['audit_status']=='reviewed'
-        assert len(facts) == 1 and facts[0]["value"] == "86"
-        assert facts[0]["unit"] is None and "因果" in " ".join(facts[0]["limitations"])
-        assert {p["tool_name"] for p in facts[0]["basis_refs"]} == {"derive_field", "transform_data"}
-        assert any(facts[0]["id"] in r.get("product_claim_ids",r["claim_ids"]) for r in host["requirements"])
-        assert facts[0]["id"] in published_refs(answer,"claim")
-        assert facts[0]["derivation"]["confirmation_id"] == candidate.confirmation_id
-        assert any(r["status"] == "answered" for r in answer["requirement_outcomes"]) and "86" in answer["body"]
+    from contextlib import ExitStack
+    from tests.support.source_units import changed_original_data
+    with ExitStack() as versions:
+        if fault == "stale_prior_derive":
+            older = pd.read_csv(StringIO(material["csv"]))
+            older.loc[0,"incremental_revenue"] = 999
+            persist_original_data(loop,"m06_promo",older)
+            older_root=native_request(loop,"旧版派生",{'kind':'measurement','scope':{'datasets':['m06_promo'],'metrics':['账面净收益'],'quantity':'value'}})
+            older_rid,_=execute(loop,"derive_field",{"name":"m06_promo","field_name":"older_net","expression":"incremental_revenue - coupon_cost - channel_cost"})
+            older_receipt=deepcopy(next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==older_rid))
         if fault=='stale_prior_derive':
-            outcomes={r['requirement_id']:r['status'] for r in answer['requirement_outcomes']}
-            current_id=next(r['id'] for r in host['requirements'] if r['text']==material['user_input'])
-            assert outcomes[current_id]=='answered'
-            assert older_root['id'] not in outcomes  # This original has no continuation/readback of the old request.
-            assert all(p['receipt_id']!=older_rid for p in facts[0]['basis_refs'])
-            assert next(r for r in loop.context.analysis_state.tool_receipts if r['id']==older_rid)==older_receipt
-            assert older_receipt['data_identities']['m06_promo']!=loop.context.workspace._publication_data_identity('m06_promo')
-    assert set(loop.context.workspace.list_datasets())<=set(loop.context.workspace_scope.allowed_datasets)
-    if not fault:
-        pd.testing.assert_frame_equal(loop.context.workspace.get('m06_promo'),pd.read_csv(StringIO(material['csv'])))
+            loop=versions.enter_context(changed_original_data(loop,'m06_promo',pd.read_csv(StringIO(material['csv']))))
+        else:
+            persist_original_data(loop,'m06_promo',pd.read_csv(StringIO(material['csv'])))
+        native_request(loop, material["user_input"], {'kind': 'measurement', 'scope': {'datasets': ['m06_promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
+        from tests.support.execution_authorization import authorize_existing_request
+        from tests.support.publication_runtime import kernel_request_frame
+        from data_agent.llm.client import ToolCall
+        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('current_method','derive_field',material['steps'][0]['arguments'])])
+        kernel_request_frame(loop,['derive_field','transform_data'])
+        history = load_canonical_history(loop.session_id)
+        candidate = build_measurement_mapping_candidate(session_id=loop.session_id, turn_id="runtime_turn", workspace=loop.context.workspace, canonical_history=history,
+            source_message_ref=history.messages[-1]["request_id"], exact_span="账面净收益", dataset="m06_promo", column="incremental_revenue", cost_scopes=[["coupon_cost"], ["coupon_cost", "channel_cost"]])
+        assert candidate is not None
+        service = ConfirmationService(cfg.sessions_resolved, action_registry=build_action_registry())
+        service.request(candidate); record = service.checkpoint(loop.session_id)
+        service.respond(loop.session_id, record.confirmation_id, "unconfirmed" if fault == "unconfirmed" else candidate.options[1].value, record.version, "offline_recorded_formula")
+        derive, aggregate = deepcopy(material["steps"])
+        if fault == "overwritten_input":
+            derive["arguments"].update(field_name="coupon_cost", expression="coupon_cost + 100")
+            aggregate["arguments"]["name"] = "m06_promo_coupon_cost"
+            aggregate["arguments"]["aggregations"] = aggregate["arguments"]["aggregations"][:3]
+        if fault == "filtered_parent":
+            execute(loop,'transform_data',{'name':'m06_promo','operation':'filter',
+                'params':json.dumps({'condition':"order_id == 'P1'"}),'save_as':'filtered'})
+            derive["arguments"]["name"] = "filtered"
+            aggregate["arguments"]["name"] = "filtered_net_book_profit"
+        execute(loop, derive["tool"], derive["arguments"])
+        execute(loop, aggregate["tool"], aggregate["arguments"])
+        if fault == "changed_root":
+            external_source_write(loop,"m06_promo", pd.DataFrame({"incremental_revenue": [999], "coupon_cost": [14], "channel_cost": [10]}))
+        assert loop.context.refresh_workspace_scope().phase=="execution"
+        snap = confirmed_component_snapshot(loop); host = snap.as_dict()
+        facts = [c for c in host["claims"] if c.get("target", {}).get("statistic") == "accounting_net"]
+        calls=[]
+        def audit(payload):
+            calls.append(payload)
+            assert material['user_input'] in [r['source_request'] for r in payload['requirements']]
+            assert [c['value'] for c in payload['claims'] if c.get('target',{}).get('statistic')=='accounting_net']==[c['value'] for c in facts]
+            net_ids={c['id'] for c in payload['claims'] if c.get('target',{}).get('statistic')=='accounting_net'}
+            decisions=[]
+            for part in payload['parts']:
+                supported=net_ids.intersection(part.get('support_refs',[]))
+                decisions.append({'part_id':part['part_id'],
+                    'disposition':'reject' if part['kind']=='request' and not supported else 'accept',
+                    'reason':('原请求缺少当前已确认公式的净收益；确认、旧版派生和其他算术不代替结果。' if not supported else
+                        '仅核当前原列公式的实际净收益；保留其他原请求的缺口。'),
+                    'evidence_refs':list(supported) or part.get('support_refs') or part['requirement_ids']+part.get('claim_refs',[])})
+            return _bind_review(payload,_review_document(payload,decisions))
+        answer = compose_component(PublicationService(snap,auditor=audit), sections=_component_json.loads(draft(snap)).get('sections', [])).as_dict()
+        if fault and fault != "stale_prior_derive":
+            assert len(calls)==1 and answer['audit_status']=='reviewed'
+            assert not facts and answer["requirement_outcomes"][0]["status"] != "answered"
+            assert not any(t['kind']=='request' and t['disposition']=='accepted' for t in answer['render_trace'])
+        else:
+            assert len(calls)==1 and answer['audit_status']=='reviewed'
+            assert len(facts) == 1 and facts[0]["value"] == "86"
+            assert facts[0]["unit"] is None and "因果" in " ".join(facts[0]["limitations"])
+            assert {p["tool_name"] for p in facts[0]["basis_refs"]} == {"derive_field", "transform_data"}
+            assert any(facts[0]["id"] in r.get("product_claim_ids",r["claim_ids"]) for r in host["requirements"])
+            assert facts[0]["id"] in published_refs(answer,"claim")
+            assert facts[0]["derivation"]["confirmation_id"] == candidate.confirmation_id
+            assert any(r["status"] == "answered" for r in answer["requirement_outcomes"]) and "86" in answer["body"]
+            if fault=='stale_prior_derive':
+                outcomes={r['requirement_id']:r['status'] for r in answer['requirement_outcomes']}
+                current_id=next(r['id'] for r in host['requirements'] if r['text']==material['user_input'])
+                assert outcomes[current_id]=='answered'
+                assert older_root['id'] not in outcomes  # This original has no continuation/readback of the old request.
+                assert all(p['receipt_id']!=older_rid for p in facts[0]['basis_refs'])
+                assert next(r for r in loop.context.analysis_state.tool_receipts if r['id']==older_rid)==older_receipt
+                assert older_receipt['data_identities']['m06_promo']!=loop.context.workspace._publication_data_identity('m06_promo')
+        assert set(loop.context.workspace.list_datasets())<=set(loop.context.workspace_scope.allowed_datasets)
+        if not fault:
+            pd.testing.assert_frame_equal(loop.context.workspace.get('m06_promo'),pd.read_csv(StringIO(material['csv'])))
 
 
 @pytest.mark.parametrize("fault", [None, "implicit_daily_sum", "invalid_formula", "zero_denominator", "missing_operand", "tampered_ratio"])

@@ -105,7 +105,7 @@ def kernel_response(loop, calls):
     with bind_request_frame(frame):
         return Response(tool_calls=calls)
 
-def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None,before_execute=None,tool_result=False):
+def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None,before_execute=None,result_kind="data"):
     """Cross-interface kernel fixture with real admission, never a fixture plan."""
     import json
     from data_agent.llm.client import ToolCall
@@ -165,12 +165,13 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
                 if before_execute is not None:before_execute()
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
             from data_agent.tools.registry import ToolResult
+            native_result=result
             result=ToolResult.from_str(result) if isinstance(result,str) else result
             data=result.data or json.loads(result.summary);summary=result.summary
             rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
             if rid:
                 finish(rid)
-            return rid,result if tool_result else data
+            return rid,(native_result if result_kind=="native" else result if result_kind=="tool" else data)
         except ContractError as error:
             return '',error.as_tool_error(phase='admission')
 
@@ -188,7 +189,7 @@ def native_method_result(loop, name, arguments, *, route='registry'):
     assert name not in {'load_data','reload_data','load_sql','read_file','list_files'}
     tool=registry.get(name)
     actual_route='automatic' if tool.argument_errors(arguments) else route
-    _,result=native_tool_receipt(loop,actual_route,name,arguments,tool_result=True)
+    _,result=native_tool_receipt(loop,actual_route,name,arguments,result_kind="tool")
     # Retain the real summary and artifacts for chart/file consumers. Invalid
     # public input can return before the producer and therefore has only data.
     return result if isinstance(result,ToolResult) else ToolResult(
@@ -197,10 +198,17 @@ def native_method_result(loop, name, arguments, *, route='registry'):
 
 def native_method_call(loop, name, *args, **kwargs):
     """Preserve the original positional/default contract at the direct entry."""
-    import inspect
-    from data_agent.tools.registry import registry
-    bound=inspect.signature(registry.get(name).func).bind(*args,**kwargs)
-    return native_method_result(loop,name,dict(bound.arguments),route='direct').summary
+    import inspect,json
+    from data_agent.tools.registry import registry,ToolResult
+    definition=registry.get(name)
+    bound=inspect.signature(definition.func).bind(*args,**kwargs)
+    arguments=dict(bound.arguments)
+    if definition.argument_errors(arguments):
+        return native_method_result(loop,name,arguments,route='automatic').summary
+    _,result=native_tool_receipt(loop,'direct',name,arguments,result_kind='native')
+    # The actual producer owns whether its public result is text or a rich
+    # ToolResult. Preserve that type, including artifacts and typed .data.
+    return result if isinstance(result,(str,ToolResult)) else json.dumps(result,ensure_ascii=False)
 
 
 def native_operation_request(loop, content, tool_names, *, proposed=()):

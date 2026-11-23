@@ -326,10 +326,15 @@ def test_ml_current_subset_features_are_reused_by_predict_and_stale_model_is_not
     native_method_call(loop, 'regression_analysis', "orders","target","x","linear")
     predicted=native_method_call(loop, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":0}')
     assert predicted.data["model_identity"]["feature_cols"]==["x"] and predicted.data["impact"]["absolute"]==0
-    persist_original_data(loop,"orders",_ml_frame(True))
-    stale=json.loads(native_method_call(loop, 'shap_analysis', "orders","target","regression"));assert stale["error_type"]=="stale_model_data_identity"
-    native_method_call(loop, 'classification', "orders","target","x,z","rf")
-    current=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert current["model_identity"]["kind"]=="classification"
+    from tests.support.source_units import changed_original_data
+    from tests.support.publication_runtime import native_operation_request
+    with changed_original_data(loop,'orders',_ml_frame(True)) as reopened:
+        native_operation_request(reopened,'核当前orders的target；旧回归模型不可冒用当前版本，使用当前分类模型后才解释。',['shap_analysis','classification'])
+        stale=json.loads(native_method_call(reopened,'shap_analysis','orders','target','regression'))
+        assert stale['error_type']=='stale_model_data_identity'
+        native_method_call(reopened,'classification','orders','target','x,z','rf')
+        current=json.loads(native_method_call(reopened,'shap_analysis','orders','target'))
+        assert current['model_identity']['kind']=='classification'
 
 
 @pytest.mark.parametrize("method",["auto","logistic","rf"])

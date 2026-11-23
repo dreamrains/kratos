@@ -104,6 +104,10 @@ class EvidenceStore:
         scored: list[tuple[int, str, EvidenceRecord]] = []
         for row in rows_to_dicts(rows):
             record = self._record_from_row(row)
+            # A stored search summary cannot substitute for an unavailable or
+            # now-rejected original between indexing and retrieval.
+            if not record.content:
+                continue
             haystack = f"{record.summary}\n{record.content}".lower()
             score = sum(haystack.count(term) for term in terms)
             if score > 0:
@@ -152,7 +156,7 @@ class EvidenceStore:
             return ""
         messages = self._read_messages(session_dir)
         index = int(index_text)
-        if index >= len(messages):
+        if index >= len(messages) or messages[index].get("publication_rejected") is True:
             return ""
         return self._message_content(messages[index])
 

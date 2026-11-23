@@ -37,6 +37,30 @@ def external_source_write(loop,name,frame):
     Context().run(write)
 
 
+
+from contextlib import contextmanager
+
+
+@contextmanager
+def changed_original_data(loop,name,frame):
+    """Persist the original prior state, write a real new version, and reopen.
+
+    This test-owned producer grants no model permission. The caller supplies
+    an explicit new request after reopening; its ordinary current C14 is still needed.
+    """
+    from copy import deepcopy
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.context import use_agent_context
+    loop._auto_save()
+    external_source_write(loop,name,frame)
+    reopened=AgentLoop(client=object(),session_id=loop.session_id)
+    reopened.messages=deepcopy(loop.messages)
+    reopened._last_jsonl_idx=len(reopened.messages)
+    reopened._restore_workspace()
+    with use_agent_context(reopened.context):
+        yield reopened
+
+
 def unit_request(loop,content,delivery=None):
     """Create the actual canonical original, with independent typed unit duties."""
     from tests.support.publication_runtime import native_operation_request,declare_review_original

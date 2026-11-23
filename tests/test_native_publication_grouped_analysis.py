@@ -383,8 +383,11 @@ def test_segmentation_missing_scope_is_union_and_nonfinite_cannot_hide_in_droppe
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,10.,None,None],"y":[1.,11.,None,3.]}))
     r=json.loads(native_method_call(loop, 'segmentation_analysis', "orders","x,y",2))
     assert r["observation"]=={"source_rows":4,"effective_rows":2,"excluded_rows":2,"missing_by_feature":{"x":2,"y":1}}
-    persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,10.,float("inf")],"y":[1.,11.,None]}))
-    assert native_method_call(loop, 'segmentation_analysis', "orders","x,y",2).startswith("Error:")
+    from tests.support.source_units import changed_original_data
+    from tests.support.publication_runtime import native_operation_request
+    with changed_original_data(loop,'orders',pd.DataFrame({'x':[0.,10.,float('inf')],'y':[1.,11.,None]})) as current:
+        native_operation_request(current,'核当前orders的x、y分群；非有限数不能被缺失筛选隐藏。',['segmentation_analysis'])
+        assert native_method_call(current,'segmentation_analysis','orders','x,y',2).startswith('Error:')
 
 
 @pytest.mark.parametrize("fault",["size","std","actual_count","parameters","audit","status","limits"])

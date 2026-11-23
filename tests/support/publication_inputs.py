@@ -28,8 +28,27 @@ def install_requirement_fixtures(state, records):
 def persist_original_data(loop,name,frame):
     """Install the test author's independent input before native request admission."""
     from tests.support.source_units import external_source_write
+    from data_agent.session.workspace import Workspace
+    from data_agent.config import get_config
+    existing=loop.context.workspace._publication_data_identity(name)
+    if existing:
+        # A cold restore is intentionally forbidden from replacing live data.
+        # Before the first request the test author can construct the owned
+        # input namespace; later version changes must enter a new real request.
+        assert not loop.messages and not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers, 'Use changed_original_data for a subsequent source version'
     external_source_write(loop, name, frame)
-    assert loop.context.workspace._restore_persisted_snapshot(name)
+    if existing:
+        loop._reset_turn_tracking()
+        store=Workspace()
+        directory=get_config().sessions_resolved/loop.session_id
+        from data_agent.session.workspace_metadata import workspace_metadata_datasets
+        import json
+        names=workspace_metadata_datasets(json.loads((directory/'workspace_meta.json').read_bytes()))
+        for source in names:assert store.restore_persisted_snapshot(loop.session_id,source)
+        store.restore_persisted_namespace_metadata(loop.session_id)
+        loop.context.workspace=store
+    else:
+        assert loop.context.workspace._restore_persisted_snapshot(name)
     actual = loop.context.workspace._publication_data_identity(name)
     from data_agent.session.workspace import Workspace
     assert actual['fingerprint'] == Workspace._frame_fingerprint(frame)
