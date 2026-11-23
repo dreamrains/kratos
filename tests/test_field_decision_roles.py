@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
 
 
@@ -35,9 +36,7 @@ def _cohorts(loop, layout='long', *, numeric_risk=None):
     if numeric_risk is not None:
         pending = [{'column': 'day', 'suggested_type': numeric_risk,
                     'reason': 'Authored unresolved interpretation; the prose is not a policy input.'}]
-    loop.context.workspace.add('f2', cleaned)
-    loop.context.workspace.persist_dataset(loop.session_id, 'f2')
-    loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'f2',cleaned)
     _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
         dataset='f2', df=cleaned, applied=applied, needs_confirm=pending,
         quality={}, interpretation_data={}, detail_path='')
@@ -135,9 +134,7 @@ def test_nonnull_count_preserves_presence_and_every_actual_grouping_use(engine, 
     if case == 'unresolved_numeric':
         pending = [{'column': 'population', 'suggested_type': 'ambiguous_numeric',
                     'reason': 'Unresolved original numeric interpretation.'}]
-    loop.context.workspace.add('f2', frame)
-    loop.context.workspace.persist_dataset(loop.session_id, 'f2')
-    loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'f2',frame)
     _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
         dataset='f2', df=frame, applied=applied, needs_confirm=pending,
         quality={}, interpretation_data={}, detail_path='')

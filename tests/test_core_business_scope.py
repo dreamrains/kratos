@@ -1,5 +1,8 @@
 """Business-scope authorization and direct native calculation regressions."""
 from copy import deepcopy
+from tests.support.publication_inputs import persist_original_data
+from tests.support.source_units import external_source_write
+from tests.support.publication_runtime import native_tool_receipt
 
 import pytest
 
@@ -31,6 +34,10 @@ def test_scope_permits_later_native_method_and_technical_correction(engine):
     author=authorize(loop,scope(limits=[{'tool':'preview_data','parameter':'n','maximum':10}]))
     require_tool_permission(loop,'preview_data',{'name':'orders','n':5})
     require_tool_permission(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    preview_id,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':5})
+    described_id,described=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    assert preview_id and preview['rows']==5,preview
+    assert described_id and described['shape']['rows']==12,described
     assert len(author.requests)==1
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
 
@@ -41,14 +48,18 @@ def test_actual_dispatch_retains_scope_boundaries(engine,fault):
     from data_agent.agent.execution_authorization import require_tool_permission
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    loop.context.workspace.add('backup',pd.DataFrame({'amount':[999]}))
+    persist_original_data(loop,'backup',pd.DataFrame({'amount':[999]}))
     author=authorize(loop,scope(limits=[{'tool':'preview_data','parameter':'n','maximum':10}]))
     name,args='preview_data',{'name':'orders','n':10}
     if fault=='source':args['name']='backup'
-    elif fault=='version':loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
+    elif fault=='version':external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
     elif fault=='parameter':args['n']=11
     else:name,args='forecast',{'name':'orders','date_col':'day','value_col':'amount'}
-    with pytest.raises(ContractError):require_tool_permission(loop,name,args)
+    with pytest.raises(ContractError) as refused:require_tool_permission(loop,name,args)
+    expected='stale_request_source' if fault=='version' else 'execution_not_authorized'
+    assert refused.value.code==expected
+    receipt,result=native_tool_receipt(loop,'registry',name,args)
+    assert not receipt and result['code']==expected,result
     assert len(author.requests)==1
     assert not loop.context.analysis_state.tool_receipts
 
@@ -222,7 +233,7 @@ def test_independent_sources_join_the_same_business_only_when_actually_used(engi
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.facts import load_receipt_result
     loop,_=engine
-    loop.context.workspace.add('second',pd.DataFrame({'amount':[999]}))
+    persist_original_data(loop,'second',pd.DataFrame({'amount':[999]}))
     original='分别计算 orders 和 second 的真实记录数与 amount 合计。'
     author=_NativeProductModel('',None,None,{},[],preparatory_calls=[
         ('describe_dataset',{'name':name,'record_count':True,'sum_columns':['amount']})
