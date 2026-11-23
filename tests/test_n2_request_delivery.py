@@ -532,5 +532,44 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
     assert rows['id'] in refs
     assert (total['id'] in refs)==(scope=='all'),result
     assert (mean['id'] in refs)==(scope=='all'),result
-    if scope!='all':assert refs=={rows['id']}
+    if scope!='all':
+        assert refs=={rows['id']}
+        # The actual producer exposes more than the original nine incidental
+        # statistics. None creates a new obligation beside the named count.
+        assert len(claims.keys()-refs)>=9
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+    assert not answer['issues']
     assert {row['ref'] for row in main.offered.values() if row['included_by_default']}<=refs
+
+
+@pytest.mark.parametrize('explained', [False, True])
+def test_original_necessary_explanation_keeps_count_and_its_specific_gap(engine, explained):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop, _ = engine
+    seed(loop)
+    original = '只报告orders记录数，并解释该计数的观测范围，不作因果判断。'
+    explanation = '计数只描述当前orders中的记录，不能作为因果判断。'
+    declarations = [dict(kind='measurement', scope=dict(datasets=['orders'], quantity='rows')),
+                    dict(kind='interpretation', scope=dict(datasets=['orders']))]
+    main = DirectMain('describe_dataset', dict(name='orders', record_count=True, sum_columns=['amount']),
+                      content=[dict(purpose='interpretation', text=explanation)] if explained else [])
+    main.actions.insert(0, ('start_analysis', dict(datasets=['orders'], obligations=[
+        dict(delivery, source_text=original) for delivery in declarations])))
+    reviewer = RemainingReview(originals=[original], texts=[explanation], proposals=declarations)
+    # This finite semantic vote observes the authored explanation, rather than
+    # treating unrelated numerical outputs as delivery of the original prose.
+    reviewer.expected_result_available = explained
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    declare_review_original(loop, original=original)
+    loop.run_turn_structured(original)
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    retained = set(published_refs(answer, 'claim'))
+    assert [(claim['target'].get('statistic'), claim['value'])
+            for claim in answer['source_snapshot']['claims'] if claim['id'] in retained] == [('rows', 12)]
+    root, = [row for row in answer['source_snapshot']['requirements'] if row.get('request_root')]
+    assert {row['kind'] for row in root['required_delivery_contracts']} == {'measurement', 'interpretation'}
+    assert len(root['required_delivery_contracts']) == 2 and len(reviewer.wire) == 1
+    assert (explanation in answer['body']) is explained
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes']) is explained
+    if not explained:
+        assert '方法与结果解释未核' in answer['body']

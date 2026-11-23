@@ -26,6 +26,46 @@ from tests.support.slice3_publication import _joint_http_answer, _p1_original_ca
 from tests.test_trusted_publication_semantics import engine
 
 
+def _h_original_cold_downloads(loop, answer, texts):
+    """Read and download the exact saved reply without another model/tool run."""
+    from html import unescape
+    from data_agent.config import get_config
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    cfg = get_config()
+    message, = [row for row in load_session(loop.session_id)['messages']
+                if row.get('answer_id') == answer['answer_id']]
+    path = cfg.sessions_resolved / loop.session_id / message['answer_ref']['path']
+    original = path.read_bytes()
+    receipts = encode(loop.context.analysis_state.tool_receipts)
+    app = create_app()
+    app.config['agent_manager'] = AgentManager(client_factory=lambda **_: object(),
+                                               auxiliary_client_factory=lambda: object())
+    with app.test_client() as http:
+        restored = http.get('/api/sessions/' + loop.session_id).get_json()
+        saved, = [row for row in restored['messages'] if row.get('answer_id') == answer['answer_id']]
+        assert saved['answer_ref'] == message['answer_ref'] and saved['content'] == answer['body']
+        workbench = http.get('/api/sessions/' + loop.session_id + '/trust').get_json()['workbench']
+        for fmt in ('markdown', 'html'):
+            exported = http.post('/api/sessions/' + loop.session_id + '/export-reply',
+                                 json={'reply_id': saved['reply_id'], 'format': fmt})
+            assert exported.status_code == 200, exported.get_json()
+            artifact = exported.get_json()['artifact_path']
+            downloaded = http.get('/api/files/' + artifact)
+            assert downloaded.status_code == 200
+            raw = downloaded.get_data()
+            assert raw == (cfg.sessions_resolved.parent / artifact).read_bytes()
+            rendered = raw.decode('utf-8')
+            if fmt == 'markdown':
+                assert answer['body'] in rendered
+            assert all(text in unescape(rendered) for text in texts)
+    assert path.read_bytes() == original and read_answer(loop.session_id, message['answer_ref']) == answer
+    assert encode(loop.context.analysis_state.tool_receipts) == receipts
+    return workbench
+
+
 @pytest.mark.parametrize("route",["direct","registry"])
 @pytest.mark.parametrize("source",["current","changed_version","missing_original"])
 def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engine,tmp_path,route,source):
@@ -707,13 +747,9 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
             assert 'orders' not in answer['body'] and 'segment 分组' not in answer['body']
         if not healthy:
             assert limitation in answer['body']
-        fresh = AgentManager(client_factory=lambda **_: None, auxiliary_client_factory=lambda: None)
-        app.config['agent_manager'] = fresh
-        restored = http.get(f'/api/sessions/{sid}').get_json()
-        assert any(row.get('answer_ref') == message['answer_ref'] and row['content'] == answer['body']
-                   for row in restored['messages'])
-        exported = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': message['reply_id'], 'format': 'markdown'})
-        assert exported.status_code == 200
+        cold = _h_original_cold_downloads(loop, answer, [*statements, *advice])
+        assert {row['text'] for row in cold['reviewed_guidance']
+                if row['answer_id'] == answer['answer_id'] and row['purpose'] == 'conditional_action'} == set(advice)
         (tmp_path / 'h12-specific-body.json').write_text(json.dumps(
             {'answer': answer, 'original': content, 'roles': roles, 'requests': requests, 'Provider': 0},
             ensure_ascii=False), 'utf-8')
@@ -991,6 +1027,11 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     assert root['gap'] is None and not answer['issues']
     outcome=next(row for row in answer['requirement_outcomes'] if row['requirement_id']==root['id'])
     assert outcome['status']=='answered'
+    cold = _h_original_cold_downloads(loop, answer, [statement, interpretation, '120', '130'])
+    conflict, = [row for row in cold['pending_findings'] if row['id'] == hid]
+    assert conflict['answer_id'] == answer['answer_id'] and conflict['relation'] == 'contested'
+    assert statement in conflict['claim'] and trace['rendered_text'] == conflict['basis']
+    assert totals <= {row['id'] for row in cold['verified_conclusions']}
     (tmp_path/'h08-current-same-proposition-conflict.json').write_text(json.dumps(dict(
         input=content,source=[dict(row,day=row['day'].isoformat()) for row in frame.to_dict('records')],report_order=report_order,answer=answer,
         hypotheses=hypotheses,receipts=receipts,actual_public_review=auxiliary.requests,
@@ -1078,14 +1119,9 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
     return dict(phases=phases,original_dispatch=dispatch,original_answer=reference,Provider=0)
 
 
+@pytest.mark.parametrize('selection', ['omitted', 'empty'])
 @pytest.mark.parametrize('case', ['permitted_unknown', 'proof_unresolved', 'refuted', 'audit_unavailable'])
-def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exact_cold_answer(engine, tmp_path, case):
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.session.history import load_session
-    from data_agent.web.app import create_app
-    from data_agent.web.agent_manager import AgentManager
-    from data_agent.tools.report import export_assistant_reply
-    from data_agent.agent.context import use_agent_context
+def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exact_cold_answer(engine, tmp_path, case, selection):
     statement = 'sales的两期amount合计相等。' if case=='refuted' else '渠道构成导致sales的amount变化。'
     question = ('检验两期合计相等的命题，允许有据反驳。' if case=='refuted' else
                 '证明渠道构成导致变化，未决时必须保留未完成。' if case=='proof_unresolved' else
@@ -1095,7 +1131,16 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     declaration = dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
     actions = [('start_analysis',dict(datasets=['sales'],obligations=[dict(declaration,source_text=content)])),('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
         claim_type='descriptive' if case=='refuted' else 'causal', target_metrics=['amount'])]))]
-    author = _NativeOriginalModel(content, 'sales', 'compare_periods', args, [declaration], actions)
+    class Author(_NativeOriginalModel):
+        def chat(self, messages, system='', **kwargs):
+            returned = super().chat(messages, system=system, **kwargs)
+            if returned.tool_calls and returned.tool_calls[0].name == 'submit_answer':
+                terminal = returned.tool_calls[0].arguments
+                assert terminal['products'] == []
+                if selection == 'omitted':
+                    del terminal['products']
+            return returned
+    author = Author(content, 'sales', 'compare_periods', args, [declaration], actions)
     class Review(_HOriginalPublicReview):
         def chat(self, messages, system='', tools=None, **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
@@ -1110,6 +1155,13 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     root = next(row for row in answer['source_snapshot']['requirements'] if row.get('request_root'))
     outcome = next(row for row in answer['requirement_outcomes'] if row['requirement_id']==root['id'])
     relation = next(row for row in answer['render_trace'] if row['kind']=='hypothesis')
+    measurement, = [claim for claim in answer['source_snapshot']['claims']
+                    if claim.get('target', {}).get('tool') == 'compare_periods'
+                    and claim['basis_refs'][0]['result_path'] == ['metrics']]
+    assert measurement['value']['amount']['exact_aggregates'] == dict(period_a=3., period_b=7., diff=4.)
+    assert measurement['id'] in relation['claim_refs']
+    assert measurement['id'] in {row['ref'] for row in answer['render_trace']
+                                 if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
     if case in {'permitted_unknown','refuted'}:
         assert outcome['status']=='answered'
         assert relation['disposition']=='accepted' and relation['semantic_reviewed'] is True
@@ -1121,18 +1173,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     assert len(author.authorization_requests)==0 and len(review.front.requests)==1
     assert [name for name in author.calls if name not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods']
     assert not any(claim.get('derivation',{}).get('operator')=='hypothesis_relation' for claim in answer['source_snapshot']['claims'])
-    _, cfg = engine
-    saved = next(message for message in reversed(load_session(loop.session_id)['messages']) if message.get('answer_ref'))
-    raw = (cfg.sessions_resolved/loop.session_id/saved['answer_ref']['path']).read_bytes()
-    assert read_answer(loop.session_id, saved['answer_ref'])==answer
-    app = create_app(); app.config['agent_manager']=AgentManager(client_factory=lambda **_:object(), auxiliary_client_factory=lambda:object())
-    with app.test_client() as http:
-        cold = http.get('/api/sessions/'+loop.session_id).get_json()
-    assert any(message.get('answer_ref')==saved['answer_ref'] and message['content']==answer['body'] for message in cold['messages'])
-    with use_agent_context(loop.context):
-        for fmt in ('md','html'):
-            result = export_assistant_reply(loop.session_id, answer['body'], fmt, reply_id=saved['reply_id'])
-            assert result['status']=='exported'
-            exported = (cfg.sessions_resolved/loop.session_id/'reports'/result['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-            assert statement in exported
-    assert (cfg.sessions_resolved/loop.session_id/saved['answer_ref']['path']).read_bytes()==raw
+    cold = _h_original_cold_downloads(loop, answer, [statement])
+    members = [row for key in ('verified_conclusions', 'pending_findings') for row in cold[key]
+               if row['id'] == relation['ref']]
+    assert len(members) == 1 and members[0]['answer_id'] == answer['answer_id']
