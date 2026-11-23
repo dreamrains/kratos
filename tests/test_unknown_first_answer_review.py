@@ -1,8 +1,7 @@
 """Fixed public-entry counterexamples for the approved unknown-first-answer gate.
 
-Queue only until the parent closes the active freeze. Fixed decisions test
-transport and ownership, never natural semantic quality. No tool/intent/scope
-owner is patched or bypassed.
+Fixed decisions test transport and ownership, never natural semantic quality.
+No tool/intent/scope owner is patched or bypassed.
 """
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from copy import deepcopy
@@ -51,7 +50,11 @@ def _ordinary_sdk_response(name, args, *, stream=False):
 def _ordinary_knowledge_transport(kwargs, reply, *, original):
     from data_agent.llm.client import _request_purpose
     if _request_purpose.get() == 'execution_authorization':
-        return _ordinary_sdk_response('submit_authorization', {'allowed_slots': [], 'reason': 'current_request'})
+        from tests.support.execution_authorization import authorization_response
+        original_request=json.loads(kwargs['messages'][-1]['content'])
+        fixed=authorization_response(original_request,permitted='none')
+        call,=fixed.tool_calls
+        return _ordinary_sdk_response(call.name,call.arguments)
     review = _reviewed_consultation_transport(kwargs,original,reply)
     if review is not None:
         return review
@@ -123,7 +126,7 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
     if case == "tool_call":
         authorization, = [r for purpose, r in calls if purpose == 'execution_authorization']
         request = json.loads(authorization['messages'][-1]['content'])
-        assert request['schema'] == 'request_execution_authorization.v3'
+        assert request['schema'] == 'request_execution_authorization.v4'
         proposal, = request['proposed_actions'].values()
         assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
         assert 'event: error' in stream and not loop.context.analysis_state.accepted_answers

@@ -20,7 +20,8 @@ def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monk
     author = PermissionClient(permitted=('describe_dataset',),
                               bad=('describe_dataset', {'name': 'orders'}))
     install(loop, author, 'direct')
-    original_data = loop.context.workspace.get('orders').copy(deep=True)
+    from tests.support.publication_inputs import read_original_frame
+    original_data = read_original_frame(loop,'orders')
     physical, hooks, budget_records, observations = [], [], [], []
     execute = registry.execute
 
@@ -49,7 +50,8 @@ def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monk
             root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
             permission = deepcopy(root['execution_authorization'])
             assert permission['status'] == 'decided'
-            assert set(permission['allowed_contracts']) == {'describe_dataset'}
+            assert permission['business_scope']['decision'] == 'allow'
+            assert {method for limit in permission['business_scope']['method_limits'] for method in limit['methods']} == {'describe_dataset'}
             session = cfg.sessions_resolved / loop.session_id
             originals = {key: (session / permission[key]['path']).read_bytes()
                          for key in ('request_ref', 'response_ref')}
@@ -61,11 +63,10 @@ def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monk
             call = answer['tool_calls'][0]
             assert call['name'] == 'submit_authorization'
             assert json.loads(call['raw_arguments']) == call['arguments']
-            slots = call['arguments']['allowed_slots']
-            assert len(slots) == 1
-            original = request['tool_catalog_original'][slots[0]]
-            assert original['name'] == 'describe_dataset'
-            assert original['contract_sha256'] == permission['allowed_contracts']['describe_dataset']
+            assert call['arguments']['business_scope'] == permission['business_scope']
+            original, = [row for row in request['tool_catalog_original'].values() if row['name']=='describe_dataset']
+            from data_agent.agent.publication.contracts import digest,encode
+            assert original['contract_sha256'] == digest(encode(original['contract']))
             assert original['contract']['definition'] == definition
             assert request['input']['current_request']['text'] == CONCEPT
             before_func, before_code = tool.func, tool.func.__code__
@@ -128,7 +129,7 @@ def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monk
     assert loop.context.turn_state.tool_calls == 0
     assert loop.context.active_tool_groups == observation['groups']
     assert not loop.context.analysis_state.tool_receipts
-    assert loop.context.workspace.get('orders').equals(original_data)
+    assert read_original_frame(loop,'orders').equals(original_data)
     assert len(author.authorizations) == len(author.main_views) == 1
     assert not author.review.audit_requests
     assert EXPLANATION not in body and not loop.context.analysis_state.accepted_answers

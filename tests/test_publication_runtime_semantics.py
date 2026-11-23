@@ -723,7 +723,8 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert loop.context.analysis_state.active_business_requirement_id==business
     assert next(r for r in loop.context.analysis_state.answer_requirements if r['id']==business)==original_business
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r['original_text']==current)
-    assert not root['execution_authorization']['allowed_contracts']
+    assert root['execution_authorization']['business_scope']['decision']=='deny'
+    assert root['execution_authorization']['business_scope']['operations']==[]
     assert not root.get('business_request') and not root.get('business_requirement_id')
     assert {t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}=={
         t['ref'] for t in original['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}

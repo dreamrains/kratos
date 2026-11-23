@@ -83,7 +83,7 @@ def test_same_c14_typed_budget_binds_after_actual_proposal_without_granting_tool
     assert request['input']['binding'] == record['binding']
     assert request['input']['current_request']['text'] == text
     assert request['input']['budget_policy']['host_restrictions'] == {}
-    assert record['allowed_contracts'] == {} and not authorization_needed(loop)
+    assert record['business_scope']['decision'] == 'deny' and record['business_scope']['operations'] == [] and not authorization_needed(loop)
     with pytest.raises(ContractError) as denied:
         require_tool_permission(loop, 'describe_dataset', {'name':'orders','record_count':True,'sum_columns':[]})
     assert denied.value.code == 'execution_not_authorized'
@@ -127,7 +127,7 @@ def test_invalid_new_profile_is_typed_rejection_not_a_budget_or_tool_grant(engin
     root, state, author = authorize(loop, value)
     record = root['execution_authorization']
     assert record['status'] == 'rejected' and record['error_code'] == 'execution_authorization_contract'
-    assert 'budget_selection' not in record and record['allowed_contracts'] == {}
+    assert 'budget_selection' not in record and record['business_scope'] is None
     assert state.budget.profile == 'analysis' and state.budget.max_tool_calls == 130
     raw = json.loads((cfg.sessions_resolved / loop.session_id / record['response_ref']['path']).read_bytes())
     assert raw['tool_calls'][0]['arguments']['budget_profile'] == value
@@ -357,7 +357,7 @@ def test_legacy_v1_unsolicited_profile_stays_an_unknown_field_rejection(engine):
     record = root['execution_authorization']
     assert 'budget_policy' not in author.authorizations[0]
     assert record['status'] == 'rejected' and record['error_code'] == 'execution_authorization_contract'
-    assert record['allowed_contracts'] == {} and 'budget_selection' not in record
+    assert record['business_scope'] is None and 'budget_selection' not in record
     assert state.budget.profile == 'interactive' and state.budget.max_tool_calls == 50
     assert loop.context.turn_state is state and not authorization_needed(loop)
     response = json.loads((cfg.sessions_resolved / loop.session_id / record['response_ref']['path']).read_bytes())
@@ -399,5 +399,5 @@ def test_front_inflight_budget_or_consumption_change_cannot_acquire_late_profile
         authorize_once(loop, proposed=_proposed_count())
     assert rejected.value.code == 'stale_execution_authorization'
     assert root['execution_authorization']['status'] == 'unavailable'
-    assert root['execution_authorization']['allowed_contracts'] == {} and 'budget_selection' not in root['execution_authorization']
+    assert root['execution_authorization']['business_scope'] is None and 'budget_selection' not in root['execution_authorization']
     assert len(author.authorizations) == 1 and not author.main_views

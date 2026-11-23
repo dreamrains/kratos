@@ -290,7 +290,9 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     assert original['tool_calls'][0]['arguments']['reason']==reason
     assert json.loads(original['tool_calls'][0]['raw_arguments'])==original['tool_calls'][0]['arguments']
     assert record['status']==('decided' if reason=='current_request' else 'rejected')
-    assert record['allowed_contracts']=={} and not loop.context.analysis_state.tool_receipts
+    assert (record['business_scope'] is None if reason!='current_request' else
+            record['business_scope']['decision']=='deny' and record['business_scope']['operations']==[])
+    assert not loop.context.analysis_state.tool_receipts
     host = snapshot_for_turn(loop).as_dict()
     current = next(r for r in host['requirements'] if r['id']==root['id'])
     if reason!='current_request':
