@@ -28,13 +28,12 @@ def direct_operation(action,arguments):
             and operation_requested(action,arguments))
 
 def operation_spec(action,arguments):
-    from jsonschema import Draft7Validator
     from data_agent.tools.registry import registry
     tool=registry.get(action)
     if action not in OPERATION_TOOLS or tool is None or not isinstance(arguments,dict):
         raise ContractError("operation_action","未知操作或参数对象。")
-    errors=list(Draft7Validator(tool.parameters).iter_errors(arguments))
-    if errors:raise ContractError("operation_arguments",errors[0].message)
+    errors=tool.argument_errors(arguments)
+    if errors:raise ContractError("operation_arguments",errors[0]['message'])
     try:
         args = tool.effective_arguments(arguments)
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc

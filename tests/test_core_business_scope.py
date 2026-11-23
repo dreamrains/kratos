@@ -642,3 +642,24 @@ def test_actual_dispatch_defaults_and_explicit_parameters_share_the_real_registr
     data=next(c for c in claims if c['basis_refs'][0]['result_path']==['data'])
     assert data['target']['parameters']=={'name':'orders','n':10}
     assert data['value']==result['data']
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+@pytest.mark.parametrize('explicit', [False, True])
+def test_business_omission_and_explicit_none_preserve_actual_original_and_dispatch(engine, route, explicit):
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from tests.support.publication_inputs import verified_dispatch_original
+    loop, _ = engine
+    original = '分析 orders，报告其真实记录数。'
+    native_operation_request(loop, original, ['start_analysis'])
+    arguments = {'datasets':['orders'], **({'obligations':None} if explicit else {})}
+    receipt_id, result = native_tool_receipt(loop, route, 'start_analysis', arguments)
+    assert receipt_id and result['status'] == 'started'
+    assert result['original_request'] == original
+    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt_id)
+    binding, _ = verified_dispatch_original(loop, receipt)
+    assert receipt['arguments'] == arguments
+    assert binding['method_parameters']['obligations'] is None
+    assert not any(k in receipt for k in ('plan_id', 'step_id', 'task_id'))
+    owner = next(r for r in loop.context.analysis_state.answer_requirements if r['id'] == result['business_requirement_id'])
+    assert owner['original_text'] == original and set(owner['source_data_identities']) == {'orders'}

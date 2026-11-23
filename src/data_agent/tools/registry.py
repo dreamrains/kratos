@@ -422,6 +422,18 @@ class ToolDefinition:
         import inspect
         schema = deepcopy(self.parameters)
         signature = inspect.signature(self.func)
+        # A callable's None default is an actual supported omission value.
+        # Keep the SDK and re-read of effective dispatch arguments consistent,
+        # including semantic overrides with an enum that omits None.
+        for name, parameter in signature.parameters.items():
+            prop = schema.get('properties', {}).get(name)
+            if parameter.default is not None or not isinstance(prop, dict):
+                continue
+            declared_type = prop.get('type')
+            types = declared_type if isinstance(declared_type, list) else [declared_type]
+            if (declared_type is not None and 'null' not in types
+                    or 'enum' in prop and None not in prop['enum']):
+                schema['properties'][name] = {'anyOf': [prop, {'type':'null'}]}
         if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()):
             schema["additionalProperties"] = False
         return schema

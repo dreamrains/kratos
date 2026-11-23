@@ -523,32 +523,23 @@ def _source_original(loop, cfg, name, ticket, identity):
     loaded = [r for r in loop.context.analysis_state.tool_receipts
               if r["tool_name"] in {"load_data", "reload_data"} and r["arguments"].get("name") == name
               and r["request_requirement_id"] in current_ids]
-    if loaded:
-        assert len(loaded) == 1
-        receipt = loaded[0]
-        assert receipt["arguments"] in (
-            {"source": "upload:" + ticket["upload_id"], "name": name},
-            {"source": ticket["filename"], "name": name},
-        )
-        detail_raw = (session / receipt["detail_ref"]["path"]).read_bytes()
-        assert "sha256:" + hashlib.sha256(detail_raw).hexdigest() == receipt["detail_ref"]["sha256"]
-        detail = json.loads(detail_raw)
-        assert detail["dataset"] == name and detail["data_identity"] == identity
-        assert receipt["operation_binding"]["input_file"] == {"sha256": ticket["sha256"], "source_id": source_id}
-        with use_agent_context(loop.context):
-            effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt["id"])
-        assert effect["before"] == receipt["operation_binding"]
-        assert effect["arguments"]["source"] == receipt["arguments"]["source"] and effect["arguments"]["name"] == name
-        assert effect["object"] == {"kind": "dataset", "name": name, "identity": identity}
-        owner = {"route": "actual_model_input", "receipt": deepcopy(receipt), "detail": detail, "effect": effect}
-    else:
-        # Host ingress legitimately precedes the model and has no ToolReceipt.
-        # It is accepted only when the real ticket names this exact target.
-        assert record["dataset_name"] == name
-        assert info["upload_binding"] == {"_upload_id": ticket["upload_id"],
-            "_original_filename": ticket["filename"], "_source_sha256": ticket["sha256"]}
-        owner = {"route": "actual_host_ingestion", "record": record,
-                 "record_sha256": hashlib.sha256(record_raw).hexdigest()}
+    assert len(loaded) == 1
+    receipt = loaded[0]
+    assert receipt["arguments"] in (
+        {"source": "upload:" + ticket["upload_id"], "name": name},
+        {"source": ticket["filename"], "name": name},
+    )
+    detail_raw = (session / receipt["detail_ref"]["path"]).read_bytes()
+    assert "sha256:" + hashlib.sha256(detail_raw).hexdigest() == receipt["detail_ref"]["sha256"]
+    detail = json.loads(detail_raw)
+    assert detail["dataset"] == name and detail["data_identity"] == identity
+    assert receipt["operation_binding"]["input_file"] == {"sha256": ticket["sha256"], "source_id": source_id}
+    with use_agent_context(loop.context):
+        effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt["id"])
+    assert effect["before"] == receipt["operation_binding"]
+    assert effect["arguments"]["source"] == receipt["arguments"]["source"] and effect["arguments"]["name"] == name
+    assert effect["object"] == {"kind": "dataset", "name": name, "identity": identity}
+    owner = {"route": "actual_model_input", "receipt": deepcopy(receipt), "detail": detail, "effect": effect}
     return {**owner, "source_path": str(path.resolve()), "source_sha256": hashlib.sha256(raw).hexdigest(),
             "metadata": info, "durable_rows": actual}
 
@@ -660,6 +651,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
     sid = "shared_normal_count"
     with app.test_client() as http:
         ticket = _upload(http, "orders-v1.csv")
+        main.tickets[dataset] = ticket
         events = _events(http.post("/api/chat", json={"session_id":sid, "message":prompt, "uploads":[ticket]}))
         loop, saved, answer = _answer(http, manager, sid, events)
     assert not main.errors

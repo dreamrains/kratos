@@ -183,7 +183,7 @@ def _start_analysis_parameters():
         'properties':properties,'allOf':[{
             'if':{'required':['datasets'],'properties':{'datasets':{'maxItems':0}}},
             'then':{'required':['obligations'],'properties':{
-                'obligations':{'items':{'required':['kind','action_index'],
+                'obligations':{'type':'array','items':{'required':['kind','action_index'],
                     'properties':{'kind':{'const':'operation'}},'not':{'required':['dataset']}}},
                 'comparison_charts':{'type':'null'},'missing_source':{'type':'null'},
                 'report_export_text':{'type':'null'}}}}]}

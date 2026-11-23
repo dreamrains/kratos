@@ -47,8 +47,9 @@ def test_wrong_m05_original_cannot_authorize_a_second_answer(engine,streaming):
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     loop.context.workspace.save_meta(loop.session_id)
+    from tests.support.publication_inputs import read_original_frame
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     # Wrong history selector is the only changed author input. The permission
     # oracle still sees and authorizes the unchanged actual first question.
     replay=M05Transport(original_calculation=_original_prompts()[0])
