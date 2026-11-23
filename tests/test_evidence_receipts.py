@@ -137,6 +137,15 @@ def test_repeated_actual_provider_id_retains_each_sealed_result_original(engine,
     for receipt,result in zip(receipts,results):
         loaded,binding=load_result_reference(receipt['detail_ref']['path'],expected_receipt_id=receipt['id'])
         assert loaded==result and binding['receipt_id']==receipt['id']
+    if identical:
+        # Both actual dispatches keep their own immutable owner. An unqualified
+        # file path cannot silently select the later physical receipt.
+        with pytest.raises(ValueError, match='identify one successful tool receipt'):
+            load_result_reference(receipts[0]['detail_ref']['path'])
+    else:
+        for receipt, result in zip(receipts, results):
+            loaded, binding = load_result_reference(receipt['detail_ref']['path'])
+            assert loaded == result and binding['receipt_id'] == receipt['id']
     payload=_payload(tool_calls=['compare_periods']);payload['dataset']='hyp'
     _,saved=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':payload})
     assert saved.get('saved'),saved

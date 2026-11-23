@@ -747,6 +747,53 @@ def test_business_registration_failure_preserves_original_owner(engine,monkeypat
     assert state.active_business_requirement_id==started['business_requirement_id']
 
 
+@pytest.mark.parametrize('fault', ['before_write', 'after_write'])
+def test_source_replacement_save_failure_rolls_back_actual_business_and_preserves_old_answer(engine, monkeypatch, fault):
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data, observed_dispatch_original
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop, cfg = engine
+    persist_original_data(loop, 'replacement', pd.DataFrame({'amount': [5, 10, 15]}))
+    seed(loop)
+    run(loop, '计算orders记录数和amount总额。', [
+        ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})])
+    state = loop.context.analysis_state
+    old_ref = deepcopy(state.accepted_answers[-1])
+    old_answer = read_answer(loop.session_id, old_ref)
+    old_path = cfg.sessions_resolved / loop.session_id / old_ref['path']
+    old_raw = old_path.read_bytes()
+    native_operation_request(loop, '将当前orders业务换成replacement，保留旧答案和原必要范围。',
+                             ['replace_current_analysis_source'])
+    args = {'data': 'orders', 'replacement': 'replacement'}
+    path = cfg.sessions_resolved / loop.session_id / 'analysis_state.json'
+    captured = {}
+    writes = []
+    with monkeypatch.context() as local:
+        def before_execute():
+            captured['dispatch'] = observed_dispatch_original(loop.context, 'replace_current_analysis_source', args)
+            captured.update(state=deepcopy(state.__dict__), raw=path.read_bytes(),
+                            owners=list(loop.context.turn_requirement_ids), revision=loop.context.requirement_revision)
+            save = state.save
+            def fail_save(*values, **options):
+                writes.append('replacement')
+                assert any(row.get('business_changes', [{}])[-1].get('operation') == 'replace_source'
+                           for row in state.answer_requirements if row.get('business_changes'))
+                if fault == 'after_write':
+                    save(*values, **options)
+                    assert path.read_bytes() != captured['raw']
+                raise OSError('replacement state persistence failure')
+            local.setattr(state, 'save', fail_save)
+        with pytest.raises(OSError, match='replacement state persistence failure'):
+            native_tool_receipt(loop, 'direct', 'replace_current_analysis_source', args,
+                                before_execute=before_execute)
+    assert writes == ['replacement'] and captured['dispatch']
+    assert state.__dict__ == captured['state'] and path.read_bytes() == captured['raw']
+    assert loop.context.turn_requirement_ids == captured['owners']
+    assert loop.context.requirement_revision == captured['revision']
+    assert old_path.read_bytes() == old_raw and read_answer(loop.session_id, old_ref) == old_answer
+
+
 def test_failed_source_change_retains_predispatch_necessary_effect(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
