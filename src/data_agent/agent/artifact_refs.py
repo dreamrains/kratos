@@ -165,6 +165,8 @@ def _literal_binary_binding(context, arguments, dataset, columns, partition, pro
     # to read a changed source through the original guard's old boundary.
     if expected is not None and any(expected.get(key) != value for key, value in binding.items()):
         return None
+    if not context.workspace._receipt_identity_matches(dataset, identity):
+        return None
     frame = context.workspace.get(dataset)
     if frame is None:
         return None

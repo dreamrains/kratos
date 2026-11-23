@@ -161,20 +161,27 @@ def test_new_original_request_does_not_reuse_previous_proof_even_with_forged_sco
 
 
 def test_changed_source_version_rejects_old_proof_before_reading_new_rows(engine, monkeypatch):
-    loop, _ = _source(engine)
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.source_units import external_source_write
+    from data_agent.session.workspace import _read_persisted_snapshot
+    loop,cfg=_source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
-    frame = loop.context.workspace.get('experiment').copy()
-    previous = loop.context.workspace._publication_data_identity('experiment')
-    frame['outcome'] += 1
-    assert not loop.context.workspace.add('experiment', frame).startswith('Error:')
-    loop.context.workspace.persist_dataset(loop.session_id, 'experiment')
-    loop.context.workspace.save_meta(loop.session_id)
-    assert loop.context.workspace._publication_data_identity('experiment') != previous
-    def forbidden_raw_read(*args, **kwargs):
-        raise AssertionError('Old proof must not read rows of the changed source.')
-    monkeypatch.setattr(type(loop.context.workspace), 'get', forbidden_raw_read)
-    assert _question(loop, definition, raw, decisions=decisions) is not None
+    definition,raw,decisions=_admit(loop)
+    frame=read_original_frame(loop,'experiment')
+    previous=loop.context.workspace._publication_data_identity('experiment')
+    root=cfg.sessions_resolved/loop.session_id
+    paths=[root/'workspace_meta.json',*[p for p in (root/'data').iterdir() if p.is_file()]]
+    originals={p:p.read_bytes() for p in paths}
+    frame['outcome']+=1
+    external_source_write(loop,'experiment',frame)
+    assert _read_persisted_snapshot(loop.session_id,'experiment')[0]['data_identity']!=previous
+    def forbidden_raw_read(*args,**kwargs):
+        raise AssertionError('Old proof must not enter the raw dataset reader after its source changed.')
+    with monkeypatch.context() as old:
+        old.setattr(type(loop.context.workspace),'get',forbidden_raw_read)
+        assert _question(loop,definition,raw,decisions=decisions) is not None
+    for path,original in originals.items():path.write_bytes(original)
+    assert _question(loop,definition,raw,decisions=decisions) is None
     assert not _records(loop)
 
 

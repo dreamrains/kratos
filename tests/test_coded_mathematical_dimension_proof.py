@@ -254,13 +254,14 @@ def test_coded_proof_rechecks_real_source_and_original_risk_artifact(engine,fami
     loop=_prepared(engine,family)
     definition,args,raw,decisions,proof=_admit(loop,family)
     if fault=='source_version':
-        frame=loop.context.workspace.get('experiment').copy()
+        from tests.support.publication_inputs import read_original_frame
+        from tests.support.source_units import external_source_write
+        from data_agent.session.workspace import _read_persisted_snapshot
+        frame=read_original_frame(loop,'experiment')
         previous=loop.context.workspace._publication_data_identity('experiment')
         frame['amount' if family=='sensitivity' else 'x']+=1
-        assert not loop.context.workspace.add('experiment',frame).startswith('Error:')
-        loop.context.workspace.persist_dataset(loop.session_id,'experiment')
-        loop.context.workspace.save_meta(loop.session_id)
-        assert loop.context.workspace._publication_data_identity('experiment')!=previous
+        external_source_write(loop,'experiment',frame)
+        assert _read_persisted_snapshot(loop.session_id,'experiment')[0]['data_identity']!=previous
         def no_changed_source(*a,**kw):
             raise AssertionError('An old coded proof must not read changed source rows.')
         monkeypatch.setattr(type(loop.context.workspace),'get',no_changed_source)
