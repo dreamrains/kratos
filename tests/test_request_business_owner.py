@@ -702,19 +702,49 @@ def test_reading_new_source_cannot_replace_or_create_the_existing_business(engin
 
 @pytest.mark.parametrize('fault',['save','cancel'])
 def test_business_registration_failure_preserves_original_owner(engine,monkeypatch,fault):
-    from data_agent.agent.publication.turns import bind_turn_owner
-    from data_agent.tools.analysis_flow import start_analysis
-    from tests.support.publication_runtime import kernel_request_frame
-    loop,_=engine;seed(loop)
-    loop.messages=[{'role':'user','content':'新业务登记。','request_id':'new'}]
-    loop._reset_turn_tracking()
-    frame=kernel_request_frame(loop,['start_analysis'])
-    state=loop.context.analysis_state;before=deepcopy(state.answer_requirements)
-    if fault=='save':
-        monkeypatch.setattr(type(state),'save',lambda *a,**kw:(_ for _ in ()).throw(OSError('fixed save failure')))
-    else:loop._interrupt_event.set()
-    with pytest.raises((ValueError,OSError)),bind_turn_owner(loop,frame):start_analysis(['orders'])
-    assert state.answer_requirements==before and not state.active_business_requirement_id
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.publication_inputs import observed_dispatch_original
+    loop,cfg=engine;seed(loop)
+    native_operation_request(loop,'新业务登记，准确绑定 orders 的当前来源。',['start_analysis'])
+    state=loop.context.analysis_state
+    state_path=cfg.sessions_resolved/loop.session_id/'analysis_state.json'
+    captured={};fired=[]
+    with monkeypatch.context() as local:
+        def before_execute():
+            captured['dispatch']=observed_dispatch_original(loop.context,'start_analysis',{'datasets':['orders']})
+            captured.update(state=deepcopy(state.__dict__),disk=state_path.read_bytes(),
+                owners=list(loop.context.turn_requirement_ids),revision=loop.context.requirement_revision)
+            original=state.save
+            def failing_save(*args,**kwargs):
+                if fault=='save':
+                    fired.append('before_save')
+                    raise OSError('fixed save failure')
+                result=original(*args,**kwargs)
+                fired.append('after_save')
+                if fault=='after_save':raise OSError('after actual business state write')
+                loop._interrupt_event.set()
+                return result
+            if fault=='cancel':
+                fired.append('before_producer_cancel')
+                loop._interrupt_event.set()
+            else:local.setattr(state,'save',failing_save)
+        try:
+            if fault in {'save','after_save'}:
+                with pytest.raises(OSError,match='save failure|actual business state write'):
+                    native_tool_receipt(loop,'direct','start_analysis',{'datasets':['orders']},before_execute=before_execute)
+            else:
+                receipt,refusal=native_tool_receipt(loop,'direct','start_analysis',{'datasets':['orders']},before_execute=before_execute)
+                assert not receipt and refusal['code']=='request_frame',refusal
+        finally:loop._interrupt_event.clear()
+    assert len(fired)==1 and captured['dispatch']
+    assert state.__dict__==captured['state'] and state_path.read_bytes()==captured['disk']
+    assert loop.context.turn_requirement_ids==captured['owners']
+    assert loop.context.requirement_revision==captured['revision']
+    # Same real C14, after the controlled failure/cancellation ends: one actual
+    # successful registration proves the target was otherwise reachable.
+    receipt,started=native_tool_receipt(loop,'direct','start_analysis',{'datasets':['orders']})
+    assert receipt and started['status']=='started',started
+    assert state.active_business_requirement_id==started['business_requirement_id']
 
 
 def test_failed_source_change_retains_predispatch_necessary_effect(engine):

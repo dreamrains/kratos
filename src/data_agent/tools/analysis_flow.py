@@ -119,12 +119,15 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, c
         state.requirement_revision+=1
         loop.context.requirement_revision=state.requirement_revision
         frame._validate_owner(loop)
-        state.save()
+        from data_agent.utils.atomic_files import rollback_atomic_writes
+        with rollback_atomic_writes():
+            state.save()
+            frame._validate_owner(loop)
+            frame.accept_admission(loop)
     except Exception:
         state.__dict__.clear();state.__dict__.update(before)
         loop.context.turn_requirement_ids,loop.context.requirement_revision=context_before
         raise
-    frame.accept_admission(loop)
     loop._prompt_cache_dirty=True
     return json.dumps(result,ensure_ascii=False)
 
