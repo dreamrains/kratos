@@ -17,7 +17,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 _answer_targets_out=Path('tmp/s3-answer-targets-20261013-r1')
 
 
-_answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback','cancel_after_save','cancel_after_history']
+_answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback','cancel_after_save','cancel_after_history','reuse_crlf','identity_collision']
 
 
 
@@ -45,6 +45,7 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         lambda row: row['kind'] == 'claim' and row.get('target', {}).get('statistic') in {'mean', 'sum'})
     fired, observations = [], []
     active_interrupt = [None]
+    existing_originals=[]
     save_history = history.save_session
     commit = history.commit_accepted_answer
     save, replace = AnalysisSessionState.save, atomic_files.replace_file
@@ -87,6 +88,17 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     def observe(session_id, messages, message, state, answer, history_view, metadata, *, interrupt_event):
         assert interrupt_event is manager.get(session_id)._interrupt_event
         active_interrupt[0]=interrupt_event
+        if mode in {'reuse_crlf','identity_collision'}:
+            # A genuine orphan from this same actual candidate can be reused
+            # after recovery, but it cannot be replaced under one answer ID.
+            value=deepcopy(answer)
+            if mode=='identity_collision':
+                value['body']+=' An independently changed original.'
+                fired.append(mode)
+            path=root/'analyses'/('answer_'+answer['answer_id'][-24:]+'.json')
+            raw=json.dumps(value,ensure_ascii=False,indent=2).encode('utf-8').replace(b'\n',b'\r\n')
+            path.write_bytes(raw)
+            existing_originals.append((path,raw))
         before, before_disk = deepcopy(state.to_dict()), disk()
         try:
             with monkeypatch.context() as fault:
@@ -105,7 +117,7 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         reviewer.review_originals.add(prompt)
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
                                                       'uploads': list(model.tickets.values())}))
-        if mode == 'ok':
+        if mode in {'ok','reuse_crlf'}:
             _, reply, saved = _answer(http, manager, sid, events)
     (before, before_disk, after, after_disk, answer), = observations
     accepted = {part['ref'] for part in answer['render_trace']
@@ -122,6 +134,7 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         if mode.startswith('cancel_'):
             assert any(name=='turn_end' and data.get('status')=='cancelled' for name,data in events),events
         else:assert any(name == 'error' for name, _ in events)
+    assert all(path.read_bytes()==raw for path,raw in existing_originals)
     (tmp_path / 'target-persistence.json').write_text(json.dumps({
         'original': original, 'prompt': prompt, 'candidate': answer, 'before': before, 'after': after,
         'before_disk': before_disk, 'after_disk': after_disk, 'events': events, 'fired': fired,

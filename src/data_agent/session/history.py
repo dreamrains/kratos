@@ -943,10 +943,9 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             raise ValueError("Invalid accepted answer identity")
         old_refs, old_scopes, old_updated = state.accepted_answers, state.workbench_answers, state.updated_at
         path=sdir/"analyses"/("answer_"+answer["answer_id"][-24:]+".json")
-        if path.exists():
-            previous = json.loads(path.read_text(encoding="utf-8"))
-            if previous.get("answer_id") != answer["answer_id"]:
-                raise ValueError("Accepted answer filename identity collision")
+        original_bytes = path.read_bytes() if path.exists() else None
+        if original_bytes is not None and encode(json.loads(original_bytes)) != encode(answer):
+            raise ValueError("Immutable accepted answer identity collision")
         existing = [m for m in current.messages if m.get("answer_id") == answer["answer_id"]]
         if existing:
             if len(existing) != 1 or existing[0].get("content") != answer["body"]:
@@ -956,9 +955,11 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
         path_from_session = path.relative_to(sdir).as_posix()
         try:
             with rollback_atomic_writes():
-                _write_json_atomic(path, answer)
+                if original_bytes is None:
+                    _write_json_atomic(path, answer)
                 raw = path.read_bytes()
-                if encode(json.loads(raw)) != encode(answer):
+                if (original_bytes is not None and raw != original_bytes
+                        or encode(json.loads(raw)) != encode(answer)):
                     raise OSError("Accepted answer could not be read back")
                 reference = {key: answer[key] for key in ("answer_id", "snapshot_digest", "content_sha256")}
                 reference.update(path=path_from_session, sha256="sha256:"+hashlib.sha256(raw).hexdigest())
