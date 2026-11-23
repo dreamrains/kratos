@@ -14,7 +14,7 @@ def _basis_text(claim):
     return claim["label"] + ("（来源：" + dataset + "；完整结果见原回答）" if dataset else "（完整结果见原回答）")
 
 
-def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current, role_action_current=None):
+def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current):
     """Read typed, reviewed original spans; never infer actions from prose."""
     result = []
     if not sources_current:
@@ -30,9 +30,6 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current, 
                 or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(answer["body"])
                 or answer["body"][start:end] != value
                 or not isinstance(refs, list) or not set(refs).issubset(current_claim_ids)):
-            continue
-        if (trace.get('purpose') == 'conditional_action' and role_action_current is not None
-                and not role_action_current(trace)):
             continue
         result.append({"answer_id": answer["answer_id"], "snapshot_digest": answer["snapshot_digest"],
                        "requirement_id": requirement["id"], "source_turn": requirement["source_turn"],
@@ -265,11 +262,9 @@ def build_workbench_view(state, *, current_request=None):
                 context_ids = set(req["claim_ids"] + req.get("context_claim_ids", []))
                 scoped_sources = {n: i for cid in sorted(context_ids & claims.keys(), key=claim_order.__getitem__)
                                   for n, i in _claim_current_identities(claims[cid]).items()}
-                from data_agent.agent.publication.native import hypothesis_role_action_current
                 guidance = _reviewed_guidance(answer, req, set(accepted) & set(bases),
                     rid in live and outcome['status']!='withdrawn'
-                    and identities_current(scoped_sources or host["data_identities"]),
-                    role_action_current=lambda trace: hypothesis_role_action_current(state,answer,req,trace))
+                    and identities_current(scoped_sources or host["data_identities"]))
                 guidance_rows.extend(row for row in guidance if row['purpose']=='conditional_action')
                 if outcome["status"] not in {"answered", "withdrawn"}:
                     # Only this requirement's accepted deliveries and explicitly

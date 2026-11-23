@@ -42,9 +42,11 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     payload=register_amount_candidates(loop,route,'sales',statement='amount has a directional trend over time in sales.');assert len(payload['hypotheses'])>=2
     rid,raw,summary=_p1_original_call(loop,route,'analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})
     assert rid and raw and not raw.get('error'),summary
-    if source=='changed_version':loop.context.workspace.add('sales',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[90.,80.,70.]}))
+    if source=='changed_version':
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'sales',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[90.,80.,70.]}))
     elif source=='missing_original':
-        original=Path(next(r['artifact_path'] for r in state.dataset_contracts if r.get('dataset')=='sales'));original_raw=original.read_bytes();original.rename(original.with_suffix('.preserved'));assert original.with_suffix('.preserved').read_bytes()==original_raw and not original.exists()
+        original=cfg.sessions_resolved/loop.session_id/next(r['detail_ref']['path'] for r in state.tool_receipts if r['id']==rid);original_raw=original.read_bytes();original.rename(original.with_suffix('.preserved'));assert original.with_suffix('.preserved').read_bytes()==original_raw and not original.exists()
     hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)[-1];snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
     from tests.test_trusted_publication_runtime import draft
     reviewer=_HOriginalPublicReview(content);loop.auxiliary_llm_client=reviewer
@@ -68,11 +70,11 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
         assert not any(t['relation'] in {'supported','refuted','contested'} and t.get('disposition')=='accepted' for t in relations)
         assert not any(t.get('purpose')=='conditional_action' and t.get('disposition')=='accepted' for t in loop._accepted_answer['render_trace'])
         if source=='changed_version':
-            assert hypotheses['source_data_identity']!=loop.context.workspace._publication_data_identity('sales')
+            assert not loop.context.workspace._receipt_identity_matches('sales',hypotheses['source_data_identity'])
             assert not current_parts and not relations
         else:
             assert original.with_suffix('.preserved').is_file() and not original.exists()
-            assert any(g.get('code')=='source_trust' and g.get('receipt_id')==rid for g in loop._publication_runtime[3])
+            assert any(g.get('receipt_id')==rid for g in loop._publication_runtime[3])
     assert all(h['status'] not in {'supported','refuted'} for h in hypotheses['hypotheses'] if h['claim_type']!='descriptive')
     assert not loop.context.analysis_state.pending_confirmations
     # Pending candidates create no closed-fact gap before the same audit;
@@ -384,7 +386,7 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
     assert not claims and gaps
     assert hs==before
-    assert all(h['status']=='proposed' and not h['supporting_evidence_ids'] and not h['conflicting_evidence_ids'] for h in hs['hypotheses'])
+    assert all(h['status']=='proposed' and not {'supporting_evidence_ids','conflicting_evidence_ids','evidence_relations','related_evidence_ids','distinguishing_test'}.intersection(h) for h in hs['hypotheses'])
     snap,answer,review=_h_publish_original_once(loop,content)
     traces={p['ref']:p for p in answer['render_trace'] if p['kind']=='hypothesis'}
     expected='refuted' if case in ['refute','conflict','reverse'] else 'unresolved'
@@ -404,7 +406,7 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     else:
         assert hid not in traces
         pending=[g['public_context'] for g in gaps if g.get('hypothesis_id')==hid]
-        assert pending and all(not v['source_current'] and not v['roles_current'] and not v['candidate_action'] for v in pending)
+        assert pending and all(not v['source_current'] and not v['claim'] and not {'roles_current','candidate_action'}.intersection(v) for v in pending)
         assert not loop.context.workspace._receipt_identity_matches('sales',hs['source_data_identity'])
         assert not any(p['hypothesis_id']==hid for p in snap.as_dict().get('hypotheses',[]))
         assert not any(t.get('purpose')=='conditional_action' and t.get('disposition')=='accepted' for t in answer['render_trace'])
@@ -568,7 +570,7 @@ def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_pat
     claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=target,evidence_records=records)
     primary=target['hypotheses'][0]
     assert not claims and gaps and primary['status']=='proposed'
-    assert not primary['supporting_evidence_ids'] and not primary['conflicting_evidence_ids']
+    assert not {'supporting_evidence_ids','conflicting_evidence_ids','evidence_relations','related_evidence_ids','distinguishing_test'}.intersection(primary)
     snap,answer,review=_h_publish_original_once(loop,content,review_proposals=[dict(kind='hypothesis',scope=dict(datasets=[name],metrics=['amount'])) for name in ['sales','other']])
     traces={part['ref']:part for part in answer['render_trace'] if part['kind']=='hypothesis'}
     actual=traces[hid]
@@ -580,23 +582,11 @@ def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_pat
     (tmp_path/'h-real-other-identity.json').write_text(json.dumps(dict(case=case,route=route,original_receipt=receipt,target=target,records=records,answer=answer,actual_public_review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def _h_with_reviewed_action_candidates(raw, requirements):
-    proposal=json.loads(raw)
-    by_id={r['id']:r for r in requirements}
-    for section in proposal['sections']:
-        for rid in section['requirement_ids']:
-            for item in by_id[rid].get('verified_limits',[]):
-                if item['kind']=='hypothesis_pending' and item['candidate_action']:
-                    section['parts'].append({'kind':'text','purpose':'conditional_action','text':item['candidate_action'],'claim_refs':[]})
-    return encode(proposal)
-
-
 @pytest.mark.parametrize('route', ['direct', 'registry'])
 @pytest.mark.parametrize('source', ['known_roles', 'unknown_roles', 'changed_version', 'missing_original'])
 def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body(engine, tmp_path, monkeypatch, route, source):
     import io
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.native import _hypothesis_source_roles
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.session.workspace import Workspace
@@ -651,9 +641,13 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
             role_path.rename(role_path.with_suffix('.preserved'))
             assert role_path.with_suffix('.preserved').read_bytes() == role_raw and not role_path.exists()
         with use_agent_context(loop.context):
-            roles = _hypothesis_source_roles(state, 'sales')
+            identity=loop.context.workspace._publication_data_identity('sales')
+            assert identity and loop.context.workspace._receipt_identity_matches('sales',identity)
         healthy = source in {'known_roles', 'unknown_roles'}
-        assert roles['source_current'] is healthy
+        # Record metadata is an annotation original, not candidate authority.
+        metadata_current=role_path.is_file() and json.loads(role_raw)['source_binding']['data_identity']==identity
+        assert metadata_current is healthy
+        roles={'metadata_current':metadata_current,'actual_source_identity':identity}
         statements = [
             'amount changed between the compared periods in sales.',
             f"amount changed because {'volume' if source == 'unknown_roles' else 'orders'} moved between periods.",
@@ -668,19 +662,19 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
                 '待做分组对照（尚未执行）：按 segment 分组并按 day 对齐，在相同窗口比较各组占比与组内 amount 变化；描述比较不能证明因果。',
                 '待做基线检验（尚未执行）：收集 amount 在 day 上的可比历史重复窗口，对照当前变化与基线波动；当前描述测量不能排除噪声解释，不表示已完成显著性检验。',
             ]
-        elif source == 'unknown_roles':
+        elif source in {'unknown_roles','missing_original'}:
             advice = [
                 '所需字段缺口：当前原件尚未核定可对照的其他指标角色；不从列名猜测。',
                 '所需字段缺口：当前原件尚未核定分组字段角色；不从列名猜测。',
             ]
         else:
             advice = []
-        limitation = '原字段角色原件、版本或原权限尚未核定，竞争原因仍未决。' if not healthy else (
+        limitation = '字段语义或原元信息仍有待核项；已有描述测量不证明竞争原因，原因仍未决。' if not healthy else (
             '当前描述测量不能排除竞争原因，原因仍未决。')
         parts = [{'purpose': 'limitation', 'text': limitation}]
         parts.extend({'purpose': 'conditional_action', 'text': text} for text in advice)
         actions = [('start_analysis', {'datasets': ['sales']}), ('propose_hypotheses', {'data': 'sales', 'candidates': candidates})]
-        if healthy:
+        if source!='changed_version':
             actions.append(('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'}))
         author = ReturnAuthor(content, actions, tuple(tool for tool, _ in actions), parts, select=None)
         reviewer = _HOriginalPublicReview(content, permitted_unknown=True, texts=[p['text'] for p in parts])
@@ -704,8 +698,11 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
                          and t['disposition'] == 'accepted'}
         assert actual_advice == set(advice)
         assert '未决' in answer['body'] and '已排除' not in answer['body']
-        if healthy:
-            assert all(statement in answer['body'] for statement in statements)
+        assert all(statement in answer['body'] for statement in statements)
+        assert all(not {'roles_current','candidate_action'}.intersection(item)
+            for req in answer['source_snapshot']['requirements'] for item in req.get('verified_limits',[])
+            if item['kind']=='hypothesis_pending')
+        if source!='changed_version':
             assert all(text in answer['body'] for text in advice)
             assert any(r['tool_name'] == 'analyze_time_series' and r.get('request_requirement_id') == scope['id']
                        for r in state.tool_receipts)

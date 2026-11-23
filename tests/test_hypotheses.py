@@ -194,7 +194,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     assert [r['competing_hypotheses'] for r in state.evidence_records[-len(notes):]]==[n['competing_hypotheses'] for n in notes]
     actual=hydrate_hypothesis_refs(state.hypothesis_sets)[-1]
     assert all(actual[key]==value for key,value in registered.items())
-    assert all(h['status']=='proposed' and not h['supporting_evidence_ids'] and not h['conflicting_evidence_ids']
+    assert all(h['status']=='proposed' and not {'supporting_evidence_ids','conflicting_evidence_ids','evidence_relations','related_evidence_ids','distinguishing_test'}.intersection(h)
                for h in actual['hypotheses'])
     declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],

@@ -214,6 +214,15 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
         assert any(c['value']==30 and c['target'].get('statistic')=='mean' for c in claims.values())
     elif case in {'receipt_bytes','new_version'}:
         assert any(cid not in claims for cid in trace['claim_refs'])
+    if case in {'complete','new_version'}:
+        from data_agent.agent.hypotheses import candidate_execution_scope
+        from data_agent.agent.analysis_state import load_analysis_state
+        candidate,=answer['source_snapshot']['hypotheses']
+        contexts=answer['source_snapshot']['hypothesis_execution_contexts']
+        with use_agent_context(loop.context):
+            warm=candidate_execution_scope(state,candidate,contexts)
+        cold=Context().run(lambda:candidate_execution_scope(load_analysis_state(loop.session_id),candidate,contexts))
+        assert warm['state']==cold['state']==('current' if case=='complete' else 'unassessed')
     assert read_answer(loop.session_id,reference)==answer
     assert answer_path.read_bytes()==original_answer
     assert len(reviewer.requests)==1

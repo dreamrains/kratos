@@ -310,7 +310,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     for reference in hypothesis_refs:
         try:
             resolved, missing = resolve_hypothesis_claims(session_id=session_id, hypothesis_set_id=reference['id'],
-                evidence_records=state.evidence_records, measurements=measurements, metadata_selection=metadata_selection)
+                evidence_records=state.evidence_records, measurements=measurements)
             claims.extend(resolved)
             gaps.extend(missing)
         except (ValueError,OSError,KeyError,TypeError) as exc:

@@ -164,7 +164,7 @@ def test_p7_relation_must_satisfy_target_predicate(engine,metric,delta,relation,
     assert trace['relation']==verdict and trace['semantic_reviewed']
     if verdict!='unresolved':assert trace['evidence_refs']
     assert actual['annotation']['measurements']==note['measurements']
-    assert not actual['hypothesis_set']['hypotheses'][0]['evidence_relations']
+    assert 'evidence_relations' not in actual['hypothesis_set']['hypotheses'][0]
 
 
 # ── P7/R1+R2 补充反例（修复后新增；保持与上方 oracle 同一判定链） ──

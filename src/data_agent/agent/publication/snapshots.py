@@ -290,10 +290,12 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     if type(item['call_message_index']) is not int or item['call_message_index'] < 0:
                         raise ContractError('public_gap','来源缺失没有原调用消息位置。')
                 elif item.get("kind")=="hypothesis_pending":
-                    fields(item,{"kind","hypothesis_id","dataset","claim","source_current","roles_current","candidate_action"})
+                    fields(item,{"kind","hypothesis_id","dataset","claim","source_current"})
                     text(item["hypothesis_id"]);text(item["dataset"])
-                    if any(type(item[k]) is not bool for k in ("source_current","roles_current")) or not isinstance(item["claim"],str) or not isinstance(item["candidate_action"],str):raise ContractError("public_gap","假设范围无效。")
-                    if not item["source_current"] and item["claim"] or not item["roles_current"] and item["candidate_action"]:raise ContractError("public_gap","未核来源不能公开候选内容或建议。")
+                    if type(item['source_current']) is not bool or not isinstance(item['claim'],str):
+                        raise ContractError('public_gap','假设范围无效。')
+                    if not item['source_current'] and item['claim']:
+                        raise ContractError('public_gap','失效来源不作为当前候选范围。')
                 else:raise ContractError("public_gap","已核范围类型未知。")
         if "gap_context" in req:
             fields(req["gap_context"],{"code","datasets"},{"products","next_step"})
@@ -677,7 +679,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode
 
-def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata_selection=None):
+def _hypothesis_execution_context(context, hypothesis_set, measured):
     """Project existing execution provenance for the same semantic review.
 
     This grants no relation and changes no candidate or receipt. Only actual
@@ -704,33 +706,23 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
     business = owners[0] if len(owners) == 1 else {}
     sources = business.get('source_data_identities', {})
     if not isinstance(sources, dict):sources = {}
-    from data_agent.agent.request_requirements import business_input_current, business_receipt_current, receipt_input_identities
-    from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current, verified_dataset_contract_producer
+    from data_agent.agent.request_requirements import business_input_current
     # Candidate aliases come only from actual retained claim bases and current
-    # immutable plan inputs, never from all workspace names or model labels.
+    # business inputs, never from all workspace names or model labels.
     needed = set(sources)
     for claim in measured:
         for basis in claim.get('basis_refs', []):
             needed.update(basis.get('data_identities', {}))
-    metadata_names = set()
+    source_names = set()
     if getattr(context.workspace_scope, 'phase', None) != 'error':
         for name in needed:
             identity = context.workspace._publication_data_identity(name)
             if (not identity or not business or not business_input_current(state,business,name,identity)
                     or not context.workspace._receipt_identity_matches(name,identity)
-                    or not context.workspace._publication_persisted_identity_matches(name,identity)
-                    or not _receipt_bound_metadata_current(context,name,identity,metadata_selection=metadata_selection)):
+                    or not context.workspace._publication_persisted_identity_matches(name,identity)):
                 continue
-            if name not in sources:
-                producers = [r for r in state.tool_receipts
-                    if owned.intersection(r.get('requirement_ids', []))
-                    and r.get('data_identities', {}).get(name) == identity
-                    and receipt_input_identities(r).get(name) != identity
-                    and business_receipt_current(state,r)]
-                if not any(verified_dataset_contract_producer(context,name,r.get('id')) for r in producers):
-                    continue
-            metadata_names.add(name)
-    if (not owner or not owned or hypothesis_set['dataset'] not in metadata_names
+            source_names.add(name)
+    if (not owner or not owned or hypothesis_set['dataset'] not in source_names
             or sources.get(hypothesis_set['dataset']) != hypothesis_set.get('source_data_identity')):
         raise ContractError('hypothesis_execution_context', '候选执行适用范围没有当前真实业务或可见来源。')
     receipts = {}
@@ -747,7 +739,7 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
             receipt = receipts.get(rid)
             if (receipt is None or basis.get('session_id') != context.session_id
                     or not owned.intersection(receipt.get('requirement_ids', []))
-                    or not set(receipt.get('data_identities', {})).issubset(metadata_names)
+                    or not set(receipt.get('data_identities', {})).issubset(source_names)
                     or receipt.get('exploration_only')
                     or receipt.get('tool_name') != basis.get('tool_name')
                     or receipt.get('structured_result_sha256') != basis.get('result_sha256')
@@ -1248,7 +1240,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 raise ContractError('hypothesis_execution_context', '冻结前没有同一真实执行所有者。')
             candidate = part
             execution = _hypothesis_execution_context(context, candidate,
-                [host_claims[cid] for cid in part['claim_refs']],metadata_selection=metadata_selection)
+                [host_claims[cid] for cid in part['claim_refs']])
             if execution is not None:
                 key = encode(execution)
                 if key not in context_refs:

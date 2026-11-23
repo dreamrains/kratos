@@ -1198,65 +1198,7 @@ def _measurement_candidates(context, matches):
             continue
 
 
-def _hypothesis_source_roles(state, dataset, contract_ids=(), *, metadata_selection=None):
-    """Current original role evidence; no semantic hypothesis relation grant."""
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.source_archives import hydrate_refs, trust_delivery_gap
-    context = get_current_context()
-    unavailable = {'source_current':False,'field_roles':{}}
-    if context is None or context.session_id != state.session_id:
-        return unavailable
-    identity = context.workspace._publication_data_identity(dataset)
-    if not identity or trust_delivery_gap(state,{'kind':'hypothesis','scope':{'datasets':[dataset]}},metadata_selection=metadata_selection):
-        return unavailable
-    records = [record for record in hydrate_refs(state.dataset_contracts,trust_records=True,metadata_selection=metadata_selection)
-               if record.get('dataset') == dataset
-               and record.get('trust_resolution',{}).get('status') == 'current'
-               and record.get('source_binding',{}).get('data_identity') == identity
-               and (not contract_ids or record.get('id') in contract_ids)]
-    roles = {}
-    for record in records:
-        value = record.get('field_roles')
-        if (not isinstance(value,dict) or any(not isinstance(items,list)
-                or any(not isinstance(name,str) or not name for name in items)
-                or len(items) != len(set(items)) for items in value.values())):
-            return unavailable
-        roles[encode(value)] = value
-    if len(roles) != 1 or context.workspace._publication_data_identity(dataset) != identity:
-        return unavailable
-    return {'source_current':True,'field_roles':deepcopy(next(iter(roles.values()))),
-            'columns':list(context.workspace._native_input_schema(dataset) or {})}
-
-
-def _hypothesis_action_roles_current(item, source):
-    """Only actual structured fields used by the original proposed action."""
-    if not source['source_current']:
-        return False
-    spec = item.get('distinguishing_test')
-    if not isinstance(spec,dict) or not spec.get('kind'):
-        return True
-    roles = source['field_roles']
-    metric_roles = set(roles.get('metrics',[])) | set(roles.get('rate_metrics',[]))
-    used = [(spec.get('metric'),metric_roles),(spec.get('date'),set(roles.get('date',[])))]
-    if spec['kind'] == 'metric_comparison':
-        used.append((spec.get('comparison_metric'),metric_roles))
-    if spec['kind'] == 'segment_comparison':
-        used.append((spec.get('dimension'),set(roles.get('dimensions',[]))))
-    # A missing role remains a useful explicit field-gap action; it is never
-    # filled from the column name. A concrete stale/foreign role is refused.
-    return all(not name or name in actual and name in source['columns'] for name,actual in used)
-
-
-def hypothesis_role_action_current(state, answer, requirement, trace):
-    """Keep old generated suggestions in their historical answer only."""
-    return not any(item.get('kind') == 'hypothesis_pending'
-                   and item.get('candidate_action') == trace.get('rendered_text')
-                   for owner in answer['source_snapshot']['requirements']
-                   if owner['id'] in trace.get('requirement_ids', ())
-                   for item in owner.get('verified_limits', ()))
-
-
-def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=None,hypothesis_set=None,measurements=None,metadata_selection=None):
+def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=None,hypothesis_set=None,measurements=None):
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
     if ctx is None or ctx.session_id!=session_id or ctx.analysis_state is None:
@@ -1286,7 +1228,7 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
             registered[0].get(key) != hypothesis_set.get(key)
             for key in ('business_requirement_id', 'dataset', 'source_data_identity'))):
         raise ContractError('hypothesis_registration', '已登记候选的当前业务和来源身份不符。')
-    business_source_current=True
+    business_source_current=False
     if business_id:
         owner=next((r for r in state.answer_requirements if r['id']==business_id and r.get('lifecycle_status')=='active'),None)
         business_source_current=bool(owner and owner.get('source_data_identities',{}).get(hypothesis_set['dataset'])==hypothesis_set.get('source_data_identity')
@@ -1297,26 +1239,22 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
     if not business_source_current:
         return [],[{'hypothesis_id':h['id'],'business_requirement_id':business_id,'dataset':hypothesis_set['dataset'],
             'status':'evidence_insufficient',
-            'reason':'原候选已失效：'+h['claim']+'；持续业务任务已撤回或改用其他来源，旧关系不作当前结论。',
+            'reason':'原候选的当前业务或来源已变化／无法核定：'+h['claim']+'；原候选与原答保留作历史，不作为当前关系。',
             'public_context':{'kind':'hypothesis_pending','hypothesis_id':h['id'],'dataset':hypothesis_set['dataset'],
-                'claim':'','source_current':False,'roles_current':False,'candidate_action':''}} for h in hypotheses]
-    contract_ids=set()
-    source_roles = (_hypothesis_source_roles(state, hypothesis_set['dataset'], contract_ids,metadata_selection=metadata_selection)
-                    if business_id or contract_ids else {'source_current':False,'field_roles':{}})
+                'claim':'','source_current':False}} for h in hypotheses]
     valid=[]
     for record in evidence_records:
         try:
-            if business_id:
-                owned={r['id'] for r in state.answer_requirements if r.get('business_requirement_id')==business_id}
-                receipts=[r for r in state.tool_receipts if r.get('id') in record.get('tool_receipt_ids',[])]
-                if not receipts or any(not owned.intersection(r.get('requirement_ids',[])) for r in receipts):continue
+            owned={r['id'] for r in state.answer_requirements if r.get('business_requirement_id')==business_id}
+            receipts=[r for r in state.tool_receipts if r.get('id') in record.get('tool_receipt_ids',[])]
+            if not receipts or any(not owned.intersection(r.get('requirement_ids',[])) for r in receipts):continue
             for rid in record.get("tool_receipt_ids",[]): load_receipt_result(session_id=session_id,receipt_id=rid)
             valid.append(record)
         except (ValueError,OSError,KeyError,TypeError): pass
     # Candidate semantics remain open. Actual current measurements are offered
     # to the original single review, never converted to hypothesis_status facts.
     owned = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
-             and (r.get('business_requirement_id') == business_id if business_id else True)}
+             and r.get('business_requirement_id') == business_id}
     measured = []
     for receipt in state.tool_receipts:
         # This is the host-assembled current measurement catalogue, not an
@@ -1341,14 +1279,13 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
         except (ValueError, OSError, KeyError, TypeError):
             continue
     refs = list(dict.fromkeys(c['id'] for c in measured))
-    from data_agent.agent.hypotheses import hypothesis_distinguishing_step, candidate_evidence_snapshot
+    from data_agent.agent.hypotheses import candidate_evidence_snapshot
     evidence_snapshot = candidate_evidence_snapshot(state, hypothesis_set)
     gaps = []
     for item in hypotheses:
-        roles_current = _hypothesis_action_roles_current(item, source_roles)
         part = {'part_id': 'hypothesis:' + item['id'], 'kind': 'hypothesis',
             'hypothesis_id': item['id'], 'hypothesis_set_id': hypothesis_set['id'],
-            'business_requirement_id': business_id or '', 'dataset': hypothesis_set['dataset'],
+            'business_requirement_id': business_id, 'dataset': hypothesis_set['dataset'],
             'source_data_identity': deepcopy(hypothesis_set.get('source_data_identity', {})),
             'source_artifact': source_artifact, 'text': item['claim'],
             'claim_type': item.get('claim_type', 'descriptive'), 'claim_refs': refs,
@@ -1362,9 +1299,7 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
                 'dataset': hypothesis_set['dataset'],
                 # The immutable candidate and semantic part retain the original
                 # statement; unavailable source cannot grant it as public scope.
-                'claim': item['claim'] if source_roles['source_current'] else '',
-                'source_current': source_roles['source_current'], 'roles_current': roles_current,
-                'candidate_action': hypothesis_distinguishing_step(item) if roles_current else ''}})
+                'claim': item['claim'], 'source_current': True}})
     return [], gaps
 
 

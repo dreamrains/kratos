@@ -19,8 +19,8 @@ def verified_limit_text(item):
     if item["kind"] == "source_unit":
         label={"unit_mixed":"混合源单位，未执行换汇，金额不可相加比较","unit_missing":"有效度量观测存在缺失或非文本源单位","unit_unverified":"原源单位范围尚未核定"}[item["code"]]
         return _cell(item["dataset"])+" / "+_cell(item["metric"])+"："+label+("（"+", ".join(_cell(u) for u in item["units"])+"）" if item["units"] else "")
-    return (("候选解释："+_cell(item["claim"]) if item["claim"] else "假设 "+_cell(item["hypothesis_id"]))+"；未决；缺少可核当前原测量关系。"+
-            ("原字段角色原件、版本或原权限尚未核定；无法列出具体区分检验。" if not item["roles_current"] else ""))
+    return (("候选解释："+_cell(item["claim"]) if item["claim"] else "假设 "+_cell(item["hypothesis_id"]))
+            +"；未决；缺少可核当前原测量关系。")
 
 
 def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):

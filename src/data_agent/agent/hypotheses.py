@@ -46,9 +46,7 @@ def build_candidate_set(context, data, candidates, owner, source_message_ref):
     old=[r for r in context.analysis_state.tool_receipts if owned.intersection(r.get('requirement_ids',[]))
          and data in r.get('data_identities',{}) and not r.get('error')]
     items=[dict(id=hid+'_h'+str(i),dataset=data,claim=c['statement'],claim_type=c['claim_type'],
-                decision_rule=c['decision_rule'],status='proposed',limitations=[],related_evidence_ids=[],
-                evidence_relations=[],supporting_evidence_ids=[],conflicting_evidence_ids=[],
-                evidence_requirements=[],distinguishing_test={},tags=[]) for i,c in enumerate(clean)]
+                decision_rule=c['decision_rule'],status='proposed') for i,c in enumerate(clean)]
     payload={'id':hid,'dataset':data,'route':'explicit_candidates',
         'business_requirement_id':owner['id'],'source_data_identity':identity,
         'source_message_ref':source_message_ref,'registration':'post_observation' if old else 'pre_analysis',
@@ -177,6 +175,9 @@ def candidate_execution_scope(state, candidate, execution_contexts):
                     if (not cold.workspace._restore_persisted_snapshot(name)
                             or not cold.workspace._receipt_identity_matches(name,identity)):
                         raise ContractError('hypothesis_execution_context','冷读实际来源未完整恢复。')
+                # Keep the existing archived input-provenance check. It is
+                # distinct from the retired role/template authority over a
+                # new candidate or its reviewed next-step content.
                 if trust_delivery_gap(cold.analysis_state,
                         {'kind':'hypothesis','scope':{'datasets':sorted(needed)}},metadata_selection=None):
                     raise ContractError('hypothesis_execution_context','冷读来源原件或权限尚未核定。')
@@ -223,7 +224,8 @@ def candidate_execution_scope(state, candidate, execution_contexts):
                 if not context.workspace._receipt_identity_matches(name,identity):
                     raise ContractError('hypothesis_execution_context','候选测量的实际来源版本已变化。')
         if (meta['business_requirement_id']!=owner_id
-                or owners[0].get('source_data_identities',{}).get(candidate['dataset'])!=meta['source_data_identity']):
+                or owners[0].get('source_data_identities',{}).get(candidate['dataset'])!=meta['source_data_identity']
+                or not context.workspace._receipt_identity_matches(candidate['dataset'],meta['source_data_identity'])):
             raise ContractError('hypothesis_execution_context','候选的当前业务和来源不再适用。')
         if (context.analysis_state is not live
                 or encode(live.tool_receipts) != before_receipts
@@ -259,33 +261,6 @@ def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
             'reason':'原已审关系缺少可核执行适用元数据，保留历史正文而不授当前关系。'}})
     return result
 
-
-def hypothesis_distinguishing_step(hypothesis: dict[str, Any]) -> str:
-    """Present a pending action from the registered host producer's roles.
-
-    This only describes evidence still needed; it runs no comparison and
-    grants no relation. Historical records without the structured purpose
-    keep their existing gap rather than being parsed from their prose.
-    """
-    spec = hypothesis.get("distinguishing_test")
-    if not isinstance(spec, dict) or not spec.get("kind"):
-        return ""
-    metric, date = spec.get("metric"), spec.get("date")
-    if not metric or not date:
-        return "所需字段缺口：当前原件尚未核定目标指标或日期角色；无法列出具体区分检验。"
-    if spec["kind"] == "metric_comparison":
-        other = spec.get("comparison_metric")
-        if not other or other == metric:
-            return "所需字段缺口：当前原件尚未核定可对照的其他指标角色；不从列名猜测。"
-        return f"待做指标对照（尚未执行）：按 {date} 对齐，在相同窗口对照 {metric} 与 {other} 的变化；描述性同变不能证明因果，仍需可比对照或随机分配等有效设计证据。"
-    if spec["kind"] == "segment_comparison":
-        dimension = spec.get("dimension")
-        if not dimension:
-            return "所需字段缺口：当前原件尚未核定分组字段角色；不从列名猜测。"
-        return f"待做分组对照（尚未执行）：按 {dimension} 分组并按 {date} 对齐，在相同窗口比较各组占比与组内 {metric} 变化；描述比较不能证明因果。"
-    if spec["kind"] == "baseline_comparison":
-        return f"待做基线检验（尚未执行）：收集 {metric} 在 {date} 上的可比历史重复窗口，对照当前变化与基线波动；当前描述测量不能排除噪声解释，不表示已完成显著性检验。"
-    return ""
 
 
 def _status_summary(hypotheses: list[dict[str, Any]]) -> dict[str, int]:
