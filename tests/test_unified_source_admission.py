@@ -86,20 +86,22 @@ def test_attachment_can_stay_unused_or_support_independent_calculation(tmp_path,
     original = (M05_PROMPT + '\n另外，' if measure else '本附件只作备用，本轮不要读取或计算。') + question
     actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
                ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})] if measure else []
-    author = _author(actions, content=[{'purpose': 'knowledge', 'text': concept}])
+    author = _author(actions,lambda row:row.get('target',{}).get('statistic') in {'rows','sum'},
+        content=[{'purpose': 'knowledge', 'text': concept}])
     review = RemainingReview(texts=[concept])
-    review.authorization_permissions = 'none'
+    review.authorization_permissions = 'all' if measure else 'none'
     app, manager = _app(author, review)
     with app.test_client() as http:
         ticket = _upload(http, 'M01-sales')
-        author.tickets = {'M01-sales': ticket}
+        author.tickets = {'M01-sales': ticket} if measure else {}
         events, loop = _run(http, manager, 'attached_concept', original, author, review, [ticket])
         _, _, answer = _answer(http, manager, 'attached_concept', events)
-    assert not review.authorization_requests and len(review.wire) == 1
+    assert len(review.authorization_requests)==int(measure) and len(review.wire) == 1
     assert concept in answer['body'] and [o['status'] for o in answer['requirement_outcomes']] == ['answered']
     receipts = loop.context.analysis_state.tool_receipts
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
-    assert [r['tool_name'] for r in receipts] == (['start_analysis', 'describe_dataset'] if measure else [])
+    assert [r['tool_name'] for r in receipts if r['tool_name']!='tool_search'] == (
+        ['load_data','start_analysis', 'describe_dataset'] if measure else [])
     assert {c['value'] for c in claims} == ({12, 120} if measure else set())
 
 
@@ -146,6 +148,9 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
 
 
 def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data
+    from data_agent.tools.registry import registry
     app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_out_of_scope_b_' + tmp_path.name
     with app.test_client() as http:
@@ -153,7 +158,8 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         seed_author = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到并保持备用；本轮不执行分析。'}])
         seed_review = RemainingReview(texts=['附件已收到并保持备用；本轮不执行分析。'])
         seed_review.authorization_permissions = 'none'
-        seed_author.tickets = {'M03-source-1': old}
+        seeded=manager.get_or_create(session_id=sid)
+        persist_original_data(seeded,'M03-source-1',pd.read_csv(io.BytesIO(sealed_file('M03-source-1.csv'))))
         events, loop = _run(http, manager, sid, '这个文件只是备用，先不分析，直接确认收到。',
                             seed_author, seed_review, [old])
         _answer(http, manager, sid, events)
@@ -165,10 +171,15 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         review = RemainingReview()
         review.authorization_permissions = 'all'
         ticket = _upload(http, 'M01-sales')
+        review.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
+            'operations':sorted({registry.get(name).execution_domain for name in ('load_data','start_analysis','preview_data')}),
+            'parameter_limits':[],'allow_derived_datasets':True,
+            'files':[{'path':'upload:'+ticket['upload_id'],'sha256':'sha256:'+ticket['sha256'].removeprefix('sha256:')}]}
         author.tickets = {'M01-sales': ticket}
         events, loop = _run(http, manager, sid, M05_PROMPT, author, review, [ticket])
         # The rejected preview leaves this turn's formal answer with named gaps.
-        _, _, _ = _answer(http, manager, sid, events, audit_status='incomplete')
+        _, _, answer = _answer(http, manager, sid, events)
+        assert all(row['status']!='answered' for row in answer['requirement_outcomes'])
         state = loop.context.analysis_state
         root = _current_root(state, _last_request_id(loop))
         # A's legal registration is preserved and executed.
@@ -176,7 +187,7 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         assert 'business_request' in root
         # B's presence in the workspace does not qualify it for a C14 slot
         # or dispatch in A's bound request.
-        assert not review.authorization_requests
+        assert len(review.authorization_requests)==1
         assert _turn_receipts(state, root['id'], 'preview_data') == []
         reads_of_b = [r for r in state.tool_receipts if r['request_requirement_id'] == root['id']
                       and 'M03-source-1' in json.dumps(r.get('data_identities', {}))]
@@ -241,7 +252,8 @@ def test_confirmation_batch_does_not_admit_known_wrong_source(tmp_path, isolated
     assert _turn_receipts(loop.context.analysis_state, root['id'], 'compare_periods')
 
 
-def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
+@pytest.mark.parametrize('allow_preview',[False,True])
+def test_failed_optional_registration_cannot_replace_current_preview_permission(tmp_path,allow_preview):
     app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_failed_registration_' + tmp_path.name
     with app.test_client() as http:
@@ -254,7 +266,8 @@ def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
         first_review.authorization_permissions = 'all'
         first.tickets = {'M01-sales': ticket}
         events, loop = _run(http, manager, sid, M05_PROMPT, first, first_review, [ticket])
-        _answer(http, manager, sid, events)
+        _,first_saved,first_answer=_answer(http, manager, sid, events)
+        original_identity=loop.context.workspace._publication_data_identity('M01-sales')
 
         # This turn reuses the same dataset name without a new upload; the
         # workspace keeps the old object. The registration fails on a quote
@@ -263,23 +276,32 @@ def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
                                        'obligations': [{'dataset': 'M01-sales',
                                                         'source_text': '这句引文不属于本轮原问'}]}),
                    ('preview_data', {'name': 'M01-sales', 'n': 5})]
-        author = _author(actions, content=[{'purpose': 'knowledge',
-                                            'text': '本轮登记未成立，未执行读取。'}])
-        review = RemainingReview(texts=['本轮登记未成立，未执行读取。'])
-        review.authorization_permissions = 'all'
+        text='义务引文不属于本轮原问。'
+        author = _author(actions, content=[{'purpose': 'limitation','text':text}])
+        review = RemainingReview(texts=[text])
+        review.authorization_permissions = 'all' if allow_preview else ('start_analysis',)
         events, loop = _run(http, manager, sid, '请继续核对 M01-sales 的记录数与 amount 总额。', author, review)
         _, _, _ = _answer(http, manager, sid, events)
         state = loop.context.analysis_state
         root = _current_root(state, _last_request_id(loop))
-        assert not root.get('local_analysis_sources')
-        assert not review.authorization_requests
-        assert _turn_receipts(state, root['id'], 'preview_data') == []
+        assert len(review.authorization_requests)==1
+        previews=_turn_receipts(state, root['id'], 'preview_data')
+        assert len(previews)==int(allow_preview)
+        assert not _turn_receipts(state,root['id'],'start_analysis')
         assert _turn_receipts(state, root['id'], 'describe_dataset') == []
-        errors = ' '.join(str(m.get('content', '')) for m in loop.messages if m.get('role') == 'tool')
-        assert 'business_obligation_origin' in errors and 'registration_dependency_pending' in errors
         issues = [row for kind, row in events if kind == 'tool_issue']
         assert sum(row.get('code') == 'business_obligation_origin' for row in issues) == 1
-        assert sum(row.get('code') == 'registration_dependency_pending' for row in issues) == 1
+        assert sum(row.get('code')=='execution_not_authorized' for row in issues)==int(not allow_preview)
+        assert len(issues)==(1 if allow_preview else 2)
+        assert loop.context.workspace._receipt_identity_matches('M01-sales',original_identity)
+        from data_agent.agent.publication.accepted_answers import read_answer
+        assert read_answer(sid,first_saved['answer_ref'])==first_answer
+        if allow_preview:
+            from data_agent.agent.context import use_agent_context
+            from data_agent.agent.publication.facts import load_execution_binding
+            with use_agent_context(loop.context):
+                binding=load_execution_binding(loop.context,previews[0])
+            assert binding['input_data_identities']=={'M01-sales':original_identity}
 
 
 M02_PROMPT = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M02']['prompts'][0]

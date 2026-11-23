@@ -553,7 +553,7 @@ def _source_original(loop, cfg, name, ticket, identity):
             "metadata": info, "durable_rows": actual}
 
 
-def _cold_refresh_export(cfg, sid, saved, answer):
+def _cold_refresh_export(cfg, sid, saved, answer, *, artifact_bytes=None):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
 
@@ -565,6 +565,10 @@ def _cold_refresh_export(cfg, sid, saved, answer):
             cold = manager.get_or_create(session_id=sid)
             with use_agent_context(cold.context):
                 assert read_answer(sid, saved["answer_ref"]) == answer
+                for artifact_path, original in (artifact_bytes or {}).items():
+                    artifact = http.get('/api/files/' + artifact_path)
+                    assert artifact.status_code == 200
+                    assert artifact.get_data() == original
                 identities = {name: cold.context.workspace._publication_data_identity(name)
                               for name in answer["source_snapshot"]["data_identities"]}
                 assert identities == answer["source_snapshot"]["data_identities"]

@@ -133,7 +133,7 @@ def _issues(events):
     return {value['tool_call_id']: value['code'] for kind, value in events if kind == 'tool_issue'}
 
 
-def test_sealed_m03_original_protocol_is_strict_and_current_sequence_crosses_registration_only(tmp_path):
+def test_sealed_m03_original_protocol_is_strict_and_current_sequence_preserves_the_76_character_origin(tmp_path):
     from hashlib import sha256
     from pathlib import Path
     from zipfile import ZipFile
@@ -154,7 +154,8 @@ def test_sealed_m03_original_protocol_is_strict_and_current_sequence_crosses_reg
     legacy_dir = tmp_path / 'original-protocol'
     legacy_dir.mkdir()
     _, _, legacy_events, legacy_loop, _ = run_m03(legacy_dir, 'original-protocol', actions=actions, request=request)
-    assert all(r['tool_name'] == 'tool_search' for r in legacy_loop.context.analysis_state.tool_receipts)
+    assert not any(r['tool_name']=='start_analysis' for r in legacy_loop.context.analysis_state.tool_receipts)
+    assert len([r for r in legacy_loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data'])==6
     assert any(code in {'invalid_tool_arguments', 'operation_arguments'} for code in _issues(legacy_events).values())
     # Current contract removes a mechanically supplied duplicate. This is an
     # adapted fixed transport, never a claim that the old model passed it.
@@ -164,20 +165,25 @@ def test_sealed_m03_original_protocol_is_strict_and_current_sequence_crosses_reg
     starts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     assert len(starts) == 1 and starts[0]['arguments'] == current[0][1]
     assert 'comparison_chart_origin' not in _issues(events).values()
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='preview_data'])==6
     assert not [r for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] in {'compare_periods', 'create_chart'}]
     assert answer is None or any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
 
 
-def test_failed_registration_pairs_dependencies_without_spending_six_error_allowances(tmp_path):
+def test_failed_optional_registration_keeps_six_independent_comparisons_and_chart_gaps(tmp_path):
     action = registration('object')
     action[1]['comparison_charts']['chart_text'] = CHART_WORDINGS['curve'] + '拼造'
-    _, reviewer, events, loop, _ = run_m03(tmp_path, 'invalid', actions=[action, *comparisons()])
+    _, reviewer, events, loop, answer = run_m03(tmp_path, 'invalid', actions=[action, *comparisons()],
+        expected_missing_charts=SOURCES)
     issues = list(_issues(events).values())
     assert issues.count('comparison_chart_origin') == 1
-    assert issues.count('registration_dependency_pending') == 6
-    assert not loop.context.analysis_state.tool_receipts
-    assert not reviewer.authorization_requests
+    assert len(issues)==1
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
+    assert not any(r['tool_name'] in {'start_analysis','create_chart'} for r in loop.context.analysis_state.tool_receipts)
+    assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
+    assert answer and all(o['status']!='answered' for o in answer['requirement_outcomes'])
+    assert all(name in answer['body'] for name in SOURCES)
     assert not any(kind == 'error' and value.get('code') == 'consecutive_tool_errors'
                    for kind, value in events)
 
@@ -189,12 +195,11 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', with_charts=True)
 
-    # One decision carries the comparisons first and the bound charts after
-    # them; no second C14 is created for the charts.
+    # The first real load consumes the sole C14. Its scope, rather than a
+    # predicted all-parameters list, permits the later comparisons and charts.
     request, = reviewer.authorization_requests
     names = [row['name'] for row in request['proposed_actions'].values()]
-    assert names.count('compare_periods') == 6 and names.count('create_chart') == 6
-    assert names.index('create_chart') > names.index('compare_periods')
+    assert names==['load_data']
 
     assert not _issues(events)
     receipts = [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]
@@ -202,6 +207,38 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
     assert receipts.index('compare_periods') < receipts.index('create_chart')
     assert len(answer['artifact_refs']) == 6
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['requirement_outcomes']
+    from data_agent.config import get_config
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    from tests.support.chart_publication import _chart_aggregation_values
+    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    cfg=get_config();originals={};download_bytes={}
+    with use_agent_context(loop.context):
+        current=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] in {'compare_periods','create_chart'}]
+        assert len(current)==12 and len({json.dumps(r['execution_authorization_ref'],sort_keys=True) for r in current})==1
+        for receipt in current:
+            _,_,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+            name=receipt['method_parameters'].get('name') or receipt['method_parameters']['data']
+            number=int(name.rsplit('-',1)[1])
+            if receipt['tool_name']=='compare_periods':
+                assert result['period_a']['rows']==result['period_b']['rows']==1
+                values=result['metrics']['amount']
+                assert [values[k] for k in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
+            else:
+                metadata_path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref']
+                metadata=json.loads(metadata_path.read_bytes())
+                assert metadata['purpose']=='evidence' and metadata['data_identity']['dataset']==name
+                assert metadata['data_identity']['version_id']==receipt['data_identities'][name]['version_id']
+                assert _chart_aggregation_values(metadata['figure']['data'][0]['y'])==[10*number,11*number]
+                assert metadata['static_image']['status']=='failed' and metadata['static_image']['attempts']==1
+                assert not metadata_path.with_suffix('.png').exists()
+                html=cfg.sessions_resolved.parent/result['artifact_path']
+                assert html.is_file() and b'Plotly.newPlot' in html.read_bytes()
+                originals.update({p:p.read_bytes() for p in (metadata_path,html)})
+                download_bytes[result['artifact_path']]=html.read_bytes()
+    saved,=[m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref',{}).get('answer_id')==answer['answer_id']]
+    _cold_refresh_export(cfg,loop.session_id,saved,answer,artifact_bytes=download_bytes)
+    assert all(path.read_bytes()==raw for path,raw in originals.items())
 
 
 @pytest.mark.parametrize('wording', sorted(CHART_WORDINGS))
