@@ -19,6 +19,8 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
     from tests.support.n2_browser_author import M06MatrixAuthor
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_shared_contract_normal_chains import _events, _cold_refresh_export
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.source_units import external_source_write
 
     _, cfg = engine
     author, dispatches = M06MatrixAuthor(), []
@@ -60,17 +62,26 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
             assert tuple(loop.context.analysis_state.tool_receipts) == before
             return
         selected = 'skipped' if choice == 'skipped' else options[0 if choice == 'coupon' else 1]['value']
+        if choice=='both':
+            # A new runtime consumes the same durable card, C14 and physical
+            # budget. The independent fixed author keeps its original oracle.
+            manager=AgentManager(client_factory=lambda **_:sdk,auxiliary_client_factory=sdk.for_purpose)
+            app.config['agent_manager']=manager
+            from contextvars import Context
+            loop=Context().run(manager.get_or_create,session_id=sid)
+            assert tuple(loop.context.analysis_state.tool_receipts)==before
         # The independent verdict author follows the actual chosen formula;
         # all value, source and receipt assertions remain outside that author.
         model = author.turns[2]
         model.net = net
         model.costs = ['coupon_cost'] if choice == 'coupon' else ['coupon_cost', 'channel_cost']
         if choice == 'changed_source':
-            from data_agent.agent.context import use_agent_context
-            with use_agent_context(loop.context):
-                changed = loop.context.workspace.get('m06_promo').copy()
-                changed.loc[0, 'incremental_revenue'] += 100
-                loop.context.workspace.add('m06_promo', changed)
+            identity=loop.context.workspace._publication_data_identity('m06_promo')
+            changed=read_original_frame(loop,'m06_promo')
+            changed.loc[0, 'incremental_revenue'] += 100
+            external_source_write(loop,'m06_promo',changed)
+            assert read_original_frame(loop,'m06_promo').equals(changed)
+            assert not loop.context.workspace._receipt_identity_matches('m06_promo',identity)
         resumed = http.post('/api/chat/resume', json={'session_id': sid,
             'confirmation_id': card['confirmation_id'], 'expected_version': card['version'] + (choice == 'wrong_version'),
             'user_response': selected, 'idempotency_key': 'actual_' + choice})
@@ -99,8 +110,99 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
                        and row['derivation']['response_id'] == 'actual_' + choice
                        and row['derivation']['formula'] == json.loads(selected) for row in values)
         assert len([row for row in dispatches if row['purpose'] == 'execution_authorization']) == 1
+        if net is not None:
+            receipt_count=len(loop.context.analysis_state.tool_receipts)
+            call_count=len(dispatches)
+            answer_path=cfg.sessions_resolved/sid/saved['answer_ref']['path']
+            answer_bytes=answer_path.read_bytes()
+            replay=_events(http.post('/api/chat/resume',json={'session_id':sid,
+                'confirmation_id':card['confirmation_id'],'expected_version':card['version'],
+                'user_response':selected,'idempotency_key':'actual_'+choice}))
+            repeated,=[value for kind,value in replay if kind=='turn_end']
+            assert repeated['status']=='completed' and repeated['reply_content']==answer['body']
+            assert len(loop.context.analysis_state.tool_receipts)==receipt_count and len(dispatches)==call_count
+            assert answer_path.read_bytes()==answer_bytes
         assert _cold_refresh_export(cfg, sid, saved, answer)['export_sha256']
         (tmp_path / 'dependency-evidence.json').write_text(json.dumps({
             'choice': choice, 'expected_net': net, 'independent_sum_action': aggregate,
             'confirmation_id': card['confirmation_id'], 'accepted_answer': answer,
             'sdk': dispatches}, ensure_ascii=False), encoding='utf-8')
+
+
+def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned_formula(engine,tmp_path):
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from scripts.testing.run_p08_http_matrix import _choice
+    from tests.support.n2_browser_author import M06MatrixAuthor
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_shared_contract_normal_chains import _events,_cold_refresh_export
+    _,cfg=engine
+    author=M06MatrixAuthor();dispatches=[];sdk=fixed_client(author,dispatches)
+    manager=AgentManager(client_factory=lambda **_:sdk,auxiliary_client_factory=sdk.for_purpose)
+    app=create_app();app.config['agent_manager']=manager
+    originals=tmp_path/'original-full-inputs';originals.mkdir();_write_fixtures(originals)
+    spec=author.spec;sid='m06_original_five';cards=[];answers=[];saved_originals={};runs=[]
+    assert len(spec['prompts'])==5 and set(spec['confirmations'])=={'2','3','5'}
+    with app.test_client() as http:
+        for turn,original in enumerate(spec['prompts'],1):
+            uploads=[]
+            for stage in spec['upload_stages']:
+                if stage['before_prompt']!=turn:continue
+                for filename in stage['fixtures']:
+                    raw=(originals/filename).read_bytes()
+                    uploaded=http.post('/api/upload',data={'file':(io.BytesIO(raw),filename)},
+                        content_type='multipart/form-data')
+                    assert uploaded.status_code==200
+                    ticket=uploaded.get_json()
+                    assert ticket['sha256'].removeprefix('sha256:')==hashlib.sha256(raw).hexdigest()
+                    uploads.append(ticket)
+            first_call=len(dispatches)
+            events=_events(http.post('/api/chat',json={'session_id':sid,'message':original,'uploads':uploads}))
+            suspended=[row for kind,row in events if kind=='suspended']
+            assert len(suspended)==int(str(turn) in spec['confirmations']),events
+            if suspended:
+                card,=suspended;selected=_choice(card,spec['confirmations'][str(turn)])
+                assert selected is not None
+                cards.append((turn,card['confirmation_id']))
+                events.extend(_events(http.post('/api/chat/resume',json={'session_id':sid,
+                    'confirmation_id':card['confirmation_id'],'expected_version':card['version'],
+                    'idempotency_key':'m06_original_'+str(turn),'user_response':selected})))
+            end=[row for kind,row in events if kind=='turn_end'][-1]
+            assert end['status']=='completed' and not any(kind=='error' for kind,_ in events),events
+            saved,=[row for row in load_session(sid)['messages'] if row.get('reply_id')==end['reply_id'] and row.get('answer_ref')]
+            answer=read_answer(sid,saved['answer_ref'])
+            assert answer['body']==end['reply_content']
+            assert sum(row['purpose']=='execution_authorization' for row in dispatches[first_call:])<=1
+            nets=[float(row['value']) for row in answer['source_snapshot']['claims']
+                  if row['target'].get('statistic')=='accounting_net']
+            if turn in (1,2):
+                assert not nets and all(row['status']!='answered' for row in answer['requirement_outcomes'])
+            else:
+                assert set(nets)=={96 if turn==5 else 86}
+                assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+            if turn==1:
+                assert 'missing_orders' in answer['body'] and '上传' in answer['body']
+                assert not answer['source_snapshot']['claims']
+            if turn in (3,5):
+                net_claims=[row for row in answer['source_snapshot']['claims'] if row['target'].get('statistic')=='accounting_net']
+                assert all(row['derivation']['confirmation_id']==cards[-1][1] for row in net_claims)
+            if turn==4:
+                assert all(row['derivation']['confirmation_id']==cards[-1][1]
+                    for row in answer['source_snapshot']['claims'] if row['target'].get('statistic')=='accounting_net')
+            answer_path=cfg.sessions_resolved/sid/saved['answer_ref']['path']
+            saved_originals[answer_path]=answer_path.read_bytes()
+            answers.append((saved,answer));runs.append({'turn':turn,'original':original,'events':events})
+    assert [turn for turn,_ in cards]==[2,3,5] and len({cid for _,cid in cards})==3
+    old=answers[2][1]['source_snapshot']['data_identities']['m06_promo']
+    new=answers[4][1]['source_snapshot']['data_identities']['m06_promo']
+    assert old!=new and old['version_id']!=new['version_id']
+    assert all(path.read_bytes()==raw for path,raw in saved_originals.items())
+    last_saved,last_answer=answers[-1]
+    _cold_refresh_export(cfg,sid,last_saved,last_answer)
+    assert all(path.read_bytes()==raw for path,raw in saved_originals.items())
+    (tmp_path/'full-original-chain.json').write_text(json.dumps({'original_questions':spec['prompts'],
+        'cards':cards,'runs':runs,'answers':[answer for _,answer in answers],'sdk':dispatches,'Provider':0},
+        ensure_ascii=False,indent=2),encoding='utf-8')

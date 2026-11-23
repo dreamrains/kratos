@@ -1404,15 +1404,18 @@ def test_pending_replacement_never_normalizes_an_invalid_chart_source_scalar(eng
 def test_open_source_quote_cannot_strip_its_complete_prohibition(engine,original,quote):
     import pandas as pd
     from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import persist_original_data,read_original_frame
     from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    loop.context.workspace.add('backup',pd.DataFrame({'amount':[999]}))
+    persist_original_data(loop,'backup',pd.DataFrame({'amount':[999]}))
+    assert read_original_frame(loop,'backup')['amount'].tolist()==[999]
     root=native_operation_request(loop,original,['start_analysis'])
     before=deepcopy(loop.context.analysis_state.tool_receipts)
-    with pytest.raises(ContractError):
+    with pytest.raises(ContractError) as rejected:
         bind_proposed_analysis_obligations(loop,root,{'datasets':['backup'],
             'obligations':[{'dataset':'backup','source_text':quote}]})
+    assert rejected.value.code=='business_obligation_origin'
     assert loop.context.analysis_state.tool_receipts==before
     assert not root.get('local_analysis_sources') and not root.get('business_request')
 
