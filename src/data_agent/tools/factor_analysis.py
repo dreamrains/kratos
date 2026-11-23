@@ -8,9 +8,7 @@ from scipy import stats
 from statsmodels.api import OLS, add_constant
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
-from data_agent.tools._utils import get_df
 from data_agent.tools.method_contract import method_receipt
-from data_agent.tools.registry import ToolResult
 
 
 def _finite(value):
@@ -122,12 +120,3 @@ def _factor_result(frame, name, target, features, unit_col, time_col, identity):
     reliable=[r for r in estimates if r["reliable"] is True]
     receipt.update(status="supported" if reliable else "limited",estimates=estimates,bivariate_associations=associations)
     return finish("adjusted_associations_found" if reliable else "no_adjusted_association")
-
-
-def factor_relationships(name: str,target: str,features: list[str],unit_col: str="",time_col: str="") -> ToolResult:
-    from data_agent.session.workspace import workspace
-    frame,error=get_df(name)
-    if error:return ToolResult(summary=error)
-    try:data=_factor_result(frame,name,target,features,unit_col,time_col,workspace.get_data_identity(name))
-    except (ValueError,TypeError) as exc:return ToolResult(summary=str(exc))
-    return ToolResult(summary="已完成调整关联计算；"+data["reason_code"],data=data)

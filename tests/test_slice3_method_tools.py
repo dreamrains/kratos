@@ -3,9 +3,9 @@
 from __future__ import annotations
 from data_agent.tools.registry import registry
 
-from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
+from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data,load_original_input,read_original_frame
 from tests.support.source_units import unit_request as request,external_source_write
-from tests.support.publication_runtime import native_tool_receipt
+from tests.support.publication_runtime import native_tool_receipt,native_method_call,native_method_result,native_operation_request
 
 from data_agent.agent import operation_effects
 import json as _component_json
@@ -20,10 +20,6 @@ import pytest
 
 import data_agent.tools.simulation  # register existing advanced capability
 import data_agent.tools.statistics  # register existing advanced capability
-from data_agent.session.workspace import workspace
-from data_agent.tools.curve_fitting import curve_fitting
-from data_agent.tools.factor_analysis import factor_relationships
-from data_agent.tools.ml import forecast
 
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
 from tests.support.rendered_text import has_numeric_literal
@@ -54,16 +50,21 @@ class _OriginalCurveCoverageModel(_NativeOriginalModel):
             claim_ids=[c['id'] for c in request['claims']])]
 
 
-def _load(name: str, frame: pd.DataFrame) -> None:
-    workspace.remove(name)
-    workspace.add(name, frame)
+def _retention_source():
+    from tests.support.real_data_manifest import reference_data_path
+    source=reference_data_path('game_b_retention')
+    if not source.is_file():pytest.skip('缺必要原件：'+source.name+'；不计通过')
+    return source
 
 
-def test_d09_curve_oracle_is_source_bound_and_discloses_truncation():
-    frame = pd.read_excel(Path("reference/test_doc") / "游戏B留存.xlsx")
-    _load("slice3_d09", frame)
+def test_d09_curve_oracle_is_source_bound_and_discloses_truncation(engine):
+    loop,_=engine
+    receipt,loaded=load_original_input(loop,_retention_source(),'slice3_d09')
+    assert receipt and loaded['status']=='loaded'
+    frame=read_original_frame(loop,'slice3_d09')
     columns = ",".join(column for column in frame.columns if column.endswith("天后"))
-    result = curve_fitting("slice3_d09", series_columns=columns)
+    native_operation_request(loop,'拟合slice3_d09全部原留存列，保原零值排除、三族拟合和真实范围；不据拟合外推实际未来。',['curve_fitting'])
+    result = native_method_call(loop,'curve_fitting',"slice3_d09", series_columns=columns)
     assert result.data["method_contract"] == "analysis_method_result.v1"
     assert result.data["data_identity"]["fingerprint"].startswith("sha256:")
     assert result.data["best_family"] == "power"
@@ -81,30 +82,37 @@ def pytest_approx(value: float, tolerance: float):
     return Approx()
 
 
-def test_curve_fitting_is_limited_for_too_few_points():
-    _load("curve_short", pd.DataFrame({"1天后": [0.2], "2天后": [0.1], "3天后": [0.05]}))
-    result = curve_fitting("curve_short", series_columns="1天后,2天后,3天后")
+def test_curve_fitting_is_limited_for_too_few_points(engine):
+    loop,_=engine
+    persist_original_data(loop,"curve_short", pd.DataFrame({"1天后": [0.2], "2天后": [0.1], "3天后": [0.05]}))
+    native_operation_request(loop,'拟合curve_short原三个留存点；点不足时保原值与准确限制。',['curve_fitting'])
+    result = native_method_call(loop,'curve_fitting',"curve_short", series_columns="1天后,2天后,3天后")
     assert result.data["status"] == "limited"
     assert result.data["reason_code"] == "insufficient_points"
 
 
-def test_forecast_uses_ordered_holdout_and_rejects_missing_intervals():
+def test_forecast_uses_ordered_holdout_and_rejects_missing_intervals(engine):
+    loop,_=engine
     dates = pd.date_range("2026-01-01", periods=30, freq="D")
-    _load("forecast_ok", pd.DataFrame({"date": dates, "sales": 100 + np.arange(30)}))
-    result = json.loads(forecast("forecast_ok", "sales", "date", 5))
+    persist_original_data(loop,"forecast_ok", pd.DataFrame({"date": dates, "sales": 100 + np.arange(30)}))
+    native_operation_request(loop,'对forecast_ok按原有序留出预测sales后5天，保原区间与未验证未来不确定性。',['forecast'])
+    result = json.loads(native_method_call(loop,'forecast',"forecast_ok", "sales", "date", 5))
     assert result["parameters"]["backtest_scheme"] == "ordered_holdout"
     assert len(result["forecast"]) == 5
     assert all(item["yhat_lower"] <= item["yhat"] <= item["yhat_upper"] for item in result["forecast"])
-    _load("forecast_gap", pd.DataFrame({"date": dates.delete(5), "sales": np.arange(29)}))
-    gap = json.loads(forecast("forecast_gap", "sales", "date", 5))
+    persist_original_data(loop,"forecast_gap", pd.DataFrame({"date": dates.delete(5), "sales": np.arange(29)}))
+    native_operation_request(loop,'对forecast_gap预测sales后5天，时间间隔缺失时不得制造预测。',['forecast'])
+    gap = json.loads(native_method_call(loop,'forecast',"forecast_gap", "sales", "date", 5))
     assert gap["reason_code"] == "missing_time_intervals"
     assert "forecast" not in gap
 
 
-def test_factor_identity_and_collinearity_degrade_without_claim():
+def test_factor_identity_and_collinearity_degrade_without_claim(engine):
+    loop,_=engine
     x = np.arange(1, 33, dtype=float)
-    _load("factor_collinear", pd.DataFrame({"target": x + np.sin(x), "x1": x, "x2": x * 2}))
-    result = factor_relationships("factor_collinear", "target", ["x1", "x2"])
+    persist_original_data(loop,"factor_collinear", pd.DataFrame({"target": x + np.sin(x), "x1": x, "x2": x * 2}))
+    native_operation_request(loop,'按原OLS、HC3、Holm与VIF分析factor_collinear的target和x1,x2调整关联，不宣称因果归因。',['attribution_analysis'])
+    result=native_method_result(loop,'attribution_analysis',{'name':'factor_collinear','target_col':'target','features':'x1,x2'})
     assert result.data["status"] == "limited"
     assert result.data["reason_code"] == "multicollinearity_prevents_attribution"
     assert result.data["claim_ceiling"] == "associational"
@@ -138,15 +146,11 @@ def test_f2_explicit_population_and_maturity_columns_reach_same_original_curve(e
     args = {"name": "f2", "zero_values": policy, **columns}
     if weighted: args["weight_col"]="population"
     if maturity: args["mature_through_col"]="observed_through"
+    native_operation_request(loop,'按给定的'+layout+'实际布局拟合f2，保population人数、observed_through成熟范围与'+policy+'零值政策；未知零值含义不冒充已确认。',['curve_fitting'])
     result, error = None, None
     try:
-        if route == "direct":
-            result = curve_fitting(**args).data
-        elif route == "registry":
-            call = registry.execute("curve_fitting", args)
-            result = call.data or json.loads(call.summary)
-        else:
-            _, result = execute(loop, "curve_fitting", args)
+        receipt,result=native_tool_receipt(loop,route,'curve_fitting',args)
+        assert receipt,result
     except Exception as exc:
         error = {"type": type(exc).__name__, "message": str(exc)}
     (tmp_path / "f2-original-producer.json").write_text(json.dumps(
@@ -193,14 +197,9 @@ def test_f2_unknown_population_or_maturity_never_grants_weighted_observation(eng
     persist_original_data(loop,"f2",frame)
     args = {"name":"f2","x_col":"day","y_col":"retention","zero_values":"keep",
             "weight_col":"population","mature_through_col":"observed_through"}
-    if route == "direct": result = curve_fitting(**args)
-    elif route == "registry": result = registry.execute("curve_fitting",args)
-    else:
-        request(loop,"Reject unavailable population or maturity; do not manufacture observations.")
-        rid,data=native_tool_receipt(loop,"automatic","curve_fitting",args)
-        from data_agent.tools.registry import ToolResult
-        result=ToolResult(json.dumps(data,ensure_ascii=False))
-        assert not rid and not data.get("points")
+    native_operation_request(loop,'按f2真实population及observed_through拟合；字段缺失、坏值或成熟范围未知时不制造观测。',['curve_fitting'])
+    result=native_method_result(loop,'curve_fitting',args,route=route)
+    assert not loop.context.analysis_state.tool_receipts
     (tmp_path/"f2-rejected-input.json").write_text(json.dumps({"fault":fault,"route":route,
         "summary":result.summary,"data":result.data,"Provider":0},ensure_ascii=False),encoding="utf-8")
     assert result.is_error and not result.data.get("points") and any(x in result.summary for x in ["列不存在","无法"])
@@ -440,15 +439,13 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
 @pytest.mark.parametrize("route", ["direct", "registry", "automatic"])
 @pytest.mark.parametrize("enough", [False, True])
 def test_f2_retention_forecast_requires_actual_ordered_holdout_not_consent(engine, tmp_path, route, enough):
-    from data_agent.tools.ml import forecast
     loop,_=engine;n=24 if enough else 7
     frame=pd.DataFrame({"date":pd.date_range("2026-09-01",periods=n),"retention":[.8-.01*i for i in range(n)]})
     persist_original_data(loop,"f2",frame)
     args={"name":"f2","target_col":"retention","date_col":"date","periods":6,"method":"auto"}
-    if route=="direct":result=json.loads(forecast(**args))
-    elif route=="registry":
-        call=registry.execute("forecast",args);result=call.data or json.loads(call.summary)
-    else:_,result=execute(loop,"forecast",args)
+    native_operation_request(loop,'按f2当前原观测和有序留出预测retention后6天；同意分析不代真实留出检验，未来区间不宣称已验证。',['forecast'])
+    receipt,result=native_tool_receipt(loop,route,'forecast',args)
+    assert receipt,result
     (tmp_path/'f2-predictive-boundary.json').write_text(json.dumps({"route":route,"enough":enough,"result":result,"Provider":0},ensure_ascii=False,indent=2),encoding='utf-8')
     assert result["interval"]["future_uncertainty_validated"] is False
     if enough:
@@ -511,7 +508,7 @@ def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(e
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
-    loop,cfg=engine;source=Path("reference/test_doc/游戏B留存.xlsx");frame=pd.read_excel(source)
+    loop,cfg=engine;source=_retention_source();frame=pd.read_excel(source)
     persist_original_data(loop,"f2",frame)
     columns=[c for c in frame.columns if c.endswith("天后")]
     specs=[{"kind":kind,"scope":{"datasets":["f2"],"metrics":columns,"parameters":dict(zero_values="exclude",**({"curve_weight_col":"日新增"} if weighted else {}))}} for weighted in [False,True] for kind in ["series","fit"]]
@@ -563,7 +560,7 @@ def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engi
         specs=[{"kind":"series","scope":{"datasets":["f2"],"metrics":["retention"],"parameters":{"zero_values":"keep","curve_value_scale":"fraction"}}}]
         args={"name":"f2","x_col":"day","y_col":"retention","zero_values":"keep","value_scale":"fraction"}
     else:
-        frame=pd.read_excel(Path('reference/test_doc/游戏B留存.xlsx'));columns=[c for c in frame if c.endswith('天后')]
+        frame=pd.read_excel(_retention_source());columns=[c for c in frame if c.endswith('天后')]
         content="比较普通均值与按日新增人数加权均值的留存口径敏感性，单独交付全部十个日龄中的最大绝对差；不预测。"
         specs=[{"kind":kind,"scope":{"datasets":["f2"],"metrics":columns,**({"quantity":"difference"} if kind=="measurement" else {}),"parameters":{"zero_values":"exclude","curve_weight_col":"日新增","curve_compare_weights":True,"curve_output":output}}} for kind,output in [("table","sensitivity"),("measurement","max_absolute_difference")]]
         args={"name":"f2","series_columns":','.join(columns),"zero_values":"exclude","compare_weights":True}
@@ -802,7 +799,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
         assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
         (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case=='sensitivity':
-        source=Path('reference/test_doc/游戏B留存.xlsx');frame=pd.read_excel(source);columns=[c for c in frame if c.endswith('天后')]
+        source=_retention_source();frame=pd.read_excel(source);columns=[c for c in frame if c.endswith('天后')]
         content='分析上传原聚合留存，将其命名为f2；按日新增人数比较普通与人数加权均值，报告D1/D7及全部十个日龄的最大绝对口径敏感性差和日龄；零值exclude只是计算口径，不推断未到期，不外推。'
         args={'name':'f2','series_columns':','.join(columns),'zero_values':'exclude','weight_col':'日新增','compare_weights':True}
         params={'zero_values':'exclude','curve_weight_col':'日新增','curve_compare_weights':True}
@@ -864,7 +861,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
 @pytest.mark.parametrize('mixed',[False,True])
 def test_f2_sensitivity_window_dependency_is_host_proved_across_entrypoints(engine,tmp_path,interface,mixed):
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate,bind_confirmation_candidate
-    loop,cfg=engine;source=Path('reference/test_doc/游戏B留存.xlsx');frame=pd.read_excel(source)
+    loop,cfg=engine;source=_retention_source();frame=pd.read_excel(source)
     path=cfg.workspace_resolved/'inbox'/'f2.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
     execute(loop,'load_data',{'source':'f2.csv','name':'f2'})
     columns=[c for c in frame if c.endswith('天后')]
@@ -929,7 +926,8 @@ def test_original_i10_normal_actual_aggregate_fit_and_personal_gap_same_answer(e
 def test_correlation_named_empty_numeric_branches_return_error_without_matrix(engine,tmp_path,route,case):
     loop,_=engine;frame=pd.DataFrame({'x':pd.Series(dtype=float)}) if case=='zero_rows' else pd.DataFrame({'category':['a','b']}) if case=='no_numeric' else pd.DataFrame({'x':[1,2],'category':['a','b']})
     persist_original_data(loop,'corr_empty',frame);args={'name':'corr_empty','columns':'category' if case=='selected_no_numeric' else ''}
-    call=registry.get('correlation_analysis').func(**args) if route=='direct' else registry.execute('correlation_analysis',args)
+    native_operation_request(loop,'仅分析corr_empty当前指定数值列的相关；无数值列时准确拒绝，不制造矩阵。',['correlation_analysis'])
+    _,call=native_tool_receipt(loop,route,'correlation_analysis',args,result_kind='native')
     text=call if isinstance(call,str) else call.summary
     (tmp_path/'correlation-empty.json').write_text(json.dumps(dict(case=case,route=route,text=text,Provider=0),ensure_ascii=False),encoding='utf-8')
     error=text if route=='direct' else json.loads(text)['error']
@@ -945,7 +943,9 @@ def test_correlation_named_all_pairs_and_strength_boundaries_use_independent_ora
     loop,_=engine;x=[-3.,-2.,-1.,1.,2.,3.];z=[1.,-1.,0.,0.,-1.,1.];xn=math.sqrt(sum(v*v for v in x));zn=2.
     frame=pd.DataFrame({'x':x,**{str(r):[r*a/xn+math.sqrt(1-r*r)*b/zn for a,b in zip(x,z)] for r in [.3,.3001,.5,.5001,.7,.7001,-.7,-.7001,.2]},'constant':[7.]*6})
     persist_original_data(loop,'corr_thresholds',frame);args={'name':'corr_thresholds','method':method}
-    call=registry.get('correlation_analysis').func(**args) if route=='direct' else registry.execute('correlation_analysis',args);result=json.loads(call if isinstance(call,str) else call.summary)
+    native_operation_request(loop,'计算corr_thresholds所有原数值列的'+method+'相关，保原.3/.5/.7强度边界及常量未知，不按阈值改数。',['correlation_analysis'])
+    receipt,call=native_tool_receipt(loop,route,'correlation_analysis',args,result_kind='native');assert receipt
+    result=json.loads(call if isinstance(call,str) else call.summary)
     expected=[];names=list(frame)
     for i,a in enumerate(names):
         for b in names[i+1:]:
