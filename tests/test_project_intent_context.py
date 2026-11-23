@@ -6,29 +6,28 @@ import pandas as pd
 
 from data_agent.agent.analysis_state import load_analysis_state
 from data_agent.agent.context import AgentContext, use_agent_context
+from data_agent.agent.loop import AgentLoop
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt,native_method_call
+from tests.support.publication_inputs import persist_original_data
 
 from data_agent.session.workspace import Workspace, workspace
 from data_agent.tools.registry import registry
 
 
-def test_workspace_is_isolated_by_agent_context():
-    ctx_a = AgentContext(session_id="ctx_a", workspace=Workspace())
-    ctx_b = AgentContext(session_id="ctx_b", workspace=Workspace())
-
-    with use_agent_context(ctx_a):
-        workspace.add("a_only", pd.DataFrame({"a": [1]}))
-        assert "a_only" in workspace.list_datasets()
-
-    with use_agent_context(ctx_b):
-        workspace.add("b_only", pd.DataFrame({"b": [2]}))
-        datasets = workspace.list_datasets()
-        assert "b_only" in datasets
-        assert "a_only" not in datasets
-
-    with use_agent_context(ctx_a):
-        datasets = workspace.list_datasets()
-        assert "a_only" in datasets
-        assert "b_only" not in datasets
+def test_workspace_is_isolated_by_agent_context(engine):
+    origin,_=engine;origin._reset_turn_tracking()
+    a=AgentLoop(client=object(),session_id='ctx_a');b=AgentLoop(client=object(),session_id='ctx_b')
+    for loop,name,column in [(a,'a_only','a'),(b,'b_only','b')]:
+        with use_agent_context(loop.context):persist_original_data(loop,name,pd.DataFrame({column:[1 if column=='a' else 2]}))
+    for loop,name,other in [(a,'a_only','b_only'),(b,'b_only','a_only'),(a,'a_only','b_only')]:
+        with use_agent_context(loop.context):
+            assert not workspace.list_datasets()
+            native_operation_request(loop,'仅列出本会话的'+name+'准确来源元信息，不读取另一个会话或继承其许可。',['list_data'])
+            rid,result=native_tool_receipt(loop,'registry','list_data',{})
+            assert rid and set(result['datasets'])=={name}
+            assert name in workspace.list_datasets() and other not in workspace.list_datasets()
+            loop._reset_turn_tracking()
+            assert not workspace.list_datasets() and workspace.get(name) is None
 
 
 def test_tool_groups_are_isolated_by_agent_context():
@@ -48,15 +47,14 @@ def test_tool_groups_are_isolated_by_agent_context():
 
 def test_turn_intent_planner_core_cases(engine,monkeypatch):
     from tests.support.publication_runtime import prepare_original_request
-    loop,_=engine;calls=[]
-    def forbidden(*a,**kw):calls.append(True);raise AssertionError('Retired classifier must not decide a normal request.')
+    loop,_=engine
 
     for original in ['I want to evaluate whether a savings card should keep operating. What data do I need?',
             'filter revenue','报告','review dataset structure and suggest useful analysis paths']:
         root=prepare_original_request(loop,original)
         assert root['original_text']==original and not root.get('necessary_deliveries')
         assert not loop.context.analysis_state.analysis_spec and 'analysis_plan' not in loop.context.analysis_state.to_dict()
-    assert not calls and not loop.context.analysis_state.pending_confirmations
+    assert not loop.context.analysis_state.pending_confirmations
 
 def test_build_system_prompt_escapes_literal_json_examples():
     from data_agent.agent.prompts import build_system_prompt
@@ -187,14 +185,15 @@ def test_unbound_session_state_and_artifacts_use_global_sessions_dir(tmp_path):
     from data_agent import config
     from data_agent.config import AgentConfig
     from data_agent.session.history import load_session, save_session
-    from data_agent.tools.analysis_flow import record_data_requirement
 
     old_cfg = config._config
     config._config = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
-    ctx = AgentContext(session_id="unbound_session", project_name=None, workspace=Workspace())
+    loop=AgentLoop(client=object(),session_id='unbound_session',project_name=None)
+    ctx=loop.context
     try:
         sid = save_session([{"role": "user", "content": "hello"}], "unbound_session")
         loaded = load_session(sid)
+        loop.messages=loaded['messages'];loop._last_jsonl_idx=len(loop.messages)
         assert loaded["project_name"] is None
         assert "object_name" not in loaded
 
@@ -207,7 +206,8 @@ def test_unbound_session_state_and_artifacts_use_global_sessions_dir(tmp_path):
                 "missing_limitations": ["cannot make strong conclusions without real metrics"],
                 "minimum_viable_analysis": "profile the loaded datasets",
             }
-            result = json.loads(record_data_requirement(json.dumps(requirement)))
+            native_operation_request(loop,'仅保存本会话的数据需求草案，不创建通用任务、不读取数据：'+json.dumps(requirement),['record_data_requirement'])
+            result=json.loads(native_method_call(loop,'record_data_requirement',json.dumps(requirement)))
 
         assert result["saved"].startswith("sessions/unbound_session/analysis_flow/")
         assert (tmp_path / "sessions" / "unbound_session" / "analysis_flow").is_dir()
@@ -300,11 +300,11 @@ def test_registry_exposes_tool_capability_metadata():
 def test_analysis_state_records_requirement_and_spec(tmp_path):
     from data_agent import config
     from data_agent.config import AgentConfig
-    from data_agent.tools.analysis_flow import record_analysis_spec, record_data_requirement
 
     old_cfg = config._config
     config._config = AgentConfig(PROJECT_DIR=tmp_path / "project", SESSIONS_DIR=tmp_path / "sessions")
-    ctx = AgentContext(session_id="analysis_state_test", project_name="savings_card", workspace=Workspace())
+    loop=AgentLoop(client=object(),session_id='analysis_state_test',project_name='savings_card')
+    ctx=loop.context
     try:
         with use_agent_context(ctx):
             requirement = {
@@ -315,7 +315,8 @@ def test_analysis_state_records_requirement_and_spec(tmp_path):
                 "missing_limitations": ["without a comparable control group, causal claims are limited"],
                 "minimum_viable_analysis": "compare before and after purchase",
             }
-            requirement_result = json.loads(record_data_requirement(json.dumps(requirement)))
+            native_operation_request(loop,'保存原省钱卡数据需求及评估方案，保前后30天、原方法与局限性，仅作为研究材料，不执行计算或创建任务。',['record_data_requirement','record_analysis_spec'])
+            requirement_result=json.loads(native_method_call(loop,'record_data_requirement',json.dumps(requirement)))
             assert requirement_result["type"] == "data_requirement"
             assert requirement_result["requirement_id"]
 
@@ -344,7 +345,7 @@ def test_analysis_state_records_requirement_and_spec(tmp_path):
                 ],
                 "limitations": ["non-randomized data"],
             }
-            spec_result = json.loads(record_analysis_spec(json.dumps(spec)))
+            spec_result=json.loads(native_method_call(loop,'record_analysis_spec',json.dumps(spec)))
             assert spec_result["type"] == "analysis_spec"
             assert spec_result["analysis_spec_id"]
             assert 'workflow' not in spec_result

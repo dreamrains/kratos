@@ -10,15 +10,35 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from data_agent.session.workspace import Workspace
-from data_agent.tools.multifile import synthesize_time_series
+from data_agent.session.workspace import Workspace,_read_persisted_snapshot
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_operation_request,native_method_result,native_tool_receipt
+from tests.support.execution_authorization import authorize_existing_request
 from data_agent.tools.registry import registry
 
 from tests.support.publication_records import _current_record_author
 from tests.test_trusted_publication_semantics import engine
 
 
-_syn_out=Path(os.environ.get('DATA_AGENT_S3_SYNTHESIS_EVIDENCE','tmp/s3-time-synthesis-20261013-r1/evidence-focused'))
+_syn_out=None
+
+
+@pytest.fixture(autouse=True)
+def _synthesis_evidence_destinations(tmp_path,monkeypatch):
+ for name,key in [('_syn_out','DATA_AGENT_S3_SYNTHESIS_EVIDENCE'),('_synpersist_out','DATA_AGENT_S3_SYNTHESIS_PERSISTENCE_EVIDENCE'),('_synalias_out','DATA_AGENT_S3_SYNTHESIS_ALIAS_EVIDENCE')]:
+  path=Path(os.environ[key]) if os.environ.get(key) else tmp_path/name
+  path.mkdir(parents=True,exist_ok=True);monkeypatch.setitem(globals(),name,path)
+
+
+def _syn_child(loop,name='aligned'):
+ snapshot=_read_persisted_snapshot(loop.session_id,name)
+ return snapshot[1] if snapshot is not None else None
+
+
+def _syn_storage(loop,root):
+ paths=[root/'workspace_meta.json',*(root/'data').glob('*')]
+ return {'identities':loop.context.workspace._publication_source_identities(),
+  'files':{str(path.relative_to(root)):path.read_bytes().hex() for path in paths if path.is_file()}}
 
 
 _syn_cases=['baseline','hourly','no_save','nonfinite','excluded','duplicate_metric','duplicate_dataset','same_tz','mixed_tz','different_tz','zero_missing','large','all_invalid']
@@ -53,12 +73,17 @@ def _syn_capture(name,p):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',_syn_cases)
 def test_original_time_synthesis_cross_interface_s3_time_synthesis(engine,case,route):
- loop,cfg=engine;left,right=_syn_frames(case);loop.context.workspace.add('experiment',left);loop.context.workspace.add('second',right);before={n:loop.context.workspace.get_data_identity(n) for n in ['experiment','second']};p=_syn_args(case);result=None;error=None
- try:result=synthesize_time_series(**p) if route=='direct' else registry.execute('synthesize_time_series',p)
+ loop,cfg=engine;left,right=_syn_frames(case);persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right);before={n:loop.context.workspace._publication_data_identity(n) for n in ['experiment','second']};p=_syn_args(case);result=None;error=None
+ native_operation_request(loop,'按选定experiment和second的原day／amount自然日求和外对齐，保实际时区、有限范围、真实0和未知，保存范围由原参数决定。',['synthesize_time_series'])
+ authorize_existing_request(loop,permitted=['synthesize_time_series'])
+ try:result=native_method_result(loop,'synthesize_time_series',p,route=route)
  except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
- data=result.data if result else None;child=loop.context.workspace.get('aligned');_syn_capture(case+'_'+route,dict(case=case,route=route,input=p,left=left.to_dict('records'),right=right.to_dict('records'),data=data,summary=result.summary if result else None,error=error,child=child.to_dict('records') if child is not None else None,before=before,after={n:loop.context.workspace.get_data_identity(n) for n in before},provider_calls=0))
+ data=result.data if result else None;child=_syn_child(loop);_syn_capture(case+'_'+route,dict(case=case,route=route,input=p,left=left.to_dict('records'),right=right.to_dict('records'),data=data,summary=result.summary if result else None,error=error,child=child.to_dict('records') if child is not None else None,before=before,after={n:loop.context.workspace._publication_data_identity(n) for n in before},provider_calls=0))
  if case.startswith('duplicate') or case in {'mixed_tz','different_tz','all_invalid'}:
-  assert error or (result and data is None and bool(result.summary)) or (result and (result.summary.startswith('Error:') or (data or {}).get('error') or (result.summary.startswith('{') and json.loads(result.summary).get('error')))),'Ambiguous explicit selection silently accepted';assert child is None;return
+  assert error is None and result and result.is_error and child is None,(error,data)
+  assert data['error_type']==('invalid_parameter' if case.startswith('duplicate') else 'invalid_synthesis_input')
+  assert not loop.context.analysis_state.tool_receipts
+  return
  assert result and data and data['status'] in {'supported','partial'},error
  if case in {'hourly','same_tz'}:assert data['aligned_rows']==1 and len(child)==1 and child.iloc[0]['experiment']==30 and child.iloc[0]['second']==300
  elif case=='no_save':assert data.get('aligned_data')==[{'date':'2026-10-01T00:00:00','experiment':10,'second':100},{'date':'2026-10-02T00:00:00','experiment':20,'second':200}],'The alignment result is missing its actual values'
@@ -67,7 +92,7 @@ def test_original_time_synthesis_cross_interface_s3_time_synthesis(engine,case,r
  elif case=='large':assert child.iloc[0]['experiment']==18014398509481986
  elif case=='excluded':assert data['status']=='partial' and data.get('observation',{}).get('experiment',{}).get('excluded_rows')==3
  else:assert data['aligned_rows']==2 and child['experiment'].tolist()==[10,20] and child['second'].tolist()==[100,200]
- assert before=={n:loop.context.workspace.get_data_identity(n) for n in before}
+ assert before=={n:loop.context.workspace._publication_data_identity(n) for n in before}
 
 
 @pytest.mark.parametrize('case',['baseline','hourly','no_save','save_only','nonfinite','same_tz'])
@@ -80,7 +105,7 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  from data_agent.tools.report import export_assistant_reply
  from data_agent.llm.client import Response
  from copy import deepcopy
- _,cfg=engine;left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
+ origin,cfg=engine;origin._reset_turn_tracking();left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
  specs=[{'kind':'operation','scope':{'datasets':sources,'operation':{'action':'synthesize_time_series','arguments':p}}}] if case=='save_only' else [{'kind':'series','scope':{'datasets':sources}}]
  def select(row):
   if case=='save_only':return row['kind']=='effect'
@@ -97,7 +122,7 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
   auxiliary.review_originals.add(prompt)
   response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);loop=manager.get(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,message['answer_ref']);md=None
- with use_agent_context(loop.context):child=loop.context.workspace.get('aligned');child_identity=loop.context.workspace._publication_data_identity('aligned')
+ with use_agent_context(loop.context):child=_syn_child(loop);child_identity=loop.context.workspace._publication_data_identity('aligned')
  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
  assert loop.client is not loop.auxiliary_llm_client
  ends=[v for k,v in events if k=='turn_end']
@@ -132,7 +157,7 @@ def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_s
  from tests.test_trusted_publication_runtime import request
  from data_agent.agent.publication import native
  from data_agent.agent.publication.contracts import ContractError
- loop,cfg=engine;left,right=_syn_frames('baseline');loop.context.workspace.add('experiment',left);loop.context.workspace.add('second',right)
+ loop,cfg=engine;left,right=_syn_frames('baseline');persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right)
  p=_syn_args('no_save');request(loop,'交付两来源按日对齐的全部amount原值',{'kind':'series','scope':{'datasets':['experiment','second']}});rid,result=execute(loop,'synthesize_time_series',p);original=native.load_receipt_result;mutations=[]
  def changed(**kwargs):
   context,receipt,r,binding=original(**kwargs)
@@ -158,7 +183,7 @@ def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_s
  assert isinstance(error,ContractError) and error.code=='result_contract_mismatch'
 
 
-_synpersist_out=Path(os.environ.get('DATA_AGENT_S3_SYNTHESIS_PERSISTENCE_EVIDENCE','tmp/s3-time-synthesis-20261013-r2/evidence-persistence'))
+_synpersist_out=None
 
 
 def _synpersist_capture(name,p):
@@ -197,9 +222,10 @@ def test_normal_synthesis_real_snapshot_and_restart_s3_time_synthesis(engine,tmp
 @pytest.mark.parametrize('fault',['before_backup','after_backup','after_meta','readback'])
 def test_synthesis_derived_write_failure_keeps_namespace_and_files_s3_time_synthesis(engine,monkeypatch,route,fault):
  from data_agent.session.workspace import Workspace
- loop,cfg=engine;left,right=_syn_frames('baseline');loop.context.workspace.add('experiment',left);loop.context.workspace.add('second',right);root=cfg.sessions_resolved/loop.session_id
- def snapshot():
-  return {'identities':{n:loop.context.workspace.get_data_identity(n) for n in loop.context.workspace.list_datasets()},'files':{str(p.relative_to(root)):p.read_bytes().hex() for p in root.rglob('*') if p.is_file()}}
+ loop,cfg=engine;left,right=_syn_frames('baseline');persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right);root=cfg.sessions_resolved/loop.session_id
+ def snapshot():return _syn_storage(loop,root)
+ native_operation_request(loop,'将experiment和second的原day／amount自然日对齐保存aligned；存储失败须原子保两来源及既有备份，不伪造新表。',['synthesize_time_series'])
+ authorize_existing_request(loop,permitted=['synthesize_time_series'])
  before=snapshot();fired=[];backup=Workspace.persist_dataset;meta=Workspace.save_meta
  def saved(self,session,name):
   if name=='aligned' and fault in {'before_backup','after_backup'} and not fired:
@@ -209,14 +235,15 @@ def test_synthesis_derived_write_failure_keeps_namespace_and_files_s3_time_synth
   return backup(self,session,name)
  def metadata(self,session,dataset_names=None,*,namespace_authorized=False,permitted_names=None):
   result=meta(self,session,dataset_names,namespace_authorized=namespace_authorized,permitted_names=permitted_names)
-  if dataset_names and 'aligned' in dataset_names and fault in {'after_meta','readback'} and not fired:
+  names=set(dataset_names or permitted_names or self.list_datasets())
+  if 'aligned' in names and self.exists('aligned') and fault in {'after_meta','readback'} and not fired:
    fired.append(fault)
    if fault=='after_meta':raise OSError('synthesis metadata failure')
    from data_agent.utils.atomic_files import write_text_atomic
    write_text_atomic(root/'workspace_meta.json','{}')
   return result
  monkeypatch.setattr(Workspace,'persist_dataset',saved);monkeypatch.setattr(Workspace,'save_meta',metadata);result=None;error=None
- try:result=synthesize_time_series(**_syn_args('baseline')) if route=='direct' else registry.execute('synthesize_time_series',_syn_args('baseline'))
+ try:result=native_method_result(loop,'synthesize_time_series',_syn_args('baseline'),route=route)
  except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
  after=snapshot();_synpersist_capture('fault_'+fault+'_'+route,dict(fault=fault,route=route,fired=fired,before=before,after=after,error=error,result=result.summary if result else None,provider_calls=0))
  assert fired,'Derived table succeeded without any durable snapshot write'
@@ -224,33 +251,47 @@ def test_synthesis_derived_write_failure_keeps_namespace_and_files_s3_time_synth
  assert before==after
 
 
-_synalias_out=Path(os.environ.get("DATA_AGENT_S3_SYNTHESIS_ALIAS_EVIDENCE","tmp/s3-time-synthesis-20261013-r3/evidence-alias"))
+_synalias_out=None
 
 
 @pytest.mark.parametrize('route',['workspace','registry_merge'])
 @pytest.mark.parametrize('alias',['../unowned','x/y','x\\y','unsafe:stream','CON','FIRST'])
 def test_multisource_alias_rejected_before_persistence_s3_time_synthesis(engine,monkeypatch,route,alias):
- loop,cfg=engine;frame=pd.DataFrame({'day':['2026-10-01'],'amount':[10]});loop.context.workspace.add('first',frame);loop.context.workspace.add('second',frame);called=[]
+ loop,cfg=engine;frame=pd.DataFrame({'day':['2026-10-01'],'amount':[10]});persist_original_data(loop,'first',frame);persist_original_data(loop,'second',frame);called=[]
+ store=Workspace();store.add('first',frame);store.add('second',frame)
  root=cfg.sessions_resolved/loop.session_id
  def snapshot():
-  return {'identities':{n:loop.context.workspace.get_data_identity(n) for n in loop.context.workspace.list_datasets()},'files':{str(p.relative_to(root)):p.read_bytes().hex() for p in root.rglob('*') if p.is_file()}}
+  return {'identities':{n:store.get_data_identity(n) for n in store.list_datasets()}} if route=='workspace' else _syn_storage(loop,root)
+ if route!='workspace':
+  native_operation_request(loop,'外合并明确选定first和second的day，输出别名须安全且不与既有first大小写冲突。',['transform_data'])
+  authorize_existing_request(loop,permitted=['transform_data'])
  before=snapshot()
  def refused(self,session,name):called.append(name);raise OSError('probe stops before any unsafe file write')
  monkeypatch.setattr(Workspace,'persist_dataset',refused);result=None;error=None
  try:
-  if route=='workspace':result=loop.context.workspace.derive_multi(['first','second'],alias,frame,expression='explicit alias test')
-  else:result=registry.execute('transform_data',{'name':'first','operation':'merge','other_name':'second','merge_on':'day','merge_how':'outer','save_as':alias}).summary
+  if route=='workspace':result=store.derive_multi(['first','second'],alias,frame,expression='explicit alias test')
+  else:result=native_method_result(loop,'transform_data',{'name':'first','operation':'merge','other_name':'second','merge_on':'day','merge_how':'outer','save_as':alias},route='automatic').summary
  except Exception as exc:error=str(exc)
  folder=_synalias_out;folder.mkdir(parents=True,exist_ok=True);(folder/(route+'_'+str(len(alias))+'_'+alias.replace('/','_').replace('\\','_')+'.json')).write_text(json.dumps({'alias':alias,'route':route,'persistence_called':called,'result':result,'error':error,'before':before,'after':snapshot(),'provider_calls':0}),encoding='utf-8')
  assert before==snapshot()
  assert not called,'Unsafe alias reached the persistence owner; probe prevented actual write'
  assert error or 'Error:' in result or json.loads(result).get('error')
+ assert 'alias' in (error or result).lower() or 'save_as' in (error or result)
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_existing_synthesis_alias_guard_precedes_reads_and_writes_s3_time_synthesis(engine,monkeypatch,route):
- called=[]
+ from data_agent.agent.publication.contracts import ContractError
+ from data_agent.tools.multifile import _synthesis_parameters
+ loop,_=engine;called=[]
+ p={'datasets':'not_loaded,also_missing','date_col':'日期','metrics':'not_loaded:amount,also_missing:amount','save_as':'../unowned'}
+ with pytest.raises(ContractError) as target:_synthesis_parameters(p)
+ assert target.value.code=='invalid_parameter' and str(target.value)=='invalid dataset alias'
+ native_operation_request(loop,'仅检查指定多源参数，unsafe save_as必须在读取not_loaded或also_missing前拒绝，不写文件。',['synthesize_time_series'])
+ authorize_existing_request(loop,permitted=['synthesize_time_series'])
  monkeypatch.setattr(Workspace,'persist_dataset',lambda *a,**k:called.append(True))
- p={'datasets':'not_loaded,also_missing','metrics':'not_loaded:amount,also_missing:amount','save_as':'../unowned'}
- result=synthesize_time_series(**p) if route=='direct' else registry.execute('synthesize_time_series',p)
- assert result.data['error']=='invalid dataset alias' and not called
+ # A normal proposal failure has its typed argument owner; producer/direct
+ # dispatch scope checks have their own paired positive/negative programs.
+ rid,result=native_tool_receipt(loop,route,'synthesize_time_series',p)
+ assert not rid and result['error_type']=='invalid_parameter' and result['error']=='invalid dataset alias'
+ assert not called and not loop.context.analysis_state.tool_receipts
