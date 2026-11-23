@@ -105,7 +105,7 @@ def observed_dispatch_original(context,method,arguments):
     return candidates[0]
 
 
-def load_original_input(loop,path,name,*,action='load_data',original=None):
+def load_original_input(loop,path,name,*,action='load_data',original=None,fmt='',context=''):
     """Explicit file fixture through the original request/C14/input transaction.
 
     The test author chooses the original file and alias, independently of a
@@ -118,6 +118,8 @@ def load_original_input(loop,path,name,*,action='load_data',original=None):
     from tests.support.execution_authorization import authorize_existing_request
     source=Path(path).resolve();raw=source.read_bytes()
     args={'source':str(source),'name':name}
+    if fmt:args['fmt']=fmt
+    if context:args['context']=context
     native_operation_request(loop,original or f'载入原测试文件 {source.name}，保存为 {name}。',[action])
     author=authorize_existing_request(loop,permitted=(action,),
         proposed=[ToolCall('original_input',action,args)],
