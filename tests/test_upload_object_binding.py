@@ -1512,3 +1512,59 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     assert read_answer(loop.session_id, original_ref) == original_answer
     assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_bytes
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
+
+
+@pytest.mark.parametrize('fault',['valid','missing_archive','bad_result','bad_dispatch','other_same_bytes'])
+def test_historical_offer_uses_actual_reload_archive_not_ticket_loaded_flags(engine,fault):
+    from data_agent.session.uploads import historical_reload_offer
+    from data_agent.agent.publication.source_archives import verified_route_archive
+    from tests.support.source_units import unit_request
+    from data_agent.agent.context import use_agent_context
+    loop,cfg=engine
+    first=_single_business_upload(loop,100,'proved-original.csv')
+    first_ref,_=_single_business_publish(loop,first,100,initial=True)
+    second=_single_business_upload(loop,200,'proved-replacement.csv')
+    second_ref,_=_single_business_publish(loop,second,200)
+    state=loop.context.analysis_state
+    owner=next(r for r in state.answer_requirements if r.get('business_changes'))
+    change,=owner['business_changes'];old,new=change['old_identity'],change['new_identity']
+    originals={ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in (first_ref,second_ref)}
+    record_path=first.record_path;record_raw=record_path.read_bytes();record=json.loads(record_raw)
+    assert record['status']=='claimed' and not record.get('dataset_name')
+    archive=verified_route_archive(loop.context,'m06_promo',old,new);assert archive
+    receipt=next(r for r in state.tool_receipts if r['id']==change['reload_receipt_id'])
+    if fault=='missing_archive':
+        from data_agent.session.workspace import _read_persisted_snapshot
+        snapshot=_read_persisted_snapshot(loop.session_id,archive);assert snapshot is not None
+        # Remove the real archive bytes named by its actual metadata, without
+        # altering the active replacement or fabricating another old version.
+        data=(cfg.sessions_resolved/loop.session_id/'data').resolve()
+        backups=[(data/(archive+suffix)).resolve() for suffix in ('.parquet','.pkl')]
+        assert any(path.is_file() for path in backups)
+        for path in backups:
+            assert path.parent==data
+            if path.is_file():path.unlink()
+        assert _read_persisted_snapshot(loop.session_id,archive) is None
+    elif fault in {'bad_result','bad_dispatch'}:
+        reference=receipt['detail_ref' if fault=='bad_result' else 'execution_binding_ref']
+        path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes();path.write_bytes(raw+b' ')
+    elif fault=='other_same_bytes':
+        other=_single_business_upload(loop,100,'same-bytes-unexecuted.csv')
+        assert other.sha256==first.sha256 and other.upload_id!=first.upload_id
+        first=other
+    original=f'把 {first.filename} 恢复到 m06_promo，再报告 amount 原合计。'
+    with use_agent_context(loop.context):
+        root=unit_request(loop,original)
+        offered=historical_reload_offer(loop,root,loop.context.workspace_scope)
+    if fault=='valid':
+        assert offered=={'source':'upload:'+first.upload_id,'name':'m06_promo'}
+        before={r['id'] for r in state.tool_receipts}
+        _single_business_publish(loop,first,100,user=original)
+        assert loop.context.workspace._publication_data_identity('m06_promo')==old
+        new_receipts=[r for r in state.tool_receipts if r['id'] not in before and r['tool_name']=='reload_data']
+        assert len(new_receipts)==1 and new_receipts[0]['method_parameters']['source']=='upload:'+first.upload_id
+        assert len(loop.client.authorization_requests)==1
+    else:
+        assert offered is None and loop.context.workspace._publication_data_identity('m06_promo')==new
+    assert record_path.read_bytes()==record_raw
+    assert all((cfg.sessions_resolved/loop.session_id/path).read_bytes()==raw for path,raw in originals.items())

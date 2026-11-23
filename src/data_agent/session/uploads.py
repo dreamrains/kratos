@@ -437,8 +437,9 @@ def _named_historical_upload(context, original):
 
 def historical_reload_offer(loop, root, scope):
     """Offer only the old ticket and target named by this terminal-phase request."""
-    from data_agent.agent.publication.contracts import digest
+    from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.answer_source import business_task_binding
+    from data_agent.agent.publication.source_archives import verified_route_archive
     if (not root or scope is None or scope.phase == 'error'
             or scope.session_id != loop.session_id or scope.project_name != (loop.context.project_name or '')
             or current_request_uploads(loop, root['source_message_ref'])):
@@ -463,23 +464,25 @@ def historical_reload_offer(loop, root, scope):
         live = owner.get('source_data_identities', {}).get(target)
         if not live or live != context.workspace._publication_data_identity(target):
             return None
-        directory = get_config().sessions_resolved / context.session_id / "uploads" / upload_id
-        path = directory / filename
-        if path.is_symlink() or (directory / "upload.json").is_symlink():
+        ticket = _object_ticket(context, upload_id)
+        if ticket['filename'] != filename:
             return None
-        record = _read_upload_record(directory, upload_id)
-        if (record.get('session_id') != context.session_id or record.get('status') != 'loaded'
-                or record['filename'] != filename):
+        expected = {'kind': 'uploaded_file', 'file_sha256': ticket['sha256'],
+                    'source_id': ticket['source_id'], 'session_id': context.session_id}
+        # Claim metadata proves only the ticket. Its exact historical dataset
+        # version must come from the existing physical business reload proof,
+        # not a retired loaded flag or a guessed dataset alias on that ticket.
+        identities = {encode(identity): identity
+            for change in owner.get('business_changes', [])
+            if change.get('operation') == 'replace_source'
+            and change.get('data') == change.get('replacement') == target
+            for identity in (change.get('old_identity'), change.get('new_identity'))
+            if isinstance(identity, dict) and identity != live
+            and identity.get('source_origins') == [expected]}
+        if len(identities) != 1:
             return None
-        identity = context.workspace._publication_data_identity(record.get('dataset_name', ''))
-        expected = {'kind': 'uploaded_file', 'file_sha256': record['sha256'],
-                    'source_id': digest(str(path.resolve())), 'session_id': context.session_id}
-        if not identity or identity.get('source_origins') != [expected]:
-            return None
-        if identity == live or not any(change.get('operation') == 'replace_source'
-                and change.get('data') == change.get('replacement') == target
-                and identity in (change.get('old_identity'), change.get('new_identity'))
-                for change in owner.get('business_changes', [])):
+        identity, = identities.values()
+        if verified_route_archive(context, target, identity, live) is None:
             return None
         return {'source': 'upload:' + upload_id, 'name': target}
     except (OSError, ValueError, KeyError, TypeError, PermissionError):
@@ -487,7 +490,7 @@ def historical_reload_offer(loop, root, scope):
 
 
 def require_historical_reload_offer(loop, frame, arguments):
-    """Recheck a narrowed SDK contract before the input transaction retires its plan."""
+    """Recheck the exact offered ticket and target before the real input transaction."""
     offered = next(t for t in json.loads(frame.tools_json) if t['name'] == 'reload_data')
     properties = offered['parameters']['properties']
     if 'enum' not in properties['source']:
