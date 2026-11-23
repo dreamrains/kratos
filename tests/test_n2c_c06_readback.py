@@ -21,8 +21,16 @@ from tests.test_unknown_first_answer_review import _sdk_transport
 
 FOLLOW = '请重述这个业务之前给出的 amount 合计，保留原口径。'
 CUMULATIVE = '请把前两轮已分别交付的记录数与 amount 合计一起列出，并保留各自来源。'
-READBACK = ('continue_analysis', {'readback': {
-    'dataset': 'orders', 'source_text': 'amount 合计', 'quantity': 'sum', 'metric': 'amount'}})
+def sum_readback(loop,reference):
+    from tests.support.publication_runtime import published_refs
+    answer=read_answer(loop.session_id,reference)
+    visible=published_refs(answer,'claim')
+    members=[claim['id'] for claim in answer['source_snapshot']['claims']
+        if claim['id'] in visible and claim['target'].get('statistic')=='sum'
+        and claim['target'].get('metric')=='amount']
+    assert len(members)==1
+    return 'continue_analysis',{'readback':{'answer_ref':reference['answer_id'],
+        'product_refs':members,'source_ref':'$original_message'}}
 
 
 def deliver_count_and_sum(loop):
@@ -83,7 +91,7 @@ def test_explicit_readback_publishes_only_the_sum_and_its_exact_answer(engine):
     seed(loop)
     requests, count_ref, sum_ref = deliver_count_and_sum(loop)
     offset = len(requests)
-    author, result = publish_followup(loop, requests, FOLLOW, [READBACK])
+    author, result = publish_followup(loop, requests, FOLLOW, [sum_readback(loop,sum_ref)])
 
     assert 'prior_measurement_readback_required' not in _issues(loop).values()
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])

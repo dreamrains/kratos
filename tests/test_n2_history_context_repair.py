@@ -13,7 +13,7 @@ from zipfile import ZipFile
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, sealed_file
+from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, comparison_registration, sealed_file
 
 def test_archived_answer_component_excludes_old_products_and_preserves_originals(engine,monkeypatch,tmp_path):
     from data_agent.agent.context import use_agent_context
@@ -131,18 +131,14 @@ def _first_six_source_answer(http, manager, author, sid, prompt):
 
 def _six_source_author(*, charts, prompt=None):
     names = [f'M03-source-{i}' for i in range(1, 7)]
-    # The structured field states the chart decision even when it declines.
-    proposal = None
-    if charts and prompt:
-        proposal = {'chart_text': prompt.rsplit('\n', 1)[-1]}
-    actions = [('start_analysis', {'datasets': names, 'comparison_charts': proposal})]
+    actions = [comparison_registration(names,prompt)] if charts and prompt else [('start_analysis',{'datasets':names})]
     actions.extend(('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'],
         'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for name in names)
     if charts:
-        actions.extend(('create_chart', {'data': name, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
+        actions.extend(('create_chart', {'data': name, 'chart_type': 'line', 'x_col': 'period', 'y_col': 'amount', 'result_ref':'$comparison_result:'+name,
             'purpose': 'evidence', 'scale_mode': 'raw', 'title': name}) for name in names)
     author = ReceiptAuthor(actions, lambda row: comparison(row) or charts and row['kind'] == 'artifact')
-    author.coalesce_tools = {'compare_periods', 'create_chart'} if charts else {'compare_periods'}
+    author.coalesce_tools = {'compare_periods'}
     return author
 
 

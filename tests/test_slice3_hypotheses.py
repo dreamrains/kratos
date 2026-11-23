@@ -982,7 +982,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     assert registration['arguments']['datasets'] == actions[0][1]['datasets']
     assert registration['arguments']['obligations'] == [
-        {'source_text':content,'dataset':'reconciliation','kind':spec['kind'],'scope':spec['scope']}
+        {'kind':spec['kind'],'scope':spec['scope']}
         for spec in specs]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}

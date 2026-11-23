@@ -974,7 +974,9 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
     monkeypatch.setattr(history,'commit_accepted_answer',save_then_change_contract)
     monkeypatch.setattr(report,'export_assistant_reply',lambda *_a,**_k:written.append('unauthorized_export'))
     model,_=business_run(loop,'报告orders的amount原合计，并导出本次已保存报告；未执行效果不能先称已完成。',[
-        ('start_analysis',{'datasets':['orders'],'report_export_text':'并导出本次已保存报告'}),
+        ('start_analysis',{'datasets':['orders'],'obligations':[
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},
+            {'kind':'operation','action_index':2}]}),
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']}),
         ('export_conversation',{'title':'Original saved report','format':'markdown','include_charts':False,'reply_target':'current_answer'})],partial=True)
     assert not written and loop._post_commit_export_failed
@@ -1308,3 +1310,92 @@ def test_equivalent_source_proposals_use_one_typed_scope_and_true_ban_has_zero_e
     if selected==('A',):
         assert any(message.get('tool_issue',{}).get('code')=='execution_not_authorized'
             for message in loop.messages if message['role']=='tool')
+
+
+@pytest.mark.parametrize('bad_code',[
+    "result={'value':float(get_dataset('orders')['secret'].sum())}",
+    "result={'value':float(get_dataset('orders').loc[2,'amount'])}",
+])
+def test_bounded_python_child_receives_only_frozen_fields_and_rows(engine,monkeypatch,bad_code):
+    import pandas as pd
+    from data_agent.tools import sandbox
+    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
+    from tests.support.publication_inputs import persist_original_data
+    from tests.test_native_business_contracts import run
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({
+        'date':['2026-09-01','2026-09-02','2026-09-03'],
+        'amount':[10,20,9000],'secret':[777,888,999]}))
+    original='仅在9月1日至2日读取amount，执行受限Python求和；其余列和日期不给Python。'
+    execute=sandbox._execute_isolated;sent=[]
+    def observe(code,timeout,datasets,stop_requested=None):
+        supplied=datasets['orders']
+        assert list(supplied.columns)==['amount'] and supplied['amount'].tolist()==[10,20]
+        assert supplied.index.tolist()==[0,1] and not supplied.attrs
+        sent.append(supplied.copy())
+        return execute(code,timeout,datasets,stop_requested)
+    monkeypatch.setattr(sandbox,'_execute_isolated',observe)
+    args={'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'}],
+          'purpose':'bounded exact program output'}
+    author,result=run(loop,original,[
+        ('run_python',dict(args,code="result={'value':float(get_dataset('orders')['amount'].sum())}")),
+        ('run_python',dict(args,code=bad_code)),
+    ],authorized_source_limits={'orders':{'fields':['amount'],'row_scope':{
+        'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'date'}}}})
+    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
+    assert len(receipts)==1 and len(sent)==2 and len(author.authorization_requests)==1,result
+    receipt=receipts[0]
+    _,_,payload,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+    assert payload['result_data']=={'value':30.0}
+    view=payload['input_views']['orders']
+    assert view=={'fields':['amount'],'row_scopes':[{'date_column':'date',
+        'ranges':[['2026-09-01','2026-09-02']]}],'rows':2}
+    frozen=load_execution_binding(loop.context,receipt)['operation_binding']['input_projections']['orders']
+    assert frozen=={key:value for key,value in view.items() if key!='rows'}
+    assert any(m.get('tool_issue',{}).get('code')=='sandbox_execution_error'
+        for m in loop.messages if m['role']=='tool')
+
+
+@pytest.mark.parametrize('limit',[{'fields':['amount']},{'row_scope':{
+    'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'date'}}}])
+def test_raw_file_reader_cannot_bypass_typed_source_field_or_row_limits(engine,monkeypatch,limit):
+    from data_agent.tools.registry import registry
+    from tests.test_native_business_contracts import run
+    loop,cfg=engine
+    path=cfg.project_resolved/'bounded-original.csv'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_bytes(b'date,amount,secret\n2026-09-01,10,777\n2026-09-03,9000,999\n')
+    invoked=[]
+    monkeypatch.setattr(registry,'_before_hooks',[*registry._before_hooks,
+        lambda name,args:invoked.append(name)])
+    author,result=run(loop,'只在许可列和日期范围处理此文件，不读取原始全文。',
+        [('read_file',{'path':str(path)})],authorized_files=[path],
+        authorized_source_limits={str(path):limit})
+    assert 'read_file' not in invoked,result
+    assert not any(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
+    assert len(author.authorization_requests)==1
+    assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized'
+        for m in loop.messages if m['role']=='tool')
+
+
+def test_candidate_registration_does_not_read_values_outside_the_calculation_window(engine,monkeypatch):
+    from tests.test_native_business_contracts import run,seed
+    loop,_=engine;seed(loop)
+    facade=type(loop.context.workspace);reads=[]
+    def forbidden(workspace,name):
+        reads.append(name)
+        raise AssertionError('Candidate registration must not read table values.')
+    monkeypatch.setattr(facade,'get',forbidden)
+    author,result=run(loop,'仅登记amount变化的竞争候选；当前不检验，不计算该日期范围以外的数据。',[
+        ('start_analysis',{'datasets':['orders']}),
+        ('propose_hypotheses',{'data':'orders','candidates':[
+            {'statement':'amount的观测变化可能来自订单构成变化。','claim_type':'descriptive','target_metrics':['amount']},
+            {'statement':'amount的变化也可能来自观察范围改变。','claim_type':'descriptive','target_metrics':['amount']}]}),
+    ],authorized_source_limits={'orders':{'fields':['amount'],'row_scope':{
+        'start_date':'2026-01-01','end_date':'2026-01-02','filters':{'date_column':'day'}}}})
+    assert not reads,result
+    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='propose_hypotheses']
+    assert len(receipts)==1 and len(author.authorization_requests)==1
+    assert not any(r['tool_name'] in {'describe_dataset','compare_periods','run_python'}
+        for r in loop.context.analysis_state.tool_receipts)
+    assert len(loop.context.analysis_state.hypothesis_sets)==1

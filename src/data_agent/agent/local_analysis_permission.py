@@ -30,7 +30,7 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
             if (name in input_writes and origins and all(o.get('kind')=='uploaded_file' and o.get('session_id')==context.session_id
                     and o.get('source_id')==source_id and o.get('file_sha256','').removeprefix('sha256:')==sha for o in origins)
                     and identity!=original['source_identities_original'].get(name)):
-                resolved[name]=[grant]
+                if grant not in resolved.setdefault(name,[]):resolved[name].append(grant)
     from data_agent.tools.data_io import _resolve_source
     for file in scope['files']:
         grant=grants.get(file['path'])
@@ -43,7 +43,7 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
                     and all(o.get('source_id')==digest(str(path))
                             and o.get('file_sha256','').removeprefix('sha256:')==file['sha256'].removeprefix('sha256:')
                             for o in origins)):
-                resolved[name]=[grant]
+                if grant not in resolved.setdefault(name,[]):resolved[name].append(grant)
     # Original grants keep exact field provenance for later actual derivations.
     for name, rows in resolved.items():
         columns=context.workspace._native_input_schema(name) or {}
@@ -136,14 +136,29 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
     selected=current.get('confirmed_necessary_scope',{})
     if (selected.get('explicit_limits') and selected.get('results')
             and all(not result['scope'] for result in selected['results'])):deny_action()
-    if name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source','ask_user_question'}:
+    if name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source','ask_user_question','propose_hypotheses'}:
         return
     declarations=tool.declare(loop.context,actual) if tool.declare is not None else []
     limited=any(grant['fields'] is not None or grant['row_scope'] is not None
                 for source in names for grant in grants.get(source,[]))
     if not limited:return
+    if name=='run_python':
+        from data_agent.tools.sandbox import python_input_projections
+        python_input_projections(loop.context,actual['inputs'],grants)
+        return
     uses=(tool.input_fields(loop.context,actual) if tool.input_fields is not None
           else declared_input_fields(declarations))
+    chart_source=None
+    if name=='create_chart' and actual.get('result_ref'):
+        from data_agent.tools.result_reference import load_chart_result_reference
+        chart_source=load_chart_result_reference(actual['result_ref'],dataset=actual.get('data',''))
+        producer=next((receipt for receipt in loop.context.analysis_state.tool_receipts
+            if receipt['id']==chart_source[1]['receipt_id']),None)
+        if producer is None:deny_action()
+        definition=registry.get(producer['tool_name'])
+        uses=(definition.input_fields(loop.context,producer['method_parameters'])
+            if definition.input_fields is not None else declared_input_fields(
+                definition.declare(loop.context,producer['method_parameters']) if definition.declare is not None else []))
     for source in names:
         for grant in grants.get(source,[]):
             if grant['fields'] is not None:
@@ -156,7 +171,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
             reference_date=None
             if name=='create_chart' and actual.get('result_ref'):
                 from data_agent.tools.result_reference import load_chart_result_reference
-                payload,binding,_=load_chart_result_reference(actual['result_ref'],dataset=source)
+                payload,binding,_=chart_source
                 if {'period_a','period_b','parameters'}<=payload.keys():
                     ranges={key:'~'.join(payload[key]['range']) for key in ('period_a','period_b')}
                     ranges['filters']={'date_column':payload['parameters']['date_col']}

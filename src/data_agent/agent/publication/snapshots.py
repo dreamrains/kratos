@@ -436,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -475,6 +475,16 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                         or not isinstance(proof['data_identities'],dict) or not isinstance(proof['mapping'],dict)
                         or proof['receipt_id'] not in {b['receipt_id'] for b in claim['basis_refs']}):
                     raise ContractError('curve_scale_binding','尺度证明未绑定真实曲线回执。')
+            if 'input_views' in claim['target']:
+                views=claim['target']['input_views']
+                if claim['target']['tool']!='run_python' or not isinstance(views,dict):
+                    raise ContractError('sandbox_input_projection','输入副本只能属于真实Python输出。')
+                for name,view in views.items():
+                    fields(view,{'fields','row_scopes','rows'})
+                    if (name not in claim['basis_refs'][0]['data_identities'] or type(view['rows']) is not int or view['rows']<0
+                            or not isinstance(view['fields'],list) or not all(isinstance(c,str) for c in view['fields'])
+                            or not isinstance(view['row_scopes'],list)):
+                        raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
             if 'output_scope' in claim['target']:
                 output=claim['target']['output_scope']
                 fields(output,{'granularity','fields','row_scope'})

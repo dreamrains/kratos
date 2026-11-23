@@ -333,12 +333,8 @@ def test_scope_card_and_continuation_expand_when_context_exists(engine):
     root = next(r for r in state.answer_requirements if r.get('request_root')
                 and r['original_text'] == '请继续按同一口径计算。')
     root['business_requirement_id'] = 'rq_existing_business'
-    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
-    root['local_analysis_binding_version'] = LOCAL_ANALYSIS_BINDING_VERSION
-    root['local_analysis_sources'] = {'orders': {'version_id': 'dv_x'}}
-    root['local_analysis_binding'] = {'orders': {'filename': 'orders',
-        'measurements': [{'quantity': 'sum', 'metrics': ['amount'], 'restriction': '仅 2026-01-01',
-                          'original_text': '当天合计', 'source_start': 0}]}}
+    from copy import deepcopy
+    root['source_data_identities']={'orders':deepcopy(loop.context.workspace._publication_data_identity('orders'))}
     state.save()
     from data_agent.agent.request_context import current_request_root
     assert current_request_root(state, loop.messages) is root

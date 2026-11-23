@@ -1526,37 +1526,35 @@ def test_explicit_source_correction_keeps_same_original_through_publish_and_cold
 def test_source_binding_correction_grows_only_before_business_and_once_permission(engine,registered,closed):
     import pandas as pd
     from data_agent.llm.client import ToolCall
-    from tests.support.publication_runtime import native_operation_request,kernel_request_frame,native_tool_receipt
-    from data_agent.agent.publication.turns import bind_start_obligations
-    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.publication_inputs import persist_original_data
     from tests.support.execution_authorization import authorize_existing_request
     loop,_=engine
-    loop.context.workspace.add('other',pd.DataFrame({'amount':[100]}))
+    persist_original_data(loop,'other',pd.DataFrame({'amount':[100]}))
     text='报告orders实际观测；同时尝试依赖orders和other的合并金额。'
-    first={'datasets':['orders'],'obligations':[{'dataset':'orders','source_text':'报告orders实际观测'}]}
-    root=native_operation_request(loop,text,['start_analysis','run_python'],proposed=[ToolCall('first','start_analysis',first)])
-    assert set(root['local_analysis_sources'])=={'orders'}
+    first={'datasets':['orders'],'obligations':[{'kind':'table','scope':{'datasets':['orders']}}]}
+    root=native_operation_request(loop,text,['start_analysis','run_python'])
+    assert not root.get('request_obligations') and not root.get('source_data_identities')
     if registered:
         receipt,result=native_tool_receipt(loop,'automatic','start_analysis',first)
         assert receipt and result['status']=='started'
     if closed:
-        authorize_existing_request(loop,permitted=('run_python',),proposed=[ToolCall('owned','run_python',{
-            'code':"result={'rows':len(get_dataset('orders'))}",'inputs':['orders'],
-            'outputs':[{'key':'rows','kind':'measurement'}]})])
+        authorize_existing_request(loop,permitted=('run_python','start_analysis'),source_refs=['orders'],
+            proposed=[ToolCall('owned','run_python',{'code':"result={'rows':len(get_dataset('orders'))}",
+                'inputs':['orders'],'outputs':[{'key':'rows','kind':'measurement'}]})])
     corrected={'datasets':['orders','other'],'obligations':[
-        {'dataset':'orders','source_text':'报告orders实际观测'},
-        {'dataset':'other','source_text':'同时尝试依赖orders和other的合并金额'}]}
-    frame=kernel_request_frame(loop,['start_analysis'])
+        {'kind':'table','scope':{'datasets':['orders']}},
+        {'kind':'table','scope':{'datasets':['other']}}]}
     before=deepcopy(root)
+    receipt,result=native_tool_receipt(loop,'automatic','start_analysis',corrected)
     if registered or closed:
-        with pytest.raises(ContractError,match='原问已登记的义务'):
-            bind_start_obligations(loop,frame,corrected)
-        assert root==before
+        assert not receipt and result['error_type']==('business_obligations_changed' if registered else 'execution_not_authorized'),result
+        for key in ('request_obligations','source_data_identities','business_request'):
+            assert root.get(key)==before.get(key)
     else:
-        bind_start_obligations(loop,frame,corrected)
-        assert set(root['local_analysis_sources'])=={'orders','other'}
-        assert root['local_analysis_binding']['orders']==before['local_analysis_binding']['orders']
-        assert not root.get('execution_authorization') and not root.get('business_request')
+        assert receipt and result['status']=='started',result
+        assert set(root['source_data_identities'])=={'orders','other'}
+        assert len(root['request_obligations'])==2
 
 
 @pytest.mark.parametrize('footer',[False,True])
@@ -1569,14 +1567,12 @@ def test_source_binding_correction_grows_only_before_business_and_once_permissio
     '交付A和B实际结果；仅A不要B。',
     '同时尝试依赖A和B的合并金额；不读取B。',
     '报告A和B实际结果；B仅备用。'])
-def test_collective_source_annotation_never_overrides_explicit_exclusion(original,footer):
-    from data_agent.agent.request_requirements import original_analysis_clauses
-    # Parser-only DTOs confer no upload, version, read or execution authority;
-    # actual declared-set positive witnesses use the normal HTTP upload path.
+def test_collective_source_annotation_never_overrides_explicit_exclusion(engine,original,footer):
     if footer:original+='\n分析文件: a.csv\n分析文件: b.csv'
     root={'original_text':original,'request_upload_sources':{
         'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert original_analysis_clauses(root,'B')==[]
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],original,['A','B'],{'A'})
 
 
 @pytest.mark.parametrize('text,names,expected',[
@@ -1587,9 +1583,9 @@ def test_collective_source_annotation_never_overrides_explicit_exclusion(origina
     ('不要交付A',['A'],set()),('别读取A',['A'],set()),
     ('交付A_backup实际观测',['A','A_backup'],{'A_backup'}),
     ('交付A和A_backup记录数',['A','A_backup'],{'A','A_backup'})])
-def test_coordinated_source_operand_keeps_reference_exclusion_and_alias_boundary(text,names,expected):
-    from data_agent.agent.request_requirements import _positive_source_clause
-    assert {name for name in names if _positive_source_clause(text,name,False)}==expected
+def test_coordinated_source_operand_keeps_reference_exclusion_and_alias_boundary(engine,text,names,expected):
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],text,names,expected)
 
 
 @pytest.mark.parametrize('count,tail,expected',[
@@ -1600,11 +1596,11 @@ def test_coordinated_source_operand_keeps_reference_exclusion_and_alias_boundary
     ('两','按key合并保存combined；只用A，B仅备用',{'A'}),
     ('两','不要按key合并保存combined',set()),
     ('两','按key合并保存combined和backup',set())])
-def test_declared_two_input_merge_never_selects_other_or_excluded_sources(count,tail,expected):
-    from data_agent.agent.request_requirements import original_analysis_clauses
+def test_declared_two_input_merge_never_selects_other_or_excluded_sources(engine,count,tail,expected):
     root={'original_text':f'加载{count}份附件，将其命名为A和将其命名为B；{tail}。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert {name for name in ['A','B','backup'] if original_analysis_clauses(root,name)}==expected
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B','backup'],expected)
 
 
 @pytest.mark.parametrize('directive,expected',[
@@ -1613,10 +1609,10 @@ def test_declared_two_input_merge_never_selects_other_or_excluded_sources(count,
     ('请先不要将本轮附件加载为 fresh_alias',False),
     ('请先别加载本轮附件为 fresh_alias',False),
     ('请先将本轮附件加载为 other',False)])
-def test_input_sequence_prefix_keeps_exact_alias_and_complete_prohibition(directive,expected):
-    from data_agent.agent.request_requirements import upload_input_requested
+def test_input_sequence_prefix_keeps_exact_alias_and_complete_prohibition(engine,directive,expected):
     root={'original_text':directive,'request_upload_sources':{'source':{'filename':'source.csv'}}}
-    assert upload_input_requested(root,'source','load_data','fresh_alias') is expected
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],directive,['source'],{'source'} if expected else set(),input_allowed=expected)
 
 
 @pytest.mark.parametrize('original,expected',[
@@ -1632,12 +1628,11 @@ def test_input_sequence_prefix_keeps_exact_alias_and_complete_prohibition(direct
     ('问题1：将unknown.csv命名为q1，计算amount合计。',False),
     ('问题1：将source.csv命名为q1，计算amount合计；source.csv仅备用。',False),
     ('问题1：将source.csv命名为q1，计算amount合计。问题2：将other.csv命名为q1，计算amount合计。',False)])
-def test_named_file_alias_measurement_cannot_borrow_another_ticket_or_prohibition(original,expected):
-    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+def test_named_file_alias_measurement_cannot_borrow_another_ticket_or_prohibition(engine,original,expected):
     root={'original_text':original,'request_upload_sources':{
         'source':{'filename':'source.csv'},'other':{'filename':'other.csv'}}}
-    assert upload_input_requested(root,'source','load_data','q1') is expected
-    assert bool(original_analysis_clauses(root,'q1')) is expected
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],original,['source','other'],{'source'} if expected else set(),input_allowed=expected)
 
 
 @pytest.mark.parametrize('case',['no_load','current_load','old_raw_alias','old_file_alias','intake_collision','same_name'])
@@ -1645,10 +1640,9 @@ def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_p
     import io
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
-    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-    from data_agent.agent.publication.contracts import ContractError
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from data_agent.tools.data_io import load_data
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
     loop,cfg=engine
     if case=='old_file_alias':
         path=tmp_path/'unrelated.csv';path.write_bytes(b'amount\n999\n')
@@ -1663,35 +1657,36 @@ def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_p
     alias={'old_raw_alias':'orders','old_file_alias':'old_alias','intake_collision':'other','same_name':'source'}.get(case,'q1')
     original=f'问题1：将source.csv命名为{alias}，计算amount合计。'
     root=native_operation_request(loop,original,['load_data','start_analysis'])
+    load={'source':'upload:'+tickets[0].upload_id,'name':alias}
+    author=authorize_existing_request(loop,permitted=('load_data','start_analysis'),
+        source_refs=['source'],proposed=[ToolCall('selected_ticket','load_data',load)])
     before=deepcopy(loop.context.workspace._publication_source_identities())
-    if case=='current_load':
-        receipt,result=native_tool_receipt(loop,'automatic','load_data',
-            {'source':'upload:'+tickets[0].upload_id,'name':alias})
+    current=case in {'current_load','same_name'}
+    if current:
+        receipt,result=native_tool_receipt(loop,'automatic','load_data',load)
         assert receipt and result['status']=='loaded',result
-    if case in {'no_load','old_raw_alias','old_file_alias'}:
-        with pytest.raises(ContractError) as rejected:
-            bind_proposed_analysis_obligations(loop,root,{'datasets':[alias]})
-        assert rejected.value.code=='input_effect_pending'
-        assert loop.context.workspace._publication_source_identities()==before
+        assert loop.context.workspace.get(alias)['amount'].tolist()==[10]
+    args={'datasets':[alias],'obligations':[{'kind':'measurement',
+        'scope':{'datasets':[alias],'metrics':['amount'],'quantity':'sum'}}]}
+    receipt,result=native_tool_receipt(loop,'automatic','start_analysis',args)
+    assert bool(receipt)==current,result
+    if current:
+        identity=loop.context.workspace._publication_data_identity(alias)
+        assert root['source_data_identities']=={alias:identity}
+        assert identity['source_origins'][0]['file_sha256']==tickets[0].sha256
     else:
-        sources,bindings,proposed=bind_proposed_analysis_obligations(loop,root,{'datasets':[alias]})
-        if case=='intake_collision':
-            assert sources==bindings=={}
-            assert loop.context.workspace._publication_source_identities()==before
-        else:
-            assert sources=={alias:loop.context.workspace._publication_data_identity(alias)}
-            assert bindings[alias]['filename']=='source.csv'
-            assert sources[alias]['source_origins']==root['request_upload_sources']['source']['identity']['source_origins']
-    assert not root.get('business_request') and not root.get('local_analysis_binding')
+        assert result['error_type']==('input_effect_pending' if case=='no_load' else 'execution_not_authorized'),result
+        assert loop.context.workspace._publication_source_identities()==before
+        assert not root.get('business_request')
+    assert len(author.requests)==1
 
 
 @pytest.mark.parametrize('alias',['q1','source1','source2'])
-def test_named_file_alias_never_selects_between_equal_filenames_by_output_name(alias):
-    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+def test_named_file_alias_never_selects_between_equal_filenames_by_output_name(engine,alias):
     root={'original_text':f'问题1：将same.csv命名为{alias}，计算amount合计。',
           'request_upload_sources':{'source1':{'filename':'same.csv'},'source2':{'filename':'same.csv'}}}
-    assert not any(upload_input_requested(root,source,'load_data',alias) for source in root['request_upload_sources'])
-    assert not original_analysis_clauses(root,alias)
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['source1','source2'],set(),input_allowed=False)
 
 
 @pytest.mark.parametrize('carrier,expected',[
@@ -1706,14 +1701,12 @@ def test_named_file_alias_never_selects_between_equal_filenames_by_output_name(a
     ('交付各表实际观测；不要读取各表',set()),
     ('不要尝试两表依赖的合并金额',set())])
 @pytest.mark.parametrize('footer',[False,True])
-def test_counted_collective_operand_binds_only_its_exact_declared_input_set(carrier,expected,footer):
-    from data_agent.agent.request_requirements import original_analysis_clauses
+def test_counted_collective_operand_binds_only_its_exact_declared_input_set(engine,carrier,expected,footer):
     root={'original_text':'加载附件，将其命名为A、将其命名为B；'+carrier+'。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
     if footer:root['original_text']+='\n分析文件: a.csv\n分析文件: b.csv'
-    assert {name for name in ['A','B','backup'] if original_analysis_clauses(root,name)}==expected
-    if '独立报告' in carrier:
-        assert original_analysis_clauses(root,'B')==[carrier+'。']
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B','backup'],expected)
 
 
 @pytest.mark.parametrize('declaration',[
@@ -1726,74 +1719,64 @@ def test_counted_collective_operand_binds_only_its_exact_declared_input_set(carr
     '加载附件，将其命名为A',
     '加载附件'])
 @pytest.mark.parametrize('footer',[False,True])
-def test_counted_collective_never_repairs_invalid_declarations_with_generated_annotations(declaration,footer):
-    from data_agent.agent.request_requirements import original_analysis_clauses
+def test_counted_collective_never_repairs_invalid_declarations_with_generated_annotations(engine,declaration,footer):
     root={'original_text':declaration+'；同时尝试两表依赖的合并金额。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
     if footer:root['original_text']+='\n分析文件: a.csv\n分析文件: b.csv'
-    assert not any(original_analysis_clauses(root,name) for name in ['A','B','backup'])
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],set())
 
 
 @pytest.mark.parametrize('footer',[False,True])
-def test_declared_input_identity_is_independent_of_each_sources_read_permission(footer):
-    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+def test_declared_input_identity_is_independent_of_each_sources_read_permission(engine,footer):
     root={'original_text':'加载附件，将其命名为A和将其命名为B；同时尝试两表依赖的合并金额；不要读取B。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
     if footer:root['original_text']+='\n分析文件: a.csv\n分析文件: b.csv'
-    assert upload_input_requested(root,'A','load_data','A')
-    assert not upload_input_requested(root,'B','load_data','B')
-    assert original_analysis_clauses(root,'A')==['同时尝试两表依赖的合并金额；']
-    assert original_analysis_clauses(root,'B')==[]
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],{'A'},input_allowed=True)
 
 
 @pytest.mark.parametrize('ban',['不要读取两表','不要读取各表','不要读取所有表','禁止加载或读取两表'])
 @pytest.mark.parametrize('prefix',['','独立报告A销售额，','独立报告a.csv销售额，'])
 @pytest.mark.parametrize('footer',[False,True])
-def test_complete_current_input_read_ban_constrains_named_and_collective_sources(ban,prefix,footer):
-    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+def test_complete_current_input_read_ban_constrains_named_and_collective_sources(engine,ban,prefix,footer):
     root={'original_text':'加载附件，将其命名为A和将其命名为B；'+prefix+'同时尝试两表依赖的合并金额；'+ban+'。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
     if footer:root['original_text']+='\n分析文件: a.csv\n分析文件: b.csv'
-    for name in ['A','B']:
-        assert not upload_input_requested(root,name,'load_data',name)
-        assert original_analysis_clauses(root,name)==[]
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],set(),input_allowed=False)
 
 
-def test_collective_method_ban_preserves_independent_named_source_read():
-    from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
+def test_collective_method_ban_preserves_independent_named_source_read(engine):
     root={'original_text':'加载附件，将其命名为A和将其命名为B；独立报告A销售额；不要尝试两表依赖的合并金额。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert upload_input_requested(root,'A','load_data','A')
-    assert original_analysis_clauses(root,'A')==['独立报告A销售额；']
-    assert original_analysis_clauses(root,'B')==[]
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],{'A'},input_allowed=True)
 
 
-def test_current_upload_read_ban_preserves_explicit_independent_workspace_source():
-    from data_agent.agent.request_requirements import original_analysis_clauses
+def test_current_upload_read_ban_preserves_explicit_independent_workspace_source(engine):
     root={'original_text':'不要读取两表；报告orders原记录数。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert original_analysis_clauses(root,'orders')==['报告orders原记录数。']
-    for name in ['A','B','backup']:
-        assert original_analysis_clauses(root,name)==[]
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B','orders'],{'orders'},input_allowed=False)
 
 
 @pytest.mark.parametrize('limit,allowed',[
     ('不要读取A',False),('A仅备用',False),('不要读取a.csv',False),
     ('不要读取shadow',False),('shadow仅备用',False),
     ('不要统计A',True),('不要合并两表',True)])
-def test_named_ticket_read_exclusion_applies_before_generic_alias_load(limit,allowed):
-    from data_agent.agent.request_requirements import upload_input_requested
+def test_named_ticket_read_exclusion_applies_before_generic_alias_load(engine,limit,allowed):
     root={'original_text':'请将a.csv加载为shadow；报告shadow原记录数；'+limit+'。',
           'request_upload_sources':{'A':{'filename':'a.csv'}}}
-    assert upload_input_requested(root,'A','load_data','shadow') is allowed
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A'],{'A'},input_allowed=allowed)
 
 
-def test_load_only_prohibition_does_not_ban_existing_loaded_independent_analysis():
-    from data_agent.agent.request_requirements import original_analysis_clauses,upload_input_requested
+def test_load_only_prohibition_does_not_ban_existing_loaded_independent_analysis(engine):
     root={'original_text':'报告A原记录数；不要加载两表。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert original_analysis_clauses(root,'A')==['报告A原记录数；']
-    assert not upload_input_requested(root,'A','load_data','A')
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],{'A'},input_allowed=False)
 
 
 @pytest.mark.parametrize('ban,analysis_allowed,input_allowed',[
@@ -1807,12 +1790,11 @@ def test_load_only_prohibition_does_not_ban_existing_loaded_independent_analysis
     ('不要统计或分析A',False,True),('不要统计两表',False,True),
     ('不要分析各表',False,True),('不要加载两表',True,False),
     ('不要合并两表',True,True)])
-def test_coordinated_operation_prohibition_preserves_each_consumers_boundary(ban,analysis_allowed,input_allowed):
-    from data_agent.agent.request_requirements import original_analysis_clauses,upload_input_requested
+def test_coordinated_operation_prohibition_preserves_each_consumers_boundary(engine,ban,analysis_allowed,input_allowed):
     root={'original_text':'加载附件，将其命名为A和将其命名为B；报告A原记录数；'+ban+'。',
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert bool(original_analysis_clauses(root,'A')) is analysis_allowed
-    assert upload_input_requested(root,'A','load_data','A') is input_allowed
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],{'A'} if analysis_allowed else set(),input_allowed=input_allowed)
 
 
 @pytest.mark.parametrize('explicit',[False,True])
@@ -1831,19 +1813,22 @@ def test_actual_allowed_input_cannot_reenter_analysis_through_either_loaded_fall
     stage_bound_uploads(loop,tickets)
     root=native_operation_request(loop,'请将A.csv加载为shadow；报告shadow原记录数；不要统计A。',
         ['load_data','start_analysis'])
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    load_args={'source':'upload:'+tickets[0].upload_id,'name':'shadow'}
+    author=authorize_existing_request(loop,permitted=('load_data','start_analysis'),
+        proposed=[ToolCall('actual_input','load_data',load_args)],source_refs=['A'],
+        source_limits={'A':{'operations':['data_input']}})
     receipt,loaded=native_tool_receipt(loop,'automatic','load_data',
         {'source':'upload:'+tickets[0].upload_id,'name':'shadow'})
     assert receipt and loaded['status']=='loaded',loaded
     args={'datasets':['shadow']}
-    if explicit:args['obligations']=[{'dataset':'shadow','source_text':'报告shadow原记录数'}]
+    if explicit:args['obligations']=[{'kind':'measurement','scope':{'datasets':['shadow'],'quantity':'rows'}}]
     before=deepcopy(loop.context.analysis_state.tool_receipts)
-    if explicit:
-        with pytest.raises(ContractError,match='完整原问禁止读取'):
-            bind_proposed_analysis_obligations(loop,root,args)
-    else:
-        assert bind_proposed_analysis_obligations(loop,root,args)==({},{},[])
-    assert loop.context.analysis_state.tool_receipts==before
-    assert not root.get('business_request') and not root.get('local_analysis_binding')
+    denied,error=native_tool_receipt(loop,'automatic','start_analysis',args)
+    assert not denied and error['error_type']=='execution_not_authorized',error
+    assert len(author.requests)==1 and loop.context.analysis_state.tool_receipts==before
+    assert not root.get('business_request') and not root.get('request_obligations')
 
 
 @pytest.mark.parametrize('name,ban,allowed',[
@@ -1879,19 +1864,22 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
     root=native_operation_request(loop,quote+'；'+ban+'。',['start_analysis'])
     assert set(root['request_upload_sources'])=={'A','B'}
     args={'datasets':[name]}
-    if explicit:args['obligations']=[{'dataset':name,'source_text':quote}]
+    if explicit:args['obligations']=[{'kind':'measurement','scope':{'datasets':[name],'quantity':'rows'}}]
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_tool_receipt
+    from data_agent.llm.client import ToolCall
+    author=authorize_existing_request(loop,permitted=('start_analysis',),
+        proposed=[ToolCall('selected_source','start_analysis',args)],source_refs=[name] if allowed else [])
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
-    if explicit and not allowed:
-        from data_agent.agent.publication.contracts import ContractError
-        with pytest.raises(ContractError,match='完整原问禁止读取'):
-            bind_proposed_analysis_obligations(loop,root,args)
-        sources,bindings={},{}
+    receipt,result=native_tool_receipt(loop,'automatic','start_analysis',args)
+    assert bool(receipt)==allowed,result
+    if allowed:
+        assert root['source_data_identities']=={'orders':identities['orders']}
     else:
-        sources,bindings,proposed=bind_proposed_analysis_obligations(loop,root,args)
-    assert bool(sources)==bool(bindings)==allowed
-    if allowed:assert sources=={'orders':identities['orders']}
-    assert loop.context.analysis_state.tool_receipts==receipts
-    assert not root.get('business_request') and not root.get('local_analysis_binding')
+        assert result['error_type']=='execution_not_authorized'
+        assert loop.context.analysis_state.tool_receipts==receipts
+        assert not root.get('business_request')
+    assert len(author.requests)==1
 
 
 @pytest.mark.parametrize('limit,expected', [
@@ -1916,15 +1904,12 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
     ('不要报告两表。更正：报告A。', {'A','B'}),
     ('不要报告两表。更正：读取A。', {'A','B'}),
 ])
-def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_order(limit, expected):
-    from data_agent.agent.request_requirements import original_analysis_clauses, upload_input_requested
+def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_order(engine,limit, expected):
     original = '加载附件，将其命名为A和将其命名为B；计算A的真实记录数；计算B的真实记录数；' + limit
     root = {'original_text':original,'request_upload_sources':{
         'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
-    assert {name for name in ['A','B'] if original_analysis_clauses(root, name)} == expected
-    if '不要统计两表' in limit:
-        assert all(upload_input_requested(root,name,'load_data',name) for name in ['A','B'])
-    assert root['original_text'] == original
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],root['original_text'],['A','B'],expected)
 
 
 @pytest.mark.parametrize('limit,excluded', [
@@ -1936,11 +1921,10 @@ def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_or
     ('仅读取附件“b,而.csv”。', True),
     ('不要仅读取附件“b,而.csv”。', False),
 ])
-def test_source_restrictions_keep_literal_filename_words_and_delimiters_opaque(limit, excluded):
-    from data_agent.agent.request_requirements import _analysis_source_excluded
+def test_source_restrictions_keep_literal_filename_words_and_delimiters_opaque(engine,limit, excluded):
     uploads={'A':{'filename':'不要读取,而.csv'},'B':{'filename':'b,而.csv'}}
-    assert _analysis_source_excluded(limit,'A',uploads,[]) is excluded
-    assert _analysis_source_excluded(limit,'不要读取,而.csv',uploads,[]) is excluded
+    from tests.support.execution_authorization import assert_typed_source_reads
+    assert_typed_source_reads(engine[0],limit,['A','不要读取,而.csv'],set() if excluded else {'A','不要读取,而.csv'})
 
 
 def test_rewind_removed_continuation_does_not_block_new_original(engine):

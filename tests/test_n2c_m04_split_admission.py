@@ -33,11 +33,9 @@ SOURCE_SHA = 'sha256:' + hashlib.sha256(FIXTURE).hexdigest()
 # Sealed call #1 of the real diagnostic: registration plus the bounded preview.
 FIRST = [
     ToolCall('call_553e2d9ad7234e779cd56c1d', 'start_analysis', {
-        'comparison_charts': None, 'datasets': ['M04-hyp-v1'], 'missing_source': None,
-        'obligations': [
-            {'dataset': 'M04-hyp-v1', 'source_text': '提出并检验至少两种竞争性假设'},
-            {'dataset': 'M04-hyp-v1', 'source_text': '使用真实工具记录支持证据、反证、冲突和仍未解决之处'},
-            {'dataset': 'M04-hyp-v1', 'source_text': '只做描述性判断，不写成因果结论'}]}),
+        'datasets': ['M04-hyp-v1'],
+        'obligations': [{'kind':kind,'scope':{'datasets':['M04-hyp-v1'],'metrics':['amount']}}
+            for kind in ('interpretation','limitation')]}),
     ToolCall('call_b773bfddedef49c380a6156f', 'preview_data', {'name': 'M04-hyp-v1', 'n': 3}),
 ]
 CANDIDATES = [

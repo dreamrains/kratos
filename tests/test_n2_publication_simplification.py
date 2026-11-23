@@ -75,6 +75,28 @@ def hypothesis_registration(sources, original):
         for kind in ('interpretation','limitation')]})
 
 
+def resolve_comparison_chart_inputs(actions, messages, view):
+    calls={call['id']:call['function'] for message in messages for call in message.get('tool_calls',())}
+    for action,arguments in actions:
+        marker=arguments.get('result_ref','') if action=='create_chart' else ''
+        if not marker.startswith('$comparison_result:'):continue
+        source=marker.partition(':')[2]
+        matches=[]
+        for message in messages:
+            call=calls.get(message.get('tool_call_id'),{})
+            if call.get('name')!='compare_periods':continue
+            supplied=json.loads(call['arguments']) if isinstance(call['arguments'],str) else call['arguments']
+            if supplied.get('name')!=source:continue
+            import re
+            if match:=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',message.get('content','')):
+                matches.append(match.group(1))
+        assert len(set(matches))==1, (source,matches)
+        candidates=[row for row in view.get('product_slots',{}).values()
+            if comparison(row) and row['target']['dataset']==source]
+        assert len(candidates)==1,(source,candidates)
+        arguments['result_ref']=matches[0]
+        arguments['evidence_ids']=candidates[0]['ref']
+
 class ReceiptAuthor(_NativeProductModel):
     """Select only identities in the actual public request, without state access."""
     def __init__(self, actions, choose, content=()):
@@ -91,26 +113,7 @@ class ReceiptAuthor(_NativeProductModel):
         try:
             if '</accepted_answer_contract>\n' in system:
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                calls={call['id']:call['function'] for message in messages for call in message.get('tool_calls',())}
-                for action,arguments in (self.actions if self.actions and self.actions[0][0]=='create_chart' else []):
-                    marker=arguments.get('result_ref','') if action=='create_chart' else ''
-                    if not marker.startswith('$comparison_result:'):continue
-                    source=marker.partition(':')[2]
-                    matches=[]
-                    for message in messages:
-                        call=calls.get(message.get('tool_call_id'),{})
-                        if call.get('name')!='compare_periods':continue
-                        supplied=json.loads(call['arguments']) if isinstance(call['arguments'],str) else call['arguments']
-                        if supplied.get('name')!=source:continue
-                        import re
-                        if match:=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',message.get('content','')):
-                            matches.append(match.group(1))
-                    assert len(set(matches))==1, (source,matches)
-                    candidates=[row for row in view.get('product_slots',{}).values()
-                        if comparison(row) and row['target']['dataset']==source]
-                    assert len(candidates)==1,(source,candidates)
-                    arguments['result_ref']=matches[0]
-                    arguments['evidence_ids']=candidates[0]['ref']
+                resolve_comparison_chart_inputs(self.actions if self.actions and self.actions[0][0]=='create_chart' else [],messages,view)
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -258,7 +261,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         actions = [comparison_registration(names, matrix['prompts'][0])]
         actions += [('compare_periods', {'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in names]
-        actions += [('create_chart', {'data': n, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
+        actions += [('create_chart', {'data': n, 'chart_type': 'line', 'x_col': 'period', 'y_col': 'amount', 'result_ref':'$comparison_result:'+n,
                      'purpose': chart_purpose, 'scale_mode': 'raw', 'title': n}) for n in names]
         choose = lambda row: comparison(row) or row['kind'] == 'artifact'
         if omit_m03_comparisons:
@@ -301,7 +304,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         for proposal in curve_registration(names, prompt)[1]['obligations']] if scenario=='M02' else []
     main, reviewer = ReceiptAuthor(actions, choose, content), Review(proposals=expected_proposals)
     if scenario == 'M03':
-        main.coalesce_tools = {'compare_periods', 'create_chart'}
+        main.coalesce_tools = {'compare_periods'}
     app, manager = _app(main, reviewer)
     sdk = []
     if scenario == 'M02' or review_budget is not None:

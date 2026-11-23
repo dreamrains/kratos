@@ -11,7 +11,7 @@ import json
 import pandas as pd
 import pytest
 
-from tests.support.publication_runtime import _NativeProductModel, draft, request
+from tests.support.publication_runtime import published_refs, _NativeProductModel, draft, request
 from tests.support.rendered_text import has_numeric_literal
 from tests.support.slice3_publication import _joint_http_answer, _p1_original_call
 from tests.support.source_units import _Ac25Continue, _Ac25MultiInitial, declare_unit_deliveries
@@ -58,10 +58,11 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
         else:changed.to_pickle(path)
     followup_text='沿用原amount合计，保留原单位字段；仅重新安排正式步骤。'
     followup=_NativeProductModel(followup_text,None,'continue_analysis',{
-        'readback':{'dataset':'sales','source_text':'amount合计','quantity':'sum','metric':'amount'}},[],
+        'readback':{'answer_ref':reference['answer_id'],'product_refs':sorted(published_refs(old,'claim')),'source_ref':'$original_message'}},[],
         expected_result_available=False if change=='source_changed' else None,
         terminal_content=[{'purpose':'limitation','text':'当前来源原件已变化，旧口径不能当作本轮结果；需重新确认来源。'}]
             if change=='source_changed' else [])
+    followup.authorization_answer_refs=[{'answer_ref':reference['answer_id'],'product_refs':sorted(published_refs(old,'claim'))}]
     loop.client=loop.auxiliary_llm_client=followup
     result=observed_turn(loop,followup_text)
     current=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])

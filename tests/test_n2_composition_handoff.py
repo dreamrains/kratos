@@ -83,13 +83,13 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
     note='各源独立比较，短期观测不证明因果，未声明的单位保持未知。'
     explanation='相对增幅相同，绝对增量等于各自基数乘以该增幅，因此基数越高绝对增量越大。'
     start=comparison_registration(names,matrix['prompts'][0])
-    start[1]['obligations']=[{'kind':'interpretation','source_text':why,'scope':{'datasets':names}}]
+    start[1]['obligations'] += [{'kind':'interpretation','source_ref':{'message_ref':'$original_message','start':original.index(why),'end':original.index(why)+len(why)},'scope':{'datasets':names}}]
     actions=[start]+[('compare_periods',{'name':name,'date_col':'date','metrics':['amount'],
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for name in names]
-    actions += [('create_chart',{'data':name,'chart_type':'line','x_col':'date','y_col':'amount',
+    actions += [('create_chart',{'data':name,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+name,
         'purpose':'evidence','scale_mode':'raw','title':name}) for name in names]
     first=ReceiptAuthor(actions,lambda row:row['kind']=='artifact',[{'purpose':'interpretation','text':note}])
-    first.coalesce_tools={'compare_periods','create_chart'}
+    first.coalesce_tools={'compare_periods'}
     class MissingExplanation(RemainingReview):
         def chat(self,messages,system='',**kwargs):
             response=super().chat(messages,system=system,**kwargs)

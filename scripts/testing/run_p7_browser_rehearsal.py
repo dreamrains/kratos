@@ -968,7 +968,7 @@ class ScriptedClient:
             elif scenario=='M03' and number==1:
                 for i in range(1,7):
                     name=f'M03-source-{i}'
-                    actions.extend([('compare_periods',{'name':name,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}),('create_chart',{'data':name,'chart_type':'line','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw'})])
+                    actions.extend([('compare_periods',{'name':name,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}),('create_chart',{'data':name,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+name,'purpose':'evidence','scale_mode':'raw'})])
             elif scenario=='M04':
                 data='M04-hyp-v1' if number==1 else 'M04-hyp-v2'
                 if number==1:
@@ -1037,6 +1037,9 @@ class ScriptedClient:
                 return self._response(calls=calls)
             name,args=queues[key][0]
             if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
+            if name=='create_chart' and args.get('result_ref','').startswith('$comparison_result:'):
+                from tests.test_n2_publication_simplification import resolve_comparison_chart_inputs
+                resolve_comparison_chart_inputs([(name,args)],messages,view)
             queues[key].pop(0)
             return self._response(calls=[(name,args)])
         texts={('M01', 1): 'p值是在零假设和检验前提成立时，得到同样或更极端结果的概率；不能解释为零假设为真的概率。', ('M01', 2): '方案：先定义留存对象、起始事件和回访事件，准备稳定用户标识与事件日期，按同一队列计算逐日留存，核验观察窗口完整性。聚合留存序列可以描述曲线；用户级字段缺失时不能重建个体流失，也不能从拟合证明干预效果。', ('M01', 3): '金额单位未知，只有当前上传订单的描述性证据。若后续同口径观察仍支持稳定性，可考虑小规模受控试验；出现缺失、异常或结果不稳定则停止扩大并复核。不能推断因果或总体。', ('M01', 4): '只有在下一同口径七日窗口净贡献不低于基准期、且成本每单不高于本期时，才考虑小规模受控试验；否则暂停增加预算并复核。下一窗口尚未观测，当前不能声称任何分支已触发。金额单位未知，仅作描述比较，不能推断因果。', ('M02', 1): '留存是当前聚合观测原值，单位未知，零值语义未知。D30真实值未知；各模型族只给拟合情景，参数、公式、R²与观测范围以原测量为准。不同族的情景差异反映敏感性；未做留出验证、回测或外部验证，不能作为已验证预测，也无需用户级字段才能描述这组聚合观测。', ('M03', 1): '六来源分别保留原值、记录数和变化，金额单位未知。相邻日期比较不能叫同比；没有跨来源合计，也不能推断因果。各图只对应同一来源的原值。', ('M03', 2): '逐来源事实与六张原图继续使用原接受答案；金额单位未知，未请求跨来源业务总额，压缩摘要不产生新事实。', ('M04', 1): '原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。', ('M04', 2): 'v1原证据保留审计；当前v2独立测量不能继承旧版结论，变化关系仍需当前证据重新判断。仅为描述性判断，不能推断因果。', ('M06', 1): '下一步：请上传 missing_orders 对应文件。', ('M06', 2): '当前订单原值已计算。成本口径选择不提供成本金额；净收益和成本尚未计算，促销增量效果证据不足，不能将缺失成本归零或推断因果。', ('M06', 3): '账面净收益只使用当前用户确认的列公式；金额单位未知，incremental_revenue仅为账面原值，不证明促销增量或因果。', ('M06', 4): '复用同版本同范围的账面公式与原测量，不重新请求内部方法许可；金额单位未知，不证明促销增量或因果。', ('M06', 5): '新版重新确认后的账面公式只属于当前来源版本；旧版金额与授权不作为新版证据。单位未知，不证明增量或因果。'}

@@ -68,8 +68,23 @@ def test_integer_parameters_refuse_noninteger_json_before_execution(engine,monke
 
 class PublicModel(_NativeProductModel):
     def __init__(self, actions, *, partial=False, root_kind=None, batch_actions=True):
+        proposals=[]
+        for name,arguments in actions:
+            if name not in {'start_analysis','continue_analysis'}:continue
+            for proposal in (arguments.get('obligations') or ()):
+                if not isinstance(proposal,dict):continue
+                if 'scope' in proposal:proposals.append(proposal)
+                elif proposal.get('kind')=='operation' and type(proposal.get('action_index')) is int:
+                    index=proposal['action_index']
+                    if not 0<=index<len(actions):continue
+                    from data_agent.agent.operation_contracts import operation_spec,operation_sources
+                    action,args=actions[index];operation=operation_spec(action,args)
+                    if operation is None:continue
+                    sources=operation_sources(action,operation['arguments'])
+                    proposals.append({'kind':'operation','scope':{
+                        **({'datasets':sources} if sources else {}),'operation':operation}})
         super().__init__('', 'orders', actions[-1][0], actions[-1][1], [], actions[:-1],
-            expected_root_kind=root_kind or ('operation' if actions[-1][0]=='run_python' and not actions[-1][1].get('inputs') else None),batch_actions=batch_actions)
+            expected_root_kind=root_kind or ('operation' if actions[-1][0]=='run_python' and not actions[-1][1].get('inputs') else None),batch_actions=batch_actions,review_proposals=proposals)
         self.partial = partial
         self.constraint_verdicts={}
         from uuid import uuid4
@@ -290,7 +305,9 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
     else:
         export_text = '并导出本次已保存报告' if wording == 'original' else '再下载这份保存后的报告'
         question = f'报告orders的amount原合计，{export_text}；未执行效果不能先称已完成。'
-        start = {'datasets': ['orders'], 'report_export_text': export_text}
+        start = {'datasets': ['orders']}
+    start['obligations']=[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},
+        {'kind':'operation','action_index':2}]
     actions.insert(0, ('start_analysis', start))
     author = PublicModel(actions, partial=True, batch_actions=True)
     author.content = question
@@ -1407,7 +1424,7 @@ def test_optional_unverifiable_products_do_not_expand_or_misattribute_original_o
     state.save()
     text=('只交付orders全表记录数；附带比较不能扩大原必要结果。' if goal=='rows' else '当前orders业务只要求保存已有报告；附带比较的来源问题不能代替尚未执行保存操作的原因。')
     actions=[('start_analysis',{'datasets':['orders'],**({'obligations':[{
-        'kind':'artifact','source_text':text,'scope':{'datasets':['orders']}}]} if goal=='save_report' else {})}),
+        'kind':'artifact','scope':{'datasets':['orders']}}]} if goal=='save_report' else {})}),
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
         ('compare_periods',{'name':'orders','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})]
     model=PublicModel(actions,root_kind='result' if goal=='rows' else 'operation')

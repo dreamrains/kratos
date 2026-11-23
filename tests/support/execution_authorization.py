@@ -35,17 +35,6 @@ def authorization_response(request, *, permitted, budget_profile=None, answer_id
         'files':[{'path':'upload:'+row['upload_id'],'sha256':row['sha256'] if row['sha256'].startswith('sha256:') else 'sha256:'+row['sha256']} for row in request.get('current_uploads',{}).get('uploads',[])] if operations else [],
         'answer_refs':[],
         'output_limits':[]},'reason':'current_request'}
-    if source_refs is not None:
-        assert business_scope is None, 'Author one explicit source scope'
-        selected=set(source_refs)
-        payload['business_scope']['sources']=[row for row in payload['business_scope']['sources'] if row['source_ref'] in selected]
-    if source_limits is not None:
-        assert business_scope is None, 'Author one explicit source scope'
-        from copy import deepcopy
-        for row in payload['business_scope']['sources']:
-            limits=source_limits.get(row['source_ref'],{})
-            assert not set(limits)-{'fields','row_scope','allow_derived','operations'}
-            row.update(deepcopy(limits))
     if answer_id is not None:
         assert business_scope is None, 'Author exact answer_refs in one independent scope'
         payload['business_scope']['decision']='allow'
@@ -66,6 +55,17 @@ def authorization_response(request, *, permitted, budget_profile=None, answer_id
         if operations:
             payload['business_scope']['sources'].extend({'source_ref':file['path'],'operations':operations,
                 'fields':None,'row_scope':None,'allow_derived':True} for file in files)
+    if source_refs is not None:
+        assert business_scope is None, 'Author one explicit source scope'
+        selected=set(source_refs)
+        payload['business_scope']['sources']=[row for row in payload['business_scope']['sources'] if row['source_ref'] in selected]
+    if source_limits is not None:
+        assert business_scope is None, 'Author one explicit source scope'
+        from copy import deepcopy
+        for row in payload['business_scope']['sources']:
+            limits=source_limits.get(row['source_ref'],{})
+            assert not set(limits)-{'fields','row_scope','allow_derived','operations'}
+            row.update(deepcopy(limits))
     if history_business_id is not None:
         payload['history_business_id'] = history_business_id
     if budget_profile is not None:
@@ -83,10 +83,12 @@ class FixedAuthorizationClient:
     Callers choose this separate author only to test other owner contracts.
     It cannot answer main or review calls, nor consume their golden replies.
     """
-    def __init__(self, *, permitted, business_scope=None, sql_connections=(), files=(), answer_refs=None):
+    def __init__(self, *, permitted, business_scope=None, sql_connections=(), files=(), answer_refs=None, source_refs=None, source_limits=None):
         self.permitted=permitted
         self.business_scope=business_scope
         self.answer_refs=answer_refs
+        self.source_refs=source_refs
+        self.source_limits=source_limits
         self.sql_connections=sql_connections
         self.files=files
         self.requests=[]
@@ -98,10 +100,10 @@ class FixedAuthorizationClient:
         assert request['schema']=='request_execution_authorization.v5'
         self.requests.append(deepcopy(request))
         return authorization_response(request,permitted=self.permitted,business_scope=self.business_scope,
-            sql_connections=self.sql_connections,files=self.files,answer_refs=self.answer_refs)
+            sql_connections=self.sql_connections,files=self.files,answer_refs=self.answer_refs,source_refs=self.source_refs,source_limits=self.source_limits)
 
 
-def authorize_existing_request(loop, *, permitted, proposed=(), files=(), sql_connections=(),business_scope=None,answer_refs=None):
+def authorize_existing_request(loop, *, permitted, proposed=(), files=(), sql_connections=(),business_scope=None,answer_refs=None,source_refs=None,source_limits=None):
     """Author the typed front for an already persisted original test request.
 
     Callers choose exact permissions independently of their tool proposal.
@@ -110,7 +112,7 @@ def authorize_existing_request(loop, *, permitted, proposed=(), files=(), sql_co
     """
     from data_agent.agent.execution_authorization import authorization_needed, authorize_once
     assert authorization_needed(loop), 'The original test request must need its first authorization'
-    author = FixedAuthorizationClient(permitted=permitted,files=files,sql_connections=sql_connections,business_scope=business_scope,answer_refs=answer_refs)
+    author = FixedAuthorizationClient(permitted=permitted,files=files,sql_connections=sql_connections,business_scope=business_scope,answer_refs=answer_refs,source_refs=source_refs,source_limits=source_limits)
     auxiliary = loop.auxiliary_llm_client
     try:
         loop.auxiliary_llm_client = author
@@ -119,3 +121,41 @@ def authorize_existing_request(loop, *, permitted, proposed=(), files=(), sql_co
         loop.auxiliary_llm_client = auxiliary
     assert len(author.requests) == 1
     return author
+
+
+def assert_typed_source_reads(loop, original, sources, allowed, *, input_allowed=None):
+    """Independent scope fixture exercised by real normal-dispatch reads.
+
+    The retained wording is offered verbatim to the sole C14. This is a host
+    permission witness; the explicit expected set does not judge its meaning.
+    """
+    import pandas as pd
+    from data_agent.tools.registry import registry
+    from tests.support.publication_inputs import persist_original_data
+    from tests.test_native_business_contracts import run
+    for index,name in enumerate(sources):
+        persist_original_data(loop,name,pd.DataFrame({'amount':[index+1,index+2]}))
+    actions=[('describe_dataset',{'name':name,'record_count':True,'sum_columns':[]}) for name in sources]
+    files=[]
+    if input_allowed is not None:
+        from data_agent.config import get_config
+        path=get_config().project_resolved/'typed-source-input.csv'
+        path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'amount\n17\n')
+        actions.insert(0,('load_data',{'source':str(path),'name':'typed_new_input'}))
+        if input_allowed:files=[path]
+    invoked=[];hooks=registry._before_hooks
+    registry._before_hooks=[*hooks,lambda name,args:invoked.append((name,args.copy()))]
+    before=len(loop.context.analysis_state.tool_receipts)
+    try:
+        author,result=run(loop,original,actions,authorized_sources=[*allowed,*map(str,files)],authorized_files=files)
+    finally:registry._before_hooks=hooks
+    actual={args['name'] for name,args in invoked if name=='describe_dataset'}
+    receipts=loop.context.analysis_state.tool_receipts[before:]
+    assert actual==set(allowed),result
+    if input_allowed is not None:assert sum(name=='load_data' for name,args in invoked)==int(input_allowed),result
+    assert {r['arguments']['name'] for r in receipts if r['tool_name']=='describe_dataset'}==set(allowed)
+    assert len(author.authorization_requests)==1 and author.authorization_requests[0]['current_request']['text']==original
+    if set(sources)-set(allowed):
+        assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized'
+            for m in loop.messages if m['role']=='tool')
+    return actual

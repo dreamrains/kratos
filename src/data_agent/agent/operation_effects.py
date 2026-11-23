@@ -18,7 +18,7 @@ def _file_state(path):
     return {"exists":path.is_file(),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None}
 
 
-def capture_operation_binding(context,action,arguments, *, frame=None, request_origin=None):
+def capture_operation_binding(context,action,arguments, *, frame=None, request_origin=None, source_grants=None):
     if not _owner_data_agent_agent_operation_contracts.operation_requested(action,arguments):return None
     spec=_owner_data_agent_agent_operation_contracts.operation_spec(action,arguments);args=spec["arguments"]
     before={"session_id":context.session_id,"operation":spec}
@@ -39,6 +39,8 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
             **({'value':deepcopy(value)} if field == 'analysis_spec' else
                {'length':len(value), 'prefix_sha256':digest(encode(value))})}
     elif action in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
+        from data_agent.tools.sandbox import python_input_projections
+        before['input_projections']=python_input_projections(context,args['inputs'],source_grants or {})
         before.update(code_sha256=digest(args['code']),permission_scope='current_session_python',
             source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
     elif action in _owner_data_agent_agent_operation_contracts.BUSINESS_OPERATIONS:
@@ -140,14 +142,17 @@ def _operation_effect(context, receipt, result, binding):
         extra={'details':{'record_kind':kind,'record_id':payload['id'],
             'boundary':'仅证明原记录保存；记录内的声明、数值与信心不因此成为已核数据事实。'}}
     elif action in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
-        from data_agent.tools.sandbox import _output_type_matches
+        from data_agent.tools.sandbox import _output_type_matches,validate_python_input_views
         replay=result.get('replay',{});values=result.get('result_data')
+        views=result.get('input_views',{});projections=before.get('input_projections',{})
+        validate_python_input_views(projections,views,args['inputs'])
         if (before.get('permission_scope')!='current_session_python' or result.get('inputs')!=args['inputs']
                 or result.get('business_parameters')!=(args.get('business_parameters') or {})
                 or set(result.get('dataset_reads',[]))!=set(args['inputs'])
                 or set(binding['data_identities'])!=set(args['inputs'])
                 or before.get('source_data_identities')!=binding['data_identities']
                 or result.get('dataset_read_identities')!=binding['data_identities']
+
                 or result.get('outputs')!=args['outputs'] or result.get('result_data_status')!='available'
                 or not isinstance(values,dict) or replay.get('code')!=args['code']
                 or replay.get('code_sha256')!=digest(args['code']).removeprefix('sha256:')
@@ -156,7 +161,8 @@ def _operation_effect(context, receipt, result, binding):
             raise ContractError('operation_python','原程序的实际输入、代码或声明结果不能核定。')
         obj={'kind':'program_output','name':'Python程序结果','identity':{'code_sha256':replay['code_sha256'],'result_sha256':binding['result_sha256']}}
         extra={'details':{'outputs':{o['key']:deepcopy(values[o['key']]) for o in args['outputs']},
-            'boundary':'仅证明原代码在声明输入上的实际执行与输出；不证明数据统计或任意专业方法。'}}
+            'input_views':deepcopy(views),
+            'boundary':'仅证明原代码在已冻结许可输入副本上的实际执行与输出；不证明数据统计或任意专业方法。'}}
     elif action in _owner_data_agent_agent_operation_contracts.BUSINESS_OPERATIONS:
         state=context.analysis_state;owner_id=result.get('business_requirement_id')
         owner=next((r for r in state.answer_requirements if r['id']==owner_id),None)
@@ -308,6 +314,10 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
             original = current_request_message(loop.session_id, load_canonical_history(loop.session_id).messages)
         capture_options['request_origin'] = {'source_message_ref': original['request_id'],
                                             'source_request_sha256': digest(original['content'])}
+    if capture_operation and tool_name in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
+        from data_agent.agent.execution_authorization import publication_output_scope
+        current=publication_output_scope(loop)
+        capture_options['source_grants']=current[1] if current else {}
     operation=capture_operation_binding(loop.context,tool_name,args,**capture_options) if capture_operation else None
     if operation is not None and tool_name=='withdraw_current_analysis':
         from data_agent.tools.analysis_flow import _withdrawal

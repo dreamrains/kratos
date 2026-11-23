@@ -30,7 +30,9 @@ SUM = ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount']})
 class ReturnAuthor(_NativeProductModel):
     def __init__(self, original, actions, permitted, content, *, select=A, statistic=None):
         super().__init__('', None, None, None, [], actions,
-                         terminal_content=content, authorization_permissions=permitted,review_original=original)
+                         terminal_content=content, authorization_permissions=permitted,review_original=original,
+                         review_proposals=[proposal for name,args in actions if name in {'start_analysis','continue_analysis'}
+                            for proposal in args.get('obligations',()) if isinstance(proposal,dict) and 'kind' in proposal and 'scope' in proposal])
         self.original = original
         for declared in (A, B, C, AMOUNT):
             declare_review_original(self, original=declared)
@@ -531,8 +533,8 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == A]
     follow = ('请重述这个业务之前给出的 amount 合计，保留原口径。' if preserve_scope
               else '沿用这个业务已经发布的 amount 合计。')
-    readback = ('continue_analysis', {'readback': {'dataset': 'orders', 'source_text': 'amount 合计',
-                                                    'quantity': 'sum', 'metric': 'amount'}})
+    from tests.test_n2c_c06_readback import sum_readback
+    readback=sum_readback(loop,sum_ref)
     author = ReturnAuthor(follow, [readback, SUM],
                           ('tool_search', 'continue_analysis', 'describe_dataset'), [], select=None, statistic='sum')
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
@@ -1338,10 +1340,11 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         from tests.test_n2_current_evidence import DirectMain
 
         def original_answer(name, title, amount, extra=''):
-            _single_business_upload(loop, amount, name + '.csv')
+            ticket=_single_business_upload(loop, amount, name + '.csv')
             model = DirectMain('describe_dataset', {'name':name, 'record_count':False,
                                                      'sum_columns':['amount']}, dataset=name)
             model.actions.insert(0, ('start_analysis', {'datasets':[name]}))
+            model.actions.insert(0, ('load_data',{'source':'upload:'+ticket.upload_id,'name':name}))
             loop.client = loop.auxiliary_llm_client = model
             declare_review_original(loop,original=f'{title}，分析 {name}.csv。统计 {name}.csv 的 amount 合计。{extra}')
             loop.run_turn_structured(f'{title}，分析 {name}.csv。统计 {name}.csv 的 amount 合计。{extra}')
@@ -1354,13 +1357,14 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         refs['other'] = original_answer('refund_other', '渠道丁退款复核', 70)
         if case != 'rewrite-singleton':
             original_answer('m06_promo', '渠道丙退款方案', 180, '后续把这项业务简称为“小雪豹”。')
-            _single_business_upload(loop, 300, 'refund_current.csv', dated=True)
+            ticket=_single_business_upload(loop, 300, 'refund_current.csv', dated=True)
             model = DirectMain('describe_dataset', {'name':'refund_current', 'record_count':False,
                 'sum_columns':['amount']}, dataset='refund_current')
             model.batch_actions = True
             model.coalesce_tools = {'replace_current_analysis_source', 'describe_dataset'}
             model.actions.insert(0, ('replace_current_analysis_source',
                                      {'data':'m06_promo', 'replacement':'refund_current'}))
+            model.actions.insert(0,('load_data',{'source':'upload:'+ticket.upload_id,'name':'refund_current'}))
             loop.client = loop.auxiliary_llm_client = model
             declare_review_original(loop,original='请把 m06_promo 改用本轮附件 refund_current.csv。统计 refund_current.csv 的 amount 合计。')
             loop.run_turn_structured('请把 m06_promo 改用本轮附件 refund_current.csv。统计 refund_current.csv 的 amount 合计。')
@@ -1406,7 +1410,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             # The shared engine fixture otherwise starts with a persisted orders table.
             loop.context.workspace.remove('orders')
             assert not loop.context.workspace._publication_source_identities()
-        _single_business_upload(loop,400,'independent.csv',dated=True)
+        independent_ticket=_single_business_upload(loop,400,'independent.csv',dated=True)
         column_wording = case in {'whole-for-column-wording','exact-column-wording'}
         opaque = case in {'opaque-restriction','opaque-alternate-result','opaque-inline-day'}
         inline = case in {'whole-for-inline-day','exact-inline-day','wrong-inline-day','opaque-inline-day'}
@@ -1446,9 +1450,8 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         args = {'sum_columns':['amount'], 'record_count':False} if statistic=='sum' else {'record_count':True}
         start = {'datasets':['independent']}
         if case in history_labels or new_business:
-            start['obligations'] = [{'dataset':'independent',
-                'source_text':'请计算本轮独立附件 independent.csv 的记录数。'}]
-        actions = [('start_analysis',start)]
+            start['obligations'] = [{'kind':'measurement','scope':{'datasets':['independent'],'quantity':'rows'}}]
+        actions = [('load_data',{'source':'upload:'+independent_ticket.upload_id,'name':'independent'}),('start_analysis',start)]
         dataset = 'independent'
         if exact_window or case in {'wrong-day','wrong-inline-day'}:
             dataset = 'only_requested_day'
@@ -1469,12 +1472,27 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                     return original_request_gap(result, view, question, '原问所需的解释口径未交付。')
                 if case in history_labels:
                     return original_request_gap(result, view, question, '原问所指业务换源后的记录数未交付。')
+                if case in invalid_cases:
+                    reason=('原问测量描述待核：amount所对应的汇总值，范围2026-01-01。' if opaque else
+                        '原问的amount合计尚未在所需范围交付。'+('2026-01-01。' if window else ''))
+                    return original_request_gap(result,view,question,reason)
                 return result
 
+        invalid_cases={'wrong-metric','implicit-wrong-metric','wrong-window','wrong-day',
+            'whole-for-day-wording','whole-for-inline-day','wrong-inline-day','opaque-inline-day',
+            'unknown-restriction','unknown-alternate-result','whole-for-column-wording',
+            'opaque-restriction','opaque-alternate-result','reuse-as-restriction'}
         author = MeasurementAuthor(question, actions, permitted, [], select=None, statistic=statistic)
 
         author.scope_datasets = ('independent',)
         author.scope_upload_names = ('independent.csv',)
+        if case in {'unknown-restriction','unknown-alternate-result','reuse-as-restriction'} or opaque:
+            from data_agent.tools.registry import registry
+            author.authorization_source_limits={'independent':{'operations':sorted({
+                registry.get('load_data').execution_domain,registry.get('start_analysis').execution_domain})}}
+        elif window:
+            author.authorization_source_limits={'independent':{'row_scope':{
+                'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}}}
         if window or case in {'exact-sum','implicit-sum','wrong-metric','implicit-wrong-metric'}:
             author.scope_limits = [{'tool':'describe_dataset','parameter':'sum_columns','values':[['amount']]}]
 
@@ -1511,7 +1529,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                         'unknown-restriction','unknown-alternate-result',
                         'whole-for-column-wording','opaque-restriction','opaque-alternate-result','reuse-as-restriction'}:
             expected += ['describe_dataset']
-        assert [r['tool_name'] for r in fresh if r['tool_name'] not in {'tool_search','start_analysis'}] == [
+        assert [r['tool_name'] for r in fresh if r['tool_name'] not in {'tool_search','start_analysis','load_data'}] == [
             name for name in expected if name!='start_analysis']
     assert len(state.accepted_answers)==before[0]+1
     answer = read_answer(loop.session_id,state.accepted_answers[-1])
@@ -1521,9 +1539,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
               for r in answer['source_snapshot']['claims'] if r['id'] in accepted}
     if case in {'opaque-restriction','opaque-alternate-result','opaque-inline-day'}:
         assert not values and outcome['status']=='not_computed'
-        measure, = root['local_analysis_binding']['independent']['measurements']
-        assert measure['unresolved_operand']==('在 2026-01-01 当天的 amount 所对应的汇总值'
-            if case=='opaque-inline-day' else 'amount 所对应的汇总值，只统计 2026-01-01 当天的记录')
+        assert root['original_text']==question and not any(r['tool_name']=='describe_dataset' for r in fresh)
         assert '测量描述待核' in answer['body'] and '2026-01-01' in answer['body']
         if alternate:
             assert not any(c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
@@ -1532,17 +1548,15 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                   'reuse-as-restriction','whole-for-inline-day','wrong-inline-day'}:
         assert not values and outcome['status']!='answered' and 'amount 合计' in outcome['reason']
         if case in {'unknown-restriction','unknown-alternate-result','reuse-as-restriction'}:
-            measure, = root['local_analysis_binding']['independent']['measurements']
-            expected_restriction = '沿用小雪豹那项的统计口径' if case=='reuse-as-restriction' else '继续剔除取消订单'
-            assert expected_restriction in measure.get('unverified_scope', []) + [measure.get('restriction')]
-            assert '原问限定范围待核' in answer['body']
+            expected_restriction='沿用小雪豹那项的统计口径' if case=='reuse-as-restriction' else '继续剔除取消订单'
+            assert expected_restriction in root['original_text']
             if case=='unknown-alternate-result':
                 assert not any(c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
         elif window:
             assert '2026-01-01' in answer['body'] and '2026-01-01' in outcome['reason']
-            assert '测量结果（independent / amount / 合计 / 仅 2026-01-01）：未计算' in answer['body']
+            assert 'amount合计' in outcome['reason'].replace(' ','')
         else:
-            assert '测量结果（independent / amount / 合计）：未计算' in answer['body']
+            assert 'amount合计' in outcome['reason'].replace(' ','')
     elif case in history_labels:
         assert values=={('independent','rows',2)}
         assert outcome['status']=='partial' and '换源后的记录数未交付' in outcome['reason']

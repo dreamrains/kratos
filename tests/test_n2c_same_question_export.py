@@ -86,25 +86,47 @@ def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fm
     '并导出本次已保存报告，只统计 2026-09-01 当天的记录，只保留已支付记录',
     '并导出本次已保存报告，另计算cost合计',
 ])
-def test_unbound_action_or_additional_limits_never_erase_the_suffix(suffix):
-    from data_agent.agent.request_requirements import _literal_measurement
-    measure = _literal_measurement('amount原合计，' + suffix)
-    assert measure['restriction'] == suffix
+def test_unbound_action_or_additional_limits_never_erase_the_suffix(engine,suffix):
+    loop,_=engine
+    original='报告orders的amount原合计，'+suffix
+    seed(loop)
+    model,result=run(loop,original,[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+        authorized_sources=[],partial=True)
+    assert model.authorization_requests[0]['current_request']['text']==original
+    assert len(model.audit_requests)==1 and any(original in part['text']
+        for part in model.audit_requests[0]['parts'].values() if part['kind']=='request')
+    assert not any(row['tool_name']=='describe_dataset' for row in loop.context.analysis_state.tool_receipts)
 
 
-def test_explanation_does_not_discard_later_scope_or_another_measurement():
-    from data_agent.agent.request_requirements import _verify_source_measurements
-    text = '报告orders的amount原合计，说明单位未知，只统计 2026-09-01 当天的记录。'
-    measure, = _verify_source_measurements(text, 'orders', False, dataset='orders')
-    assert '只统计 2026-09-01' in measure['restriction'] and not measure.get('day')
+def test_explanation_does_not_discard_later_scope_or_another_measurement(engine):
+    loop,_=engine
+    original='报告orders的amount原合计，说明单位未知，只统计 2026-09-01 当天的记录。'
+    seed(loop)
+    model,result=run(loop,original,[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+        authorized_source_limits={'orders':{'row_scope':{'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'day'}}}},partial=True)
+    assert model.authorization_requests[0]['current_request']['text']==original
+    assert not any(row['tool_name']=='describe_dataset' for row in loop.context.analysis_state.tool_receipts)
+    assert len(model.audit_requests)==1 and any(original in part['text']
+        for part in model.audit_requests[0]['parts'].values() if part['kind']=='request')
 
 
-def test_complete_trailing_explanation_preserves_plain_measurement():
-    from data_agent.agent.request_requirements import _literal_measurement, _verify_source_measurements
-    assert _literal_measurement('记录数并说明解释和限制') == {'quantity':'rows','metrics':[]}
-    assert _literal_measurement('amount原合计，并说明仍未核验的口径') == {'quantity':'sum','metrics':['amount']}
-    assert _verify_source_measurements('报告orders的和平金额合计', 'orders', False, dataset='orders') == [
-        {'quantity':'sum','metrics':['和平金额']}]
+def test_complete_trailing_explanation_preserves_plain_measurement(engine):
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import published_refs
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'和平金额':[40,50]}))
+    originals=['记录数并说明解释和限制','amount原合计，并说明仍未核验的口径','报告orders的和平金额合计']
+    expected=[('rows',None,2),('sum','amount',30),('sum','和平金额',90)]
+    for original,(statistic,metric,value) in zip(originals,expected):
+        model,result=run(loop,original,[('describe_dataset',{'name':'orders','record_count':statistic=='rows',
+            'sum_columns':[metric] if metric else []})])
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        visible=published_refs(answer,'claim')
+        assert any(c['id'] in visible and c['value']==value and c['target'].get('statistic')==statistic
+            and c['target'].get('metric')==metric for c in answer['source_snapshot']['claims'])
+        assert len(model.authorization_requests)==1
 
 
 @pytest.mark.parametrize('operand,quantities', [
@@ -112,12 +134,20 @@ def test_complete_trailing_explanation_preserves_plain_measurement():
     ('amount合计和记录数', ['sum', 'rows']),
     ('amount合计及记录数', ['sum', 'rows']),
 ])
-def test_explanation_conjunction_is_not_a_new_calculation(operand, quantities):
-    from data_agent.agent.request_requirements import _verify_source_measurements
-    measures = _verify_source_measurements(
-        '报告orders的' + operand + '并说明解释和限制', 'orders.csv', False, dataset='orders')
-    assert [m['quantity'] for m in measures] == quantities
-    assert all(not m.get('restriction') and not m.get('unresolved_operand') for m in measures)
+def test_explanation_conjunction_is_not_a_new_calculation(engine,operand, quantities):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import published_refs
+    loop,_=engine;seed(loop)
+    original='报告orders的'+operand+'并说明解释和限制'
+    model,result=run(loop,original,[('describe_dataset',{'name':'orders','record_count':'rows' in quantities,
+        'sum_columns':['amount'] if 'sum' in quantities else []})])
+    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert len(receipts)==1 and len(model.authorization_requests)==1
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    refs=published_refs(answer,'claim')
+    actual={c['target']['statistic']:c['value'] for c in answer['source_snapshot']['claims']
+        if c['id'] in refs and c['target'].get('statistic') in {'rows','sum'}}
+    assert actual=={key:value for key,value in [('rows',12),('sum',180)] if key in quantities}
 
 
 def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(engine):
@@ -133,30 +163,27 @@ def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(en
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'sum'} == {180}
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'rows'} == {12}
-    assert not model.authorization_requests and len(model.audit_requests) == 1
+    assert len(model.authorization_requests)==len(model.audit_requests)==1
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
 
 
 @pytest.mark.parametrize('quotes', [('`', '`'), ('“', '”'), ('"', '"')])
 def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     import pandas as pd
-    from data_agent.agent.request_requirements import _verify_source_measurements
     loop, _ = engine
     frame = pd.DataFrame({'A': [1., 2.], 'B': [3., 4.], 'A合计和B': [5., 6.]})
     from tests.support.publication_inputs import persist_original_data
     persist_original_data(loop,'orders',frame)
     quote = '报告orders的' + quotes[0] + 'A合计和B' + quotes[1] + '合计'
-    measures = _verify_source_measurements(quote, 'orders.csv', False, dataset='orders')
-    assert measures == [{'quantity': 'sum', 'metrics': ['A合计和B']}]
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     from tests.support.execution_authorization import authorize_existing_request
     from data_agent.tools.registry import registry
     domain=registry.get('describe_dataset').execution_domain
     scope={'decision':'allow',
         'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':[domain],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
+        'sources':[{'source_ref':_source_name,'operations':[domain],'fields':['A合计和B'],'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
         'operations':[domain],
-        'parameter_limits':[{'tool':'describe_dataset','parameter':'sum_columns','values':[['A合计和B']]}],
+        'parameter_limits':[],
         'method_limits':[{'operation':domain,'methods':['describe_dataset']}],
         'files':[],
         'answer_refs':[],
@@ -169,20 +196,22 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
         assert bool(rid)==(column=='A合计和B'),result
         if column=='A合计和B':assert next(r for r in result['field_statistics'] if r['name']==column)['stats']['sum']==11
         else:assert result['error_type']=='execution_not_authorized'
-    both = _verify_source_measurements(
-        quote + '和' + quotes[0] + 'A' + quotes[1] + '合计', 'orders.csv', False, dataset='orders')
-    assert [m['metrics'] for m in both] == [['A合计和B'], ['A']]
     expanded=quote+'和'+quotes[0]+'A'+quotes[1]+'合计'
     native_operation_request(loop,expanded,['describe_dataset'])
-    scope['parameter_limits'][0]['values']=[['A合计和B'],['A']]
+    scope['sources'][0]['fields']=['A合计和B','A']
     authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope)
     for column in ['A','B']:
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',
             {'name':'orders','record_count':False,'sum_columns':[column]})
         assert bool(rid)==(column=='A'),result
-    unclosed, = _verify_source_measurements(
-        '报告orders的' + quotes[0] + 'A合计和B合计', 'orders.csv', False, dataset='orders')
-    assert unclosed['quantity'] is None and unclosed['unresolved_operand'].startswith(quotes[0])
+    unclosed='报告orders的'+quotes[0]+'A合计和B合计'
+    native_operation_request(loop,unclosed,['describe_dataset'])
+    from data_agent.llm.client import ToolCall
+    args={'name':'orders','record_count':False,'sum_columns':['A']}
+    author=authorize_existing_request(loop,permitted='none',proposed=[ToolCall('opaque_original','describe_dataset',args)])
+    denied,error=native_tool_receipt(loop,'registry','describe_dataset',args)
+    assert not denied and error['error_type']=='execution_not_authorized'
+    assert author.requests[0]['current_request']['text']==unclosed
 
 
 @pytest.mark.parametrize('quotes', [('`', '`'), ('“', '”'), ('"', '"')])
@@ -207,29 +236,26 @@ def test_quoted_measurement_keeps_the_real_column_in_the_saved_answer(engine, tm
     '只统计2026-09-01',
 ])
 def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffix):
-    from data_agent.agent.request_requirements import _verify_source_measurements, _restricted, analysis_obligation_sources
-    loop, _ = engine
-    seed(loop)
-    identity = loop.context.workspace._publication_data_identity('orders')
-    measures = _verify_source_measurements(
-        '报告orders的amount合计和记录数' + suffix, 'orders.csv', False, dataset='orders')
-    assert measures and all(_restricted(m) for m in measures)
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    loop,_=engine;seed(loop)
     original='报告orders的amount合计和记录数'+suffix
-    root=native_operation_request(loop,original,['describe_dataset'])
-    assert analysis_obligation_sources(root)=={'orders':identity}
+    identity=loop.context.workspace._publication_data_identity('orders')
+    native_operation_request(loop,original,['describe_dataset'])
+    args={'name':'orders','record_count':True,'sum_columns':['amount']}
+    # The paid-status predicate has no closed current-source witness in this
+    # fixture; it confers no permission rather than becoming a guessed day.
+    author=authorize_existing_request(loop,permitted='none' if '已支付' in suffix else ('describe_dataset',),
+        proposed=[ToolCall('bounded_original','describe_dataset',args)],
+        source_limits={'orders':{'row_scope':{'start_date':'2026-09-01','end_date':'2026-09-01',
+            'filters':{'date_column':'day'}}}} if '已支付' not in suffix else None)
     before=list(loop.context.analysis_state.tool_receipts)
-    rid,result=native_tool_receipt(loop,'registry','describe_dataset',
-        {'name':'orders','record_count':False,'sum_columns':['amount']})
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',args)
     assert not rid and result['error_type']=='execution_not_authorized',result
     assert loop.context.analysis_state.tool_receipts==before
-    if suffix == '，只统计2026-09-01':
-        assert [m['quantity'] for m in measures] == ['sum', 'rows']
-        assert all(m['day'] == '2026-09-01' for m in measures)
-    elif '已支付' in suffix:
-        assert all(not m.get('day') for m in measures)
-    else:
-        assert measures[0]['unresolved_operand'].endswith(suffix)
+    assert loop.context.workspace._publication_data_identity('orders')==identity
+    assert author.requests[0]['current_request']['text']==original
 
 
 @pytest.mark.parametrize('filtered', [False, True])
@@ -244,7 +270,7 @@ def test_joint_day_measurements_use_one_real_scope_for_save_and_export(engine, t
     seed(loop)
     export = '并导出本次已保存报告'
     question = '报告orders的amount合计和记录数，只统计2026-09-01，' + export + '。'
-    actions = [('start_analysis', {'datasets': ['orders'], 'report_export_text': export})]
+    actions = [('start_analysis', {'datasets': ['orders']})]
     if filtered:
         actions.append(('transform_data', {'name': 'orders', 'operation': 'filter',
             'condition': "day >= '2026-09-01' and day <= '2026-09-01'", 'save_as': 'day_one'}))
@@ -254,8 +280,14 @@ def test_joint_day_measurements_use_one_real_scope_for_save_and_export(engine, t
         ('export_conversation', {'title': '当天合计与记录数', 'format': fmt,
                                  'include_charts': False, 'reply_target': 'current_answer'}),
     ])
+    window={'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'day'}}
+    actions[0][1]['obligations']=[
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':quantity,
+            **({'metrics':['amount']} if quantity=='sum' else {}),'parameters':window}}
+        for quantity in ('sum','rows')]+[{'kind':'operation','action_index':len(actions)-1}]
     model = PublicModel(actions, batch_actions=True)
     model.content = question
+    model.authorization_source_limits={'orders':{'row_scope':window}}
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original=question)

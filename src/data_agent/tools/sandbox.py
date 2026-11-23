@@ -36,6 +36,79 @@ def _get_dataset(name: str) -> pd.DataFrame | None:
     return workspace.get(name)
 
 
+def python_input_projections(context, inputs, grants):
+    """Freeze the exact host-limited views sent to the existing child process."""
+    from data_agent.tools._utils import parse_period_range
+    projections={}
+    for name in inputs:
+        permitted=grants.get(name,())
+        if not permitted:
+            raise ContractError('execution_not_authorized','Python输入没有本轮逐源许可。')
+        frame=context.workspace.get(name)
+        if frame is None:raise ContractError('execution_not_authorized','Python输入源不可用。')
+        fields=list(frame.columns)
+        ranges=[]
+        for grant in permitted:
+            if grant['fields'] is not None:
+                fields=[column for column in fields if column in grant['fields']]
+            scope=grant['row_scope']
+            if scope is None:continue
+            column=scope.get('filters',{}).get('date_column')
+            if column not in frame:
+                raise ContractError('execution_not_authorized','Python行范围缺少准确日期列。')
+            dates=pd.to_datetime(frame[column],errors='coerce').dropna()
+            if dates.empty:
+                # Absolute windows are resolvable on an empty source; relative
+                # windows without a real reference date confer no rows.
+                reference=pd.Timestamp('1970-01-01')
+                if any(scope.get(key) in {'last_week','this_week','last_month','this_month'} for key in ('period_a','period_b')):
+                    raise ContractError('execution_not_authorized','Python相对行范围缺少真实参考日期。')
+            else:reference=dates.max().normalize()
+            try:
+                periods=([parse_period_range(scope[key],reference) for key in ('period_a','period_b') if key in scope]
+                    if 'period_a' in scope or 'period_b' in scope else
+                    [(pd.Timestamp(scope['start_date']),pd.Timestamp(scope['end_date']))])
+                if not periods or any(pair is None or pair[0]>pair[1] for pair in periods):raise ValueError('range')
+                ranges.append({'date_column':column,'ranges':[[str(a.date()),str(b.date())] for a,b in periods]})
+            except (KeyError,ValueError,TypeError,OverflowError) as exc:
+                raise ContractError('execution_not_authorized','Python行范围不能正规化。') from exc
+        projections[name]={'fields':fields,'row_scopes':ranges}
+    return projections
+
+
+def project_python_input(frame, projection):
+    """Apply the frozen field intersection and each granted range union."""
+    from data_agent.tools._utils import inclusive_date_period_mask
+    if set(projection)!={'fields','row_scopes'} or not set(projection['fields'])<=set(frame.columns):
+        raise ContractError('sandbox_input_projection','Python字段投影与实际来源不一致。')
+    selected=pd.Series(True,index=frame.index)
+    for scope in projection['row_scopes']:
+        column=scope['date_column']
+        if column not in frame:raise ContractError('sandbox_input_projection','Python日期列已变化。')
+        values=pd.to_datetime(frame[column],errors='coerce')
+        allowed=pd.Series(False,index=frame.index)
+        for start,end in scope['ranges']:
+            allowed|=inclusive_date_period_mask(values,pd.Timestamp(start),pd.Timestamp(end))
+        selected&=allowed
+    result=frame.loc[selected,projection['fields']].copy(deep=True).reset_index(drop=True)
+    result.attrs={}
+    for column in result.select_dtypes(include='category'):
+        result[column]=result[column].cat.remove_unused_categories()
+    return result
+
+
+def validate_python_input_views(projections, views, inputs):
+    """Compare captured actual views with their immutable pre-dispatch scopes."""
+    if not isinstance(projections,dict) or not isinstance(views,dict) or set(projections)!=set(inputs) or set(views)!=set(inputs):
+        raise ContractError('sandbox_input_projection','Python输入副本没有完整原派发范围。')
+    for name in inputs:
+        supplied=views[name];original=projections[name]
+        if (not isinstance(supplied,dict) or set(supplied)!={'fields','row_scopes','rows'}
+                or supplied.get('fields')!=original.get('fields') or supplied.get('row_scopes')!=original.get('row_scopes')
+                or type(supplied.get('rows')) is not int or supplied['rows']<0):
+            raise ContractError('sandbox_input_projection','Python实际副本字段、行范围或行数无效。')
+
+
 def _build_safe_globals(dataset_snapshot=None, dataset_reads=None) -> dict:
     """构建受限的全局命名空间。"""
     safe_modules = {
@@ -256,7 +329,7 @@ def python_deliveries(context, arguments):
     declare=python_deliveries,
     description=(
         "在受限沙盒中执行自定义 Python 分析代码。"
-        "可用: pd (pandas), np (numpy), get_dataset(name) 获取工作区数据集。"
+        "可用: pd (pandas), np (numpy), get_dataset(name) 获取本轮许可字段与行范围的输入副本；行索引重新编号，不可读范围外数据。"
         "也可直接使用 datetime/date/time/timedelta/timezone、calendar、math、statistics、Decimal、Fraction。"
         "允许显式导入 pandas、numpy、datetime、calendar、math、statistics、decimal、fractions；其他 import 以及 open、os、subprocess、exec、eval 不可用。"
         "timeout 仅接受 1—30 的整数秒，默认 30 秒；非法值在执行前拒绝。返回 stdout 和最后一个表达式的值。"
@@ -312,10 +385,19 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
         # permission guard. The child never inherits an unrestricted workspace.
         datasets = {}
         identities = {}
+        from data_agent.agent.publication.turns import current_turn_owner
+        loop,frame=current_turn_owner()
+        admission=getattr(loop,'_native_admission_state',None)
+        binding=admission[2] if admission and len(admission)==3 and admission[0] is frame else {}
+        projections=binding.get('operation_binding',{}).get('input_projections')
+        if binding.get('method')!='run_python' or not isinstance(projections,dict) or set(projections)!=set(inputs):
+            raise ContractError('sandbox_input_projection','Python须消费本次派发已冻结的实际输入范围。')
+        input_views={}
         for name in inputs:
             try:
                 before = workspace.get_data_identity(name)
-                datasets[name] = _get_dataset(name)
+                datasets[name] = project_python_input(_get_dataset(name),projections[name])
+                input_views[name]={**projections[name],'rows':len(datasets[name])}
                 after = workspace.get_data_identity(name)
                 if before != after:
                     return json.dumps({"error": "sandbox_source_version_changed",
@@ -325,9 +407,6 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
                 # Preserve the scoped denial code, without sending its frame
                 # to the child or blocking an unrelated permitted read.
                 datasets[name] = PermissionError(str(exc))
-        from data_agent.agent.publication.turns import current_turn_owner
-
-        loop, _ = current_turn_owner()
         stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(
             code, timeout, datasets, loop._interrupt_event.is_set)
         # Correctable output errors require the same post-execution source
@@ -393,6 +472,7 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
         "dataset_reads": dataset_reads,
         "business_parameters": parameters,
         "dataset_read_identities": {name: identities[name] for name in dataset_reads},
+        "input_views": {name: input_views[name] for name in dataset_reads},
         "result_data_status": result_data_status,
         "risk_level": risk,
         "execution_label": "exploratory_sandbox",

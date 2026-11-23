@@ -503,7 +503,7 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
         from tests.support.review_observation import observed_turn
         seed=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True},
             preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[{
-                'dataset':'orders','source_text':'计算当前记录数','kind':'measurement',
+                'kind':'measurement',
                 'scope':{'datasets':['orders'],'quantity':'rows'}}]})])
         loop.client=loop.auxiliary_llm_client=seed
         observed_turn(loop,'计算当前记录数')

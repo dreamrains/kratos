@@ -144,15 +144,15 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                 if call.name=='start_analysis' and proposed:
                     if case=='effect_only':
                         index,= [i for i,item in enumerate(response.tool_calls) if item.name=='run_python']
-                        call.arguments['obligations']=[{'dataset':'f_sales','source_text':original,'kind':'operation','action_index':index}]
+                        call.arguments['obligations']=[{'source_ref':'$original_message','kind':'operation','action_index':index}]
                     else:
-                        call.arguments['obligations']=[{'dataset':'f_sales','source_text':original,'kind':'measurement',
+                        call.arguments['obligations']=[{'source_ref':'$original_message','kind':'measurement',
                             'scope':{'datasets':['f_sales'],'quantity':q,**({'metrics':metrics} if metrics else {})}}
                             for q,metrics in [('rows',[]),('sum',['amount']),('calendar_days',[])]]
                     if anchor_mode!='explicit':
                         for duty in call.arguments['obligations']:
-                            duty.pop('source_text')
-                            if anchor_mode=='omit_both':duty.pop('dataset')
+                            duty.pop('source_ref')
+                            if anchor_mode=='omit_both':assert 'dataset' not in duty
             return response
         def _draft(self,messages,system,*args,**kwargs):
             self.trace.append('program_only_origin',requirements=loop.context.analysis_state.answer_requirements)

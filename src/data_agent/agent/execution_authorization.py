@@ -686,14 +686,23 @@ def _create_execution_authorization_owner():
         if tool.name=='start_analysis':
             missing=sorted(name for name in names if not loop.context.workspace._publication_dataset_exists(name))
             if missing:
+                offered_uploads={row['dataset'] for row in original['input'].get('current_uploads',{}).get('uploads',[])}
+                selected_sources={row['source_ref'] for row in scope['sources']}
+                if any(name in offered_uploads and name not in selected_sources for name in missing):return False
                 frame=getattr(loop,'_active_request_frame',None)
-                proposed=getattr(frame,'proposed_actions',())
+                proposed=list(getattr(frame,'proposed_actions',()))
+                # Earlier, still-unexecuted input proposals of this same C14
+                # identify a pending technical dependency, never a loaded source.
+                proposed.extend({'name':row['name'],'arguments':row['action']['arguments']}
+                    for row in original['input'].get('proposed_actions',{}).values()
+                    if row['name'] in INPUT_OPERATIONS and isinstance(row.get('action'),dict)
+                    and isinstance(row['action'].get('arguments'),dict))
                 pending=any(name in root.get('request_upload_sources',{}) or any(
                     (call['name'] if isinstance(call,dict) else call.name) in INPUT_OPERATIONS
                     and (call['arguments'] if isinstance(call,dict) else call.arguments).get('name')==name
                     for call in proposed) for name in missing)
                 error=ContractError('input_effect_pending' if pending else 'business_source_missing',
-                    '所提来源尚未成功载入。' if pending else '当前会话没有所提数据集。',
+                    '所提来源尚未成功载入。' if pending else '当前没有已载入的所提数据集。',
                     fault_scope='call',recoverability='correct_proposal')
                 if not pending:error.source_gap={'datasets':missing}
                 raise error
@@ -732,7 +741,9 @@ def _create_execution_authorization_owner():
                     for dataset,identity in original['source_identities_original'].items():
                         if any(origin.get('source_id')==digest(str(path)) for origin in identity.get('source_origins',[])):
                             refs.add(dataset)
-                    if any(row['source_ref'] in refs and tool.execution_domain in row['operations'] for row in scope['sources']):
+                    if any(row['source_ref'] in refs and tool.execution_domain in row['operations']
+                            and (tool.name!='read_file' or row['fields'] is None and row['row_scope'] is None)
+                            for row in scope['sources']):
                         actual_raw=path.read_bytes()
                         actual_sha='sha256:'+hashlib.sha256(actual_raw).hexdigest()
                         permitted=actual_sha==entries[0]['sha256']

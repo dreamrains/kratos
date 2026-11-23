@@ -729,7 +729,7 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
     roots = {r['id']: r for r in loop.context.analysis_state.answer_requirements
              if r.get('request_root') and r.get('source_message_ref') == request_id
              and r.get('lifecycle_status') == 'active'}
-    from data_agent.agent.request_requirements import missing_source_clauses, selected_business_owners
+    from data_agent.agent.request_requirements import selected_business_owners
     owners = roots.keys() | selected_business_owners(loop.context.analysis_state, roots).keys()
     calls, result = {}, []
     for index, (owner, message) in enumerate(request_message_owners(history.messages if messages is None else messages)):
@@ -748,7 +748,6 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
         original = calls.pop(call_id, None)
         if (issue.get('request_id', request_id) != request_id
                 or issue.get('fault_scope') != 'call' or issue.get('recoverability') != 'correct_proposal'
-                or issue.get('code') in {'missing_source_origin', 'missing_source_next_step'}
                 or not owners.intersection(issue.get('requirement_ids', []))):continue
         call, call_index = original if original is not None else ({}, None)
         if not call or call.get('name') != issue.get('tool_name'):
@@ -769,13 +768,6 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
                 if exc.code != issue.get('code'):raise
                 datasets=[]
         presence = {name: loop.context.workspace._publication_dataset_exists(name) for name in datasets}
-        if gap is None and issue.get('code') == 'dataset_missing' and len(matching_roots) == 1:
-            current_root = roots[next(iter(matching_roots))]
-            missing = [name for name, exists in presence.items()
-                       if not exists and isinstance(name, str)
-                       and missing_source_clauses(current_root, name)]
-            if missing:
-                gap = {'datasets': missing}
         if gap and failure is not None and not any(presence.values()):
             if gap.get('next_step'):
                 failure['next_step'] = gap['next_step']

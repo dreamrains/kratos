@@ -546,6 +546,7 @@ class _NativeProductModel:
             self.authorization_requests.append(deepcopy(request))
             return authorization_response(request,permitted=self.authorization_permissions,
                 business_scope=getattr(self,'authorization_scope',None),
+                answer_refs=getattr(self,'authorization_answer_refs',None),
                 source_refs=getattr(self,'authorization_source_refs',None),
                 source_limits=getattr(self,'authorization_source_limits',None),
                 sql_connections=getattr(self,'authorization_sql_connections',()),

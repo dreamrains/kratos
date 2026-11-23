@@ -79,17 +79,17 @@ class _M03Author(ReceiptAuthor):
             'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
         start = (comparison_registration(sources, chart_request) if chart_request
-                 else ('start_analysis', {'datasets': sources, 'comparison_charts': None}))
+                 else ('start_analysis', {'datasets': sources}))
         super().__init__([start] + comparisons,
                          lambda row: row.get('target', {}).get('tool') in {'compare_periods', 'create_chart'}
                          and (row.get('kind') != 'claim' or row.get('target', {}).get('statistic') in {'sum', 'rows', 'difference'}),
                          [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}])
         # The sealed proposal omitted scale_mode.
-        chart = {'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'date',
+        chart = {'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
                  'y_col': 'amount', 'title': sources[0] + ' 两日金额对比'}
         if raw_scale:
             chart['scale_mode'] = 'raw'
-        self.charts = [('create_chart', dict(chart, data=n, title=n + ' 两日金额对比'))
+        self.charts = [('create_chart', dict(chart, data=n, title=n + ' 两日金额对比',result_ref='$comparison_result:'+n))
                        for n in sources] if render_charts else []
         self.chart_round = False
 
@@ -104,9 +104,7 @@ class _M03Author(ReceiptAuthor):
                 return Response(tool_calls=[ToolCall('find_charts', 'tool_search',
                                                      {'keyword': 'create_chart 图表'})])
             self.chart_round = True
-            batch, self.charts = self.charts, []
-            return Response(tool_calls=[ToolCall(f'chart_{i}', name, args)
-                                        for i, (name, args) in enumerate(batch)])
+            self.actions,self.charts=self.charts,[]
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
 
@@ -124,10 +122,11 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
                     '正文逐来源给出两日金额、绝对变化、相对变化和记录数；'
                     '请同时展示六个来源各自的图表，保留原单位与来源身份。')
         assert stitched not in M03_PROMPT
-        author.actions[0][1]['obligations'] = [
-            {'dataset': name, 'source_text': stitched} for name in M03_SOURCES]
+        for obligation in author.actions[0][1]['obligations']:
+            obligation['source_ref']='src_noncontinuous_stitched'
     review = _ChartCoverageReview(M03_PROMPT, M03_SOURCES if chart_mode=='missing' else ())
     review.authorization_permissions = 'all'
+    review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
         tickets = {name: _upload(http, name) for name in M03_SOURCES}
         author.tickets = dict(tickets)
@@ -211,7 +210,7 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
         # Missing optional registration cannot cancel the original chart duty.
         # Preserve the full request in the independent semantic review; no
         # obsolete second registration or keyword-based host duty is added.
-        model.actions[0][1].pop('comparison_charts')
+        model.actions[0][1].pop('obligations')
         model.charts = []
     if mode in {'forbidden', 'forbidden_late', 'unproposed', 'partial_chart'}:
         model.charts = model.charts[:1]
@@ -219,6 +218,7 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
                         if mode in {'unproposed','synonym_missing'} else ())
     reviewer = _ChartCoverageReview(request, missing_original)
     reviewer.authorization_permissions = 'all'
+    reviewer.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     app, manager = _app(model, reviewer)
     sid = 'm03_per_source_' + tmp_path.name
     with app.test_client() as http:
@@ -339,12 +339,13 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
                 comparison = self.actions[1][1]
                 comparison['period_a'], comparison['period_b'] = comparison['period_b'], comparison['period_a']
             self.charts = [('create_chart', {
-                'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'date',
+                'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
                 'y_col': 'unknown_metric' if fault == 'metric' else 'amount', 'scale_mode': 'raw', 'title': 'wrong proof'})]
 
     author = _WrongMetric(M03_SOURCES)
     review = RemainingReview()
     review.authorization_permissions = 'all'
+    review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
         tickets = {name: _upload(http, name) for name in M03_SOURCES}
         author.tickets = dict(tickets)
@@ -386,6 +387,7 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
                            [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'}])
     review = RemainingReview()
     review.authorization_permissions = 'all'
+    review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
         manager._client_factory = lambda **_: author
         manager._auxiliary_client_factory = lambda: review

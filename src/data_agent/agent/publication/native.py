@@ -383,6 +383,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 if scope_gap:facts[-1]["target"]["completion_gap"]=deepcopy(scope_gap)
                 elif value is None:facts[-1]["target"]["completion_gap"]={"status":"evidence_insufficient","reason":column+" 没有可用有限观测；"+statistic+" 未知。"}
     if receipt['tool_name']=='run_python' and receipt['method_parameters'].get('outputs'):
+        from data_agent.tools.sandbox import validate_python_input_views
+        validate_python_input_views(receipt['operation_binding'].get('input_projections'),result.get('input_views'),result['inputs'])
         facts=[]
         if result.get('outputs')!=receipt['method_parameters']['outputs'] or result.get('inputs')!=receipt['method_parameters']['inputs']:
             raise ContractError('native_python_contract','Python原输入/输出声明与回执不符。')
@@ -390,7 +392,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             raise ContractError('native_python_reads','Python实际读取集合与原声明不符。')
         for item in result['outputs']:
             add(['result_data',item['key']],result['result_data'][item['key']],'探索性Python程序输出：'+item['key'])
-            facts[-1]['limitations']=['该值为原代码在声明输入上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
+            facts[-1]['target']['input_views']=deepcopy(result['input_views'])
+            facts[-1]['scope']['population']='本轮许可内的Python输入副本：'+encode(result['input_views'])
+            facts[-1]['limitations']=['该值为原代码在已冻结许可输入副本上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
             facts[-1]['target']['completion_gap']={'status':'evidence_insufficient','reason':'自定义程序输出尚无该专业业务量的独立方法证明。'}
     if receipt["tool_name"]=="forecast":
         for claim in facts:

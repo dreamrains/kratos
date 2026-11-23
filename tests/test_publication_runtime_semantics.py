@@ -733,9 +733,17 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
 
 def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=False):
     from data_agent.llm.client import Response, ToolCall
+    from pathlib import Path
 
     source = 'M01-sales'
     registration = ('start_analysis', {'datasets': [source]})
+    if sealed_registration:
+        original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M06']['prompts'][1]
+        quotes=[('interpretation','请评估促销净收益。净收益的成本口径可能是仅扣代金券成本，也可能同时扣除渠道成本；这个选择会改变结果'),
+                ('limitation','根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据')]
+        registration[1]['obligations']=[{'kind':kind,'scope':{'datasets':[source],'metrics':['amount']},
+            'source_ref':{'message_ref':'$original_message','start':original.index(quote),'end':original.index(quote)+len(quote)}}
+            for kind,quote in quotes]
     total = ('describe_dataset', {'name': source, 'record_count': wrong_metric,
                                  'sum_columns': [] if wrong_metric else ['amount']})
     limit = '目前只有销售金额。渠道及代金券成本和净收益尚未计算，判断促销的增量效果仍缺反事实证据。'
@@ -743,19 +751,28 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
     class Author(_NativeProductModel):
         proposed = False
         early_registration = False
+        load_proposed = False
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and not self.proposed:
+                offered={(tool.get('function') or tool)['name'] for tool in tools or []}
+                wanted={'load_data','ask_user_question','start_analysis','describe_dataset'}|({'preview_data'} if sealed_registration else set())
+                if missing:=sorted(wanted-offered):
+                    return Response(tool_calls=[ToolCall('cost_discover_'+missing[0],'tool_search',{'keyword':missing[0]})])
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                ticket,=[row for row in view['current_uploads']['uploads'] if row['filename']=='M01-sales.csv']
+                load=('load_data',{'source':'upload:'+ticket['upload_id'],'name':source})
+                prepared=json.loads(json.dumps(registration[1]))
+                for duty in prepared.get('obligations',()):
+                    duty['source_ref']['message_ref']=view['request_source']['message_ref']
+                current_registration=(registration[0],prepared)
                 if sealed_registration and not self.early_registration:
                     self.early_registration = True
-                    initial = [
-                        '请评估促销净收益。净收益的成本口径可能是仅扣代金券成本，也可能同时扣除渠道成本；这个选择会改变结果',
-                        '根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据',
-                    ]
+                    self.load_proposed=True
                     return Response(tool_calls=[
-                        ToolCall('early_register', registration[0], {'datasets': [source], 'obligations': [
-                            {'dataset': source, 'source_text': quote} for quote in initial]}),
-                        ToolCall('early_preview', 'preview_data', {'name': source, 'n': 10})])
+                        ToolCall('original_load',load[0],load[1]),
+                        ToolCall('early_register',current_registration[0],current_registration[1]),
+                        ToolCall('early_preview','preview_data',{'name':source,'n':10})])
                 self.proposed = True
                 source_ref = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['request_source']['message_ref']
                 scope = {'datasets': [source], 'quantity': 'sum', 'metrics': ['amount']}
@@ -768,24 +785,25 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
                 question = ('ask_user_question', {'question': '净收益采用哪项成本口径？',
                     'options': [{'value': item['value'], 'label': item['label']} for item in choices],
                     'necessary_scope': json.dumps({'choices': choices}, ensure_ascii=False)})
-                return Response(tool_calls=[ToolCall(f'original_cost_{i}', name, args)
-                                            for i, (name, args) in enumerate([question, registration, total])])
+                calls=[question,current_registration,total]
+                if not self.load_proposed:
+                    self.load_proposed=True;calls.insert(0,load)
+                return Response(tool_calls=[ToolCall(f'original_cost_{i}',name,args)
+                    for i,(name,args) in enumerate(calls)])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
     resumed_start = registration
-    if sealed_registration:
-        # 3623c00 #0008 included the actual response as an obligation.
-        resumed_start = (registration[0], {**registration[1], 'obligations': [
-            {'dataset': source, 'source_text': quote} for quote in (
-                '请评估促销净收益', frozen['response'],
-                '根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据')]})
     author = Author('', None, None, None, [], [resumed_start, total], batch_actions=True,
-        authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'),
+        authorization_permissions=('load_data','ask_user_question', 'start_analysis', 'describe_dataset'),
         terminal_content=[{'purpose': 'limitation', 'text': limit}],
-        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
+        review_proposals=registration[1].get('obligations',()))
     reviewer = _NativeProductModel('', None, None, None, [],
         expected_result_available=False,
-        authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'))
+        authorization_permissions=('load_data','ask_user_question', 'start_analysis', 'describe_dataset'))
+    from tests.support.publication_runtime import review_proposal_shape
+    from data_agent.agent.publication.contracts import encode
+    reviewer.review_proposals.update(encode(review_proposal_shape(p)) for p in registration[1].get('obligations',()))
     reviewer.review_texts.add(limit)
     return author, reviewer
 
@@ -854,7 +872,9 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
         assert bool(expanded_contracts) is exact_discovery
         assert _choice(card, frozen) == frozen['response']
         loop = manager.get(sid)
-        assert all(r['tool_name'] == 'tool_search' for r in loop.context.analysis_state.tool_receipts)
+        before=loop.context.analysis_state.tool_receipts
+        assert len([r for r in before if r['tool_name']=='load_data'])==1
+        assert not any(r['tool_name'] in {'describe_dataset','preview_data','run_python','transform_data'} for r in before)
         resumed = _events(http.post('/api/chat/resume', json={'session_id': sid,
             'confirmation_id': card['confirmation_id'], 'expected_version': card['version'],
             'idempotency_key': 'm06_first_cost', 'user_response': frozen['response']}))
@@ -876,7 +896,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
         rows=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
         assert rows and all(r['arguments']['record_count'] and r['arguments']['sum_columns']==[] for r in rows)
         assert not any(c['id'] in published and c['target'].get('statistic')=='rows' for c in claims)
-    assert len(reviewer.authorization_requests)==int(wrong_metric) and len(reviewer.audit_requests)==1
+    assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
     assert not any(c['target'].get('statistic')=='rows' for c in shown)
     assert not any(c['target'].get('statistic') == 'accounting_net' for c in shown)
     assert '尚未计算' in accepted['body'] and '缺反事实证据' in accepted['body']
@@ -937,11 +957,13 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                 if number == 2:
                     root = next(r for r in warm.context.analysis_state.answer_requirements
                                 if r.get('request_root') and r['original_text'] == sent)
-                    assert set(root['local_analysis_sources']) == {'M01-sales'}
+                    assert warm.context.workspace._publication_dataset_exists('M01-sales')
+                    assert len([r for r in warm.context.analysis_state.tool_receipts
+                        if r.get('request_requirement_id')==root['id'] and r['tool_name']=='load_data'])==1
                     assert not root.get('business_request')
                     assert not [r for r in warm.context.analysis_state.tool_receipts
-                                if r.get('request_requirement_id') == root['id']]
-                    assert not [r for r in dispatches if r['purpose'] == 'execution_authorization'], dispatches
+                                if r.get('request_requirement_id')==root['id'] and r['tool_name'] in {'describe_dataset','transform_data','run_python'}]
+                    assert len([r for r in dispatches if r['purpose']=='execution_authorization'])==1,dispatches
                 manager.remove(sid)
                 current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
                 assert (current['confirmation_id'], current['version'], current['options']) == (

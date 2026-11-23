@@ -60,7 +60,7 @@ def charts():
 
 
 def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None, expected_missing_charts=None,
-            audit_unavailable=False):
+            audit_unavailable=False, source_limits=None):
     actions = actions if actions is not None else [registration(proposal, wording), *comparisons()]
     if with_charts:
         actions += charts()
@@ -81,9 +81,9 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
                 decisions=json.loads(response.text)
                 for slot,part in self.wire[-1]['parts'].items():
                     proposed=part.get('scope',{}).get('business_obligation')
-                    if proposed is not None:
-                        assert request==COMPARISON+''.join('\n分析文件: '+name+'.csv' for name in SOURCES)
-                        assert part['purpose']=='business_obligation' and proposed['kind']=='chart' and part['text']==COMPARISON_TEXT
+                    if (proposed is not None and proposed['kind']=='chart' and
+                            request==COMPARISON+''.join('\n分析文件: '+name+'.csv' for name in SOURCES)):
+                        assert part['purpose']=='business_obligation' and part['text']==COMPARISON_TEXT
                         decisions['decisions'][slot]={'disposition':'gap','reason':'原问只要六源金额比较，没有请求额外图；制图提议不能扩大分母。'}
                 response=Response(text=json.dumps(decisions,ensure_ascii=False))
             if not expected_missing_charts or system != INSTRUCTIONS:
@@ -101,6 +101,7 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
     reviewer = OriginalChartReview(proposals=[proposal for _, arguments in actions
         for proposal in arguments.get('obligations', ()) if 'kind' in proposal])
     reviewer.authorization_permissions = 'all'
+    if source_limits is not None:reviewer.authorization_source_limits=source_limits
     reviewer.review_titles.update(SOURCES)
     app, manager = _app(author, reviewer)
     sid = 'm03_charts_' + wording + '_' + str(proposal) + '_' + tmp_path.name.replace('.', '_')
@@ -152,14 +153,21 @@ def test_sealed_m03_original_protocol_is_strict_and_current_sequence_preserves_t
     assert not any(r['tool_name']=='start_analysis' for r in legacy_loop.context.analysis_state.tool_receipts)
     assert len([r for r in legacy_loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data'])==6
     assert any(code in {'invalid_tool_arguments', 'operation_arguments'} for code in _issues(legacy_events).values())
-    # Current contract removes a mechanically supplied duplicate. This is an
-    # adapted fixed transport, never a claim that the old model passed it.
+    # Adapt the archived author's proposal to the current typed contract.
+    # This does not claim the archived model proposed the current protocol.
     current = json.loads(json.dumps(actions))
-    current[0][1]['comparison_charts'].pop('comparison_text')
+    current[0] = comparison_registration(current[0][1]['datasets'],request)
+    offset=request.index(quote)
+    for obligation in current[0][1]['obligations']:
+        obligation['source_ref']={'message_ref':'$original_message','start':offset,'end':offset+len(quote)}
     _, _, events, loop, answer = run_m03(tmp_path, 'current', actions=current, request=request)
     starts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
-    assert len(starts) == 1 and starts[0]['arguments'] == current[0][1]
-    assert 'comparison_chart_origin' not in _issues(events).values()
+    assert len(starts)==1 and starts[0]['arguments']['datasets']==current[0][1]['datasets']
+    for supplied,expected in zip(starts[0]['arguments']['obligations'],current[0][1]['obligations']):
+        assert supplied['kind']==expected['kind'] and supplied['scope']==expected['scope']
+        assert supplied['source_ref']['start']==offset and supplied['source_ref']['end']==offset+76
+        assert supplied['source_ref']['message_ref']!='$original_message'
+    assert 'business_obligation_origin' not in _issues(events).values()
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='preview_data'])==6
     assert not [r for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] in {'compare_periods', 'create_chart'}]
@@ -168,11 +176,11 @@ def test_sealed_m03_original_protocol_is_strict_and_current_sequence_preserves_t
 
 def test_failed_optional_registration_keeps_six_independent_comparisons_and_chart_gaps(tmp_path):
     action = registration('object')
-    action[1]['comparison_charts']['chart_text'] = CHART_WORDINGS['curve'] + '拼造'
+    action[1]['obligations'][0]['source_ref']='src_forged'
     _, reviewer, events, loop, answer = run_m03(tmp_path, 'invalid', actions=[action, *comparisons()],
         expected_missing_charts=SOURCES)
     issues = list(_issues(events).values())
-    assert issues.count('comparison_chart_origin') == 1
+    assert issues.count('business_obligation_origin') == 1
     assert len(issues)==1
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
     assert not any(r['tool_name'] in {'start_analysis','create_chart'} for r in loop.context.analysis_state.tool_receipts)
@@ -240,9 +248,11 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
 def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_path, wording):
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', wording)
 
-    # The registration carried the verified comparison and chart quotes.
+    # The registration carries all independent per-source result scopes.
     start, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
-    assert start['arguments']['comparison_charts']['chart_text'] == CHART_WORDINGS[wording]
+    duties=start['arguments']['obligations']
+    assert len(duties)==18 and {d['kind'] for d in duties}=={'table','measurement','chart'}
+    assert {d['scope']['datasets'][0] for d in duties if d['kind']=='chart'}==set(SOURCES)
     assert len([r for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] == 'compare_periods']) == 6
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
@@ -282,7 +292,8 @@ def test_erroneous_chart_proposal_cannot_enlarge_a_comparison_only_original(tmp_
     # bind inputs, but it cannot turn six optional figures into mandatory work.
     original = COMPARISON + ''.join('\n分析文件: ' + name + '.csv' for name in SOURCES)
     start = registration('object')
-    start[1]['comparison_charts']['chart_text'] = COMPARISON_TEXT
+    for obligation in start[1]['obligations']:
+        obligation['source_ref']={'message_ref':'$original_message','start':0,'end':len(COMPARISON_TEXT)}
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'object',
         actions=[start, *comparisons()], request=original, expected_missing_charts=())
     assert not _issues(events)
@@ -299,7 +310,7 @@ def test_erroneous_chart_proposal_cannot_enlarge_a_comparison_only_original(tmp_
 def test_unconfirmed_chart_obligation_cannot_expand_original_or_failure_delivery(tmp_path,unavailable):
     original=COMPARISON+''.join('\n分析文件: '+name+'.csv' for name in SOURCES)
     start=registration('missing')
-    start[1]['obligations']=[{'dataset':SOURCES[0],'source_text':COMPARISON_TEXT,'kind':'chart',
+    start[1]['obligations']=[{'source_ref':{'message_ref':'$original_message','start':0,'end':len(COMPARISON_TEXT)},'kind':'chart',
         'scope':{'datasets':[SOURCES[0]],'metrics':['amount'],'quantity':'value','parameters':{'chart_type':'line'}}}]
     _,reviewer,events,loop,answer=run_m03(tmp_path,'typed-extra',actions=[start,*comparisons()],
         request=original,expected_missing_charts=(),audit_unavailable=unavailable)
@@ -313,3 +324,18 @@ def test_unconfirmed_chart_obligation_cannot_expand_original_or_failure_delivery
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']) is (not unavailable)
     assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
     assert any(p.get('purpose')=='business_obligation' for p in reviewer.wire[0]['parts'].values())
+
+
+def test_result_charts_use_actual_producer_fields_and_windows_under_the_same_c14(tmp_path,monkeypatch):
+    from plotly.graph_objects import Figure
+    monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
+    limits={name:{'fields':['date','amount'],'row_scope':{
+        'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'date'}}} for name in SOURCES}
+    _,reviewer,events,loop,answer=run_m03(tmp_path,'object',with_charts=True,source_limits=limits)
+    assert not _issues(events),events
+    assert len(reviewer.authorization_requests)==1
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
+    charts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
+    assert len(charts)==len(answer['artifact_refs'])==6
+    assert all(r['arguments']['x_col']=='period' and r['arguments']['result_ref'].startswith('tool_outputs/') for r in charts)
+    assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes'])

@@ -538,7 +538,8 @@ def effect_text(effect):
                'record_evidence_record':'研究备注记录'}[effect['action']]
         return '已保存'+label+'；'+effect['details']['boundary']
     if effect['object']['kind']=='program_output':
-        return 'Python程序输出：'+encode(effect['details']['outputs'])+'；'+effect['details']['boundary']
+        return ('Python程序输出：'+encode(effect['details']['outputs'])+'；'+effect['details']['boundary']
+            +' 输入副本：'+encode(effect['details']['input_views']))
     if effect['object']['kind']=='business_task':
         action=effect['action'];args=effect['arguments']
         if action=='start_analysis':return '已登记本次原请求的独立业务；实际完成以交付结果为准。'

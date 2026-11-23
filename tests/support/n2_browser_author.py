@@ -24,7 +24,9 @@ class N2BrowserAuthor(ReceiptAuthor):
         from tests.support.publication_runtime import review_proposal_shape
         from data_agent.agent.publication.contracts import encode
         self.review_proposals.update(encode(review_proposal_shape(proposal))
-            for proposal in curve_registration(['M02-retention'], self.matrix['M02']['prompts'][0])[1]['obligations'])
+            for proposal in [*curve_registration(['M02-retention'], self.matrix['M02']['prompts'][0])[1]['obligations'],
+                *comparison_registration([f'M03-source-{i}' for i in range(1,7)],self.matrix['M03']['prompts'][0])[1]['obligations']])
+        self.review_titles.update(f'M03-source-{i}' for i in range(1,7))
 
     def _configure(self, view, messages):
         from data_agent.agent.request_context import answer_request_text
@@ -67,7 +69,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             names=['M03-source-'+str(i) for i in range(1,7)]
             self.actions=[comparison_registration(names, q)]
             self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
-            self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
+            self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+n,'purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
             self.choose=lambda row:row['kind']=='artifact'
             self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。'}]
         elif q==m['M03']['prompts'][1]:
@@ -113,6 +115,8 @@ class N2BrowserAuthor(ReceiptAuthor):
                 assert part['text'].partition('\n分析文件: ')[0] in self.review_originals,'Unknown original or proposal in fixed N2 browser review'
             elif part['kind']=='text':
                 assert part['text'] in self.review_texts,'Unknown open segment in fixed N2 browser review'
+            elif part['kind']=='constraint':
+                assert part['purpose']=='chart_presentation' and part['text'] in self.review_titles
             else:
                 raise AssertionError('No fixed N2 browser verdict for this part kind')
             disposition = 'accept'
@@ -214,9 +218,9 @@ class M06MatrixAuthor:
         if index == 0:
             source = _NativeProductModel('', None, None, None, [], [
                 missing_orders_action()],
-                expected_result_available=False, authorization_permissions=(),
+                expected_result_available=False, authorization_permissions=('start_analysis',),
                 terminal_content=[{'purpose':'limitation',
-                    'text':'当前会话缺少 missing_orders，原分析尚未完成。'}],
+                    'text':'当前会话尚未载入 missing_orders，原分析尚未完成。下一步：请上传 missing_orders 对应文件。'}],
                 review_original=self.spec['prompts'][index])
             return source
         if index == 1:

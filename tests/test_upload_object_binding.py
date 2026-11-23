@@ -560,8 +560,8 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         actions.insert(0,('continue_analysis',{}))
         actions.append(('replace_current_analysis_source', {'data': previous_alias, 'replacement': alias}))
     # The shared prerequisite question asks for the amount total only. An
-    # explicit row count here is an unrequested measurement and under the
-    # exact original binding it blocks the whole describe action.
+    # explicit row count is covered by its separate original witness; this
+    # author proposes only the independently required amount total.
     actions.append(('describe_dataset', {'name': alias, 'record_count': False, 'sum_columns': ['amount']}))
     permitted = ('tool_search', *(name for name, _ in actions))
     class Author(_NativeProductModel):
@@ -576,7 +576,8 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
                 if not initial:assert len(selected)==1
                 self.authorization_scope={'decision':'allow',
         'businesses':sorted(selected),
-        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in [n for n in dict.fromkeys([previous_alias,alias]) if not initial and n in request['source_identities']]],
+        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in [n for n in dict.fromkeys([*[name for name in (previous_alias,alias) if not initial and name in request['source_identities']],
+            *[row['dataset'] for row in request.get('current_uploads',{}).get('uploads',[]) if row['upload_id']==ticket.upload_id]])]],
         'operations':domains,
         'parameter_limits':[],
         'files':[{'path':'upload:'+ticket.upload_id,'sha256':'sha256:'+ticket.sha256.removeprefix('sha256:')}],
