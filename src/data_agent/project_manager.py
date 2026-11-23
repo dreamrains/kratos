@@ -92,6 +92,10 @@ class ProjectManager:
         meta = self.get(name)
         if meta is None:
             return None
+        from data_agent.session.history import load_session
+        session = load_session(session_id)
+        if session is None or session.get('project_name') != name:
+            raise ValueError('Session registration must match its saved project owner')
         sessions = meta.get("sessions", [])
         if session_id not in sessions:
             sessions.append(session_id)

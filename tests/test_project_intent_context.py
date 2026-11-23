@@ -181,6 +181,32 @@ def test_session_meta_uses_project_name_only(tmp_path):
         config._config = old_cfg
 
 
+def test_history_save_preserves_project_without_legacy_writer_or_existing_session_move(tmp_path, monkeypatch):
+    import pytest
+    import data_agent.config as config
+    import data_agent.session.history as history
+    from data_agent.config import AgentConfig
+    cfg = AgentConfig(WORKSPACE_DIR=tmp_path / 'workspace', SESSIONS_DIR=tmp_path / 'sessions', _env_file=None)
+    monkeypatch.setattr(config, '_config', cfg)
+    messages = [{'role': 'user', 'content': '原项目的完整历史'}]
+    history.save_session(messages, 'owner', extra_meta={'project_name': 'revenue'})
+    # Ordinary save/rewind callers may omit unrelated metadata; that is not an
+    # authorized move or unbind of this existing session.
+    history.save_session(messages, 'owner')
+    assert history.load_session('owner')['project_name'] == 'revenue'
+    root = cfg.sessions_resolved / 'owner'
+    before = {path.name: path.read_bytes() for path in root.iterdir() if path.is_file()}
+    for extra in ({'project_name': 'other'}, {'project_name': None}, {'object_name': 'other'},
+                  {'project_name': 'revenue', 'object_name': 'ignored-old-alias'}):
+        with pytest.raises(ValueError, match='project cannot be changed|project_name only'):
+            history.save_session(messages, 'owner', extra_meta=extra)
+        assert {path.name: path.read_bytes() for path in root.iterdir() if path.is_file()} == before
+    history.save_session([], 'unbound')
+    with pytest.raises(ValueError, match='project cannot be changed'):
+        history.save_session([], 'unbound', extra_meta={'project_name': 'revenue'})
+    assert history.load_session('unbound')['project_name'] is None
+
+
 def test_unbound_session_state_and_artifacts_use_global_sessions_dir(tmp_path):
     from data_agent import config
     from data_agent.config import AgentConfig

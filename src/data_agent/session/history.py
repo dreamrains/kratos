@@ -302,6 +302,13 @@ def save_session(
     """
     sdir = _session_dir(session_id)
     current = _read_canonical_snapshot(sdir)
+    previous_meta = _read_meta_file(sdir)
+    extra = dict(extra_meta or {})
+    if "object_name" in extra:
+        raise ValueError("Session metadata accepts project_name only")
+    selected_project = extra.pop("project_name", previous_meta.get("project_name"))
+    if previous_meta and selected_project != previous_meta.get("project_name"):
+        raise ValueError("Existing session project cannot be changed")
 
     if expected_history_revision is not None or expected_history_sha256 is not None:
         revision_matches = (
@@ -344,21 +351,14 @@ def save_session(
         "history_revision": next_revision,
         "history_sha256": next_sha256,
         "summary": summary,
-        "project_name": None,
+        "project_name": selected_project,
     }
-    previous_meta = _read_meta_file(sdir)
     # History edits must retain the protocol identity established by the owner.
     # Otherwise rewind silently turns a current session into a legacy read-only one.
     for key in ("forked_from", "branch_name", "publication_schema"):
         if key in previous_meta:
             meta[key] = previous_meta[key]
-    if extra_meta:
-        extra = dict(extra_meta)
-        project_name = extra.pop("project_name", None)
-        object_name = extra.pop("object_name", None)
-        active_project = project_name if project_name is not None else object_name
-        meta["project_name"] = active_project
-        meta.update(extra)
+    meta.update(extra)
     # Callers may carry legacy metadata, but canonical identity is server-owned.
     meta["history_revision"] = next_revision
     meta["history_sha256"] = next_sha256
@@ -426,7 +426,7 @@ def load_session(session_id: str) -> Optional[dict]:
 
 
 def list_sessions(project_name: str = "") -> list[dict]:
-    """列出所有会话摘要。支持按项目名过滤，object_name 为兼容别名。"""
+    """列出所有会话摘要，支持按当前项目名过滤。"""
     results = []
     filter_project = project_name
     for d in _sessions_dir().iterdir():
@@ -456,30 +456,6 @@ def list_sessions(project_name: str = "") -> list[dict]:
     results.sort(key=lambda x: x.get("saved_at", ""), reverse=True)
     return results
 
-
-def update_session_meta(session_id: str, updates: dict) -> bool:
-    """原子更新会话元数据。用于现有会话状态的原子元数据提交。"""
-    sdir = _session_dir(session_id)
-    meta_path = sdir / "meta.json"
-    if not meta_path.exists():
-        return False
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        updates = dict(updates)
-        if "project_name" in updates or "object_name" in updates:
-            project_name = updates.get("project_name", updates.get("object_name"))
-            updates["project_name"] = project_name
-            updates.pop("object_name", None)
-        meta.update(updates)
-        meta_path.write_text(
-            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        return True
-    except (json.JSONDecodeError, OSError):
-        return False
-
-
-# ── 动态绑定/解绑 ────────────────────────────────────────
 
 def message_request_id(message: dict) -> str | None:
     """Return the original request identity of a user input or typed card response."""

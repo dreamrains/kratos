@@ -204,8 +204,8 @@ def _print_help() -> None:
 - `/rewind` - 回退对话到之前的状态
 - `/branch [name]` - 从当前会话创建分支
 - `/branches` - 列出当前会话的所有分支
-- `/data <path>` - 预加载数据文件
-- `/skill` - 列出可用技能
+- `/data <path> [问题]` - 选定文件并按本轮问题授权后读取分析
+- `/skill` - 查看静态分析方法材料
 - `/save [tag]` - 保存当前会话
 - `/sessions` - 列出已保存的会话
 - `/sessions switch <id>` - 切换到指定会话（保留当前状态）
