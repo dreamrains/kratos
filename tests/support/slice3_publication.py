@@ -11,11 +11,10 @@ from data_agent.tools.registry import registry
 
 def _joint_trust_original(loop, dataset, frame, blocked=False):
     from data_agent.tools.data_io import _record_trust_workflow
-    loop.context.workspace.add(dataset,frame)
-    loop.context.workspace.persist_dataset(loop.session_id,dataset)
-    loop.context.workspace.save_meta(loop.session_id)
+    from tests.support.publication_inputs import persist_original_data,read_original_frame
+    persist_original_data(loop,dataset,frame)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,
-        dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],
+        dataset=dataset,df=read_original_frame(loop,dataset),applied=[],needs_confirm=[],
         quality={"quality_score":0 if blocked else 100,
                  "block_issues":["Original F-BAD-OTHER: source cannot support formal analysis"] if blocked else []},
         interpretation_data={"grain":"aggregate","columns_classified":{"key_metrics":["amount"]}},detail_path="")
@@ -35,7 +34,10 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
-    _,cfg=engine
+    origin,cfg=engine
+    # The independent HTTP session owns its own context and ticket request.
+    # The kernel fixture's old execution grant must not travel into it.
+    origin._reset_turn_tracking()
     main, auxiliary = model, auxiliary_client or model
     from tests.support.publication_runtime import declare_review_original
     input_author=model.delegate if hasattr(model,'delegate') else model

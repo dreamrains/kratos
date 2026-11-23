@@ -129,7 +129,7 @@ def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_
     from tests.support.slice3_publication import _joint_trust_original
     from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.tools import data_io
-    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
+    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame)
     args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='top_n',arguments=args)));unit_request(loop,'将当前sales排序生成ranked，当前子合同须独立检查，不能继承父对象字段角色或方法就绪。',spec)
     original=data_io._record_trust_workflow;fired=[]
     def fail(**kw):
@@ -245,7 +245,7 @@ def test_ac25_select_current_contract_requires_owned_originals_and_independent_q
     from tests.support.slice3_publication import _joint_trust_original
     from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.tools import data_io
-    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
+    loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame)
     args=dict(name='sales',operation='select',columns=['amount','currency'],save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args)));unit_request(loop,'将当前sales排序生成ranked，当前子合同须独立检查，不能继承父对象字段角色或方法就绪。',spec)
     original=data_io._record_trust_workflow;fired=[]
     def fail(**kw):
