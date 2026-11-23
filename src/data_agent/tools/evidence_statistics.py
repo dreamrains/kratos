@@ -114,9 +114,19 @@ def _project_computed_statistics(payload, results, receipts):
         projected = None
         if tool == "ab_test" and isinstance(result.get("test"), dict):
             inference = True
-            metrics[tool] = {k: result[k] for k in ("groups", "difference", "analysis_unit", "design") if k in result}
+            # Each real test keeps its own groups, valid/excluded units,
+            # assumptions and inference. The common receipt-keyed projection
+            # below must not overwrite an earlier test of the same method.
+            projected = {key: value for key, value in result.items() if key != '_suggested_next'}
             payload["significance"] = {k: result[k] for k in ("test", "wilcoxon_signed_rank") if k in result}
-            payload["sample_size"] = result.get("paired_sample_size") or sum(g.get("n", 0) for g in result.get("groups", {}).values())
+            paired = result.get("paired_sample_size")
+            counts = [group.get('n') for group in result.get('groups', {}).values()]
+            if type(paired) is int and paired >= 0:
+                payload['sample_size'] = paired
+            elif counts and all(type(count) is int and count >= 0 for count in counts):
+                payload['sample_size'] = sum(counts)
+            else:
+                payload.pop('sample_size', None)
             payload["confidence_interval"] = result.get("difference", {}).get("confidence_interval_95")
             required.update(["sample_size", "significance"])
             if result.get("design") == "paired":

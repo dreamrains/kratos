@@ -75,7 +75,7 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
     start={'datasets':['orders'],'obligations':[
         {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},
         {'kind':'interpretation','scope':{'datasets':['orders']}}]}
-    author=ClosedAuthor(original,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]},[],
+    author=ClosedAuthor(original,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},[],
         [('start_analysis',start)],product_filters=[],review_proposals=start['obligations'],
         terminal_content=[{'purpose':'interpretation','text':explanation}] if with_explanation else [])
     loop.client=loop.auxiliary_llm_client=author
@@ -84,12 +84,18 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
     state=loop.context.analysis_state
     assert state.accepted_answers,events
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    retained={row['ref'] for row in answer['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
+    assert [(claim['target'].get('statistic'),claim['value']) for claim in answer['source_snapshot']['claims']
+            if claim['id'] in retained]==[('rows',12)]
+    assert len({claim['id'] for claim in answer['source_snapshot']['claims']}-retained)>=9
     assert len(author.audit_requests)==1 and len(author.authorization_requests)==1
     roots=[r for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
     open_origin,=[o for o in roots[0]['obligation_origins'] if o.get('proposed_delivery',{}).get('kind')=='interpretation']
     assert 'products' not in open_origin
     assert (explanation in answer['body']) is with_explanation
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']) is with_explanation
+    if not with_explanation:
+        assert '方法与结果解释未核' in answer['body']
 
 
 def test_typed_only_continuation_retains_current_source_without_copying_its_proposals(engine):

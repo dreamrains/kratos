@@ -196,3 +196,42 @@ def test_statistics_reader_projects_actual_dispatch_without_a_research_registrat
     assert payload['method_detail'][0]['arguments']==binding['method_parameters']
     assert payload['statistical_detail_status']=='complete'
     assert not loop.context.analysis_state.evidence_records
+
+
+def test_two_actual_ab_tests_keep_each_result_and_its_effective_units(engine):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.tools.evidence_statistics import bind_computed_statistics, _project_computed_statistics
+    from tests.support.publication_inputs import verified_dispatch_original
+    loop, cfg = engine
+    frame = pd.DataFrame({'day': pd.date_range('2026-09-01', periods=12),
+                          'group': ['A']*6 + ['B']*6,
+                          'amount': [10., 12., 13., 11., 15., 14., 20., 22., 23., 21., 25., 24.],
+                          'cost': [1., 2., None, 4., 5., 6., 7., None, 9., 10., None, 12.]})
+    persist_original_data(loop, 'analysis', frame)
+    native_operation_request(loop, '分别按group检验analysis的amount和cost，保留各自有效样本及检验条件。', ['ab_test'])
+    originals, receipts = [], []
+    for metric, sizes in [('amount', [6, 6]), ('cost', [5, 4])]:
+        args = dict(name='analysis', group_col='group', metric_col=metric, method='ttest', unit_col='')
+        rid, result = native_tool_receipt(loop, 'registry', 'ab_test', args)
+        assert rid and sorted(group['n'] for group in result['groups'].values()) == sorted(sizes), result
+        receipt = next(row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid)
+        binding, _ = verified_dispatch_original(loop, receipt)
+        assert binding['method_parameters']['metric_col'] == metric
+        path = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
+        receipts.append(receipt)
+        originals.append((result, path, path.read_bytes()))
+    payload = {}
+    with use_agent_context(loop.context):
+        bind_computed_statistics(payload, receipts)
+    assert set(payload['metrics']) == {'ab_test', 'ab_test:' + receipts[1]['id']}
+    assert list(payload['metrics'].values()) == [
+        {key: value for key, value in result.items() if key != '_suggested_next'}
+        for result, _, _ in originals]
+    assert [row['receipt_id'] for row in payload['method_detail']] == [row['id'] for row in receipts]
+    assert all(path.read_bytes() == raw for _, path, raw in originals)
+    assert not loop.context.analysis_state.evidence_records
+    # An absent sample is unknown; an explicitly observed zero remains zero.
+    for result, expected in [({'test': {}}, None), ({'test': {}, 'paired_sample_size': 0}, 0)]:
+        unknown = {}
+        _project_computed_statistics(unknown, [_shape_result('shape-only', 'ab_test', result, {})], [])
+        assert unknown.get('sample_size') == expected
