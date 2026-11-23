@@ -159,6 +159,10 @@ def register_current_hypotheses(loop, candidates):
     "from pandas import read_csv as reader; reader('forbidden.txt')",
     "from numpy import load as reader; reader('forbidden.npy')",
     "reader=np.fromfile; reader('forbidden.bin')",
+    "reader=pd.io.common.get_handle; reader('forbidden.txt','r')",
+    "reader=pd.io.common.os; result={'value':reader.environ['PRIVATE_KEY']}",
+    "writer=get_dataset('orders').to_html; writer('forbidden.html')",
+    "reader=np.fromregex; reader('forbidden.txt','.*',float)",
 ])
 def test_program_proposal_rejection_preserves_original_owner_and_correction_budget(engine,route,code):
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt

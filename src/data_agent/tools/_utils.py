@@ -137,6 +137,9 @@ _SANDBOX_IO_ATTRS = frozenset({
     "to_feather", "to_gbq", "to_hdf", "to_json", "to_orc", "to_parquet",
     "to_pickle", "to_sql", "load", "save", "savez", "savez_compressed",
     "fromfile", "tofile", "memmap", "DataSource", "genfromtxt", "loadtxt", "savetxt",
+    "get_handle", "urlopen", "urlretrieve", "load_library", "Path", "PurePath",
+    "read_bytes", "read_text", "write_bytes", "write_text", "fromregex", "recfromcsv", "recfromtxt",
+    "dump", "to_html", "to_latex", "to_markdown", "to_string", "to_stata", "to_xml",
 })
 
 
@@ -161,25 +164,23 @@ def validate_python_code(code: str) -> str | None:
             module = node.module.split('.')[0] if node.module else ''
             if node.level or module in _DANGEROUS_IMPORTS or module not in _SANDBOX_SAFE_IMPORTS:
                 return f"不允许导入: {node.module or 'relative import'}；可用模块: {', '.join(sorted(_SANDBOX_SAFE_IMPORTS))}"
-            if any(alias.name in _SANDBOX_IO_ATTRS for alias in node.names):
-                return "不允许导入文件或网络 I/O 方法"
+            if any(alias.name in _SANDBOX_IO_ATTRS | _DANGEROUS_IMPORTS | _DANGEROUS_CALLS | _DANGEROUS_ATTRS
+                   for alias in node.names):
+                return "不允许导入受限模块、动态执行或文件与网络 I/O 方法"
 
         # 检查函数调用
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 if node.func.id in _DANGEROUS_CALLS:
                     return f"不允许调用: {node.func.id}()"
-            if isinstance(node.func, ast.Attribute):
-                if node.func.attr in _DANGEROUS_CALLS or node.func.attr in _DANGEROUS_ATTRS:
-                    return f"不允许调用: .{node.func.attr}()"
-        # Referencing an I/O method also admits assignment/aliasing before a
-        # later plain-name call. Reject the access, not only its direct call.
-        if isinstance(node, ast.Attribute) and node.attr in _SANDBOX_IO_ATTRS:
-            return f"不允许文件或网络 I/O: .{node.attr}"
-
-        # 检查 dunder 属性访问
-        if isinstance(node, ast.Attribute) and node.attr.startswith('__') and node.attr.endswith('__'):
-            return f"不允许访问: .{node.attr}"
+        # Referencing an unsafe method/module admits aliasing before a later
+        # plain-name call. Apply the original policy to the access itself.
+        if isinstance(node, ast.Attribute):
+            if node.attr in _SANDBOX_IO_ATTRS:
+                return f"不允许文件或网络 I/O: .{node.attr}"
+            if (node.attr in _DANGEROUS_IMPORTS | _DANGEROUS_CALLS | _DANGEROUS_ATTRS
+                    or node.attr.startswith('__') and node.attr.endswith('__')):
+                return f"不允许访问: .{node.attr}"
 
         # Vectorised pandas/NumPy operations are the supported path. Reject
         # unbounded loops before they can outlive a best-effort timeout.
