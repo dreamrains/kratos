@@ -12,7 +12,7 @@ def test_empty_trust_view_is_only_an_empty_conclusion_contract() -> None:
     # 空状态两字段分别为 0 与空列表。
     assert view == {
         "status": "empty", "session_id": "missing", "updated_at": "",
-        "workbench": {"verified_conclusions": [], "verified_total": 0, "pending_findings": []},
+        "workbench": {"current_results": [], "verified_conclusions": [], "verified_total": 0, "pending_findings": [], "reviewed_guidance": []},
     }
 
 

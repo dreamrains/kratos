@@ -130,7 +130,7 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
 @pytest.mark.parametrize("route", ["direct", "registry"])
 @pytest.mark.parametrize("case", ["missing_receipt", "foreign_receipt", "stale_version", "tampered_result"])
 def test_evidence_binding_rejections_preserve_records_s3_evidence_record(engine, tmp_path, monkeypatch, route, case):
-    from types import SimpleNamespace
+    from tests.support.source_units import external_source_write
     import pandas as pd
     _,cfg=engine
     loop = engine[0]
@@ -140,17 +140,21 @@ def test_evidence_binding_rejections_preserve_records_s3_evidence_record(engine,
     value = _evidence_record_payload("append", True)
     if case == "missing_receipt":
         loop.context.turn_receipt_ids = []
-        loop.context.turn_state = SimpleNamespace(tool_receipt_ids=[])
+        loop.context.turn_state.tool_receipt_ids = []
     elif case == "foreign_receipt":
         value["tool_receipt_ids"] = ["tr_foreign"]
     elif case == "stale_version":
-        loop.context.workspace.add("orders", pd.DataFrame({"amount": [99]}))
+        external_source_write(loop, "orders", pd.DataFrame({"amount": [99]}))
     else:
         path = cfg.sessions_resolved / loop.session_id / receipt["detail_ref"]["path"]
         path.write_bytes(b'{"forged":true}')
     root = cfg.sessions_resolved / loop.session_id
     before_state, before_disk = deepcopy(loop.context.analysis_state.to_dict()), _evidence_record_disk(root)
-    result = _evidence_record_invoke(loop,value, route)
+    def before_execute():
+        nonlocal before_state, before_disk
+        before_state = deepcopy(loop.context.analysis_state.to_dict())
+        before_disk = _evidence_record_disk(root)
+    result = _evidence_record_invoke(loop,value, route,before_execute=before_execute)
     after_state, after_disk = deepcopy(loop.context.analysis_state.to_dict()), _evidence_record_disk(root)
     _evidence_record_capture(cfg, "guard_" + route + "_" + case,
                              {"case": case, "route": route, "result": result,
@@ -182,7 +186,11 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     value=999. if case=='forged_measurement' else 1.;payload=_canonical_evidence();payload.update(dataset='sales',dataset_contract_id=next(c['id'] for c in state.dataset_contracts if c.get('dataset')=='sales'),method='analyze_time_series',tool_calls=['analyze_time_series'],tool_receipt_ids=[rid],measurements=[dict(_measurement('amount',value,'amount/day'),delta=value)],competing_hypotheses=[dict(hypothesis_id=hid,relation='supports',metric='amount',observed='increased')])
     payload['derived_measurements']=[dict(id='derived_amount',operation='sum',operand_refs=['amount'],result=999. if case=='wrong_arithmetic' else value,unit='amount/day',scale=1,rounding='none',scope_ref='sales_current')]
     if case=='cross_scope':payload['measurements'].append(dict(_measurement('other',1.,'amount/day'),population_scope='another population'));payload['derived_measurements'][0].update(operand_refs=['amount','other'],result=2.)
-    root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root);result=_evidence_record_invoke(loop,payload,route);records=hydrate_refs(state.evidence_records);claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
+    root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root)
+    def before_execute():
+        nonlocal before,disk
+        before=deepcopy(state.to_dict());disk=_evidence_record_disk(root)
+    result=_evidence_record_invoke(loop,payload,route,before_execute=before_execute);records=hydrate_refs(state.evidence_records);claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
     (tmp_path/'canonical-original.json').write_text(json.dumps(dict(route=route,case=case,payload=payload,result=result,claims=claims,gaps=gaps,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case in {'wrong_arithmetic','cross_scope'}:
         assert result.get('error_type')==('derived_result_mismatch' if case=='wrong_arithmetic' else 'derived_scope_mismatch')
@@ -252,7 +260,11 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
     elif case=='zero_denominator':measurements[1]['value']='0';result='0'
     elif case=='zero_growth_base':measurements[0]['value']='0';result='0'
     elif case=='wrong_percentage_points':result='0.1'
-    payload=_canonical_evidence();payload.update(dataset='orders',dataset_contract_id='model_declared_not_authority',method='describe_dataset',tool_calls=['describe_dataset'],tool_receipt_ids=[rid],measurements=measurements,derived_measurements=[_derived(operation,refs,result,'percentage_point' if operation=='percentage_point_change' else 'percent' if operation=='percent_change' else 'count')]);root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root);response=_evidence_record_invoke(loop,payload,route);records=hydrate_refs(state.evidence_records)
+    payload=_canonical_evidence();payload.update(dataset='orders',dataset_contract_id='model_declared_not_authority',method='describe_dataset',tool_calls=['describe_dataset'],tool_receipt_ids=[rid],measurements=measurements,derived_measurements=[_derived(operation,refs,result,'percentage_point' if operation=='percentage_point_change' else 'percent' if operation=='percent_change' else 'count')]);root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root)
+    def before_execute():
+        nonlocal before,disk
+        before=deepcopy(state.to_dict());disk=_evidence_record_disk(root)
+    response=_evidence_record_invoke(loop,payload,route,before_execute=before_execute);records=hydrate_refs(state.evidence_records)
     (tmp_path/'canonical-named-scope.json').write_text(json.dumps(dict(case=case,route=route,payload=payload,response=response,records=records,expected_error=errors.get(case),receipt_id=rid,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case in errors:assert response.get('error_type')==errors[case] and state.to_dict()==before and _evidence_record_disk(root)==disk
     else:

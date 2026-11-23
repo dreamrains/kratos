@@ -45,7 +45,7 @@ def _view(
 def _has_workbench_content(state: Any, workbench: dict[str, Any]) -> bool:
     if _text(getattr(state, "data_state", "")) == "data_loaded":
         return True
-    return bool(workbench.get("verified_conclusions") or
+    return bool(workbench.get("verified_conclusions") or workbench.get("reviewed_guidance") or
                 any(p.get("status") == "ready" for p in workbench.get("current_results", [])))
 
 

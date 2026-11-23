@@ -877,6 +877,11 @@ function chatApp() {
             return Number(this.trustView?.workbench?.verified_total || 0);
         },
 
+        reviewedGuidance() {
+            const list = this.trustView?.workbench?.reviewed_guidance;
+            return Array.isArray(list) ? list : [];
+        },
+
         pendingFindings() {
             const list = this.trustView?.workbench?.pending_findings;
             return Array.isArray(list) ? list : [];

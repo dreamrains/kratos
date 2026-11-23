@@ -146,11 +146,11 @@ def test_planning_json_requires_object_s3_planning(engine, tmp_path, monkeypatch
     root = cfg.sessions_resolved / engine[0].session_id
     before_state, before_disk = deepcopy(state.to_dict()), _planning_disk(root)
     arguments = {"requirement_json" if action == "record_data_requirement" else "spec_json": json.dumps(value)}
-    if route == "direct":
-        result = json.loads(getattr(analysis_flow, action)(**arguments))
-    else:
-        execution = registry.execute(action, arguments)
-        result = execution.data or json.loads(execution.summary)
+    from tests.support.publication_runtime import native_tool_receipt
+    def before_execute():
+        nonlocal before_state,before_disk
+        before_state=deepcopy(state.to_dict());before_disk=_planning_disk(root)
+    _,result=native_tool_receipt(engine[0],route,action,arguments,before_execute=before_execute)
     after_state, after_disk = deepcopy(state.to_dict()), _planning_disk(root)
     _planning_capture(cfg, "input_" + action + "_" + route + "_" + type(value).__name__,
                       {"result": result, "before_state": before_state, "after_state": after_state,

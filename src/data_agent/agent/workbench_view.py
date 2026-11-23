@@ -54,15 +54,18 @@ def workbench_answer_scope(answer, receipt_owners):
         'claims': [row['ref'] for row in claims],
         'pending': [rid for rid, status in outcomes.items() if status not in {'answered', 'withdrawn'}],
         'closed': [rid for rid, status in outcomes.items() if status in {'answered', 'withdrawn'}],
+        'guidance': list(dict.fromkeys(rid for trace in accepted_render_rows(answer,{'text'},visible=True)
+            if trace.get('purpose')=='conditional_action' and trace.get('semantic_reviewed') is True
+            for rid in trace.get('requirement_ids',()))),
         'receipts': sorted({proof['receipt_id'] for claim in host['claims'] for proof in claim['basis_refs']
                             if receipt_owners.get(proof['receipt_id']) in completed}),
     }
 
 
 def build_workbench_view(state, *, current_request=None):
-    conclusions, pending, seen, bases = [], [], set(), {}
+    conclusions, pending, guidance_rows, seen, bases = [], [], [], set(), {}
     if state is None:
-        return {"verified_conclusions": [], "verified_total": 0, "pending_findings": []}
+        return {"current_results":[],"verified_conclusions":[],"verified_total":0,"pending_findings":[],"reviewed_guidance":[]}
     from data_agent.session.workspace import workspace,persisted_receipt_identity_matches
     from data_agent.agent.publication.facts import artifact_identity_matches
     from data_agent.agent.context import get_current_context
@@ -142,12 +145,12 @@ def build_workbench_view(state, *, current_request=None):
                         return trace
         return None
     receipt_owners = {rid: rows[-1].get('request_requirement_id') for rid, rows in receipts.items()}
-    history = [ref for ref in state.accepted_answers if ref.get('workbench_scope') != 'none']
+    history = list(state.accepted_answers)
     scopes, historical = [], {}
     for reference in history:
         sha = reference.get('sha256')
         scope = state.workbench_answers.get(sha)
-        keys = ('visible', 'claims', 'pending', 'closed', 'receipts')
+        keys = ('visible', 'claims', 'pending', 'closed', 'receipts','guidance')
         if not isinstance(scope, dict) or not all(isinstance(scope.get(k), list)
                 and all(isinstance(value, str) for value in scope[k]) for k in keys):
             # Old answers have no membership saved by the commit. Read exactly
@@ -163,7 +166,8 @@ def build_workbench_view(state, *, current_request=None):
     for reference, scope in reversed(list(zip(history, scopes))):
         if scope and (set(scope['visible'] + scope['pending']) <= seen
                 and relevant_gaps.intersection(scope['closed']) <= seen
-                and set(scope['claims']) <= accepted_claims and set(scope['receipts']) <= completed_receipts):
+                and set(scope['claims']) <= accepted_claims and set(scope['receipts']) <= completed_receipts
+                and set(scope['guidance'])<=seen):
             continue
         try:
             sha = reference.get('sha256')
@@ -257,15 +261,17 @@ def build_workbench_view(state, *, current_request=None):
                 if rid in seen:
                     continue
                 seen.add(rid)
+                req = original_requirements[rid]
+                context_ids = set(req["claim_ids"] + req.get("context_claim_ids", []))
+                scoped_sources = {n: i for cid in sorted(context_ids & claims.keys(), key=claim_order.__getitem__)
+                                  for n, i in _claim_current_identities(claims[cid]).items()}
+                from data_agent.agent.publication.native import hypothesis_role_action_current
+                guidance = _reviewed_guidance(answer, req, set(accepted) & set(bases),
+                    rid in live and outcome['status']!='withdrawn'
+                    and identities_current(scoped_sources or host["data_identities"]),
+                    role_action_current=lambda trace: hypothesis_role_action_current(state,answer,req,trace))
+                guidance_rows.extend(row for row in guidance if row['purpose']=='conditional_action')
                 if outcome["status"] not in {"answered", "withdrawn"}:
-                    req = original_requirements[rid]
-                    context_ids = set(req["claim_ids"] + req.get("context_claim_ids", []))
-                    scoped_sources = {n: i for cid in sorted(context_ids & claims.keys(), key=claim_order.__getitem__)
-                                      for n, i in _claim_current_identities(claims[cid]).items()}
-                    from data_agent.agent.publication.native import hypothesis_role_action_current
-                    guidance = _reviewed_guidance(answer, req, set(accepted) & set(bases),
-                        identities_current(scoped_sources or host["data_identities"]),
-                        role_action_current=lambda trace: hypothesis_role_action_current(state,answer,req,trace))
                     # Only this requirement's accepted deliveries and explicitly
                     # cited, reviewed evidence belong in its visible basis.
                     basis_ids = list(dict.fromkeys(req.get("claim_ids", []) + [cid for g in guidance for cid in g["claim_refs"]]))
@@ -306,7 +312,8 @@ def build_workbench_view(state, *, current_request=None):
             continue
     return {"current_results": current_results(state, current_request=current_request,
                 accepted_claims=accepted_claims, completed_receipts=completed_receipts),
-            "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}
+            "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending,
+            "reviewed_guidance":guidance_rows}
 
 
 from data_agent.agent.publication.contracts import digest, encode

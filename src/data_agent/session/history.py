@@ -960,14 +960,12 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
                     raise OSError("Accepted answer could not be read back")
                 reference = {key: answer[key] for key in ("answer_id", "snapshot_digest", "content_sha256")}
                 reference.update(path=path_from_session, sha256="sha256:"+hashlib.sha256(raw).hexdigest())
-                if (host['mode'] == 'consultation'
-                        and not any(host.get(key) for key in ('claims', 'artifacts', 'effects', 'hypotheses'))
-                        and all(o['status'] in {'answered', 'withdrawn'} for o in answer['requirement_outcomes'])):
-                    reference['workbench_scope'] = 'none'
-                else:
-                    from data_agent.agent.workbench_view import workbench_answer_scope
-                    owners = {row['id']: row.get('request_requirement_id') for row in state.tool_receipts}
-                    state.workbench_answers = {**old_scopes, reference['sha256']: workbench_answer_scope(answer, owners)}
+                # Cache actual accepted membership, including reviewed advice.
+                # Empty consultation membership skips reads through the same
+                # index; a mode label cannot hide formal guidance.
+                from data_agent.agent.workbench_view import workbench_answer_scope
+                owners = {row['id']: row.get('request_requirement_id') for row in state.tool_receipts}
+                state.workbench_answers = {**old_scopes, reference['sha256']: workbench_answer_scope(answer, owners)}
                 state.accepted_answers = [r for r in old_refs if r["answer_id"] != reference["answer_id"]] + [reference]
                 state_path = state.save()
                 if encode(json.loads(state_path.read_bytes())) != encode(state.to_dict()):

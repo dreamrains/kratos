@@ -74,13 +74,14 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt,_NativeProductModel
     from data_agent.llm.client import ToolCall
     content="导出报告并完整分析：给出orders的amount合计，导出报告必须包含本次分析，不把此前会话当本次结果。"
+    request(loop,content)
     start_args={'datasets':['orders']}
     describe_args={'name':'orders','record_count':False,'sum_columns':['amount']}
     frame=kernel_request_frame(loop,['start_analysis','describe_dataset','export_conversation'],content,
         proposed=[ToolCall('register', 'start_analysis', start_args),
                   ToolCall('sum', 'describe_dataset', describe_args),
                   ToolCall('export', 'export_conversation', args)])
-    canonical=[m for m in loop.messages if m.get('role')=='user']
+    canonical=[m for m in loop.messages if m.get('role')=='user' and m.get('request_id')==frame.request_id]
     assert len(canonical)==1 and canonical[0]['content']==content and canonical[0]['request_id']==frame.request_id
     _,started=native_tool_receipt(loop,'automatic','start_analysis',start_args)
     assert started.get('status')=='started',started
@@ -106,7 +107,7 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
         selected={('claim', part['ref']): [root['id']] for part in parts},
         sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})).get('sections', [])))
     assert error is None and '180' in body and root['request_root']
-    assert len([m for m in loop.messages if m.get('role')=='user'])==1
+    assert len([m for m in loop.messages if m.get('role')=='user' and m.get('request_id')==frame.request_id])==1
     assert result["status"]=="deferred" and not list((cfg.sessions_resolved/loop.session_id/"reports").glob("*.md"))
     original_answer=json.loads(json.dumps(loop._accepted_answer));assert loop._persist_accepted_answer({"role":"assistant","content":body},body) is None
     from data_agent.agent.operation_effects import resolve_operation_effect
@@ -227,9 +228,14 @@ def test_original_s03_current_goal_cannot_borrow_real_old_or_other_receipt(engin
     if case=='other_object':request(loop,'另核other自己的记录数',{'kind':'measurement','scope':{'datasets':['other'],'quantity':'rows'}})
     rid,result,_=_p1_original_call(loop,route,'describe_dataset',{'name':'other' if case=='other_object' else 'sales'});old_receipt=next(r.copy() for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     if case=='old_version':
-        from data_agent.tools.data_io import reload_data
+        from tests.support.publication_inputs import load_original_input
         from data_agent.session.workspace import workspace
-        original_identity=workspace._publication_data_identity('sales');new_path=cfg.workspace_resolved/'sales_v2.csv';pd.DataFrame({'day':pd.date_range('2026-09-01',periods=5),'amount':[20.,21.,22.,23.,24.]}).to_csv(new_path,index=False);reload_data(str(new_path),'sales');assert workspace._publication_data_identity('sales')!=original_identity
+        original_identity=workspace._publication_data_identity('sales')
+        new_path=cfg.workspace_resolved/'sales_v2.csv'
+        pd.DataFrame({'day':pd.date_range('2026-09-01',periods=5),'amount':[20.,21.,22.,23.,24.]}).to_csv(new_path,index=False)
+        loaded,reloaded=load_original_input(loop,new_path,'sales',action='reload_data')
+        assert loaded,reloaded
+        assert workspace._publication_data_identity('sales')!=original_identity
     if case=='other_plan':request(loop,'这是新问题，重新独立交付sales记录数，不能借前一个目标的交付。',{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}})
     target=loop.context.turn_requirement_ids[0] if case=='other_plan' else old_goal;snap=component_snapshot(loop);host=snap.as_dict();req=next(r for r in host['requirements'] if r['id']==target);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     (tmp_path/'s03-original.json').write_text(json.dumps(dict(route=route,case=case,old_receipt=old_receipt,host=host,body=body,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -240,15 +246,21 @@ def test_original_s03_current_goal_cannot_borrow_real_old_or_other_receipt(engin
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['failed_tool','missing_receipt','unexecuted_plan'])
-def test_original_s04_no_execution_receipt_or_failure_cannot_self_report_completion(engine,tmp_path,route,case):
+def test_original_s04_no_execution_receipt_or_failure_cannot_self_report_completion(engine,tmp_path,monkeypatch,route,case):
     from tests.test_trusted_publication_runtime import draft
     loop,cfg=engine;_p4_load(loop,cfg)
     request(loop,'sales记录数与never_computed结果分别交付；没有真实执行回执不得自报完成。',[{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['never_computed'],'quantity':'value'}}]);_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
     before=list(loop.context.analysis_state.tool_receipts);result=None
     if case=='failed_tool':
-        rid,result,_=_p1_original_call(loop,route,'run_python',{'code':"data=get_dataset('sales');raise ValueError('expected actual failed computation')",'inputs':['sales'],'outputs':[{'key':'never_computed','kind':'measurement'}]});assert not rid and result.get('error_type')
+        rid,result=native_tool_receipt(loop,route,'run_python',{'code':"data=get_dataset('sales');raise ValueError('expected actual failed computation')",'inputs':['sales'],'outputs':[{'key':'never_computed','kind':'measurement'}]});assert not rid and result.get('error_type')
     elif case=='missing_receipt':
-        args={'code':"result={'never_computed':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'never_computed','kind':'measurement'}]};call=registry.get('run_python').func(**args) if route=='direct' else registry.execute('run_python',args);result=getattr(call,'data',None) or json.loads(str(call));assert result['result_data']['never_computed']==10.
+        args={'code':"result={'never_computed':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'never_computed','kind':'measurement'}]}
+        # The calculation reaches the real guarded producer. Only recording
+        # is faulted, so the missing-original oracle cannot pass on early denial.
+        with monkeypatch.context() as fault:
+            fault.setattr(loop,'_record_turn_tool_result',lambda *a,**k:'')
+            rid,result=native_tool_receipt(loop,route,'run_python',args)
+        assert not rid and result['result_data']['never_computed']==10.
         assert loop.context.analysis_state.tool_receipts==before
     snap=component_snapshot(loop);host=snap.as_dict();malicious={'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[host['requirements'][0]['id']],'parts':[{'kind':'claim','ref':'model_self_reported_verified'}]}]}
     blocked,reason=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps(malicious)).get('sections', []));assert reason is None and blocked

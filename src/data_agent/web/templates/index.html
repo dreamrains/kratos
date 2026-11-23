@@ -565,6 +565,19 @@
               </div>
             </section>
 
+            <section class="trust-section" data-testid="workbench-reviewed-guidance"
+                     x-show="sessionSidePanelTab === 'current' && reviewedGuidance().length">
+              <h4 class="text-sm font-semibold text-stone-700 dark:text-stone-300">分析建议与条件行动</h4>
+              <p class="text-xs text-stone-500 mt-1">建议不代表已执行。</p>
+              <div class="space-y-2 mt-2">
+                <template x-for="suggestion in reviewedGuidance()"
+                          :key="suggestion.answer_id + ':' + suggestion.requirement_id + ':' + suggestion.part_id">
+                  <div class="workbench-item text-xs text-stone-700 dark:text-stone-300 whitespace-pre-wrap"
+                       x-text="suggestion.text"></div>
+                </template>
+              </div>
+            </section>
+
             <section class="trust-section" data-testid="workbench-pending-findings"
                      x-show="sessionSidePanelTab === 'current'">
               <details class="group">
