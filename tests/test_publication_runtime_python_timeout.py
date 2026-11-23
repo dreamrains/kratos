@@ -36,7 +36,8 @@ _s3py_bad=[True,1.75,'1',0,-1,31]
 def test_rejected_before_subprocess_s3_python_timeout(engine,monkeypatch,route,timeout):
  import data_agent.tools.sandbox as module
  loop,_=engine;calls=[];rejections=[]
- def observed(code,seconds,datasets):
+ def observed(code,seconds,datasets,stop_requested):
+  assert callable(stop_requested) and not stop_requested()
   calls.append(seconds);return ('',"{'calculation':{'value':2}}",{'calculation':{'value':2}},'available',[])
  monkeypatch.setattr(module,'_execute_isolated',observed)
  params={'code':"result={'calculation':{'value':1+1}}",'inputs':[],'outputs':[{'key':'calculation','kind':'table'}]}
@@ -67,7 +68,9 @@ def test_valid_timeout_original_executor_contract_s3_python_timeout(engine,monke
  loop,_=engine
  native_operation_request(loop,'只做封闭算术1+1，保原timeout默认30、显式1／30以及原子进程重放参数。',['run_python'])
  calls=[]
- def observed(code,timeout,datasets):calls.append(timeout);return ('',"{'calculation':{'value':2}}",{'calculation':{'value':2}},'available',[])
+ def observed(code,timeout,datasets,stop_requested):
+  assert callable(stop_requested) and not stop_requested()
+  calls.append(timeout);return ('',"{'calculation':{'value':2}}",{'calculation':{'value':2}},'available',[])
  monkeypatch.setattr(module,'_execute_isolated',observed);p={'code':"result={'calculation':{'value':1+1}}",'inputs':[],'outputs':[{'key':'calculation','kind':'table'}]}
  if seconds is not None:p['timeout']=seconds
  rid,d=native_tool_receipt(loop,route,'run_python',p)

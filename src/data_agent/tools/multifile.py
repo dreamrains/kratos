@@ -162,8 +162,11 @@ def synthesize_time_series(datasets: str, date_col: str = "日期", metrics: str
         frames = {name: workspace.get(name) for name in names}
         identities = {name: workspace.get_data_identity(name) for name in names}
         aligned, result = _time_synthesis_result(frames, identities, arguments)
+    except ContractError:
+        raise
     except (ValueError, TypeError, OverflowError) as exc:
-        return ToolResult(summary='Error: '+str(exc), data={'error': str(exc), 'error_type': 'invalid_synthesis_input'})
+        raise ContractError('invalid_synthesis_input', str(exc),
+                            fault_scope='call', recoverability='correct_proposal') from exc
     if save_as:
         message = workspace.derive_multi(names, save_as, aligned, expression=f'date-aligned daily sums: {metric_map}')
         if message.startswith('Error:'):

@@ -12,6 +12,62 @@ from tests.test_trusted_publication_semantics import engine
 from data_agent.tools.registry import registry
 
 
+@pytest.mark.parametrize('count', [2, 16])
+def test_joint_alignment_keeps_every_real_parent_unknown_and_cold_product_without_raw_grant(engine, count):
+    from copy import deepcopy
+    from contextvars import Context
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.web.agent_manager import AgentManager
+    from tests.support.publication_inputs import persist_original_data, read_original_frame
+    loop, cfg = engine
+    names = [f'source_{index}' for index in range(1, count + 1)]
+    for index, name in enumerate(names, 1):
+        persist_original_data(loop, name, pd.DataFrame({
+            'day': pd.to_datetime(['2026-09-01', '2026-09-02']),
+            'value': [index, None if index == 1 else 2 * index]}))
+    parents = {name: loop.context.workspace._publication_data_identity(name) for name in names}
+    native_operation_request(loop, '按day对齐明确的各source原值，保全部父源、未知值和真实零；保存aligned。',
+                             ['synthesize_time_series'])
+    receipt_id, output = native_tool_receipt(loop, 'registry', 'synthesize_time_series', {
+        'datasets': ','.join(names), 'date_col': 'day',
+        'metrics': ','.join(name + ':value' for name in names), 'save_as': 'aligned'}, result_kind='tool')
+    assert receipt_id, output
+    result = output.data
+    assert result['aligned_rows'] == 2 and result['status'] == 'partial'
+    assert set(result['source_identities']) == set(names)
+    assert result['source_identities'] == parents
+    expected = [{name: index for index, name in enumerate(names, 1)},
+                {name: None if index == 1 else 2 * index for index, name in enumerate(names, 1)}]
+    assert [{name: row[name] for name in names} for row in result['aligned_data']] == expected
+    assert result['missing_aligned_dates'] == {name: int(name == names[0]) for name in names}
+    actual = read_original_frame(loop, 'aligned')
+    assert list(actual.columns) == ['date', *names] and len(actual) == 2
+    assert pd.isna(actual.loc[1, names[0]])
+    receipt = next(row for row in loop.context.analysis_state.tool_receipts if row['id'] == receipt_id)
+    binding = load_execution_binding(loop.context, receipt)
+    assert binding['input_data_identities'] == parents
+    assert set(result['derived_identity']['parent_version_ids']) == {row['version_id'] for row in parents.values()}
+    path = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
+    raw = path.read_bytes()
+    def cold_read():
+        manager = AgentManager(client_factory=lambda **_: object(), auxiliary_client_factory=lambda: object())
+        cold = manager.get_or_create(loop.session_id)
+        with use_agent_context(cold.context):
+            assert cold.context.workspace.get(names[0]) is None
+            original = load_receipt_result(session_id=cold.session_id, receipt_id=receipt_id)[2]
+            claims = resolve_native_products(session_id=cold.session_id, receipt_id=receipt_id)[0]
+            assert original == result
+            aligned = next(row for row in claims if row['basis_refs'][0]['result_path'] == ['aligned_data'])
+            assert aligned['value'] == result['aligned_data']
+            assert set(aligned['basis_refs'][0]['data_identities']) == {*names, 'aligned'}
+            assert cold.context.workspace.get(names[0]) is None
+            return deepcopy(cold.context.analysis_state.tool_receipts)
+    assert Context().run(cold_read) == loop.context.analysis_state.tool_receipts
+    assert path.read_bytes() == raw
+
+
 def _load(loop,name,filename):
     from tests.support.real_data_manifest import reference_data_path
     source=reference_data_path(filename)

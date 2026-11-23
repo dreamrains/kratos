@@ -575,12 +575,13 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
         context=manager.get(sid).context
         from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
         with use_agent_context(context):
-            actual=context.workspace.get("ranked")
+            from tests.support.publication_inputs import read_original_frame
+            actual=read_original_frame(manager.get(sid), "ranked")
             assert actual["amount"].tolist()==[.423456789012345,.323456789012345]
             child_records=[{"id":"D","amount":.423456789012345},{"id":"C","amount":.323456789012345}]
             assert actual.to_dict("records")==child_records and context.workspace._publication_persisted_identity_matches("ranked",effect["object"]["identity"])
             if case=="save":assert values["records"]==child_records
-            with context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="synthesis",session_id=sid,allowed_datasets=frozenset())):
+            with context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="idle",session_id=sid,allowed_datasets=frozenset())):
                 stored=context.workspace._publication_top_n_result(args)
                 assert [r["amount"] for r in stored["records"]]==[.423456789012345,.323456789012345]
                 assert context.workspace.get("ranked") is None

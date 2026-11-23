@@ -163,10 +163,26 @@ def register_current_hypotheses(loop, candidates):
     "reader=pd.io.common.os; result={'value':reader.environ['PRIVATE_KEY']}",
     "writer=get_dataset('orders').to_html; writer('forbidden.html')",
     "reader=np.fromregex; reader('forbidden.txt','.*',float)",
+    "pd.ExcelWriter('forbidden.xlsx')",
+    "writer=pd.show_versions; writer(as_json='forbidden.json')",
+    "pd.io.sql.pandasSQL_builder('sqlite:///forbidden.sqlite')",
+    "np.ctypeslib.load_library('forbidden','.')",
+    "result={'value':'{0.__init__.__globals__}'.format(pd.DataFrame)}",
+    "template='{0.__init__.__globals__}'; result={'value':template.format(pd.DataFrame)}",
+    "get_dataset('orders').query('@pd.io.common.os.environ')",
+    "query=get_dataset('orders').query; query('amount > 10')",
+    "get_dataset('orders').style.env.from_string('uninspected template')",
 ])
-def test_program_proposal_rejection_preserves_original_owner_and_correction_budget(engine,route,code):
+def test_program_proposal_rejection_preserves_original_owner_and_correction_budget(engine,monkeypatch,route,code):
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
+    from data_agent.tools import sandbox
     loop,_=engine;seed(loop)
+    spawned = []
+    execute = sandbox._execute_isolated
+    def observe(*args, **kwargs):
+        spawned.append(True)
+        return execute(*args, **kwargs)
+    monkeypatch.setattr(sandbox, '_execute_isolated', observe)
     kernel_request_frame(loop,['start_analysis','run_python','describe_dataset'],'报告当前orders的amount原合计；非法程序不执行，不扩大原义务。')
     _,started=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
     assert started['status']=='started'
@@ -175,12 +191,64 @@ def test_program_proposal_rejection_preserves_original_owner_and_correction_budg
     assert not rid and error['error_type']=='sandbox_violation'
     assert (error['phase'],error['fault_scope'],error['recoverability'],error['path'])==('admission','call','correct_proposal',['code'])
     assert not any(r['tool_name']=='run_python' for r in loop.context.analysis_state.tool_receipts)
+    assert not spawned, 'Rejected code must never enter the actual subprocess owner'
     rid,data=native_tool_receipt(loop,route,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
     assert rid and next(c for c in data['field_statistics'] if c['name']=='amount')['stats']['sum']==180.,data
     assert len(loop.context.analysis_state.answer_requirements)==1 and loop.context.analysis_state.active_business_requirement_id==root
     if route=='automatic':
         assert loop.context.turn_state.tool_calls==3 and list(loop.context.turn_state.repeated_errors.values())==[1]
         assert any(m.get('tool_issue',{}).get('code')=='sandbox_violation' for m in loop.messages)
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+def test_python_literal_format_and_closed_query_keep_real_values_and_original_replay(engine, route):
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop, _ = engine
+    seed(loop)
+    native_operation_request(loop, '读取orders并筛选amount大于10；保留真实计数和封闭数值格式化原结果。', ['run_python'])
+    code = ("data=get_dataset('orders').query('amount > 10')\n"
+            "result={'values':{'rows':int(len(data)),'sum':int(data['amount'].sum()),"
+            "'formatted':'{:.2f}'.format(2.5),'nested':'{value:{width}.1f}'.format(value=2.5,width=4)}}")
+    receipt_id, result = native_tool_receipt(loop, route, 'run_python', {
+        'code': code, 'inputs': ['orders'], 'outputs': [{'key': 'values', 'kind': 'table'}]})
+    assert receipt_id, result
+    assert result['result_data'] == {'values': {'rows': 6, 'sum': 120, 'formatted': '2.50', 'nested': ' 2.5'}}
+    assert result['dataset_reads'] == ['orders'] and result['replay']['code'] == code
+    original = load_receipt_result(session_id=loop.session_id, receipt_id=receipt_id)[2]
+    assert original == result and original['execution_label'] == 'exploratory_sandbox'
+
+
+@pytest.mark.parametrize('batched', [False, True])
+def test_joint_source_input_failure_preserves_the_independent_real_result(engine, monkeypatch, batched):
+    from tests.support.publication_inputs import persist_original_data
+    from data_agent.tools import multifile
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop, _ = engine
+    persist_original_data(loop, 'unusable', pd.DataFrame({
+        'day': pd.date_range('2026-09-01', periods=2), 'amount': [float('inf'), float('inf')]}))
+    seed(loop)
+    reached = []
+    calculate = multifile._time_synthesis_result
+    def observe(frames, identities, arguments):
+        reached.append({'parents': set(frames), 'bad_values': frames['unusable']['amount'].tolist()})
+        return calculate(frames, identities, arguments)
+    monkeypatch.setattr(multifile, '_time_synthesis_result', observe)
+    model, result = run(loop, '将orders和unusable按day独立原值对齐；同时报告orders全表记录数。缺失联合结果不能取消独立计数。', [
+        ('synthesize_time_series', {'datasets': 'orders,unusable', 'date_col': 'day',
+                                    'metrics': 'orders:amount,unusable:amount'}),
+        ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}),
+    ], partial=True, batch_actions=batched)
+    assert len(reached) == 1 and reached[0]['parents'] == {'orders', 'unusable'}, result
+    assert reached[0]['bad_values'] == [float('inf'), float('inf')]
+    state = loop.context.analysis_state
+    assert [row['tool_name'] for row in state.tool_receipts] == ['describe_dataset']
+    assert any(row.get('tool_issue', {}).get('code') == 'invalid_synthesis_input' for row in loop.messages)
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert any(row['value'] == 12 and row['target'].get('statistic') == 'rows'
+               for row in answer['source_snapshot']['claims'])
+    assert all(row['status'] != 'answered' for row in answer['requirement_outcomes'])
+    assert len(model.authorization_requests) == len(model.audit_requests) == 1
 
 
 @pytest.mark.parametrize('fmt',['markdown','html'])

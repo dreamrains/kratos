@@ -851,7 +851,7 @@ def test_current_phase_offers_no_raw_contract_but_retains_explicit_resume(engine
     from data_agent.tools import analysis_flow, eda, sandbox
     names = ['describe_dataset', 'preview_data', 'compare_periods', 'continue_analysis', 'run_python']
     tools = [registry.get(n).to_llm_schema() for n in names]
-    projected = tools_for_scope(tools, WorkspaceScopeSnapshot(phase='synthesis'), registry)
+    projected = tools_for_scope(tools, WorkspaceScopeSnapshot(phase='idle'), registry)
     assert {d['name'] for d in projected} == {'continue_analysis', 'run_python'}
     assert next(d for d in projected if d['name']=='run_python')['parameters']['properties']['inputs']['maxItems'] == 0
     assert tools_for_scope(tools, WorkspaceScopeSnapshot(phase='execution'), registry) == tools

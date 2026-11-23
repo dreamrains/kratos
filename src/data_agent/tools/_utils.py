@@ -140,6 +140,9 @@ _SANDBOX_IO_ATTRS = frozenset({
     "get_handle", "urlopen", "urlretrieve", "load_library", "Path", "PurePath",
     "read_bytes", "read_text", "write_bytes", "write_text", "fromregex", "recfromcsv", "recfromtxt",
     "dump", "to_html", "to_latex", "to_markdown", "to_string", "to_stata", "to_xml",
+    "ExcelWriter", "StataWriter", "show_versions", "show_config", "show_runtime",
+    "io", "ctypeslib", "cffi", "f2py", "distutils", "testing", "_testing", "test",
+    "open_memmap", "read_config", "pickle_compat", "loads", "style",
 })
 
 
@@ -153,6 +156,7 @@ def validate_python_code(code: str) -> str | None:
     except SyntaxError:
         return None  # 语法错误交给执行阶段处理
 
+    parents = {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     for node in ast.walk(tree):
         # 检查 import
         if isinstance(node, ast.Import):
@@ -176,6 +180,33 @@ def validate_python_code(code: str) -> str | None:
         # Referencing an unsafe method/module admits aliasing before a later
         # plain-name call. Apply the original policy to the access itself.
         if isinstance(node, ast.Attribute):
+            if node.attr == 'query':
+                # pandas query embeds another evaluator. Reuse the actual
+                # native filter expression owner; aliases/dynamic strings
+                # cannot hide an uninspected program inside the outer AST.
+                call = parents.get(id(node))
+                expr = (call.args[0] if isinstance(call, ast.Call) and call.func is node and call.args
+                        else next((item.value for item in call.keywords if item.arg == 'expr'), None)
+                        if isinstance(call, ast.Call) and call.func is node else None)
+                if (not isinstance(expr, ast.Constant) or not isinstance(expr.value, str)
+                        or validate_pandas_expr(expr.value)):
+                    return 'query 只允许直接提供已核的封闭列算术／比较表达式'
+            if node.attr in {'format', 'format_map'}:
+                # str.format traverses attributes named inside its text, which
+                # otherwise bypasses the original no-reflection policy.
+                if not isinstance(node.value, ast.Constant) or not isinstance(node.value.value, str):
+                    return '格式字符串须为不含属性／索引查找的字面文本'
+                from string import Formatter
+                pending = [node.value.value]
+                try:
+                    while pending:
+                        for _, field, spec, _ in Formatter().parse(pending.pop()):
+                            if field is not None and field and not re.fullmatch(r'\w+', field):
+                                return '格式字段不能访问对象属性或索引'
+                            if spec:
+                                pending.append(spec)
+                except ValueError:
+                    return '格式字符串无效'
             if node.attr in _SANDBOX_IO_ATTRS:
                 return f"不允许文件或网络 I/O: .{node.attr}"
             if (node.attr in _DANGEROUS_IMPORTS | _DANGEROUS_CALLS | _DANGEROUS_ATTRS

@@ -492,12 +492,12 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
     _save_native_case_observation(tmp_path,loop,"segmentation-published-saved",answer=accepted,message=saved,display_profiles=display_profiles)
 
 
-def test_segmentation_storage_validation_in_synthesis_does_not_expose_frame(engine):
+def test_segmentation_storage_validation_without_raw_grant_does_not_expose_frame(engine):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[1.,2.,10.,11.]}))
     rid,r=execute(loop,"segmentation_analysis",{"name":"orders","features":"x","n_clusters":2})
-    boundary=WorkspaceScopeSnapshot(phase="synthesis",session_id=loop.session_id,allowed_datasets=frozenset())
+    boundary=WorkspaceScopeSnapshot(phase="idle",session_id=loop.session_id,allowed_datasets=frozenset())
     with loop.context.bind_workspace_scope(boundary):
         assert loop.context.workspace.get("orders") is None
         claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
