@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Original non-M05 capabilities through the actual public native entry.
 
 Existing algorithm/source/permission suites remain the numerical oracle. These
@@ -57,8 +58,7 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
         'group':[i%2 for i in range(60)],'user_id':range(60),
         'treatment':[(i//2)%2 for i in range(60)],'post':[i%2 for i in range(60)],
         'stage':['A','B','C']*20,'volume':[3,2,1]*20})
-    loop.context.workspace.add('orders',frame)
-    loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'orders',frame)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=frame,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     args=arguments if tool=='create_chart' else dict(name='orders',**arguments)

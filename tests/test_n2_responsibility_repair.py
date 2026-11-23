@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
 from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -630,8 +631,7 @@ def test_capacity_fallback_keeps_actual_effect_values_when_claim_sharing_is_unav
     from data_agent.agent.publication.snapshots import snapshot_for_turn
     loop,cfg=engine
     frame=pd.DataFrame({'segment':[f'segment_{i}' for i in range(150)],'amount':range(150)})
-    loop.context.workspace.add('orders',frame)
-    loop.context.workspace.persist_dataset(loop.session_id,'orders')
+    persist_original_data(loop,'orders',frame)
     seed(loop)
     args={'code':"result={'groups':get_dataset('orders').to_dict('records')}",
           'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]}

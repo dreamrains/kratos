@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Request display and local settlement through the normal loop and saved AA.
 
 Fixed authors establish host boundaries; natural semantic acceptance is separate.
@@ -119,7 +120,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
         frame['control'] = [1, 2]
     if fault=='outside_window':
         frame['plot_day']=pd.to_datetime(['2026-09-01','2026-09-03'])
-    loop.context.workspace.add('orders',frame)
+    persist_original_data(loop,'orders',frame)
     seed(loop)
     args={'name':'orders','date_col':'day','metrics':'amount',
           'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
@@ -196,7 +197,7 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
     if constant:
         frame = loop.context.workspace.get('orders').copy()
         frame['amount'] = 15
-        loop.context.workspace.add('orders', frame)
+        persist_original_data(loop,'orders',frame)
     seed(loop)
     class SpreadReview(RemainingReview):
         def chat(self, messages, system='', **kwargs):
@@ -454,7 +455,7 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
     loop, _ = engine
     data = loop.context.workspace.get('orders').copy()
     data['cost'] = range(1, len(data)+1)
-    loop.context.workspace.add('orders', data)
+    persist_original_data(loop,'orders',data)
     seed(loop)
     original = '只报告orders的amount合计和cost均值。'
     pairs = {('amount', 'sum'), ('cost', 'mean')}

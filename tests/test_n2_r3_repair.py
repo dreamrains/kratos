@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Independent grade/continuation boundaries and sealed-feedback local replays.
 
 Fixed semantic decisions prove dispatch/consumption, never natural detection.
@@ -49,10 +50,8 @@ def chart_actions(purpose):
 
 def two_days(loop):
     import pandas as pd
-    loop.context.workspace.add('orders',pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-02']),
+    persist_original_data(loop,'orders',pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-02']),
                                                     'amount':[10.,11.]}))
-    loop.context.workspace.persist_dataset(loop.session_id,'orders')
-    loop.context.workspace.save_meta(loop.session_id)
     from tests.test_native_business_contracts import seed
     seed(loop)
 
@@ -129,8 +128,7 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
     denominator=float(((x-x.mean())**2).sum());slope=float(((x-x.mean())*(y-y.mean())).sum()/denominator)
     assert denominator==143. and slope==0. and float(y.mean())==10.
     loop,_=engine
-    loop.context.workspace.add('orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':y}))
-    loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':y}))
     good='描述性计算与统计推断的前提应分别核对；序列未变化并不排除描述性趋势计算。本次未执行趋势模型，不能宣称已完成趋势推断或外推验证。'
     main=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})],
         lambda r:r.get('target',{}).get('statistic') in {'rows','sum'},[{'purpose':'conditional_action','text':'当前常数序列不适用任何趋势方法。'}])

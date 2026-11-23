@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Authored field-risk oracles, using actual producer originals and admission.
 
 The expected dependencies below are fixed from public method semantics before
@@ -39,9 +40,7 @@ def _source(loop):
         'amount': [10] * 6 + [20] * 6, 'Amount': list(range(101, 113)),
         'profit': list(range(1, 13)), 'group': ['A', 'B'] * 6,
         'user_id': list(range(12))})
-    loop.context.workspace.add('field_source', frame)
-    loop.context.workspace.persist_dataset(loop.session_id, 'field_source')
-    loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'field_source',frame)
     return frame
 
 
