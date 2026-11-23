@@ -15,27 +15,19 @@ def _save_native_case_observation(tmp_path,loop,name,**observations):
 
 def _s1_register(loop, content, specs):
     # Unit method setup with independently authored obligations on a real root.
-    from data_agent.session.history import save_session,load_canonical_history
-    from data_agent.agent.request_context import ensure_request_root
-    from tests.support.publication_runtime import declare_review_original
+    from tests.support.publication_runtime import declare_review_original,native_operation_request
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.tools.registry import registry
     # Persist only the previously explicit component read scope before reset.
     if loop.context.workspace_scope and loop.context.workspace_scope.phase=='execution':
         for name in loop.context.workspace.list_datasets():loop.context.workspace.persist_dataset(loop.session_id,name)
         loop.context.workspace.save_meta(loop.session_id)
-    loop._reset_turn_tracking()
+    root=native_operation_request(loop,content,[])
     state=loop.context.analysis_state
-    request_id='s1_original_'+str(len(loop.messages))
-    loop.messages.append({"role":"user","content":content,"request_id":request_id})
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
-    loop._last_jsonl_idx=len(loop.messages)
     datasets=sorted({n for s in specs for n in s.get("scope",{}).get("datasets",[])})
     purposes=list(dict.fromkeys(s['kind'] for s in specs if s['kind'] in {'knowledge','interpretation','limitation','conditional_action'}))
-    root=ensure_request_root(loop)
     root['purposes']=purposes
     ids=[root['id']]
-    declare_review_original(loop,original=content)
+    declare_review_original(loop,original=content,proposals=specs)
     from tests.support.publication_inputs import read_original_frame
     for dataset in datasets:
         _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=read_original_frame(loop,dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")

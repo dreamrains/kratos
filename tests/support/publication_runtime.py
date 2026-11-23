@@ -321,7 +321,17 @@ def native_terminal_draft(loop, *, product_refs=(), extra_slots=(), content=()):
 
 def draft(snapshot):
     host=snapshot.as_dict()
-    return encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]}],"issues":[]})
+    requirements=[r for r in host['requirements'] if not r['withdrawn']]
+    # This fixed author selects the original fixture's explicit duties, not
+    # every produced value. Semantic root duties stay unadjudicated until the
+    # actual one review; they are not host-mandatory claim_ids.
+    selected={ref for r in requirements for key in ('claim_ids','artifact_ids','effect_ids') for ref in r.get(key,[])}
+    selected.update(ref for r in requirements for origin in r.get('obligation_origins',[]) for ref in origin.get('products',[]))
+    parts=[{'kind':kind,'ref':item['id']} for key,kind in
+        (('claims','claim'),('artifacts','artifact'),('effects','effect'))
+        for item in host.get(key,[]) if item['id'] in selected]
+    return encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{
+        'requirement_ids':[r['id'] for r in requirements],'parts':parts}],'issues':[]})
 
 
 class AppClient:

@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import read_original_frame
 """Native business admission across the actual model, domain and receipt boundary."""
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_inputs import persist_original_data,verified_dispatch_original
@@ -47,7 +48,6 @@ def test_wrong_m05_original_cannot_authorize_a_second_answer(engine,streaming):
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     loop.context.workspace.save_meta(loop.session_id)
-    from tests.support.publication_inputs import read_original_frame
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     # Wrong history selector is the only changed author input. The permission
@@ -215,7 +215,7 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     loop.context.workspace.save_meta(loop.session_id)
     from data_agent.tools.data_io import _record_trust_workflow
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     original = '请先计算当前记录数和amount总额，说明证据限制。'
     transport = M05Transport(fault=fault, original_calculation=original)
     loop.client = LLMClient(model_id='private/native-offline', max_tokens=65536, transport=transport, request_policy=ONE_SHOT)
@@ -336,7 +336,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
         'x':range(1,31),'amount':range(1,31)}))
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[])
     loop.client=model;loop.auxiliary_llm_client=model
     text='请列出当前会话可见数据；找不到 missing_orders 时只说明缺口。' if tool=='list_data' else '请实际计算当前orders的'+tool+'完整结果，保留方法边界。'
@@ -401,7 +401,7 @@ def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='计算orders中amount的原分布。')
@@ -423,7 +423,7 @@ def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     originals=[]
     for turn in range(13):
         model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
@@ -448,7 +448,7 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     loop,_=engine
     state=loop.context.analysis_state
     _record_trust_workflow(session_id=loop.session_id,state=state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
     with monkeypatch.context() as fault:

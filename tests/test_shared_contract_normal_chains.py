@@ -422,9 +422,8 @@ def _receipt_originals(loop, cfg, sources, expected_calls):
         detail = json.loads(raw)
         assert receipt["request_requirement_id"] in receipt["requirement_ids"]
         if name in {"describe_dataset", "compare_periods", "derive_field"}:
-            from data_agent.agent.publication.facts import load_execution_binding
-            dispatch=load_execution_binding(loop.context, receipt)
-            assert dispatch['method']==name and dispatch['arguments']==arguments
+            from tests.support.publication_inputs import verified_dispatch_original
+            dispatch, _ = verified_dispatch_original(loop, receipt)
             assert dispatch['execution_authorization_ref']==receipt['execution_authorization_ref']
             assert dispatch['input_data_identities'] and receipt['data_identities']
         observed = {"receipt": deepcopy(receipt), "detail": detail}
