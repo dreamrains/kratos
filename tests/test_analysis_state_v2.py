@@ -29,7 +29,7 @@ def test_data_pool_and_bundle_round_trip():
         "version": 1,
         "relationship_status": "linked",
     })
-    state.add_file_relationship({
+    state.file_relationships.append({
         "relationship_id": "rel_orders",
         "file_ids": ["file_orders"],
         "status": "linked",
@@ -43,7 +43,7 @@ def test_data_pool_and_bundle_round_trip():
     assert restored.dataset_bundles[0]["bundle_id"] == "bundle_orders_v1"
     assert restored.active_bundle_id == bundle["bundle_id"]
     assert restored.active_bundle()["bundle_id"] == "bundle_orders_v1"
-    assert restored.active_scope["active_dataset"] == "orders"
+    assert restored.active_scope["active_dataset"] == ""
     assert restored.file_relationships[0]["status"] == "linked"
 
 
@@ -65,13 +65,6 @@ def test_bundle_helpers_upsert_by_stable_ids():
         "file_ids": ["file_orders"],
     })
     state.set_active_bundle({"id": "artifact_bundle_new", "bundle_id": "bundle_orders", "version": 2})
-    state.add_file_relationship({
-        "id": "artifact_rel_old",
-        "relationship_id": "rel_orders",
-        "status": "possibly_linked",
-        "evidence": ["same user_id"],
-    })
-    state.add_file_relationship({"id": "artifact_rel_new", "relationship_id": "rel_orders", "status": "linked"})
 
     assert len(state.data_pool) == 1
     assert state.data_pool[0]["id"] == "file_orders"
@@ -82,32 +75,19 @@ def test_bundle_helpers_upsert_by_stable_ids():
     assert state.dataset_bundles[0]["id"] == "bundle_orders"
     assert state.dataset_bundles[0]["version"] == 2
     assert state.dataset_bundles[0]["file_ids"] == ["file_orders"]
-    assert len(state.file_relationships) == 1
-    assert state.file_relationships[0]["id"] == "rel_orders"
-    assert state.file_relationships[0]["status"] == "linked"
-    assert state.file_relationships[0]["evidence"] == ["same user_id"]
 
 
-def test_set_active_bundle_records_bundle_ref_without_polluting_dataset_contracts():
-    state = AnalysisSessionState(session_id="bundle_state")
-
-    state.set_active_bundle({
-        "bundle_id": "bundle_orders",
-        "dataset_names": ["orders"],
-    })
-
-    related = state.active_scope["related_ref_ids"]
-    assert related["dataset_bundles"] == ["bundle_orders"]
-    assert "dataset_contracts" not in related
-    assert state.active_scope["active_dataset"] == "orders"
-
-    state.set_active_route("trend", goal="analyze trend", dataset="orders")
-    state.set_active_bundle({"bundle_id": "bundle_unscoped"})
-
-    assert state.active_scope["active_dataset"] == ""
-    assert state.active_scope["active_route"] == ""
-    assert state.active_scope["active_goal"] == ""
-    assert state.active_scope["active_mode"] == "data_loaded"
+def test_active_inventory_preserves_independently_selected_source_and_goal():
+    state=AnalysisSessionState(session_id='bundle_state')
+    state.set_active_bundle({'bundle_id':'bundle_orders','dataset_names':['orders']})
+    related=state.active_scope['related_ref_ids']
+    assert related['dataset_bundles']==['bundle_orders'] and 'dataset_contracts' not in related
+    assert state.active_scope['active_dataset']==''
+    state.set_active_route('trend',goal='analyze trend',dataset='orders')
+    before={k:state.active_scope[k] for k in ['active_dataset','active_route','active_goal','active_mode']}
+    state.set_active_bundle({'bundle_id':'bundle_unscoped'})
+    assert {k:state.active_scope[k] for k in before}==before
+    assert before=={'active_dataset':'orders','active_route':'trend','active_goal':'analyze trend','active_mode':'analysis'}
 
 
 class TestAnalysisSessionState:
@@ -494,7 +474,7 @@ class TestConfirmations:
             "dataset_names": ["orders_old"],
             "version": 1,
         })
-        state.add_file_relationship({
+        state.file_relationships.append({
             "relationship_id": "rel_orders",
             "file_ids": ["file_old", "file_new"],
             "status": "possibly_linked",

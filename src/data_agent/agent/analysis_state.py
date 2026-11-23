@@ -244,51 +244,7 @@ class AnalysisSessionState:
     def touch(self) -> None:
         self.updated_at = _now()
 
-    def check_regression_triggers(self, tool_name: str, tool_result: str) -> str | None:
-        """Check if a tool result signals need to regress to an earlier stage.
 
-        Returns a regression message if regression occurred, None otherwise.
-        """
-        result_lower = (tool_result or "").lower()
-        old_stage = self.stage
-
-        # Data quality blocks → regress to scope
-        if tool_name in ("detect_data_quality", "quick_profile"):
-            if '"severity": "block"' in result_lower or '"severity":"block"' in result_lower:
-                if self.stage in ("plan", "execute"):
-                    self.stage = "scope"
-                    self._record_regression(old_stage, "scope", "数据质量问题严重，需要重新定义分析范围", tool_name)
-                    return "数据质量问题严重，需要重新定义分析范围"
-            if "缺失率" in result_lower and ("80%" in result_lower or "90%" in result_lower):
-                if self.stage in ("plan", "execute"):
-                    self.stage = "scope"
-                    self._record_regression(old_stage, "scope", "关键列缺失率过高，需要确认数据可用性", tool_name)
-                    return "关键列缺失率过高，需要确认数据可用性"
-
-        # Insufficient data for chosen method → regress to plan
-        if any(kw in result_lower for kw in ("insufficient", "数据点太少", "not enough data", "样本不足")):
-            if self.stage == "execute":
-                self.stage = "plan"
-                self._record_regression(old_stage, "plan", "数据不支持当前分析方法，需要调整分析计划", tool_name)
-                return "数据不支持当前分析方法，需要调整分析计划"
-
-        # Analysis result contradicts assumptions → regress to plan
-        if tool_name in ("analyze_time_series", "correlation_analysis", "compare_periods"):
-            if '"error"' in result_lower and self.stage == "execute":
-                self.stage = "plan"
-                self._record_regression(old_stage, "plan", "分析工具执行失败，需要重新规划分析方法", tool_name)
-                return "分析工具执行失败，需要重新规划分析方法"
-
-        return None
-
-    def _record_regression(self, from_stage: str, to_stage: str, reason: str, trigger_tool: str) -> None:
-        self.regression_history.append({
-            "from_stage": from_stage,
-            "to_stage": to_stage,
-            "reason": reason,
-            "trigger_tool": trigger_tool,
-            "timestamp": _now(),
-        })
 
     def save(self, *, touch: bool = True) -> Path:
         if touch:
@@ -508,18 +464,9 @@ class AnalysisSessionState:
         bundle_id = str(item.get("bundle_id") or item.get("id") or "")
         item["bundle_id"] = bundle_id
         self.active_bundle_id = bundle_id
-        datasets = item.get("dataset_names") if isinstance(item.get("dataset_names"), list) else []
-        if datasets:
-            self.set_active_dataset(str(datasets[0]))
-            self._add_active_ref("dataset_bundles", bundle_id)
-        else:
-            self.active_scope = _normalize_active_scope(self.active_scope)
-            self.active_scope["active_dataset"] = ""
-            self.active_scope["active_route"] = ""
-            self.active_scope["active_goal"] = ""
-            self.active_scope["active_mode"] = "data_loaded"
-            self.active_scope["updated_at"] = _now()
-            self._add_active_ref("dataset_bundles", bundle_id)
+        # Inventory membership is metadata, never a source selector. Current
+        # business/source owners retain their independently established scope.
+        self._add_active_ref('dataset_bundles',bundle_id)
         return item
 
     def active_bundle(self) -> dict[str, Any] | None:
@@ -528,8 +475,6 @@ class AnalysisSessionState:
                 return bundle
         return None
 
-    def add_file_relationship(self, relationship: dict[str, Any]) -> dict[str, Any]:
-        return self._upsert_ref_by_key(self.file_relationships, relationship, "relationship_id")
 
     def add_route_proposal_ref(self, ref: dict[str, Any]) -> dict[str, Any]:
         return self._upsert_ref(self.route_proposals, ref)

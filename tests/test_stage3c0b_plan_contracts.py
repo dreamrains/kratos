@@ -10,6 +10,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import native_operation_request,native_tool_receipt
 from tests.support.plan_inputs import declare_goal_deliveries
 from tests.support.component_drafts import component_snapshot
+from tests.support.publication_inputs import persist_original_data
 
 
 def test_all_six_original_chart_deliveries_survive_without_any_result(engine):
@@ -90,9 +91,7 @@ def test_explicit_bounded_program_inputs_bind_every_actual_source(engine,count):
     loop,_=engine
     names=['source_'+str(i) for i in range(count)]
     for i,name in enumerate(names):
-        loop.context.workspace.add(name,pd.DataFrame({'value':[i]}))
-        loop.context.workspace.persist_dataset(loop.session_id,name)
-    loop.context.workspace.save_meta(loop.session_id)
+        persist_original_data(loop,name,pd.DataFrame({'value':[i]}))
     expected={name:1 for name in names}
     identities={name:loop.context.workspace._publication_data_identity(name) for name in names}
     author=authorize_program(loop,names)
@@ -111,7 +110,7 @@ def test_explicit_bounded_program_inputs_bind_every_actual_source(engine,count):
 @pytest.mark.parametrize('fault',['too_many','duplicate','hidden_reader'])
 def test_program_rejects_unbounded_duplicate_and_hidden_inputs_at_actual_contract(engine,fault):
     loop,_=engine
-    loop.context.workspace.add('secret',pd.DataFrame({'token':[9876]}))
+    persist_original_data(loop,'secret',pd.DataFrame({'token':[9876]}))
     author=authorize_program(loop,['orders'])
     args={'code':"result={'rows':int(len(get_dataset('orders')))}",'inputs':['orders'],
         'outputs':[{'key':'rows','kind':'measurement'}]}

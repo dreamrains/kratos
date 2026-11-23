@@ -601,12 +601,6 @@ def _hydrate_current_trust_ref(item, *, metadata_selection=None):
     except (ValueError, OSError, KeyError, TypeError, PermissionError, UnicodeError):
         return unavailable("Original artifact cannot be verified in the current permission scope.")
 
-def unassessed_trust_records(state, *, metadata_selection=None):
-    active = getattr(state, "active_scope", {}).get("active_dataset", "")
-    return [r for name in ("dataset_contracts", "route_proposals", "cleaning_logs")
-        for r in hydrate_refs(getattr(state, name, []) or [], trust_records=True,metadata_selection=metadata_selection)
-        if (not active or _trust_record_concerns(r, {active}))
-        and r.get("trust_resolution", {}).get("status") == "unassessed"]
 
 def trust_delivery_gap(state, delivery, *, read_proof=None, metadata_selection=None):
     """Read-only delivery projection; no state, migration, or extra ledger."""

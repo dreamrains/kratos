@@ -105,7 +105,7 @@ def kernel_response(loop, calls):
     with bind_request_frame(frame):
         return Response(tool_calls=calls)
 
-def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None):
+def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None,before_execute=None):
     """Cross-interface kernel fixture with real admission, never a fixture plan."""
     import json
     from data_agent.llm.client import ToolCall
@@ -117,6 +117,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
     frame=kernel_request_frame(loop,[name], proposed=[call])
     before={r['id'] for r in loop.context.analysis_state.tool_receipts}
     if route=='automatic':
+        if before_execute is not None:raise ValueError('Use the explicit direct/registry entry observer for component transactions')
         loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
             'function':{'name':name,'arguments':json.dumps(arguments,ensure_ascii=False)}}]})
         events=loop._invoke_tool(call,0,frame)
@@ -161,6 +162,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             binding=operation_effects.seal_execution_binding(loop,binding)
             frame.accept_admission(loop, binding)
             with bind_turn_owner(loop,frame):
+                if before_execute is not None:before_execute()
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
             from data_agent.tools.registry import ToolResult
             result=ToolResult.from_str(result) if isinstance(result,str) else result

@@ -1,358 +1,21 @@
+"""Actual source inventory and explicit user scope; automatic relationships retired."""
+from copy import deepcopy
+from functools import wraps
+import hashlib
+import json
+
 import pandas as pd
+import pytest
 
-from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.data_bundle import (
-    classify_file_relationship,
-    compact_bundle_summary,
-    stable_file_id,
-)
+from data_agent.agent.data_bundle import stable_file_id
 from data_agent.tools import data_io
-
-
-def test_related_files_link_on_shared_strong_id_and_theme_time_overlap():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": "coupon_orders_april.xlsx",
-            "dataset": "coupon_orders",
-            "key_fields": ["user_id"],
-            "time_fields": ["paid_at"],
-            "time_range": {"start": "2026-04-01", "end": "2026-05-01"},
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "flow",
-            "filename": "coupon_user_flow_april.xlsx",
-            "dataset": "coupon_flow",
-            "key_fields": ["user_id"],
-            "time_fields": ["paid_at"],
-            "time_range": {"start": "2026-04-10", "end": "2026-05-10"},
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "linked"
-    assert result["confidence"] in {"medium", "high"}
-    assert result["requires_confirmation"] is False
-    assert "user_id" in " ".join(result["evidence"])
-
-
-def test_ambiguous_generic_id_returns_possible_relationship_and_requires_confirmation():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["id"]}]
-    new_files = [{"file_id": "coupon", "filename": "coupon_details.xlsx", "key_fields": ["id"]}]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-    assert result["confirmation_type"] == "file_relationship_confirmation"
-
-
-def test_independent_files_require_file_exclusion_confirmation():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["order_id"]}]
-    new_files = [{"file_id": "game", "filename": "game_retention.xlsx", "key_fields": ["device_id"]}]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "independent"
-    assert result["requires_confirmation"] is True
-    assert result["confirmation_type"] == "file_exclusion_confirmation"
-
-
-def test_latest_only_user_request_returns_user_scoped_latest_only():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["user_id"]}]
-    new_files = [{"file_id": "latest", "filename": "latest.xlsx", "key_fields": ["id"]}]
-
-    result = classify_file_relationship(
-        new_files,
-        existing,
-        user_input="only analyze the latest uploaded file",
-    )
-
-    assert result["status"] == "user_scoped_latest_only"
-    assert result["requires_confirmation"] is False
-    assert result["relationship_mode"] == "user_scoped_latest_only"
-
-
-def test_latest_file_comparison_does_not_trigger_latest_only_override():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["user_id"]}]
-    new_files = [{"file_id": "latest", "filename": "latest.xlsx", "key_fields": ["id"]}]
-
-    result = classify_file_relationship(
-        new_files,
-        existing,
-        user_input="compare the latest file with historical orders",
-    )
-
-    assert result["status"] != "user_scoped_latest_only"
-    assert result["requires_confirmation"] is True
-
-
-def test_chinese_latest_file_comparison_does_not_trigger_latest_only_override():
-    existing = [{"file_id": "orders", "filename": "历史订单.xlsx", "key_fields": ["用户ID"]}]
-    new_files = [{"file_id": "latest", "filename": "最新订单.xlsx", "key_fields": ["用户ID"]}]
-
-    result = classify_file_relationship(
-        new_files,
-        existing,
-        user_input="只分析最新文件和历史文件对比",
-    )
-
-    assert result["status"] != "user_scoped_latest_only"
-    assert result["requires_confirmation"] is True
-
-
-def test_english_latest_file_comparison_does_not_trigger_latest_only_override():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["user_id"]}]
-    new_files = [{"file_id": "latest", "filename": "latest.xlsx", "key_fields": ["user_id"]}]
-
-    result = classify_file_relationship(
-        new_files,
-        existing,
-        user_input="only analyze the latest file and compare it with historical orders",
-    )
-
-    assert result["status"] != "user_scoped_latest_only"
-    assert result["requires_confirmation"] is True
-
-
-def test_latest_only_with_negative_previous_context_still_scopes_latest_only():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["user_id"]}]
-    new_files = [{"file_id": "latest", "filename": "latest.xlsx", "key_fields": ["user_id"]}]
-
-    result = classify_file_relationship(
-        new_files,
-        existing,
-        user_input="only use the latest file, not previous exports",
-    )
-
-    assert result["status"] == "user_scoped_latest_only"
-    assert result["requires_confirmation"] is False
-
-
-def test_short_latest_only_with_negative_previous_context_still_scopes_latest_only():
-    existing = [{"file_id": "orders", "filename": "orders.xlsx", "key_fields": ["user_id"]}]
-    new_files = [{"file_id": "latest", "filename": "latest.xlsx", "key_fields": ["user_id"]}]
-
-    result = classify_file_relationship(
-        new_files,
-        existing,
-        user_input="only latest, not previous",
-    )
-
-    assert result["status"] == "user_scoped_latest_only"
-    assert result["requires_confirmation"] is False
-
-
-def test_shared_strong_id_and_time_without_theme_requires_confirmation():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": "orders.xlsx",
-            "dataset": "orders",
-            "key_fields": ["user_id"],
-            "time_range": {"start": "2026-04-01", "end": "2026-04-30"},
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "activity",
-            "filename": "activity.xlsx",
-            "dataset": "activity",
-            "key_fields": ["user_id"],
-            "time_range": {"start": "2026-04-10", "end": "2026-04-20"},
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_shared_time_tokens_do_not_count_as_business_theme():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": "orders_april_2026.xlsx",
-            "dataset": "orders",
-            "key_fields": ["user_id"],
-            "time_range": {"start": "2026-04-01", "end": "2026-04-30"},
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "activity",
-            "filename": "activity_april_2026.xlsx",
-            "dataset": "activity",
-            "key_fields": ["user_id"],
-            "time_range": {"start": "2026-04-10", "end": "2026-04-20"},
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_numeric_month_tokens_do_not_count_as_business_theme():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": "orders_04_2026.xlsx",
-            "dataset": "orders",
-            "key_fields": ["user_id"],
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "activity",
-            "filename": "activity_04_2026.xlsx",
-            "dataset": "activity",
-            "key_fields": ["user_id"],
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_chinese_month_tokens_do_not_count_as_business_theme():
-    existing = [
-        {"file_id": "orders", "filename": "订单_4月.xlsx", "dataset": "订单", "key_fields": ["用户ID"]}
-    ]
-    new_files = [
-        {"file_id": "activity", "filename": "活动_4月.xlsx", "dataset": "活动", "key_fields": ["用户ID"]}
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_chinese_named_month_tokens_do_not_count_as_business_theme():
-    existing = [
-        {"file_id": "orders", "filename": "orders_四月_2026.xlsx", "dataset": "orders", "key_fields": ["user_id"]}
-    ]
-    new_files = [
-        {"file_id": "activity", "filename": "activity_四月_2026.xlsx", "dataset": "activity", "key_fields": ["user_id"]}
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_directory_names_do_not_count_as_business_theme():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": r"D:\tmp\exports\orders.xlsx",
-            "dataset": "orders",
-            "key_fields": ["user_id"],
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "activity",
-            "filename": r"D:\tmp\exports\activity.xlsx",
-            "dataset": "activity",
-            "key_fields": ["user_id"],
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_dataset_paths_do_not_count_as_business_theme():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": "orders.xlsx",
-            "dataset": r"D:\tmp\exports\orders",
-            "key_fields": ["user_id"],
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "activity",
-            "filename": "activity.xlsx",
-            "dataset": r"D:\tmp\exports\activity",
-            "key_fields": ["user_id"],
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "possibly_linked"
-    assert result["requires_confirmation"] is True
-
-
-def test_chinese_business_fields_and_theme_can_link_files():
-    existing = [
-        {
-            "file_id": "orders",
-            "filename": "省钱卡订单.xlsx",
-            "dataset": "省钱卡订单",
-            "key_fields": ["用户ID"],
-            "time_range": {"start": "2026-04-01", "end": "2026-04-30"},
-        }
-    ]
-    new_files = [
-        {
-            "file_id": "flow",
-            "filename": "省钱卡用户流水.xlsx",
-            "dataset": "用户流水",
-            "key_fields": ["用户_id"],
-            "time_range": {"start": "2026-04-10", "end": "2026-05-10"},
-        }
-    ]
-
-    result = classify_file_relationship(new_files, existing, user_input="")
-
-    assert result["status"] == "linked"
-    assert any("user_id" in item for item in result["evidence"])
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import load_original_input,read_original_frame
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt
 
 
 def test_stable_file_id_uses_basename_not_absolute_path():
     assert stable_file_id(r"D:\tmp\orders.xlsx", "orders") == stable_file_id("orders.xlsx", "orders")
-
-
-def test_compact_bundle_summary_includes_active_bundle_file_summary():
-    bundle = {
-        "bundle_id": "bundle_latest",
-        "label": "latest upload only",
-        "file_ids": ["latest"],
-        "dataset_names": ["latest_dataset"],
-        "relationship_status": "user_scoped",
-        "version": 1,
-    }
-
-    summary = compact_bundle_summary(
-        bundle,
-        data_pool=[
-            {
-                "file_id": "latest",
-                "filename": "latest.xlsx",
-                "row_count": 20,
-                "column_count": 5,
-            }
-        ],
-    )
-
-    assert "bundle_latest" in summary
-    assert "latest.xlsx" in summary
-    assert "20 rows x 5 cols" in summary
 
 
 def test_stable_file_id_is_deterministic_and_dataset_sensitive():
@@ -363,239 +26,126 @@ def test_stable_file_id_is_deterministic_and_dataset_sensitive():
     assert same.startswith("file_")
 
 
-def test_loaded_dataset_registers_data_pool_and_active_bundle(tmp_path):
-    import pandas as pd
+def _source(loop,cfg,filename,dataset,frame):
+    path=cfg.workspace_resolved/'inbox'/filename;path.parent.mkdir(parents=True,exist_ok=True)
+    if path.suffix=='.xlsx':frame.to_excel(path,index=False)
+    else:frame.to_csv(path,index=False)
+    original=path.read_bytes();rid,result=load_original_input(loop,path,dataset)
+    assert rid and result['status']=='loaded',result
+    assert path.read_bytes()==original
+    return path,original
 
-    from data_agent import config
-    from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.context import AgentContext, use_agent_context
-    from data_agent.config import AgentConfig
+
+@pytest.mark.parametrize('original,history_name,latest_name,allowed',[
+    ('only analyze the latest uploaded file','orders.xlsx','latest.xlsx',('latest',)),
+    ('compare the latest file with historical orders','orders.xlsx','latest.xlsx',('orders','latest')),
+    ('只分析最新文件和历史文件对比','历史订单.xlsx','最新订单.xlsx',('orders','latest')),
+    ('only analyze the latest file and compare it with historical orders','orders.xlsx','latest.xlsx',('orders','latest')),
+    ('only use the latest file, not previous exports','orders.xlsx','latest.xlsx',('latest',)),
+    ('only latest, not previous','orders.xlsx','latest.xlsx',('latest',)),
+])
+def test_original_latest_and_comparison_requests_use_the_one_explicit_source_scope(engine,monkeypatch,original,history_name,latest_name,allowed):
     from data_agent.session.workspace import Workspace
-    from data_agent.tools.data_io import load_data
-
-    old_cfg = config._config
-    config._config = AgentConfig(
-        PROJECT_DIR=tmp_path / "project",
-        SESSIONS_DIR=tmp_path / "sessions",
-    )
-    try:
-        csv_path = tmp_path / "orders.csv"
-        pd.DataFrame(
-            {
-                "user_id": [1, 2],
-                "paid_at": ["2026-04-01", "2026-04-02"],
-                "amount": [12, 45],
-            }
-        ).to_csv(csv_path, index=False)
-
-        state = AnalysisSessionState(session_id="load_bundle")
-        ctx = AgentContext(
-            session_id="load_bundle",
-            workspace=Workspace(),
-            analysis_state=state,
-        )
-
-        with use_agent_context(ctx):
-            result = load_data(str(csv_path), name="orders")
-
-        assert not result.startswith("Error:")
-        assert state.data_pool
-        assert state.data_pool[0]["dataset_contract_id"] == state.dataset_contracts[0]["id"]
-        assert state.data_pool[0]["source_fingerprint"].startswith("sha256:")
-        assert state.data_pool[0]["source_path"] == str(csv_path.resolve())
-        assert state.active_bundle_id
-        assert state.active_bundle()["dataset_names"] == ["orders"]
-        assert state.active_bundle()["relationship_status"] == "diagnostic_only"
-    finally:
-        config._config = old_cfg
+    from data_agent.tools.registry import registry,EXECUTION_DOMAINS
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,cfg=engine;loop._reset_turn_tracking();loop.context.workspace=Workspace()
+    historical,_=_source(loop,cfg,history_name,'orders',pd.DataFrame({'user_id':[1,2],'amount':[2,5]}))
+    latest,_=_source(loop,cfg,latest_name,'latest',pd.DataFrame({'user_id':[1,2],'amount':[12,45]}))
+    before={p:p.read_bytes() for p in (historical,latest)}
+    entered=[];definition=registry.get('describe_dataset');producer=definition.func
+    @wraps(producer)
+    def observe(*args,**kwargs):
+        entered.append(kwargs.get('name',args[0] if args else None))
+        return producer(*args,**kwargs)
+    monkeypatch.setattr(definition,'func',observe)
+    native_operation_request(loop,original,['describe_dataset'])
+    scope={'decision':'allow','businesses':[],'datasets':list(allowed),
+        'operations':[EXECUTION_DOMAINS['describe_dataset']],'parameter_limits':[],
+        'allow_derived_datasets':False,'files':[]}
+    author=authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope,
+        proposed=[ToolCall('chosen-source','describe_dataset',{'name':'latest','record_count':True,'sum_columns':['amount']})])
+    for name,total in [('latest',57),('orders',7)]:
+        rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':name,'record_count':True,'sum_columns':['amount']})
+        if name in allowed:
+            assert rid and result['shape']['rows']==2,result
+            assert next(c for c in result['field_statistics'] if c['name']=='amount')['stats']['sum']==total
+        else:
+            assert not rid and result['code']=='execution_not_authorized',result
+    assert entered==['latest']+(['orders'] if 'orders' in allowed else [])
+    assert len(author.requests)==1 and author.requests[0]['current_request']['text']==original
+    assert all(p.read_bytes()==raw for p,raw in before.items())
+    assert not loop.context.analysis_state.pending_confirmations
+    assert not loop.context.analysis_state.file_relationships
 
 
-def test_register_loaded_data_bundle_relationship_scopes_to_active_bundle(tmp_path):
-    import pandas as pd
-
-    from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.tools.data_io import _register_loaded_data_bundle
-
-    state = AnalysisSessionState(session_id="relationship_scope")
-    state.add_data_pool_file({"file_id": "file_unrelated", "filename": "game.xlsx", "dataset": "game"})
-    state.add_data_pool_file({"file_id": "file_orders", "filename": "orders.xlsx", "dataset": "orders"})
-    state.set_active_bundle({
-        "bundle_id": "bundle_orders",
-        "file_ids": ["file_orders"],
-        "dataset_names": ["orders"],
-        "version": 1,
-    })
-
-    path = tmp_path / "orders_flow.xlsx"
-    df = pd.DataFrame({"user_id": [1, 2], "amount": [12, 45]})
-    contract = {"field_roles": {"ids": ["user_id"], "date": []}}
-
-    _register_loaded_data_bundle(
-        state=state,
-        session_id="relationship_scope",
-        path=path,
-        dataset="orders_flow",
-        df=df,
-        contract=contract,
-    )
-
-    relationship = state.file_relationships[-1]
-    assert "file_unrelated" not in relationship["file_ids"]
-    assert set(relationship["file_ids"]) == {"file_orders", state.data_pool[-1]["file_id"]}
+def test_current_catalogue_preserves_original_twenty_rows_five_columns_and_filename(engine):
+    loop,cfg=engine
+    path,raw=_source(loop,cfg,'latest.xlsx','latest_dataset',pd.DataFrame({str(i):range(20) for i in range(5)}))
+    profile=next(r for r in loop.context.analysis_state.data_pool if r['dataset']=='latest_dataset')
+    assert profile['filename']=='latest.xlsx' and profile['row_count']==20 and profile['column_count']==5
+    native_operation_request(loop,'列出当前已载入表的实际行列元信息。',['list_data'])
+    rid,result=native_tool_receipt(loop,'registry','list_data',{})
+    assert rid and result['datasets']['latest_dataset']['rows']==20 and result['datasets']['latest_dataset']['columns']==5,result
+    assert path.read_bytes()==raw
 
 
-def test_register_loaded_data_bundle_keeps_relationship_diagnostic_and_non_blocking(tmp_path, monkeypatch):
-    state = AnalysisSessionState(session_id="file_confirm", data_state="data_loaded")
-    state.add_data_pool_file({
-        "file_id": "file_old",
-        "filename": "orders.xlsx",
-        "dataset": "orders",
-        "key_fields": ["user_id"],
-        "status": "loaded",
-    })
-    state.set_active_bundle({
-        "bundle_id": "bundle_old",
-        "file_ids": ["file_old"],
-        "dataset_names": ["orders"],
-        "version": 1,
-    })
-    state.add_confirmation({
-        "id": "confirm_method",
-        "confirmation_type": "method_confirmation",
-        "question": "Which method?",
-        "status": "pending",
-    })
-    monkeypatch.setattr(data_io, "_save_trust_state", lambda *_args, **_kwargs: None)
-
-    data_io._register_loaded_data_bundle(
-        state=state,
-        session_id="file_confirm",
-        path=tmp_path / "activity.xlsx",
-        dataset="activity",
-        df=pd.DataFrame({
-            "user_id": [1, 2],
-            "event_time": ["2026-01-01", "2026-01-02"],
-        }),
-        contract={
-            "id": "contract_activity",
-            "field_roles": {"ids": ["user_id"], "date": ["event_time"]},
-            "time_range": {},
-        },
-        user_input="analyze revenue",
-    )
-
-    relationship = state.file_relationships[-1]
-    assert relationship["status"] == "possibly_linked"
-    assert relationship["diagnostic_only"] is True
-    assert relationship["requires_confirmation"] is False
-    assert relationship["confirmation_type"] == ""
-    assert len(state.pending_confirmations) == 1
-    assert state.pending_confirmations[0]["id"] == "confirm_method"
-    assert state.pending_confirmations[0]["confirmation_type"] == "method_confirmation"
-    assert state.pending_confirmations[0]["status"] == "pending"
-    assert set(state.active_bundle()["file_ids"]) == {"file_old", state.data_pool[-1]["file_id"]}
-    assert state.active_bundle()["relationship_status"] == "diagnostic_only"
-    assert state.data_pool[-1]["dataset_contract_id"] == "contract_activity"
+def test_loaded_dataset_registers_current_source_profile_and_active_inventory(engine):
+    loop,cfg=engine
+    path,raw=_source(loop,cfg,'orders.csv','selected_orders',pd.DataFrame({'user_id':[1,2],
+        'paid_at':['2026-04-01','2026-04-02'],'amount':[12,45]}))
+    state=loop.context.analysis_state
+    profile=next(r for r in state.data_pool if r['dataset']=='selected_orders')
+    assert profile['dataset_contract_id']==next(c['id'] for c in state.dataset_contracts if c['dataset']=='selected_orders')
+    identity=loop.context.workspace._publication_data_identity('selected_orders')
+    assert profile['source_fingerprint']==identity['source_fingerprint']
+    assert profile['source_fingerprint'].startswith('sha256:')
+    assert any(o.get('file_sha256')=='sha256:'+hashlib.sha256(raw).hexdigest() for o in identity['source_origins'])
+    assert profile['source_path']==str(path.resolve())
+    assert state.active_bundle_id and state.active_bundle()['dataset_names']==['selected_orders']
+    assert not state.file_relationships and 'relationship_status' not in state.active_bundle()
 
 
-def test_register_loaded_data_bundle_keeps_insufficient_relationship_diagnostic(tmp_path, monkeypatch):
-    from data_agent.agent import data_bundle
-
-    state = AnalysisSessionState(session_id="insufficient_relationship")
-    state.add_data_pool_file({"file_id": "file_old", "filename": "orders.xlsx", "dataset": "orders"})
-    state.set_active_bundle({
-        "bundle_id": "bundle_old",
-        "file_ids": ["file_old"],
-        "dataset_names": ["orders"],
-        "version": 1,
-    })
-    monkeypatch.setattr(data_io, "_save_trust_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        data_bundle,
-        "classify_file_relationship",
-        lambda *_args, **_kwargs: {
-            "status": "insufficient_preview",
-            "confidence": "low",
-            "evidence": [],
-            "uncertainties": ["Preview is incomplete."],
-            "requires_confirmation": True,
-            "confirmation_type": "file_relationship_confirmation",
-            "relationship_mode": "",
-        },
-    )
-
-    data_io._register_loaded_data_bundle(
-        state=state,
-        session_id="insufficient_relationship",
-        path=tmp_path / "activity.xlsx",
-        dataset="activity",
-        df=pd.DataFrame({"event": [1, 2]}),
-        contract={"id": "contract_activity", "field_roles": {}},
-    )
-
-    relationship = state.file_relationships[-1]
-    assert relationship["status"] == "insufficient_preview"
-    assert relationship["diagnostic_only"] is True
-    assert relationship["requires_confirmation"] is False
-    assert relationship["confirmation_type"] == ""
-    assert state.pending_confirmations == []
-    assert set(state.active_bundle()["file_ids"]) == {"file_old", state.data_pool[-1]["file_id"]}
+def test_new_input_preserves_current_inventory_and_an_independent_existing_confirmation(engine):
+    loop,cfg=engine;state=loop.context.analysis_state
+    state.add_data_pool_file({'file_id':'file_unrelated','filename':'game.xlsx','dataset':'game'})
+    state.add_data_pool_file({'file_id':'file_orders','filename':'orders.xlsx','dataset':'orders'})
+    state.set_active_bundle({'bundle_id':'bundle_orders','file_ids':['file_orders'],'dataset_names':['orders'],'version':1})
+    state.add_confirmation({'id':'confirm_method','confirmation_type':'method_confirmation','question':'Which method?','status':'pending'})
+    confirmation=deepcopy(state.pending_confirmations)
+    _source(loop,cfg,'activity.xlsx','activity',pd.DataFrame({'user_id':[1,2],'event_time':['2026-01-01','2026-01-02'],'amount':[12,45]}))
+    newest=next(r for r in state.data_pool if r['dataset']=='activity')
+    assert set(state.active_bundle()['file_ids'])=={'file_orders',newest['file_id']}
+    assert 'file_unrelated' not in state.active_bundle()['file_ids']
+    assert state.pending_confirmations==confirmation and not state.file_relationships
+    assert state.active_bundle()['version']==2
 
 
-def test_register_loaded_data_bundle_is_idempotent_for_same_file(tmp_path, monkeypatch):
-    state = AnalysisSessionState(session_id="duplicate_bundle")
-    monkeypatch.setattr(data_io, "_save_trust_state", lambda *_args, **_kwargs: None)
-    kwargs = {
-        "state": state,
-        "session_id": "duplicate_bundle",
-        "path": tmp_path / "orders.xlsx",
-        "dataset": "orders",
-        "df": pd.DataFrame({"order_id": [1, 2]}),
-        "contract": {"id": "contract_orders", "field_roles": {"ids": ["order_id"]}},
-    }
-
-    data_io._register_loaded_data_bundle(**kwargs)
-    data_io._register_loaded_data_bundle(**kwargs)
-
-    assert len(state.data_pool) == 1
-    assert state.active_bundle()["file_ids"] == [state.data_pool[0]["file_id"]]
-    assert len(state.file_relationships) == 1
+def test_registering_the_same_exact_source_twice_has_no_second_inventory_or_persistence_effect(engine):
+    loop,cfg=engine;path,_=_source(loop,cfg,'orders.csv','selected_orders',pd.DataFrame({'order_id':[1,2],'amount':[12,45]}))
+    state=loop.context.analysis_state;profile=next(r for r in state.data_pool if r['dataset']=='selected_orders')
+    contract={'id':profile['dataset_contract_id'],'field_roles':{'ids':profile['key_fields'],'date':profile['time_fields']},'time_range':profile['time_range']}
+    before=deepcopy(state.to_dict());root=cfg.sessions_resolved/loop.session_id
+    originals={p:p.read_bytes() for p in root.rglob('*') if p.is_file()}
+    for _ in range(2):data_io._register_loaded_data_bundle(state=state,session_id=loop.session_id,path=path,
+        dataset='selected_orders',df=read_original_frame(loop,'selected_orders'),contract=contract)
+    assert state.to_dict()==before
+    assert {p:p.read_bytes() for p in root.rglob('*') if p.is_file()}==originals
+    assert len(state.data_pool)==1 and not state.file_relationships
 
 
-def test_load_data_rolls_back_data_pool_when_trust_workflow_fails(tmp_path, monkeypatch):
-    import json
-    import pandas as pd
-
-    from data_agent import config
-    from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.context import AgentContext, use_agent_context
-    from data_agent.config import AgentConfig
-    from data_agent.session.workspace import Workspace
-    from data_agent.tools import data_io
-
-    old_cfg = config._config
-    config._config = AgentConfig(
-        PROJECT_DIR=tmp_path / "project",
-        SESSIONS_DIR=tmp_path / "sessions",
-    )
-    try:
-        csv_path = tmp_path / "orders.csv"
-        pd.DataFrame({"user_id": [1, 2], "amount": [12, 45]}).to_csv(csv_path, index=False)
-        state = AnalysisSessionState(session_id="trust_failure")
-        ctx = AgentContext(session_id="trust_failure", workspace=Workspace(), analysis_state=state)
-
-        def fail_trust_workflow(**kwargs):
-            raise RuntimeError("boom")
-
-        monkeypatch.setattr(data_io, "_record_trust_workflow", fail_trust_workflow)
-
-        with use_agent_context(ctx):
-            result = data_io.load_data(str(csv_path), name="orders")
-
-        assert json.loads(result)["error_type"] == "data_load_error"
-        assert state.data_pool == []
-        assert ctx.workspace.list_datasets() == {}
-        assert not any(p.is_file() for p in config._config.sessions_resolved.rglob("*"))
-        assert state.active_bundle_id == ""
-    finally:
-        config._config = old_cfg
+def test_actual_input_rolls_back_namespace_and_inventory_when_the_trust_producer_fails(engine,monkeypatch):
+    loop,cfg=engine;state=loop.context.analysis_state
+    original=read_original_frame(loop,'orders');identity=loop.context.workspace._publication_data_identity('orders')
+    pool=deepcopy(state.data_pool);bundles=deepcopy(state.dataset_bundles);active=state.active_bundle_id;entered=[]
+    path=cfg.workspace_resolved/'inbox'/'failure.csv';path.parent.mkdir(parents=True,exist_ok=True)
+    pd.DataFrame({'user_id':[1,2],'amount':[12,45]}).to_csv(path,index=False);raw=path.read_bytes()
+    def fail(**kwargs):entered.append(kwargs['dataset']);raise RuntimeError('boom')
+    monkeypatch.setattr(data_io,'_record_trust_workflow',fail)
+    rid,result=load_original_input(loop,path,'incoming_orders')
+    assert not rid and result['error_type']=='data_load_error',result
+    assert entered==['incoming_orders'] and path.read_bytes()==raw
+    assert state.data_pool==pool and state.dataset_bundles==bundles and state.active_bundle_id==active
+    assert not loop.context.workspace._publication_data_identity('incoming_orders')
+    assert loop.context.workspace._publication_data_identity('orders')==identity
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original)

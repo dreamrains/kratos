@@ -882,16 +882,17 @@ def record_evidence_record(record_json: str | dict) -> str:
 )
 def get_analysis_summary() -> str:
     """Return a structured summary of current analysis state for conversation mode."""
-    state = _current_state()
-    if state is None:
-        return json.dumps({"info": "No active analysis state found"}, ensure_ascii=False)
+    return json.dumps(_analysis_summary(_current_state()),ensure_ascii=False)
 
-    summary_parts: dict[str, object] = {
-        "stage": state.stage,
-        "goal": state.goal or "-",
-        "data_state": state.data_state,
-    }
 
+def _analysis_summary(state):
+    """Project owned research metadata without executing a registered tool.
+
+    This navigation object grants no fact, completion or new execution right.
+    """
+    if state is None:raise ValueError('Analysis summary requires an owned state')
+    summary_parts: dict[str,object]={'stage':state.stage,'goal':state.goal or '-',
+                                    'data_state':state.data_state}
     # Evidence records summary
     evidence = state.evidence_records or []
     if evidence:
@@ -925,4 +926,4 @@ def get_analysis_summary() -> str:
     if state.regression_history:
         summary_parts["last_regression"] = state.regression_history[-1]
 
-    return json.dumps(summary_parts, ensure_ascii=False)
+    return summary_parts

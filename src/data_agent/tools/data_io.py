@@ -344,7 +344,6 @@ def _register_loaded_data_bundle(
     dataset: str,
     df: pd.DataFrame,
     contract: dict[str, Any],
-    user_input: str = "",
 ) -> None:
     from data_agent.agent.data_bundle import stable_file_id
 
@@ -352,8 +351,8 @@ def _register_loaded_data_bundle(
     data_identity = workspace.get_data_identity(dataset)
     source_path = str(workspace.get_metadata(dataset, "_source_path") or path.resolve())
     file_id = stable_file_id(path.name, dataset)
-    previous_bundle = state.active_bundle() if hasattr(state, "active_bundle") else None
-    state.add_data_pool_file({
+    previous_bundle = state.active_bundle()
+    profile={
         "file_id": file_id,
         "filename": path.name,
         "dataset": dataset,
@@ -367,7 +366,13 @@ def _register_loaded_data_bundle(
         "source_path": source_path,
         "source_fingerprint": str(data_identity.get("source_fingerprint") or ""),
         "status": "loaded",
-    })
+    }
+    existing=next((row for row in state.data_pool if row.get('file_id')==file_id),None)
+    if (existing is not None and all(existing.get(k)==v for k,v in profile.items())
+            and previous_bundle and file_id in previous_bundle.get('file_ids',[])
+            and dataset in previous_bundle.get('dataset_names',[])):
+        return  # Same exact source registration has no second namespace effect.
+    state.add_data_pool_file(profile)
 
     if previous_bundle:
         file_ids = _unique_values(list(previous_bundle.get("file_ids") or []) + [file_id])
@@ -605,7 +610,6 @@ def _load_data(
                     dataset=dataset_name,
                     df=df,
                     contract=contract_for_bundle,
-                    user_input=context,
                 )
             if ctx is not None and state is not None:
                 _record_data_understanding_bundle(

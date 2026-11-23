@@ -2,9 +2,9 @@
 
 The tool-call shapes and arguments are the sealed original diagnostic
 (``artifacts/n2c-m04-v1-diagnostic-20261118``), not a new author's proposal.
-The fixed transport only proves the host accepts this shape; it is not natural
-sign-off.  The first divergence in the sealed run was that the sole C14 was
-consumed by ``propose_hypotheses`` alone, so the later tests had no permission.
+The original calls remain input data. Current authors first load the exact
+ticket, then use one business-scope C14 across later rounds. Fixed transport
+verdicts prove wiring only; they do not establish natural-model acceptance.
 """
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
@@ -71,7 +71,8 @@ TESTS = [
         'date_col': 'date', 'metrics': ['amount'], 'name': 'M04-hyp-v1',
         'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-03~2026-09-03'}),
 ]
-# A window the sole C14 never saw.  It must stay closed after the decision.
+# A later in-range window. It is allowed by the ordinary business scope,
+# and refused only in the explicit parameter-limit negative below.
 LATE = [ToolCall('late-window', 'compare_periods', {
     'date_col': 'date', 'metrics': ['amount'], 'name': 'M04-hyp-v1',
     'period_a': '2026-09-01~2026-09-02', 'period_b': '2026-09-03~2026-09-03'})]
@@ -82,8 +83,10 @@ HYPOTHESIS_RELATIONS = {'H1': 'refuted', 'H2': 'supported', 'H3': 'unresolved', 
 class SplitAuthor:
     """Sealed round split with the original dates, candidates and windows."""
 
-    def __init__(self, rounds):
+    def __init__(self, rounds, *, limited_windows=False, tested=True):
         self.rounds = iter(rounds)
+        self.limited_windows=limited_windows
+        self.tested=tested
         self.sequence = []
         self.authorizations = []
         self.reviews = []
@@ -99,10 +102,10 @@ class SplitAuthor:
                         assert claim['dataset'] == 'M04-hyp-v1'
                         period = 'period_a' if claim['label'] == 'amount：前期' else 'period_b'
                         start, end = claim['range'][period]
-                        assert start == end
+                        if start != end:continue  # A later legal aggregate is not a single-day raw point.
                         assert dates.setdefault(start, claim['value']) == claim['value']
-                assert sorted(dates.items()) == [('2026-09-01', 10), ('2026-09-02', 20), ('2026-09-03', 20)]
-                vote.update(relation=HYPOTHESIS_RELATIONS[part['text'].split()[0]],
+                assert sorted(dates.items()) == ([('2026-09-01',10),('2026-09-02',20),('2026-09-03',20)] if self.tested else [])
+                vote.update(relation=HYPOTHESIS_RELATIONS[part['text'].split()[0]] if self.tested else 'unresolved',
                             limitations=['描述性样本，范围限当前来源。'])
             decisions[slot] = vote
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions},
@@ -113,7 +116,16 @@ class SplitAuthor:
             request = json.loads(messages[-1]['content'])
             self.authorizations.append(deepcopy(request))
             self.sequence.append('c14')
-            return authorization_response(request, permitted='all')
+            response=authorization_response(request,permitted='all')
+            if self.limited_windows:
+                payload=response.tool_calls[0].arguments
+                # Independent scoped negative. The default case permits legal
+                # later windows; this finite C14 explicitly allows single days.
+                payload['business_scope']['parameter_limits']=[
+                    {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01','2026-09-02~2026-09-02']},
+                    {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02','2026-09-03~2026-09-03']}]
+                response.tool_calls[0].raw_arguments=json.dumps(payload,ensure_ascii=False)
+            return response
         if system.endswith('</accepted_answer_contract>\n') or '</accepted_answer_contract>\n' in system:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             calls = next(self.rounds, None)
@@ -135,8 +147,8 @@ class SplitAuthor:
         return self
 
 
-def run_m04(tmp_path, rounds):
-    author = SplitAuthor(rounds)
+def run_m04(tmp_path, rounds, *, limited_windows=False, tested=True):
+    author = SplitAuthor(rounds,limited_windows=limited_windows,tested=tested)
     client = LLMClient(model_id='private/m04-local', max_tokens=4096,
                        transport=_sdk_transport(author), request_policy=ONE_SHOT)
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
@@ -149,6 +161,7 @@ def run_m04(tmp_path, rounds):
         assert upload.status_code == 200
         ticket = upload.get_json()
         assert ticket['sha256'] == SOURCE_SHA
+        author.rounds=iter([[ToolCall('original-upload-input','load_data',{'source':'upload:'+ticket['upload_id'],'name':'M04-hyp-v1'})],*deepcopy(rounds)])
         events = _events(http.post('/api/chat', json={
             'session_id': sid, 'message': M04_PROMPT, 'uploads': [ticket]}))
         durable = http.get('/api/sessions/' + sid + '/run-state').get_json()
@@ -172,36 +185,23 @@ def test_m04_split_candidates_round_n_tests_round_n_plus_1_still_one_c14(tmp_pat
     run = run_m04(tmp_path, [FIRST, CANDIDATES, TESTS, LATE])
     author, events, answer = run['author'], run['events'], run['answer']
 
-    # The candidate round recorded a pending proposal and did not spend C14.
-    assert author.sequence == ['main', 'main', 'main', 'c14', 'main', 'terminal'], (
-        author.sequence, events)
-    assert len(author.authorizations) == 1
+    # The one business-scope C14 precedes the actual input. Future candidate
+    # IDs and complete test parameters are not required at this first call.
+    assert author.sequence==['main','c14','main','main','main','main','terminal'],(author.sequence,events)
+    assert len(author.authorizations)==1
+    request,=author.authorizations
+    actions=list(request['proposed_actions'].values())
+    assert [r['name'] for r in actions]==['load_data']
+    assert actions[0]['provenance']['frame']['request_id']==request['binding']['request_id']
+    assert actions[0]['provenance']['proposed_at']
+    assert not _issues(events),events
 
-    # The one C14 lists the carried candidate and the tests of this round.
-    request, = author.authorizations
-    actions = list(request['proposed_actions'].values())
-    assert [row['name'] for row in actions] == [
-        'propose_hypotheses', 'describe_dataset',
-        'compare_periods', 'compare_periods', 'compare_periods']
-    candidate, *tests = actions
-    assert candidate['provenance']['round'] == 2
-    assert all(row['provenance']['round'] == 3 for row in tests)
-    frame_ids = {row['provenance']['frame']['request_id'] for row in actions}
-    assert frame_ids == {request['binding']['request_id']}
-    assert all(row['provenance']['proposed_at'] for row in actions)
-
-    # Only the late window is refused; the candidate round got actionable feedback.
-    assert _issues(events) == {
-        CANDIDATES[0].id: 'study_proposal_pending',
-        LATE[0].id: 'execution_not_authorized',
-    }
-
-    # The carried candidate registered once, before its dependent tests.
+    # The candidate registers in its own round, before the actual tests.
     receipts = _receipts(run['loop'], 'propose_hypotheses', 'describe_dataset', 'compare_periods')
     names = [row['tool_name'] for row in receipts]
     assert names.count('propose_hypotheses') == 1
     assert names.count('describe_dataset') == 1
-    assert names.count('compare_periods') == 3
+    assert names.count('compare_periods') == 4
     assert names.index('propose_hypotheses') < names.index('describe_dataset')
     assert max(names.index('propose_hypotheses'), names.index('describe_dataset')) < min(
         index for index, name in enumerate(names) if name == 'compare_periods')
@@ -214,7 +214,7 @@ def test_m04_split_candidates_round_n_tests_round_n_plus_1_still_one_c14(tmp_pat
         'refuted', 'supported', 'unresolved', 'refuted']
 
 
-def test_m04_duplicate_candidate_proposal_grants_no_second_permission_or_receipt(tmp_path, isolated_storage):
+def test_m04_duplicate_candidate_proposal_reuses_one_original_without_second_permission(tmp_path, isolated_storage):
     duplicate = [ToolCall('retry_candidate', CANDIDATES[0].name, deepcopy(CANDIDATES[0].arguments))]
     run = run_m04(tmp_path, [FIRST, CANDIDATES, [*duplicate, *TESTS]])
     author, events = run['author'], run['events']
@@ -222,15 +222,19 @@ def test_m04_duplicate_candidate_proposal_grants_no_second_permission_or_receipt
     assert len(author.authorizations) == 1
     request, = author.authorizations
     actions = list(request['proposed_actions'].values())
-    # Same canonical action identity is deduplicated; the first proposal keeps
-    # its round and frame, and no second candidate slot is offered.
-    assert [row['name'] for row in actions] == [
-        'propose_hypotheses', 'describe_dataset',
-        'compare_periods', 'compare_periods', 'compare_periods']
-    assert actions[0]['provenance']['round'] == 2
-    receipts = _receipts(run['loop'], 'propose_hypotheses')
-    assert len(receipts) == 1
-    assert _issues(events) == {CANDIDATES[0].id: 'study_proposal_pending'}
+    assert [row['name'] for row in actions]==['load_data']
+    receipts=_receipts(run['loop'],'propose_hypotheses')
+    # Two physical calls remain auditable, with one immutable candidate set
+    # and artifact. Repeating its declaration never creates another permission.
+    assert len(receipts)==2
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    with use_agent_context(run['loop'].context):
+        results=[load_receipt_result(session_id=run['loop'].session_id,receipt_id=r['id'])[2] for r in receipts]
+    assert results[0]['hypothesis_set']==results[1]['hypothesis_set']
+    assert results[0]['reference']==results[1]['reference']
+    assert len(run['loop'].context.analysis_state.hypothesis_sets)==1
+    assert not _issues(events),events
     assert run['durable']['status'] == 'completed'
 
 
@@ -252,15 +256,21 @@ def test_m04_candidates_and_a_question_cannot_replace_actual_tests(tmp_path,isol
         assert M04_PROMPT.count('当前 v1 数据')==1
         question=ToolCall('study-question','ask_user_question',{'question':'请确认字段含义',
             'measurement_mapping':{'exact_span':'当前 v1 数据','dataset':'M04-hyp-v1','column':'amount'}})
-    run=run_m04(tmp_path,[FIRST,[*CANDIDATES,question]])
-    assert run['author'].sequence==['main','main','terminal']
-    assert not run['author'].authorizations
-    assert not _receipts(run['loop'],'propose_hypotheses','describe_dataset','compare_periods')
+    run=run_m04(tmp_path,[FIRST[:1],[*CANDIDATES,question]],tested=False)
+    assert run['author'].sequence==['main','c14','main','main','terminal']
+    assert len(run['author'].authorizations)==1
+    assert len(_receipts(run['loop'],'propose_hypotheses'))==1
+    assert not _receipts(run['loop'],'preview_data','describe_dataset','compare_periods')
     assert not confirmation_runtime.confirmation_service(run['loop'])._store(run['loop'].session_id).load_records()
-    issues={CANDIDATES[0].id:'study_proposal_pending'}
-    if question_kind=='measurement_mapping':issues[question.id]='study_proposal_pending'
-    else:
-        message=next(m for m in run['loop'].messages if m.get('tool_call_id')==question.id)
-        assert '无需用户确认' in message['content']
-    assert _issues(run['events'])==issues
+    assert CANDIDATES[0].id not in _issues(run['events'])
+    message=next(m for m in run['loop'].messages if m.get('tool_call_id')==question.id)
+    assert message['content']  # Original question shape remains visible; it supplies no measurement.
     assert run['answer'] and all(o['status']!='answered' for o in run['answer']['requirement_outcomes'])
+
+
+def test_m04_later_window_outside_the_explicit_same_c14_limit_stays_closed(tmp_path,isolated_storage):
+    run=run_m04(tmp_path,[FIRST,CANDIDATES,TESTS,LATE],limited_windows=True)
+    assert len(run['author'].authorizations)==1
+    assert _issues(run['events'])=={LATE[0].id:'execution_not_authorized'}
+    assert len(_receipts(run['loop'],'compare_periods'))==3
+    assert run['answer'] and run['durable']['status']=='completed'

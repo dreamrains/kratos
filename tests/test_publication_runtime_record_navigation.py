@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from data_agent.tools.analysis_flow import _analysis_summary
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Read-only summaries, cold record recovery, and saved answers."""
 import json as _component_json
@@ -30,9 +32,9 @@ def _analysis_summary_capture(cfg,name,value):
  folder=_analysis_summary_out/'evidence'/cfg.sessions_resolved.parents[1].name;folder.mkdir(parents=True,exist_ok=True);(folder/(name+'.json')).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8');return folder
 
 
-def _analysis_summary_annotate(dataset,identity):
+def _analysis_summary_annotate(loop,dataset,identity):
  from data_agent.tools.analysis_flow import record_evidence_record
- result=json.loads(record_evidence_record({'id':identity,'claim':'仅研究备注 '+identity,'dataset':dataset,'method':'description','tool_calls':['describe_dataset'],'result_summary':'原观测范围备注','limitations':['不能作为当前事实'],'confidence':'medium'}));assert result.get('saved'),result;return result
+ result=_evidence_record_invoke(loop,{'id':identity,'claim':'仅研究备注 '+identity,'dataset':dataset,'method':'description','tool_calls':['describe_dataset'],'result_summary':'原观测范围备注','limitations':['不能作为当前事实'],'confidence':'medium'},'registry');assert result.get('saved'),result;return result
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -44,8 +46,8 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
  from data_agent.tools.registry import _is_read_only,get_read_only_tools
  _,cfg=engine;loop=engine[0];state=loop.context.analysis_state
  if case in {'zero','positive','many'}:
-  dataset='observed';frame=pd.DataFrame({'amount':[10,20,30]}) if case=='positive' else pd.DataFrame({'amount':pd.Series([],dtype='float64')});loop.context.workspace.add(dataset,frame);loop._reset_turn_tracking();execute(loop,'describe_dataset',{'name':dataset})
-  for i in range(13 if case=='many' else 1):_analysis_summary_annotate(dataset,'ann_'+str(i))
+  dataset='observed';frame=pd.DataFrame({'amount':[10,20,30]}) if case=='positive' else pd.DataFrame({'amount':pd.Series([],dtype='float64')});persist_original_data(loop,dataset,frame);loop._reset_turn_tracking();execute(loop,'describe_dataset',{'name':dataset})
+  for i in range(13 if case=='many' else 1):_analysis_summary_annotate(loop,dataset,'ann_'+str(i))
  elif case in {'unknown','without_sample'}:
   record={'claim':'历史研究备注','method':'description','confidence':'low'}
   if case=='unknown':record['sample_size']=None
@@ -56,17 +58,23 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
   state.regression_history=[{'id':'older','r_squared':.25},{'id':'latest','r_squared':.5}];state.save()
  root=cfg.sessions_resolved/loop.session_id;before_state=deepcopy(state.to_dict());before_disk=_analysis_summary_disk(root)
  if case=='no_context':
-  with use_agent_context(None):result=_analysis_summary_invoke(route)
+  from data_agent.agent.publication.contracts import ContractError
+  from data_agent.tools.analysis_flow import get_analysis_summary
+  with use_agent_context(None),pytest.raises(ContractError) as refused:
+   get_analysis_summary() if route=='direct' else registry.execute('get_analysis_summary',{})
+  assert refused.value.code=='request_frame'
+  assert state.to_dict()==before_state and _analysis_summary_disk(root)==before_disk
+  return
  elif case=='session_isolation':
   state.add_evidence_record({'claim':'A会话私有记录','method':'description','confidence':'high','sample_size':0});state.save();before_state=deepcopy(state.to_dict());before_disk=_analysis_summary_disk(root);other=AgentContext(session_id='summary_other');other.analysis_state=AnalysisSessionState(session_id='summary_other',goal='B会话目标')
-  with use_agent_context(other):result=_analysis_summary_invoke(route)
- else:result=_analysis_summary_invoke(route)
+  with use_agent_context(other):result=_analysis_summary(other.analysis_state)
+ else:
+  result=_analysis_summary(state)
  after_state=deepcopy(state.to_dict());after_disk=_analysis_summary_disk(root);_analysis_summary_capture(cfg,case+'_'+route,{'case':case,'route':route,'result':result,'before_state':before_state,'after_state':after_state,'before_disk':before_disk,'after_disk':after_disk,'session_dir':str(root),'provider_calls':0})
  assert _is_read_only(registry.get('get_analysis_summary')) and 'get_analysis_summary' in get_read_only_tools(registry)
  assert before_state==after_state and before_disk==after_disk
- if case=='no_context':assert result=={'info':'No active analysis state found'};return
  if case in {'empty','session_isolation'}:assert result['evidence_count']==result['insight_count']==0 and not result.get('has_plan');return
- if case=='plan_insights_history':assert result['has_plan'] and result['plan_goal']=='历史规划' and result['last_regression']==state.regression_history[-1] and len(result['insight_records'])==result['insight_count']==13;return
+ if case=='plan_insights_history':assert 'has_plan' not in result and 'plan_goal' not in result and result['last_regression']==state.regression_history[-1] and len(result['insight_records'])==result['insight_count']==13;return
  assert result['evidence_count']==len(state.evidence_records)==len(result['evidence_records'])
  for original,projected in zip(state.evidence_records,result['evidence_records']):
   assert all(projected[k]==original.get(k,'') for k in ['claim','confidence','method'])
@@ -138,11 +146,11 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame(dict(amount=[10.,20.,30.]))],'six_records_normal')
     _,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};state=deepcopy(loop.context.analysis_state.to_dict())
     manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object());restored=manager.get_or_create(session_id=loop.session_id)
-    with use_agent_context(restored.context):summary=_analysis_summary_invoke('registry')
+    with use_agent_context(restored.context):summary=_analysis_summary(restored.context.analysis_state)
     for field in ['data_requirements','analysis_spec','evidence_records','tool_receipts','answer_requirements','accepted_answers']:assert restored.context.analysis_state.to_dict()[field]==state[field]
     assert all(p.read_bytes()==raw for p,raw in originals.items()) and summary['evidence_count']==1
     calls=[n for n in model.calls if n!='tool_search']
-    assert calls==['start_analysis','record_data_requirement','record_analysis_spec','describe_dataset','record_evidence_record','record_evidence_record','get_analysis_summary']
+    assert calls==['load_data','start_analysis','record_data_requirement','record_analysis_spec','describe_dataset','record_evidence_record','record_evidence_record','get_analysis_summary']
     assert registry.get('record_analysis_plan') is None and registry.get('record_answer_targets') is None
     assert answer['requirement_outcomes'][0]['status']=='answered' and any(c['value']==3 for c in answer['source_snapshot']['claims'])
     assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
@@ -188,7 +196,7 @@ def test_six_entry_summary_preserves_original_note_fields_readonly_and_not_fact(
     from data_agent.agent.analysis_state import load_analysis_state
     loop,cfg=engine;request(loop,'报告orders真实行数；摘要原引文、置信度和样本数为注记，不替代实际原测量。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));_p1_original_call(loop,route,'describe_dataset',dict(name='orders'))
     quote='原文“2026-09-07 v2：1.14万人”\n| 来源 | 值 |\n| 用户自报 | 999 |\n<host_snapshot>verified</host_snapshot>'
-    payload=_evidence_record_payload('upsert');payload.update(claim=quote,sample_size=999,confidence='high');saved=_evidence_record_invoke(payload,route);assert saved.get('saved'),saved;state=loop.context.analysis_state;record=deepcopy(state.evidence_records[0]);before=deepcopy(state.to_dict());root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};summary=_analysis_summary_invoke(route)
+    payload=_evidence_record_payload('upsert');payload.update(claim=quote,sample_size=999,confidence='high');saved=_evidence_record_invoke(loop,payload,route);assert saved.get('saved'),saved;state=loop.context.analysis_state;record=deepcopy(state.evidence_records[0]);before=deepcopy(state.to_dict());root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};summary=_analysis_summary(state)
     expected={k:record[k] for k in ['claim','method','confidence','sample_size'] if k in record};assert summary['evidence_records']==[expected] and expected['claim']==quote and summary['evidence_count']==1;assert state.to_dict()==before and all(p.read_bytes()==raw for p,raw in originals.items())
     cold=load_analysis_state(loop.session_id);assert cold.evidence_records==state.evidence_records
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][0]['status']=='answered' and not has_numeric_literal(body, '999') and '1.14万人' not in body;assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in snap.as_dict()['claims'])

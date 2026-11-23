@@ -9,16 +9,21 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
     from data_agent.agent.publication.turns import RequestFrame
     from data_agent.agent.request_context import ensure_request_root, request_source_view
     from data_agent.llm.client import ToolCall
-    from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_numeric_literal
-    loop,_=engine
+    loop,cfg=engine
     state=loop.context.analysis_state
-    original_data=loop.context.workspace.get('orders').copy(deep=True)
+    from tests.support.publication_inputs import read_original_frame,load_original_input
+    from data_agent.session.workspace import Workspace
+    original_data=read_original_frame(loop,'orders')
+    loop._reset_turn_tracking();loop.context.workspace=Workspace()
+    source=cfg.workspace_resolved/'inbox'/'original-orders.csv';source.parent.mkdir(parents=True,exist_ok=True)
+    original_data.to_csv(source,index=False)
+    loaded,input_result=load_original_input(loop,source,'orders');assert loaded,input_result
     original_request='计算记录数和均值'
     # C17: one canonical question/root. Its independent rows12/mean15 oracle
     # is checked in the existing review, never a second legacy goal owner.
@@ -27,20 +32,15 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
     loop._auto_save()
     root=ensure_request_root(loop)
     original_requirement_id=root['id']
-    assert len(state.answer_requirements)==1 and root['original_text']==original_request
+    assert len([r for r in state.answer_requirements if r.get('source_message_ref')=='workflow-original'])==1 and root['original_text']==original_request
     assert not root.get('necessary_deliveries') and not root.get('confirmed_necessary_scope')
 
     def dispatch(current,name,arguments,call_id):
-        from tests.support.publication_runtime import kernel_request_frame
-        frame=kernel_request_frame(current,[name],original_request)
-        before={r['id'] for r in current.context.analysis_state.tool_receipts}
-        events=current._invoke_tool(ToolCall(call_id,name,arguments),0,frame)
-        assert not [e for e in events if e.get('type') in {'error','tool_issue','suspended'}],events
-        new=[r for r in current.context.analysis_state.tool_receipts if r['id'] not in before]
-        return new[-1] if new else None
+        from tests.support.publication_runtime import native_tool_receipt
+        rid,result=native_tool_receipt(current,'automatic',name,arguments,call_id=call_id)
+        assert rid,result
+        return next(r for r in current.context.analysis_state.tool_receipts if r['id']==rid)
 
-    _record_trust_workflow(session_id=loop.session_id,state=state,dataset='orders',df=original_data,
-        applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     ensure_request_root(loop)
     permission=authorize_existing_request(loop,permitted=('describe_dataset',),proposed=[ToolCall('first','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
     assert permission.requests[0]['current_request']['text']==original_request
@@ -111,9 +111,9 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
     assert {ref for check in retained_checks for ref in check['support_refs']}=={c['id'] for c in selected.values()}
     assert {trace['ref'] for trace in answer['render_trace']
         if trace['kind']=='claim' and trace['disposition']=='accepted'}=={c['id'] for c in selected.values()}
-    assert len(state.answer_requirements)==1 and state.answer_requirements[0]['id']==original_requirement_id
-    assert not state.answer_requirements[0].get('necessary_deliveries')
-    assert not state.answer_requirements[0].get('confirmed_necessary_scope')
+    assert len([r for r in state.answer_requirements if r['id']==original_requirement_id])==1
+    current=next(r for r in state.answer_requirements if r['id']==original_requirement_id)
+    assert not current.get('necessary_deliveries') and not current.get('confirmed_necessary_scope')
 
 
 def test_python_workflow_outputs_remain_replayable_without_professional_completion(engine):
@@ -123,18 +123,21 @@ def test_python_workflow_outputs_remain_replayable_without_professional_completi
     from data_agent.agent.request_context import ensure_request_root, request_source_view
     from data_agent.agent.publication.products import collect_products
     from data_agent.llm.client import ToolCall
-    from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.execution_authorization import authorize_existing_request
-    loop,_=engine
+    loop,cfg=engine
     state=loop.context.analysis_state
     original_request='计算记录数和均值'
-    original_data=loop.context.workspace.get('orders').copy(deep=True)
+    from tests.support.publication_inputs import read_original_frame,load_original_input
+    from data_agent.session.workspace import Workspace
+    original_data=read_original_frame(loop,'orders')
+    loop._reset_turn_tracking();loop.context.workspace=Workspace()
+    source=cfg.workspace_resolved/'inbox'/'original-orders.csv';source.parent.mkdir(parents=True,exist_ok=True)
+    original_data.to_csv(source,index=False)
+    loaded,input_result=load_original_input(loop,source,'orders');assert loaded,input_result
     # The two original programs remain real, replayable outputs, without
     # replacing a completed positive case's active synthesis context.
     first_arguments={"inputs":["orders"],"outputs":[{"key":"record_count","kind":"table"}],"code":"result={'record_count':{'rows':int(len(get_dataset('orders')))}}"}
     second_arguments={"inputs":["orders"],"outputs":[{"key":"mean_amount","kind":"table"}],"code":"result={'mean_amount':{'mean':float(get_dataset('orders')['amount'].mean())}}"}
-    _record_trust_workflow(session_id=loop.session_id,state=state,dataset='orders',df=original_data,
-        applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','request_id':'workflow-python-original','content':original_request})
     loop._auto_save()
@@ -143,13 +146,10 @@ def test_python_workflow_outputs_remain_replayable_without_professional_completi
     permission=authorize_existing_request(loop,permitted=('tool_search','run_python'),proposed=[ToolCall('first-python','run_python',first_arguments)])
     assert permission.requests[0]['current_request']['text']==original_request
     def dispatch(name,arguments,call_id):
-        from tests.support.publication_runtime import kernel_request_frame
-        frame=kernel_request_frame(loop,[name],original_request)
-        before={r['id'] for r in state.tool_receipts}
-        events=loop._invoke_tool(ToolCall(call_id,name,arguments),0,frame)
-        assert not [e for e in events if e.get('type') in {'error','tool_issue','suspended'}],events
-        new=[r for r in state.tool_receipts if r['id'] not in before]
-        return new[-1] if new else None
+        from tests.support.publication_runtime import native_tool_receipt
+        rid,result=native_tool_receipt(loop,'automatic',name,arguments,call_id=call_id)
+        assert rid,result
+        return next(r for r in state.tool_receipts if r['id']==rid)
     dispatch('tool_search',{'keyword':'run_python'},'python-discovery')
     for arguments,expected,key in ((first_arguments,{'rows':12},'record_count'),
                                    (second_arguments,{'mean':15.0},'mean_amount')):

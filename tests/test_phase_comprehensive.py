@@ -11,6 +11,7 @@ Test data files (from reference/test_doc):
 
 from __future__ import annotations
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import native_tool_receipt
 
 import json
 import os
@@ -328,58 +329,57 @@ class TestPhase2ToolDescriptions:
 # Phase 3: Analysis Flow Enhancement Tests
 # ═══════════════════════════════════════════════════════════════
 
-class TestPhase3RegressionHandling:
-    """Phase 3.2: Adaptive regression when analysis hits issues."""
+class TestActualMethodFailuresPreserveTheCurrentScope:
+    """Actual method results carry limits; keywords do not select a stage."""
 
-    def test_quality_block_triggers_regression(self):
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        state = AnalysisSessionState(session_id="test", stage="execute")
-        result = json.dumps({
-            "dataset": "test", "total_issues": 1,
-            "issues": [{"type": "missing_values", "column": "revenue", "percentage": 95, "severity": "block"}],
-        })
-        msg = state.check_regression_triggers("detect_data_quality", result)
-        assert msg is not None
-        assert state.stage == "scope"
-        assert len(state.regression_history) == 1
+    def test_missing_ninety_five_percent_is_a_real_diagnostic_not_a_stage_command(self,engine):
+        from copy import deepcopy
+        from tests.support.publication_inputs import persist_original_data
+        from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+        loop,_=engine;state=loop.context.analysis_state;state.stage='execute'
+        persist_original_data(loop,'quality_input',pd.DataFrame({'record':range(100),'revenue':[None]*95+[1.]*5}))
+        native_operation_request(loop,'核当前revenue缺失95%的真实诊断，不把质量备注当作重新规划指令。',['detect_data_quality'])
+        entry={}
+        def before_execute():entry.update(stage=state.stage,history=deepcopy(state.regression_history))
+        rid,result=native_tool_receipt(loop,'registry','detect_data_quality',{'name':'quality_input'},before_execute=before_execute)
+        assert rid,result
+        issue=next(i for i in result['issues'] if i['type']=='missing_values' and i['column']=='revenue')
+        assert issue['count']==95 and issue['percentage']==95 and result['rows']==100
+        assert entry and state.stage==entry['stage'] and state.regression_history==entry['history']
 
-    def test_insufficient_data_triggers_regression(self):
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        state = AnalysisSessionState(session_id="test", stage="execute")
-        result = json.dumps({"error": "数据点太少，无法进行时间序列分析"})
-        msg = state.check_regression_triggers("analyze_time_series", result)
-        assert msg is not None
-        assert state.stage == "plan"
+    @pytest.mark.parametrize('case',['too_few','wrong_column','normal'])
+    def test_current_time_series_keeps_unknown_failure_and_real_mean_distinct(self,engine,case):
+        from copy import deepcopy
+        from tests.support.publication_inputs import persist_original_data
+        from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+        loop,_=engine;state=loop.context.analysis_state
+        values=[100.,101.] if case=='too_few' else [100.,100.5,101.]
+        persist_original_data(loop,'observations',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=len(values)),'revenue':values}))
+        native_operation_request(loop,'核真实时间序列，样本不足保留未知，列不存在准确失败。',['analyze_time_series'])
+        args={'name':'observations','date_col':'day','value_col':'nonexistent' if case=='wrong_column' else 'revenue'}
+        entry={}
+        def before_execute():entry.update(stage=state.stage,history=deepcopy(state.regression_history))
+        rid,result=native_tool_receipt(loop,'registry','analyze_time_series',args,before_execute=before_execute)
+        assert entry and state.stage==entry['stage'] and state.regression_history==entry['history']
+        if case=='wrong_column':
+            assert not rid and result['error'] and 'nonexistent' in result['error']
+        else:
+            assert rid and result['statistics']['mean']==100.5,result
+            if case=='too_few':
+                assert result['data_points']==2 and result['trend']['slope'] is None and result['trend']['p_value'] is None
+                assert '不足3条' in result['trend']['inference_limitation']
+            else:assert result['trend']['slope']==.5
 
-    def test_analysis_error_triggers_regression(self):
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        state = AnalysisSessionState(session_id="test", stage="execute")
-        result = json.dumps({"error": "Column not found"})
-        msg = state.check_regression_triggers("analyze_time_series", result)
-        assert msg is not None
-        assert state.stage == "plan"
-
-    def test_no_regression_on_normal_result(self):
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        state = AnalysisSessionState(session_id="test", stage="execute")
-        result = json.dumps({"trend": "up", "mean": 100.5})
-        msg = state.check_regression_triggers("analyze_time_series", result)
-        assert msg is None
-        assert state.stage == "execute"
-
-    def test_regression_history_persists(self):
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        state = AnalysisSessionState(session_id="test", stage="execute")
-        state.check_regression_triggers("detect_data_quality", json.dumps({
-            "issues": [{"severity": "block"}], "total_issues": 1,
-        }))
-        # After first regression, stage is "scope". Second regression from scope won't trigger.
-        # Reset to execute to test second regression
-        state.stage = "execute"
-        state.check_regression_triggers("analyze_time_series", json.dumps({
-            "error": "数据点太少",
-        }))
-        assert len(state.regression_history) == 2
+    def test_actual_data_basis_history_remains_readable_without_keyword_regression(self,engine):
+        from data_agent.agent.analysis_state import load_analysis_state
+        loop,_=engine;state=loop.context.analysis_state
+        history=[{'from_stage':'execute','to_stage':'scope','reason':'数据质量问题严重，需要重新定义分析范围',
+            'trigger_tool':'detect_data_quality','timestamp':'2026-09-01'},
+            {'from_stage':'execute','to_stage':'plan','reason':'数据不支持当前分析方法，需要调整分析计划',
+            'trigger_tool':'analyze_time_series','timestamp':'2026-09-02'}]
+        state.regression_history=history;state.save()
+        restored=load_analysis_state(loop.session_id)
+        assert restored.regression_history==history and len(restored.regression_history)==2
 
 
 class TestPhase3ConfidenceCalibration:
@@ -394,7 +394,7 @@ class TestPhase3ConfidenceCalibration:
         record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
             "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
             "limitations":[],"confidence":'high',"sample_size":5,"significance":"not significant"}
-        output=json.loads(record_evidence_record(record)); assert "error" not in output, output
+        _,output=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':record}); assert 'error' not in output,output
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
@@ -411,7 +411,7 @@ class TestPhase3ConfidenceCalibration:
         record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
             "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
             "limitations":[],"confidence":'medium',"sample_size":5,"significance":"not significant"}
-        output=json.loads(record_evidence_record(record)); assert "error" not in output, output
+        _,output=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':record}); assert 'error' not in output,output
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='medium' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
@@ -726,7 +726,7 @@ class TestCrossPhaseIntegration:
     """End-to-end scenarios spanning multiple phases."""
 
 
-    def test_error_recovery_then_regression(self):
+    def test_error_policy_preserves_original_without_stage_reclassification(self):
         """Tool error → recovery hint → regression check."""
         from data_agent.agent.analysis_state import AnalysisSessionState
         from data_agent.tools.registry import registry, ToolResult
@@ -742,10 +742,7 @@ class TestCrossPhaseIntegration:
         assert parsed['recoverability']=='stop' and parsed['code']=='tool_execution_error'
         assert '恢复建议' not in formatted
 
-        # Regression check
-        msg = state.check_regression_triggers("analyze_time_series", error_result.to_cli())
-        assert msg is not None
-        assert state.stage == "plan"
+        assert state.stage=="execute" and not state.regression_history
 
     def test_multi_dataset_transform_analyze(self):
         """Load two datasets → merge → analyze the merged result."""

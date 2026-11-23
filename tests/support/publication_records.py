@@ -38,29 +38,26 @@ def _planning_payload(action,identity):
 def _planning_args(action,p):return {'requirement_json' if action=='record_data_requirement' else 'spec_json':json.dumps(p,ensure_ascii=False)}
 
 
-def _planning_invoke(action,p,route):
- from data_agent.tools import analysis_flow
- a=_planning_args(action,p)
- if route=='direct':return json.loads(getattr(analysis_flow,action)(**a))
- r=registry.execute(action,a);return r.data or json.loads(r.summary)
+def _planning_invoke(loop,action,p,route,*,before_execute=None):
+ from tests.support.publication_runtime import native_tool_receipt
+ _,result=native_tool_receipt(loop,route,action,_planning_args(action,p),before_execute=before_execute)
+ return result
 
 
 def _evidence_record_payload(form,new=False,dataset='orders'):
  return {'id':('same_record' if form=='upsert' else 'new_record' if new else 'old_record'),'claim':'仅研究备注，不授予事实','dataset':dataset,'method':'description','tool_calls':['describe_dataset'],'result_summary':'updated_annotation' if new else 'original_annotation','limitations':['不是数据结论依据'],'confidence':'medium',**({'measurements':[]} if form=='upsert' else {})}
 
 
-def _evidence_record_invoke(p,route):
- from data_agent.tools.analysis_flow import record_evidence_record
- if route=='direct':return json.loads(record_evidence_record(p))
- r=registry.execute('record_evidence_record',{'record_json':p});return r.data or json.loads(r.summary)
+def _evidence_record_invoke(loop,p,route,*,before_execute=None):
+ from tests.support.publication_runtime import native_tool_receipt
+ _,result=native_tool_receipt(loop,route,'record_evidence_record',{'record_json':p},before_execute=before_execute)
+ return result
 
 
-def _analysis_summary_invoke(route):
- from data_agent.tools.analysis_flow import get_analysis_summary
- if route=='direct':return json.loads(get_analysis_summary())
- r=registry.execute('get_analysis_summary',{});return r.data or json.loads(r.summary)
-
-
+def _analysis_summary_invoke(loop,route):
+ from tests.support.publication_runtime import native_tool_receipt
+ _,result=native_tool_receipt(loop,route,'get_analysis_summary',{})
+ return result
 
 
 def record_disk_snapshot(root):
