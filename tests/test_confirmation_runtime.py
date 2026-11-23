@@ -1118,6 +1118,39 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
     return loop
 
 
+def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, datasets=None):
+    """A new canonical request and current C14 on exact persisted source bytes.
+
+    Existing requirement IDs are explicit component obligations, not grants;
+    the one current C14 separately owns access. No turn-ID assignment or old
+    request checkpoint is used to manufacture a new occurrence.
+    """
+    from copy import deepcopy
+    from data_agent.agent.context import use_agent_context
+    from tests.support.source_units import unit_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.tools.registry import registry
+    loop._auto_save(persist_workspace=False)
+    loop._reset_turn_tracking()
+    reopened=AgentLoop(client=object(),session_id=loop.session_id)
+    reopened.messages=deepcopy(loop.messages);reopened._last_jsonl_idx=len(reopened.messages)
+    with use_agent_context(reopened.context):
+        reopened._restore_workspace()
+        root=unit_request(reopened,content,delivery)
+        reopened.context.turn_requirement_ids=([root['id']] if delivery else list(requirement_ids))
+        tools=['ask_user_question','list_data']
+        options={}
+        if datasets is not None:
+            domains=sorted({registry.get(name).execution_domain for name in tools})
+            options['business_scope']={'decision':'allow','businesses':[],'datasets':list(datasets),
+                'operations':domains,'parameter_limits':[],'allow_derived_datasets':False,'files':[],
+                'method_limits':[{'operation':domain,'methods':[name for name in tools if registry.get(name).execution_domain==domain]} for domain in domains]}
+        author=authorize_existing_request(reopened,permitted=tools,**options)
+        assert len(author.requests)==1
+        assert reopened._publication_turn_id==root['source_message_ref']
+    return reopened
+
+
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 @pytest.mark.parametrize("mode",["same","unrelated","changed_source","wrong_permission","tampered_requirement","ambiguous_requirements","different_goal","unbound_next_request","unbound_same_request"])
 def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions(tmp_path,monkeypatch,route,mode):
@@ -1125,55 +1158,51 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    from data_agent.tools.registry import registry
-    from data_agent.tools import discover_tools
-    from tests.support.source_units import unit_request as request
-    discover_tools();loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
-    payload={"question":"当前orders表按哪个观测窗口计算合计？","options":[{"label":"10月1日至7日","value":"2026-10-01~2026-10-07"},{"label":"10月1日至14日","value":"2026-10-01~2026-10-14"}],"confirmation_type":"time_window","blocking_reason":"当前数据的统计窗口尚未确定。"}
-    def invoke():
-        with use_agent_context(loop.context):
-            if route=="automatic":return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-            try:
-                native_tool_receipt(loop,route,'ask_user_question',payload)
-            except UserConfirmationRequired as question:
-                return confirmation_runtime.suspend_confirmation(loop, question,turn_id=loop._publication_turn_id)
-            raise AssertionError("original question signal missing")
-    if mode.startswith("unbound"):
-        loop.context.turn_requirement_ids=[]
-    first=invoke();assert isinstance(first,SuspendedForConfirmation)
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    payload={'question':'当前orders表按哪个观测窗口计算合计？','options':[{'label':'10月1日至7日','value':'2026-10-01~2026-10-07'},{'label':'10月1日至14日','value':'2026-10-01~2026-10-14'}],'confirmation_type':'time_window','blocking_reason':'当前数据的统计窗口尚未确定。'}
+    def invoke(target):
+        with use_agent_context(target.context):
+            if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
+            try:native_tool_receipt(target,route,'ask_user_question',payload)
+            except UserConfirmationRequired as question:return confirmation_runtime.suspend_confirmation(target,question,turn_id=target._publication_turn_id)
+            raise AssertionError('Real admitted original question producer did not signal')
+    if mode.startswith('unbound'):loop.context.turn_requirement_ids=[]
+    ids=list(loop.context.turn_requirement_ids)
+    first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
     service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(loop.session_id)
-    resolved=service.respond(loop.session_id,active.confirmation_id,"2026-10-01~2026-10-07",active.version,"bound_once")
-    v1=loop.context.workspace.get_data_identity("orders")
-    with use_agent_context(loop.context):
-        if mode=="unrelated":persist_original_data(loop,"unrelated",pd.DataFrame({"id":[99]}))
-        elif mode=="changed_source":
-            identity=loop.context.workspace._publication_data_identity('orders')
-            external_source_write(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
-            assert not loop.context.workspace._receipt_identity_matches('orders',identity)
-        elif mode=="wrong_permission":
-            limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
-        elif mode=="tampered_requirement":loop.context.analysis_state.answer_requirements[0]["source_end"]+=1
-        elif mode=="ambiguous_requirements":
-            old=list(loop.context.turn_requirement_ids);persist_original_data(loop,"other",pd.DataFrame({"amount":[999]}))
-            request(loop,"另算other的合计。",{"kind":"measurement","scope":{"datasets":["other"],"metrics":["amount"],"quantity":"sum"}})
-            loop.context.turn_requirement_ids=old+loop.context.turn_requirement_ids
-        elif mode=="different_goal":
-            request(loop,"改为orders的均值目标，另行选择窗口。",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
-    if mode!="unbound_same_request":loop._publication_turn_id="request_two"
-    with loop.context.bind_workspace_scope(limited_scope if mode=='wrong_permission' else loop.context.workspace_scope):
-        result=invoke()
+    resolved=service.respond(loop.session_id,active.confirmation_id,'2026-10-01~2026-10-07',active.version,'bound_once')
+    v1=loop.context.workspace._publication_data_identity('orders')
+    assert resolved.resolution_params['host_binding']['status']==('request_only' if mode.startswith('unbound') else 'host_bound')
+    if mode=='unrelated':external_source_write(loop,'unrelated',pd.DataFrame({'id':[99]}))
+    elif mode=='changed_source':
+        external_source_write(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-10-08',periods=7),'amount':[20]*7}))
+        assert not loop.context.workspace._receipt_identity_matches('orders',v1)
+    elif mode=='tampered_requirement':
+        next(r for r in loop.context.analysis_state.answer_requirements if r['id']==ids[0])['source_end']+=1
+    elif mode=='ambiguous_requirements':external_source_write(loop,'other',pd.DataFrame({'amount':[999]}))
+    if mode!='unbound_same_request':
+        delivery=None
+        if mode in {'changed_source','different_goal','ambiguous_requirements'}:
+            name='other' if mode=='ambiguous_requirements' else 'orders'
+            delivery={'kind':'measurement','scope':{'datasets':[name],'metrics':['amount'],'quantity':'mean' if mode=='different_goal' else 'sum'}}
+        previous=loop
+        loop=_question_occurrence(loop,'继续确认orders的金额合计窗口。' if delivery is None else
+            '对'+name+'的'+('均值' if mode=='different_goal' else '合计')+'重新选择当前窗口。',
+            requirement_ids=ids,delivery=delivery,datasets=[] if mode=='wrong_permission' else None)
+        if mode=='ambiguous_requirements':loop.context.turn_requirement_ids=ids+loop.context.turn_requirement_ids
+        assert loop._publication_turn_id!=previous._publication_turn_id
+    result=invoke(loop)
     records=service._store(loop.session_id).load_records()
-    out=Path(os.environ.get("DATA_AGENT_S3_ASK_EVIDENCE",str(tmp_path/"evidence")));out.mkdir(parents=True,exist_ok=True)
-    (out/("host_bound_"+route+"_"+mode+".json")).write_text(json.dumps({"route":route,"mode":mode,"source_v1":v1,"record":resolved.to_dict(),"result":vars(result) if hasattr(result,"__dict__") else result,"records":{k:v.to_dict() for k,v in records.items()},"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
-    if mode in {"same","unrelated","unbound_same_request"}:
-        assert result is None if route=="automatic" else isinstance(result,str)
+    out=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (out/('host_bound_'+route+'_'+mode+'.json')).write_text(json.dumps({'route':route,'mode':mode,'source_v1':v1,'record':resolved.to_dict(),'result':vars(result) if hasattr(result,'__dict__') else result,'records':{k:v.to_dict() for k,v in records.items()},'provider_calls':0},ensure_ascii=False,indent=2,default=str),encoding='utf-8')
+    if mode in {'same','unrelated','unbound_same_request'}:
+        assert result is None if route=='automatic' else isinstance(result,str)
         assert len(records)==1 and service.checkpoint(loop.session_id) is None
     else:
-        assert isinstance(result,SuspendedForConfirmation),"A scope key alone must not reuse an answer without current host applicability."
+        assert isinstance(result,SuspendedForConfirmation),'Only a current host binding can reuse the original business answer.'
         assert result.confirmation_id!=active.confirmation_id
-    if mode in {"same","unrelated"}:
-        assert resolved.data_version and resolved.data_version!="messages:0"
-        assert resolved.resolution_params["host_binding"]["objects"]["orders"]==v1
+    assert service.get(loop.session_id,active.confirmation_id).to_dict()==resolved.to_dict()
+    if mode in {'same','unrelated'}:assert resolved.resolution_params['host_binding']['objects']['orders']==v1
 
 
 @pytest.mark.parametrize("route",["direct","registry"])
@@ -1222,6 +1251,7 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
         if mode=="changed_source":external_source_write(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
         elif mode=="wrong_permission":
             limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
+            loop._AgentLoop__context_operation('bind_dispatch',limited_scope)
         if mode=="same":
             resolved=confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="pending_once")
             loop._resolve_confirmation(resolved,"window7")
@@ -1236,7 +1266,9 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
             events=(service._store(loop.session_id).load().events_by_id or {}).values()
             assert not any(e.event_type in {"response_received","applying","resolved"} for e in events)
             if mode=="changed_source":
-                fresh=invoke();assert fresh.confirmation_id!=first.confirmation_id
+                loop=_question_occurrence(loop,'基于orders新版本重新选择计算窗口。',delivery={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
+                with use_agent_context(loop.context):
+                    fresh=invoke();assert fresh.confirmation_id!=first.confirmation_id
 
 
 @pytest.mark.parametrize("route",["cli","kernel_control"])
@@ -1315,46 +1347,43 @@ def test_s3_cli_mixed_collector_keeps_typed_values_and_explicit_free_text():
 def test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound(tmp_path,monkeypatch,route,bound,new_request):
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
-    from data_agent.session.history import save_session
-    from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     if not bound:loop.context.turn_requirement_ids=[]
-    payload={"question":"orders当前统计窗口如何定义？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window","blocking_reason":"缺少当前业务窗口。"}
-    def invoke():
-        if route=="automatic":return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-        try:native_tool_receipt(loop,route,'ask_user_question',payload)
-        except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
-        raise AssertionError("original question signal missing")
-    with use_agent_context(loop.context):
-        first=invoke();assert isinstance(first,SuspendedForConfirmation)
-        service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
-        requirements=deepcopy(loop.context.analysis_state.answer_requirements)
-        if new_request:
-            loop.messages.append({"role":"user","content":"本轮继续确认当前统计窗口。","request_id":"msg_open_new_request"})
-            save_session(loop.messages,loop.session_id,merge_protect=False,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA})
-            loop._publication_turn_id="request_two"
-        second=invoke();assert isinstance(second,SuspendedForConfirmation)
-        assert loop.context.analysis_state.answer_requirements==requirements
-        if new_request and not bound:
-            prior=service.get(loop.session_id,first.confirmation_id)
-            assert prior.to_dict()==original.to_dict()
-            assert second.confirmation_id!=first.confirmation_id
-            current=service.get(loop.session_id,second.confirmation_id)
-            assert current.status.value=="suspended" and current.resolution_params["host_binding"]["request_id"]=="request_two"
-            # This component fixture has no native request root. Check its
-            # request-only binding directly; explicit rootless resume restores
-            # the old occurrence and is not a new-request reuse attempt.
+    ids=list(loop.context.turn_requirement_ids)
+    payload={'question':'orders当前统计窗口如何定义？','options':[{'label':'近7天','value':'window7'},{'label':'近30天','value':'window30'}],'confirmation_type':'time_window','blocking_reason':'缺少当前业务窗口。'}
+    def invoke(target):
+        with use_agent_context(target.context):
+            if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
+            try:native_tool_receipt(target,route,'ask_user_question',payload)
+            except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(target,signal,turn_id=target._publication_turn_id)
+            raise AssertionError('Original admitted question signal missing')
+    first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
+    service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
+    assert original.resolution_params['host_binding']['status']==('host_bound' if bound else 'request_only')
+    originals={r['id']:deepcopy(r) for r in loop.context.analysis_state.answer_requirements}
+    first_request=loop._publication_turn_id
+    if new_request:loop=_question_occurrence(loop,'本轮继续确认当前统计窗口。',requirement_ids=ids)
+    current_request=loop._publication_turn_id
+    assert (current_request!=first_request) is new_request
+    second=invoke(loop);assert isinstance(second,SuspendedForConfirmation)
+    for row in loop.context.analysis_state.answer_requirements:
+        if row['id'] in originals:assert row==originals[row['id']]
+    if new_request and not bound:
+        assert service.get(loop.session_id,first.confirmation_id).to_dict()==original.to_dict()
+        assert second.confirmation_id!=first.confirmation_id
+        current=service.get(loop.session_id,second.confirmation_id)
+        assert current.status.value=='suspended' and current.resolution_params['host_binding']['request_id']==current_request
+        with use_agent_context(loop.context):
             scope=loop.context.refresh_workspace_scope()
-            assert not confirmation_binding_is_current(original,context=loop.context,scope=scope,request_id="request_two")
-            assert confirmation_binding_is_current(current,context=loop.context,scope=scope,request_id="request_two")
-            service.respond(loop.session_id,current.confirmation_id,"window7",current.version,"current_unbound")
-            assert service.get(loop.session_id,second.confirmation_id).response=="window7"
-            assert service.get(loop.session_id,first.confirmation_id).to_dict()==original.to_dict()
-        else:
-            assert second.confirmation_id==first.confirmation_id
-            assert len(service._store(loop.session_id).load_records())==1
+            assert not confirmation_binding_is_current(original,context=loop.context,scope=scope,request_id=current_request)
+            assert confirmation_binding_is_current(current,context=loop.context,scope=scope,request_id=current_request)
+        service.respond(loop.session_id,current.confirmation_id,'window7',current.version,'current_unbound')
+        assert service.get(loop.session_id,second.confirmation_id).response=='window7'
+        assert service.get(loop.session_id,first.confirmation_id).to_dict()==original.to_dict()
+    else:
+        assert second.confirmation_id==first.confirmation_id and len(service._store(loop.session_id).load_records())==1
 
 
 @pytest.mark.parametrize("route",["direct","registry"])
@@ -1369,12 +1398,15 @@ def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_origina
     questions=[{"question":"成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}],"confirmation_type":"metric_scope"},{"question":"窗口是近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}]
     payload={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope"}
     def invoke():
-        try:native_tool_receipt(loop,route,'ask_user_question',payload)
-        except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
-        raise AssertionError("original grouped question signal missing")
+        with use_agent_context(loop.context):
+            try:native_tool_receipt(loop,route,'ask_user_question',payload)
+            except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
+            raise AssertionError("original grouped question signal missing")
     with use_agent_context(loop.context):
-        first=invoke();service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
-        loop.messages.append({"role":"user","content":"本轮重新确认成本和窗口。","request_id":"msg_group_new_request"});save_session(loop.messages,loop.session_id,merge_protect=False,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA});loop._publication_turn_id="request_two"
+        first=invoke();assert first.confirmation_id
+        service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
+        assert original.resolution_params['host_binding']['status']=='request_only'
+        loop=_question_occurrence(loop,'本轮重新确认成本和窗口。',requirement_ids=[])
         second=invoke();prior=service.get(loop.session_id,first.confirmation_id)
         assert prior.to_dict()==original.to_dict() and list(resolved_question_records(prior))==[]
         assert second.confirmation_id!=first.confirmation_id and len(json.loads(second.context))==2
@@ -1591,10 +1623,10 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     if fault=="wrong_column":target["column"]="absent"
     if fault=="wrong_cost":target["cost_scopes"]=[["absent"]]
     if fault=="wrong_permission":
-        scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
-    else:scope=loop.context.workspace_scope
+        loop=_question_occurrence(loop,'本轮确认金额合计的尺度，未授权读取orders。',
+            requirement_ids=list(loop.context.turn_requirement_ids),datasets=[])
     args={"question":"模型称可以使用默认值直接计算。","options":[{"label":"伪造自动答案","value":"fraction"}],"state_updates":json.dumps({"stage":"complete"}),"measurement_mapping":json.dumps(target,ensure_ascii=False)}
-    with use_agent_context(loop.context),loop.context.bind_workspace_scope(scope):
+    with use_agent_context(loop.context):
         before=loop.context.workspace._publication_data_identity("orders")
         try:native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="top_fields")
@@ -1646,7 +1678,7 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
         changed["options"][0]["label"] = "第一周"
         changed["options"][1]["label"] = "前两周"
     changed["reuse_decision_id"] = resolved.confirmation_id
-    target._publication_turn_id = "new_occurrence"
+    target=_question_occurrence(target,'本轮沿原orders合计目标重新显示窗口选项。',requirement_ids=list(target.context.turn_requirement_ids))
     result = invoke(target, changed)
     records = confirmation_runtime.confirmation_service(target)._store(target.session_id).load_records()
     proof = {"route": route, "boundary": boundary, "original": resolved.to_dict(), "question": changed, "records": {k: v.to_dict() for k, v in records.items()}, "result": vars(result) if hasattr(result, "__dict__") else result, "Provider": 0}
@@ -1671,7 +1703,8 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
     if fault == "unbound": loop.context.turn_requirement_ids = []
     options = [{"label": "first week", "value": "7"}, {"label": "two weeks", "value": "14"}]
     original = UserConfirmationRequired(question="Choose original window", options=options, confirmation_type="time_window")
-    first = confirmation_runtime.suspend_confirmation(loop, original, turn_id="first")
+    with use_agent_context(loop.context):
+        first = confirmation_runtime.suspend_confirmation(loop, original, turn_id=loop._publication_turn_id)
     service = confirmation_runtime.confirmation_service(loop); active = service.checkpoint(loop.session_id)
     if fault == "skipped": service.skip(loop.session_id, active.confirmation_id, active.version, "skip")
     else: service.respond(loop.session_id, active.confirmation_id, "7", active.version, "answered")
@@ -1683,9 +1716,12 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
     elif fault == "changed_data":
         with use_agent_context(loop.context): external_source_write(loop,"orders", pd.DataFrame({"amount": [999]}))
     elif fault == "new_state_action": payload["state_updates"] = '{"stage":"plan"}'
-    loop._publication_turn_id = "second_request"
+    ids=list(loop.context.turn_requirement_ids)
+    loop=_question_occurrence(loop,'本轮重新确认原金额窗口，不扩大原决定权限。',requirement_ids=ids,
+        delivery={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}} if fault=='changed_data' else None)
     before = loop.context.analysis_state.to_dict()
-    result = confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(**payload), turn_id="second")
+    with use_agent_context(loop.context):
+        result = confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(**payload), turn_id=loop._publication_turn_id)
     assert isinstance(result, SuspendedForConfirmation) and result.confirmation_id != first.confirmation_id
     assert loop.context.analysis_state.stage == before["stage"]
     assert service.get(loop.session_id, active.confirmation_id).response == ("skipped" if fault == "skipped" else "7")
@@ -1694,23 +1730,26 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
 @pytest.mark.parametrize("reference_kind", ["child", "parent", "group"])
 def test_s3_p3_group_reuse_keeps_original_question_identity(tmp_path, monkeypatch, reference_kind):
     import json
+    from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     loop=_s3_bound_question_fixture(tmp_path, monkeypatch)
     options = [{"label": "7 days", "value": "7"}, {"label": "14 days", "value": "14"}]
     questions = [{"question": label, "options": options, "confirmation_type": "time_window"} for label in ("Original prior window?", "Original later window?")]
-    first = confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question="Original windows", options=[], context=json.dumps(questions)), turn_id="first")
+    with use_agent_context(loop.context):
+        first = confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question="Original windows", options=[], context=json.dumps(questions)), turn_id=loop._publication_turn_id)
     visible = json.loads(first.context)
     answer = json.dumps([{"question_id": q["question_id"], "question": q["question"], "answer": str(7*(i+1)), "is_free_input": False} for i,q in enumerate(visible)])
     service = confirmation_runtime.confirmation_service(loop); active = service.checkpoint(loop.session_id)
     service.respond(loop.session_id, active.confirmation_id, answer, active.version, "original_both")
     original_events = service._store(loop.session_id).events_path.read_bytes()
-    loop._publication_turn_id = "second_request"
+    loop=_question_occurrence(loop,'本轮沿原合计目标重显两组窗口原问题。',requirement_ids=list(loop.context.turn_requirement_ids))
     if reference_kind == "group":
         changed = [dict(q, question="Display change "+str(i), reuse_decision_id=visible[i]["question_id"]) for i,q in enumerate(questions)]
         request = UserConfirmationRequired(question="Changed display", options=[], context=json.dumps(changed))
     else:
         request = UserConfirmationRequired(question="Display change", options=options, confirmation_type="time_window", reuse_decision_id=active.confirmation_id if reference_kind == "parent" else visible[0]["question_id"])
-    result = confirmation_runtime.suspend_confirmation(loop, request, turn_id="second")
+    with use_agent_context(loop.context):
+        result = confirmation_runtime.suspend_confirmation(loop, request, turn_id=loop._publication_turn_id)
     if reference_kind == "parent":
         assert isinstance(result, SuspendedForConfirmation)
     else:
