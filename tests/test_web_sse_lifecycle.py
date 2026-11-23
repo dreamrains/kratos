@@ -63,7 +63,6 @@ function makeApp() {
   app._scrollToBottom = () => {};
   app._renderMermaidInElement = () => {};
   app._stopThinkingCycle = () => {};
-  app._debouncedLoadTasks = () => {};
   app.loadSessions = async () => {};
   app.loadAnalysisState = async () => {};
   app.loadSessionArtifacts = async () => {};

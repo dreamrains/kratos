@@ -27,7 +27,7 @@ def serve_file(filepath: str):
         base_dir = cfg.project_resolved
         resolved = (base_dir / filepath).resolve()
 
-    if not str(resolved).startswith(str(base_dir.resolve())):
+    if not resolved.is_relative_to(base_dir.resolve()):
         return jsonify({"error": "Access denied"}), 403
 
     if not resolved.exists():

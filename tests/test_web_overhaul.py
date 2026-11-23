@@ -100,20 +100,18 @@ def test_management_center_shell_exists(html, js, css):
     assert "mgmt-nav" in html
     assert "loadManagementSection" in js
     assert "mgmt-overlay" in css
-    assert "mgmt-drawer" in css
+    assert "mgmt-sidebar" in css
 
 
 def test_management_center_uses_chinese_settings_interaction(html, js):
     assert "返回应用" in html
     assert "技能" in html
-    assert "MCP 服务器" in html
     assert "知识库" in html
-    assert "记忆" in html
     assert "会话搜索" in html
-    assert "添加技能" in html
-    assert "添加服务器" in html
-    assert "openSkillDrawer" in js
-    assert "openMcpDrawer" in js
+    assert "方法材料由版本控制维护" in html
+    assert "MCP 服务器" not in html and "记忆" not in html
+    assert "添加技能" not in html and "添加服务器" not in html
+    assert "openSkillDrawer" not in js and "openMcpDrawer" not in js
 
 
 # =====================================================
@@ -123,6 +121,29 @@ def test_management_center_uses_chinese_settings_interaction(html, js):
 
 class TestArtifactFileServing:
     """1.1 Fix artifact/report/export 404."""
+
+    @pytest.mark.parametrize('scope', ['project', 'sessions'])
+    def test_owned_file_bytes_remain_readable_and_same_prefix_sibling_is_denied(self, tmp_path, monkeypatch, scope):
+        from data_agent import config
+        from data_agent.config import AgentConfig
+        from data_agent.web.app import create_app
+        cfg = AgentConfig(PROJECT_DIR=tmp_path/'project', SESSIONS_DIR=tmp_path/'sessions')
+        monkeypatch.setattr(config, '_config', cfg)
+        base = cfg.project_resolved if scope=='project' else cfg.sessions_resolved
+        base.mkdir(parents=True, exist_ok=True)
+        sibling = base.with_name(base.name+'-sibling')
+        sibling.mkdir()
+        raw = b'owned original\r\n\x00\xff'
+        (base/'original.dat').write_bytes(raw)
+        (sibling/'foreign.dat').write_bytes(b'foreign original')
+        prefix = 'sessions/' if scope=='sessions' else ''
+        with create_app().test_client() as http:
+            response = http.get('/api/files/'+prefix+'original.dat')
+            assert response.status_code==200 and response.data==raw
+            denied = http.get('/api/files/'+prefix+'%2e%2e/'+sibling.name+'/foreign.dat')
+            assert denied.status_code==403 and denied.get_json()=={'error':'Access denied'}
+        assert (base/'original.dat').read_bytes()==raw
+        assert (sibling/'foreign.dat').read_bytes()==b'foreign original'
 
     def test_sessions_path_returns_404_not_403(self, client):
         """sessions/ prefixed paths should resolve to sessions_resolved, return 404 if file missing."""
@@ -180,7 +201,6 @@ class TestMermaidChartRendering:
         assert "_chartArtifactFromText" in js
         assert "_addTurnArtifact" in js
         assert "this._chartArtifactFromText(web.summary || web.content || '')" in js
-
 
 
     def test_chart_references_can_resolve_session_level_artifacts(self, js):
@@ -241,32 +261,6 @@ class TestSessionSorting:
         return client.get("/api/sessions").get_json()
 
 
-class TestTaskListUpdate:
-    """1.4 Fix task list not updating."""
-
-    def test_task_polling_in_js(self, js):
-        assert "setInterval" in js
-        assert "5000" in js
-
-    def test_task_polling_can_stop_when_no_active_tasks(self, js):
-        assert "_desiredTaskPollMs" in js
-        assert "return 0;" in js
-        assert "case 'task_update'" in js
-        assert "_debouncedLoadTasks()" in js
-
-    def test_visibilitychange_listener(self, js):
-        assert "visibilitychange" in js
-
-    def test_tasks_api_with_session_filter(self, client):
-        resp = client.get("/api/tasks?session_id=test")
-        assert resp.status_code == 200
-
-    def test_frontend_uses_default_active_task_scope(self, js):
-        assert "fetch('/api/tasks' + query)" in js
-        assert "case 'task_update'" in js
-        assert "_debouncedLoadTasks()" in js
-
-
 class TestPopoverOverflow:
     """1.5 Fix popover overflow for bottom items."""
 
@@ -303,7 +297,6 @@ class TestRewindUI:
         assert "Rewind Conversation" in html or "回退对话" in html
         assert "rewindModal.show" in html
         assert "selectedRound" in html
-
 
 
     def test_rewind_info_endpoint_exists(self, client, sessions):
@@ -455,33 +448,19 @@ class TestThinkingAnimation:
         assert 'turn.isResponding = false' in js
 
 
-def test_task_progress_uses_neutral_copy(js):
-    assert "任务进度 ${done}/${active.length}" in js
-    assert "不代表分析通过" not in js
-
-
 class TestSessionIndicator:
     """3.2 Session processing indicator in sidebar."""
 
     def test_session_loading_check(self, html):
         assert "_sessionStates[s.session_id]" in html
 
+    def test_focus_refresh_keeps_actual_session_and_run_identity(self, js):
+        assert "visibilitychange" in js
+        assert "this._loadObservedSession(sid, state, state._serverRun || null)" in js
+        assert "this._watchRunState(sid, state)" in js
+
     def test_ping_animation_class(self, html):
         assert "animate-ping" in html
-
-
-class TestTaskPanelBehavior:
-    """3.3 Task panel default collapsed + auto behavior."""
-
-    def test_tasks_default_collapsed(self, js):
-        assert "tasksExpanded: false" in js
-
-    def test_auto_expand_on_in_progress(self, js):
-        assert "tasksExpanded = true" in js
-
-    def test_auto_collapse_on_all_done(self, js):
-        assert "setTimeout" in js
-        assert "tasksExpanded = false" in js
 
 
 class TestExportReply:
