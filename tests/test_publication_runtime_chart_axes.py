@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import published_refs
 from tests.support.publication_runtime import assert_native_failure, assert_native_call_refusal
@@ -47,13 +49,13 @@ def _axis_selection_args(case,name):
 @pytest.mark.parametrize('case',_S3_AXIS_SELECTION_CASES+_S3_AXIS_SELECTION_CONTROLS)
 def test_explicit_axis_cannot_be_silently_ignored_s3_chart_axis_selection(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_axis_selection_frame(case);loop.context.workspace.add('axis_input',f);p=_axis_selection_args(case,'axis_input');captured=[]
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_axis_selection_frame(case);persist_original_data(loop,'axis_input',f);p=_axis_selection_args(case,'axis_input');captured=[]
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _save_axis_selection_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):assert len(captured)==1;return
  assert not captured,'Explicit x axis was silently replaced or discarded'
- error=json.loads(str(r));assert error['error_type']=='chart_validation' and error['error_code']==('conflicting_histogram_selectors' if p['chart_type']=='histogram' else 'missing_explicit_chart_measure')
+ error=json.loads(str(r));assert error['phase']=='admission' and error['code']==('conflicting_histogram_selectors' if p['chart_type']=='histogram' else 'missing_explicit_chart_measure')
 
 
 @pytest.mark.parametrize("case", ['line_xonly', 'bar_xonly', 'histogram_conflict', 'line_yonly_control', 'bar_default_control', 'histogram_yonly_control'])
@@ -144,9 +146,9 @@ def _s3_funnel_line_args(case,name):
 @pytest.mark.parametrize('case',_s3_funnel_line_CASES+[c+'_control' for c in _s3_funnel_line_CASES]+_s3_funnel_line_EXTRAS)
 def test_cross_interface_s3_chart_funnel_line(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_s3_funnel_line_frame(case);loop.context.workspace.add('remaining_input',f);captured=[];p=_s3_funnel_line_args(case,'remaining_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_s3_funnel_line_frame(case);persist_original_data(loop,'remaining_input',f);captured=[];p=_s3_funnel_line_args(case,'remaining_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _s3_funnel_line_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control') or case in _s3_funnel_line_EXTRAS:
   assert len(captured)==1;_s3_funnel_line_assert_plot(case,captured[0]['figure'],captured[0]['metadata']);return
@@ -265,13 +267,13 @@ def _s3_box_axis_args(case,name):
 @pytest.mark.parametrize('case',_s3_box_axis_CASES+_s3_box_axis_CONTROLS)
 def test_cross_interface_s3_chart_box_axis(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_s3_box_axis_frame(case);loop.context.workspace.add('remaining_input',f);captured=[];p=_s3_box_axis_args(case,'remaining_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_s3_box_axis_frame(case);persist_original_data(loop,'remaining_input',f);captured=[];p=_s3_box_axis_args(case,'remaining_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _s3_box_axis_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):
   assert len(captured)==1;_s3_box_axis_assert_plot(case,captured[0]['figure']);return
- assert not captured;error=json.loads(str(r));assert error['error_type']=='chart_validation' and error['error_code']=='missing_explicit_chart_measure'
+ assert not captured;error=json.loads(str(r));assert error['phase']=='admission' and error['code']=='missing_explicit_chart_measure'
 
 
 @pytest.mark.parametrize('case',_s3_box_axis_CASES+_s3_box_axis_CONTROLS)
@@ -349,9 +351,9 @@ def _s3_category_scale_args(case,name):return {'chart_type':'line','data':name,'
 @pytest.mark.parametrize('case',_s3_category_scale_CASES+_s3_category_scale_CONTROLS)
 def test_cross_interface_s3_chart_category_scale(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_s3_category_scale_frame(case);loop.context.workspace.add('remaining_input',f);captured=[];p=_s3_category_scale_args(case,'remaining_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_s3_category_scale_frame(case);persist_original_data(loop,'remaining_input',f);captured=[];p=_s3_category_scale_args(case,'remaining_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _s3_category_scale_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  assert len(captured)==1;_s3_category_scale_assert_plot(case,captured[0]['figure'])
 
@@ -432,13 +434,13 @@ def _s3_unbound_group_args(case,name):
 @pytest.mark.parametrize('case',_s3_unbound_group_CASES+_s3_unbound_group_CONTROLS)
 def test_cross_interface_s3_chart_unbound_group(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_s3_unbound_group_frame(case);loop.context.workspace.add('remaining_input',f);captured=[];p=_s3_unbound_group_args(case,'remaining_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_s3_unbound_group_frame(case);persist_original_data(loop,'remaining_input',f);captured=[];p=_s3_unbound_group_args(case,'remaining_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _s3_unbound_group_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):
   assert len(captured)==1;_s3_unbound_group_assert_plot(case,captured[0]['figure']);return
- assert not captured;error=json.loads(str(r));assert error['error_type']=='chart_validation' and error['error_code']=='missing_chart_group_axis'
+ assert not captured;error=json.loads(str(r));assert error['phase']=='admission' and error['code']=='missing_chart_group_axis'
 
 
 @pytest.mark.parametrize('case', ['bar_y_aggregation', 'line_y_color', 'line_y_aggregation_control', 'bar_y_aggregation_control', 'line_y_color_control', 'bar_y_color_control', 'line_labels_control', 'bar_labels_control'])
@@ -513,13 +515,13 @@ def _s3_numeric_axis_args(case,name):return {'chart_type':'line','data':name,'ti
 @pytest.mark.parametrize('case',_s3_numeric_axis_CASES+_s3_numeric_axis_CONTROLS)
 def test_cross_interface_s3_chart_numeric_axis(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_s3_numeric_axis_frame(case);loop.context.workspace.add('remaining_input',f);captured=[];p=_s3_numeric_axis_args(case,'remaining_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_s3_numeric_axis_frame(case);persist_original_data(loop,'remaining_input',f);captured=[];p=_s3_numeric_axis_args(case,'remaining_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _s3_numeric_axis_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):
   assert len(captured)==1;_s3_numeric_axis_assert_plot(case,captured[0]['figure']);return
- assert not captured;error=json.loads(str(r));assert error['error_type']=='chart_validation' and error['error_code']=='invalid_numeric_line_axis'
+ assert not captured;error=json.loads(str(r));assert error['phase']=='admission' and error['code']=='invalid_numeric_line_axis'
 
 
 @pytest.mark.parametrize("case", ['numeric_axis_raw', 'numeric_axis_negative_sum', 'numeric_axis_raw_control', 'numeric_axis_sum_control', 'numeric_axis_missing_raw_control', 'numeric_axis_missing_sum_control'])
@@ -642,13 +644,13 @@ def _s3_pie_aggregation_args(case,name):
 @pytest.mark.parametrize('case',_s3_pie_aggregation_CASES+_s3_pie_aggregation_CONTROLS)
 def test_cross_interface_s3_chart_pie_aggregation(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_s3_pie_aggregation_frame(case);loop.context.workspace.add('remaining_input',f);captured=[];p=_s3_pie_aggregation_args(case,'remaining_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_s3_pie_aggregation_frame(case);persist_original_data(loop,'remaining_input',f);captured=[];p=_s3_pie_aggregation_args(case,'remaining_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _s3_pie_aggregation_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):
   assert len(captured)==1;_s3_pie_aggregation_assert_plot(case,captured[0]['figure']);return
- assert not captured;error=json.loads(str(r));assert error['error_type']=='chart_validation' and error['error_code']=='missing_explicit_chart_measure'
+ assert not captured;error=json.loads(str(r));assert error['phase']=='admission' and error['code']=='missing_explicit_chart_measure'
 
 
 @pytest.mark.parametrize('case', ['pie_sum', 'pie_sum_control', 'pie_mean_control', 'pie_frequency_control', 'pie_count_control', 'pie_labels_count_control', 'pie_metric_count_control'])
@@ -717,7 +719,7 @@ def _s3_business_assert_actual(case,data):
 @pytest.mark.parametrize('case',['fourth_group','comparison_fields'])
 def test_s3_business_tables_cross_interfaces(engine,case,route):
  from data_agent.tools.eda import top_n,compare_periods
- loop,cfg=engine;E=_s3_business_evidence(cfg);f=_s3_business_frame(case);loop.context.workspace.add('experiment',f);name='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case);result=registry.execute(name,args) if route=='registry' else (top_n(**args) if case=='fourth_group' else compare_periods(**args));data=result.data if isinstance(result,ToolResult) else json.loads(result)
+ loop,cfg=engine;E=_s3_business_evidence(cfg);f=_s3_business_frame(case);persist_original_data(loop,'experiment',f);name='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case);result=native_method_result(loop,name,args,route=route);data=result.data if isinstance(result,ToolResult) else json.loads(result)
  with (E/(case+'_'+route+'.json')).open('x',encoding='utf-8') as out:json.dump({'case':case,'input':args,'rows':f.to_dict('records'),'result':data,'provider_calls':0},out,ensure_ascii=False,indent=2,default=str)
  _s3_business_assert_actual(case,data)
 
@@ -802,7 +804,7 @@ def _s3_html_assert_actual(case,data):
 @pytest.mark.parametrize('case',['fourth_group','comparison_fields'])
 def test_s3_html_literal_cross_interfaces(engine,case,route):
  from data_agent.tools.eda import top_n,compare_periods
- loop,cfg=engine;E=_s3_html_evidence(cfg);f=_s3_html_frame(case);loop.context.workspace.add('experiment',f);name='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case);result=registry.execute(name,args) if route=='registry' else (top_n(**args) if case=='fourth_group' else compare_periods(**args));data=result.data if isinstance(result,ToolResult) else json.loads(result)
+ loop,cfg=engine;E=_s3_html_evidence(cfg);f=_s3_html_frame(case);persist_original_data(loop,'experiment',f);name='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case);result=native_method_result(loop,name,args,route=route);data=result.data if isinstance(result,ToolResult) else json.loads(result)
  with (E/(case+'_'+route+'.json')).open('x',encoding='utf-8') as out:json.dump({'case':case,'input':args,'rows':f.to_dict('records'),'result':data,'provider_calls':0},out,ensure_ascii=False,indent=2,default=str)
  _s3_html_assert_actual(case,data)
 

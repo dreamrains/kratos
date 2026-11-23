@@ -14,7 +14,7 @@ from data_agent.session.workspace import Workspace
 def test_public_history_and_both_export_scopes_share_confirmation_and_charts(tmp_path, monkeypatch, array):
     import plotly.graph_objects as go
     from data_agent.tools.visualization import _save_chart
-    from data_agent.tools.report import export_conversation, export_assistant_reply
+    from data_agent.tools.report import export_session_history, export_assistant_reply
     from data_agent.web.app import create_app
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
@@ -36,7 +36,7 @@ def test_public_history_and_both_export_scopes_share_confirmation_and_charts(tmp
         assert snapshot["messages"][2]["is_confirmation_response"] is True
         assert load_session(sid)["messages"][2]["content"] == protocol
         for format in ("html", "markdown"):
-            whole = json.loads(export_conversation(format=format))
+            whole = export_session_history(sid,format=format)
             reply = export_assistant_reply(sid, "Fit and actual use the same result: 0.98240474.", format)
             for exported in (whole, reply):
                 text = (tmp_path / exported["artifact_path"]).read_text(encoding="utf8")
@@ -95,7 +95,7 @@ def test_repeated_owned_chart_links_keep_all_instances_values_and_original_bytes
     import plotly.graph_objects as go
     from data_agent.session.history import session_charts_dir
     from data_agent.tools.visualization import _save_chart
-    from data_agent.tools.report import export_conversation, _validated_chart_entries, _conversation_source
+    from data_agent.tools.report import export_session_history, _validated_chart_entries, _conversation_source
     from data_agent.agent.publication.contracts import encode, digest
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
@@ -121,7 +121,7 @@ def test_repeated_owned_chart_links_keep_all_instances_values_and_original_bytes
         assert json.loads(default_encoded) == default_entries
         _, frozen = _conversation_source(sid, True)
         assert frozen["chart_entries_sha256"] == digest(default_encoded)
-        exported = json.loads(export_conversation(format="html"))
+        exported = export_session_history(sid,format="html")
         assert exported["status"] == "exported" and exported["source_binding"] == frozen
         assert _conversation_source(sid, True, frozen)[1] == frozen
         assert encode(_validated_chart_entries(sid)) == default_encoded

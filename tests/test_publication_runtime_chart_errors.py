@@ -48,10 +48,11 @@ def test_s3_chart_error_actual_method_and_native_field_admission_agree(engine,ro
  from data_agent.tools.visualization import create_chart
  loop,cfg=engine;persist_original_data(loop,'error_input',_chart_error_frame(case))
  args=_chart_error_args(case,'error_input')
- call=create_chart(**args) if route=='direct' else registry.execute('create_chart',args)
- original=json.loads(call if isinstance(call,str) else call.summary)
+ request(loop,'Create exactly the requested chart axes; retain a specific method refusal.',{'kind':'chart','scope':{'datasets':['error_input']}})
+ _,original=native_tool_receipt(loop,route,'create_chart',args)
  codes={'scatter_incomplete':'incomplete_scatter_axes','heat_aggregation':'unsupported_heatmap_parameters','histogram_multi':'single_chart_measure_required'}
- assert original['error_type']=='chart_validation' and original['error_code']==codes[case]
+ assert original['code']==codes[case] and original['phase']=='admission'
+ assert original['recoverability']=='correct_proposal'
  request(loop,'Create exactly the requested chart axes; retain a specific method refusal.',{'kind':'chart','scope':{'datasets':['error_input']}})
  rid,refusal=native_tool_receipt(loop,route,'create_chart',args)
  assert not rid and refusal['code']==codes[case] and refusal['fault_scope']=='call'

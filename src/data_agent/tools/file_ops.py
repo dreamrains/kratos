@@ -19,7 +19,7 @@ def _safe_path(p: str) -> Path:
         return _resolve_source(p)
     cfg = get_config()
     from data_agent.session.artifact_paths import resolve_reference
-    from data_agent.tools.visualization import current_session_id
+    from data_agent.agent.context import current_session_id
     return resolve_reference(p, project=cfg.project_resolved,
                              sessions=cfg.sessions_resolved, session_id=current_session_id() or "")
 
@@ -127,7 +127,7 @@ def _file_entry(reference):
 
 def _file_catalog(pattern):
     from pathlib import PurePosixPath
-    from data_agent.tools.visualization import current_session_id
+    from data_agent.agent.context import current_session_id
     from data_agent.session.artifact_paths import ARTIFACT_DIRS
     from data_agent.agent.context import get_current_context
     from data_agent.skills.catalogue import method_catalogue

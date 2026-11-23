@@ -1,4 +1,6 @@
 """Chart aggregation, grouped values, count modes, and group labels."""
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data
 
 import base64
 import io
@@ -34,10 +36,10 @@ _save_chart_aggregation_probe = partial(save_chart_probe, AGG_E)
 @pytest.mark.parametrize('case',['bar','line','pie','stacked_bar','count_text','count_numeric','count_empty','count_mixed'])
 def test_cross_interface_aggregation_s3_chart_aggregation(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,cfg=engine;f=_chart_aggregation_frame(case);loop.context.workspace.add('aggregate_input',f);before=loop.context.workspace.get_data_identity('aggregate_input');p=_chart_aggregation_args(case,'aggregate_input');captured=[]
+ loop,cfg=engine;f=_chart_aggregation_frame(case);persist_original_data(loop,'aggregate_input',f);before=loop.context.workspace._publication_data_identity('aggregate_input');p=_chart_aggregation_args(case,'aggregate_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe stop before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
- _save_chart_aggregation_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'result':r,'captured':captured,'before':before,'after':loop.context.workspace.get_data_identity('aggregate_input'),'actual_chart_writes':0,'provider_calls':0})
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
+ _save_chart_aggregation_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'result':r,'captured':captured,'before':before,'after':loop.context.workspace._publication_data_identity('aggregate_input'),'actual_chart_writes':0,'provider_calls':0})
  if case=='pie':
   assert not captured and json.loads(r)['error_code']=='unknown_pie_measure';return
  assert len(captured)==1,r
@@ -97,11 +99,11 @@ def test_normal_aggregation_user_chain_s3_chart_aggregation(engine,monkeypatch,c
 def test_scale_control_s3_chart_aggregation(engine,monkeypatch,typ,mode,route):
  from data_agent.tools.registry import registry
  import data_agent.tools.visualization as v
- loop,_=engine;f=pd.DataFrame({'day':['2026-10-01','2026-10-02','2026-10-03'],'group':['A','B','C'],'amount':[2.,4.,-8.]});loop.context.workspace.add('scale_input',f);captured=[]
+ loop,_=engine;f=pd.DataFrame({'day':['2026-10-01','2026-10-02','2026-10-03'],'group':['A','B','C'],'amount':[2.,4.,-8.]});persist_original_data(loop,'scale_input',f);captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':metadata});raise RuntimeError('safe save interception')
- monkeypatch.setattr(v,'_save_chart',stop);p={'chart_type':typ,'data':'scale_input','x_col':'day' if typ=='line' else 'group','y_col':'amount','scale_mode':mode};r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ monkeypatch.setattr(v,'_save_chart',stop);p={'chart_type':typ,'data':'scale_input','x_col':'day' if typ=='line' else 'group','y_col':'amount','scale_mode':mode};r=native_method_result(loop,'create_chart',p,route=route).summary
  (AGG_E/('scale_'+typ+'_'+mode+'_'+route+'.json')).write_bytes(json.dumps({'input':p,'result':r,'captured':captured,'actual_chart_writes':0,'provider_calls':0},ensure_ascii=False,indent=2).encode())
- if typ=='bar' and mode=='index100':assert not captured and json.loads(r)['error_code']=='unsupported_scale_mode'
+ if typ=='bar' and mode=='index100':assert not captured and json.loads(r)['code']=='unsupported_scale_mode'
  else:assert len(captured)==1 and _chart_aggregation_values(captured[0]['figure']['data'][0]['y'])==({'raw':[2,4,-8],'normalize':[25,50,-100],'index100':[100,200,-400]}[mode])
 
 
@@ -109,9 +111,9 @@ def test_scale_control_s3_chart_aggregation(engine,monkeypatch,typ,mode,route):
 def test_composite_labels_control_s3_chart_aggregation(engine,monkeypatch,route):
  from data_agent.tools.registry import registry
  import data_agent.tools.visualization as v
- loop,_=engine;f=pd.DataFrame({'region':['A | B','A',None,'null'],'segment':['C','B | C','X','X'],'amount':[2,3,4,5]});loop.context.workspace.add('label_input',f);captured=[]
+ loop,_=engine;f=pd.DataFrame({'region':['A | B','A',None,'null'],'segment':['C','B | C','X','X'],'amount':[2,3,4,5]});persist_original_data(loop,'label_input',f);captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':metadata});raise RuntimeError('safe save interception')
- monkeypatch.setattr(v,'_save_chart',stop);p={'chart_type':'bar','data':'label_input','label_columns':'region,segment','y_col':'amount'};r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ monkeypatch.setattr(v,'_save_chart',stop);p={'chart_type':'bar','data':'label_input','label_columns':'region,segment','y_col':'amount'};r=native_method_result(loop,'create_chart',p,route=route).summary
  (AGG_E/('labels_'+route+'.json')).write_bytes(json.dumps({'input':p,'result':r,'captured':captured,'actual_chart_writes':0,'provider_calls':0},ensure_ascii=False,indent=2).encode());assert len(captured)==1,r
  t=captured[0]['figure']['data'][0];assert [json.loads(x) for x in t['x']]==[['A | B','C'],['A','B | C'],[None,'X'],['null','X']];assert _chart_aggregation_values(t['y'])==[2,3,4,5];assert loop.context.workspace.get('label_input').equals(f)
 
@@ -121,11 +123,11 @@ def test_composite_labels_control_s3_chart_aggregation(engine,monkeypatch,route)
 @pytest.mark.parametrize('case',['count_text','count_empty'])
 def test_all_original_count_modes_s3_chart_aggregation(engine,monkeypatch,route,typ,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_chart_aggregation_frame(case);loop.context.workspace.add('count_input',f);p=_chart_aggregation_args(case,'count_input');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group')
+ loop,_=engine;f=_chart_aggregation_frame(case);persist_original_data(loop,'count_input',f);p=_chart_aggregation_args(case,'count_input');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group')
  if typ=='stacked_bar':p['color_col']='segment'
  captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':metadata});raise RuntimeError('safe interception')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _save_chart_aggregation_probe('count_mode_'+typ+'_'+case+'_'+route+'.json',{'input':p,'result':r,'captured':captured,'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r
  t=captured[0]['figure']['data'][0];assert _chart_aggregation_values(t['values'] if typ=='pie' else t['y'])==([0,0,0] if case=='count_empty' else [2,1,1])
  assert captured[0]['metadata']['aggregation_audit']['unknown_group_count']==0
@@ -136,9 +138,9 @@ def test_all_original_count_modes_s3_chart_aggregation(engine,monkeypatch,route,
 @pytest.mark.parametrize('method',['sum','mean','median'])
 def test_group_method_original_values_s3_chart_aggregation(engine,monkeypatch,route,typ,method):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_chart_aggregation_frame(typ);loop.context.workspace.add('methods_input',f);p=_chart_aggregation_args(typ,'methods_input');p['aggregation']=method;captured=[]
+ loop,_=engine;f=_chart_aggregation_frame(typ);persist_original_data(loop,'methods_input',f);p=_chart_aggregation_args(typ,'methods_input');p['aggregation']=method;captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':metadata});raise RuntimeError('safe interception')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _save_chart_aggregation_probe('method_'+typ+'_'+method+'_'+route+'.json',{'input':p,'result':r,'captured':captured,'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r
  assert _chart_aggregation_values(captured[0]['figure']['data'][0]['y'])==[5 if method=='sum' else 2.5,None,0]
  assert [g['valid_counts']['amount'] for g in captured[0]['metadata']['aggregation_audit']['groups']]==[2,0,1]
@@ -172,10 +174,10 @@ def _check_stacked_groups(case,m):
 @pytest.mark.parametrize('case',_S3_STACKED_GROUPS_CASES)
 def test_stacked_groups_cross_interfaces_s3_stacked_groups(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_stacked_groups_frame(case);loop.context.workspace.add('time_input',f);before=loop.context.workspace.get_data_identity('time_input');p=_stacked_groups_args(case,'time_input');captured=[]
+ loop,_=engine;f=_stacked_groups_frame(case);persist_original_data(loop,'time_input',f);before=loop.context.workspace._publication_data_identity('time_input');p=_stacked_groups_args(case,'time_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_stacked_groups_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace.get_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
- if case=='exact_noagg':assert not captured and json.loads(r)['error_code']=='aggregation_required';return
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary;_save_stacked_groups_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace._publication_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
+ if case=='exact_noagg':assert not captured and json.loads(r)['code']=='aggregation_required';return
  assert len(captured)==1,r;_check_stacked_groups(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 

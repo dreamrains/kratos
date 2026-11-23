@@ -559,11 +559,17 @@ def _create_current_context_facades(getter, binder, resetter):
         finally:
             resetter(token)
 
+    def current_session_id() -> str:
+        """Actual call context only; no process-wide session fallback."""
+        context = getter()
+        return context.session_id if context is not None else ""
+
     return (
         get_current_context,
         set_current_context,
         reset_current_context,
         use_agent_context,
+        current_session_id,
     )
 
 
@@ -572,6 +578,7 @@ def _create_current_context_facades(getter, binder, resetter):
     set_current_context,
     reset_current_context,
     use_agent_context,
+    current_session_id,
 ) = _create_current_context_facades(
     _get_current_context,
     _bind_current_context,

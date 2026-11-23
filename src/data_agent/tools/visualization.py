@@ -58,10 +58,13 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
             offset+=15*(text.count('<br>')+1)+10
         fig.update_layout(margin={'t':max(fig.layout.margin.t or 100,offset+45)},
                           title={'y':1,'yanchor':'top','pad':{'t':10}})
+    from data_agent.agent.context import current_session_id
     session_id = current_session_id()
     cfg = get_config()
-    root = (cfg.sessions_resolved / session_id).resolve() if session_id else cfg.project_resolved.resolve()
-    if session_id and not root.is_relative_to(cfg.sessions_resolved.resolve()):
+    if not session_id:
+        raise ValueError("Chart publication requires an owned session context")
+    root = (cfg.sessions_resolved / session_id).resolve()
+    if root.parent != cfg.sessions_resolved.resolve():
         raise ValueError("Chart session path escapes configured sessions directory")
     output_dir = (root / "charts").resolve()
     if output_dir.parent != root:
@@ -77,63 +80,37 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
         write_text_atomic(path, fig.to_html(include_plotlyjs='/static/js/plotly-3.5.0.min.js'))
         meta = dict(metadata or {})
         meta.update(chart_id=chart_id, filename=path.name, figure=json.loads(fig.to_json()))
-        static_image = None
-        if session_id:
-            started = time.monotonic()
-            static_image = {"status": "failed", "attempts": 1}
-            try:
-                static_fig = go.Figure(meta["figure"])
-                static_fig.update_layout(width=800, height=450)
-                png_bytes = static_fig.to_image(format="png", scale=1.5)
-                if not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-                    raise ValueError("Renderer did not return a PNG image")
-                write_bytes_atomic(png_path, png_bytes)
-                static_image.update(status="completed", filename=png_path.name, bytes=len(png_bytes))
-            except Exception as exc:
-                if png_path.exists():
-                    unlink_with_rollback(png_path)
-                static_image.update(exception_type=type(exc).__name__, message=str(exc)[:2000])
-            static_image["elapsed_seconds"] = round(time.monotonic() - started, 6)
-            meta["static_image"] = static_image
-        if metadata is not None or session_id:
-            write_text_atomic(meta_path, json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False))
-        artifact_path = f"sessions/{session_id}/charts/{chart_id}.html" if session_id else f"charts/{chart_id}.html"
-        if session_id:
-            register_artifact(session_id, artifact_path, "chart", title)
-        warning = "\nWarning: 静态图不可用，首次失败已记录；HTML 可用。" if static_image and static_image["status"] == "failed" else ""
+        started = time.monotonic()
+        static_image = {"status": "failed", "attempts": 1}
+        try:
+            static_fig = go.Figure(meta["figure"])
+            static_fig.update_layout(width=800, height=450)
+            png_bytes = static_fig.to_image(format="png", scale=1.5)
+            if not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("Renderer did not return a PNG image")
+            write_bytes_atomic(png_path, png_bytes)
+            static_image.update(status="completed", filename=png_path.name, bytes=len(png_bytes))
+        except Exception as exc:
+            if png_path.exists():
+                unlink_with_rollback(png_path)
+            static_image.update(exception_type=type(exc).__name__, message=str(exc)[:2000])
+        static_image["elapsed_seconds"] = round(time.monotonic() - started, 6)
+        meta["static_image"] = static_image
+        write_text_atomic(meta_path, json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False))
+        artifact_path = f"sessions/{session_id}/charts/{chart_id}.html"
+        register_artifact(session_id, artifact_path, "chart", title)
+        warning = "\nWarning: 静态图不可用，首次失败已记录；HTML 可用。" if static_image["status"] == "failed" else ""
         summary = f"Chart saved: {artifact_path}{warning}"
-        if session_id:
-            summary += '\n证据等级：' + meta.get('publication_level', 'unverified')
-            gap = meta.get("completion_gap")
-            if gap:
-                summary += "\n范围：" + gap["reason"]
-            return ToolResult(summary=summary, data={"artifact_path": artifact_path,
-                "chart_metadata_ref": f"charts/{meta_path.name}",
-                "chart_metadata_sha256": "sha256:" + hashlib.sha256(meta_path.read_bytes()).hexdigest(),
-                "publication_level": meta.get('publication_level', 'unverified'),
-                "completion_gap": gap, **{key: meta[key] for key in ("correlation_audit", "observation_audit", "aggregation_audit") if key in meta}},
-                artifacts=[ArtifactRef(path=artifact_path, type="chart", description=chart_id.rsplit('_', 1)[0])])
-        return summary
-
-
-# 当前会话 ID（由 Agent Loop 设置）
-_current_session_id = ""
-
-
-def set_chart_session(session_id: str):
-    global _current_session_id
-    _current_session_id = session_id
-
-
-def current_session_id() -> str:
-    try:
-        from data_agent.agent.context import get_current_context
-        ctx = get_current_context()
-        if ctx is not None:
-            return ctx.session_id
-    except Exception:
-        pass
-    return _current_session_id
+        summary += '\n证据等级：' + meta.get('publication_level', 'unverified')
+        gap = meta.get("completion_gap")
+        if gap:
+            summary += "\n范围：" + gap["reason"]
+        return ToolResult(summary=summary, data={"artifact_path": artifact_path,
+            "chart_metadata_ref": f"charts/{meta_path.name}",
+            "chart_metadata_sha256": "sha256:" + hashlib.sha256(meta_path.read_bytes()).hexdigest(),
+            "publication_level": meta.get('publication_level', 'unverified'),
+            "completion_gap": gap, **{key: meta[key] for key in ("correlation_audit", "observation_audit", "aggregation_audit") if key in meta}},
+            artifacts=[ArtifactRef(path=artifact_path, type="chart", description=chart_id.rsplit('_', 1)[0])])
 
 
 def _detect_axis_groups(df: pd.DataFrame, y_cols: list[str]) -> list[list[str]]:

@@ -261,14 +261,11 @@ def rewind_session(session_id: str):
 @sessions_bp.get("/sessions/<session_id>/export")
 def export_session(session_id: str):
     """Export session analysis results as HTML or Markdown file."""
-    from data_agent.agent.context import AgentContext, use_agent_context
-    from data_agent.session.workspace import Workspace
-    from data_agent.tools.report import export_conversation
+    from data_agent.tools.report import export_session_history
     fmt = request.args.get("format", "html").lower()
     if not load_session(session_id):
         return jsonify({"error":"Session not found"}), 404
-    with use_agent_context(AgentContext(session_id=session_id, workspace=Workspace())):
-        result = json.loads(export_conversation(format=fmt))
+    result = export_session_history(session_id,format=fmt)
     return jsonify(result), (400 if result.get("error_type") == "unsupported_export_format" else 500 if result.get("error") else 200)
 
 

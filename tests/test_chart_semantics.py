@@ -2,25 +2,15 @@ import json
 
 import pandas as pd
 
-from data_agent.agent.context import AgentContext, use_agent_context
-from data_agent.config import get_config
-from data_agent.session.workspace import Workspace
 from data_agent.tools.chart_contract import ChartContractResult, infer_semantic_role
-from data_agent.tools.visualization import create_chart
+from tests.test_trusted_publication_semantics import engine
 
 
-def _create_chart_in_session(tmp_path, session_id, **kwargs):
-    cfg = get_config()
-    old_sessions = cfg.sessions_dir
-    cfg.sessions_dir = tmp_path / "sessions"
-    chart_dir = cfg.sessions_dir / session_id / "charts"
-    try:
-        ctx = AgentContext(session_id=session_id, workspace=Workspace())
-        with use_agent_context(ctx):
-            result = create_chart(**kwargs)
-        return result, chart_dir
-    finally:
-        cfg.sessions_dir = old_sessions
+def _create_chart_in_session(engine, **kwargs):
+    from tests.support.publication_runtime import native_method_result
+    loop,cfg=engine
+    result=native_method_result(loop,'create_chart',kwargs).summary
+    return result,cfg.sessions_resolved/loop.session_id/'charts'
 
 
 def test_numeric_user_identifier_is_not_a_measure():
@@ -33,10 +23,10 @@ def test_numeric_amount_is_a_measure():
     assert infer_semantic_role("revenue", pd.Series([10.5, 12.0])) == "measure"
 
 
-def test_explicit_identifier_count_applies_even_to_unique_chart_groups(tmp_path):
+def test_explicit_identifier_count_applies_even_to_unique_chart_groups(tmp_path,engine):
     rows = [{"group":"a", "user_id":1001}, {"group":"b", "user_id":1002}]
     result, chart_dir = _create_chart_in_session(
-        tmp_path, "identifier_count", chart_type="bar", data_json=json.dumps(rows),
+        engine, chart_type="bar", data_json=json.dumps(rows),
         x_col="group", y_col="user_id", aggregation="count", title="Users per group",
     )
     assert "Chart saved:" in str(result)
@@ -72,15 +62,14 @@ def test_contract_result_is_valid_only_without_error():
     assert invalid.valid is False
 
 
-def test_high_cardinality_numeric_identifier_bar_is_rejected_without_artifacts(tmp_path):
+def test_high_cardinality_numeric_identifier_bar_is_rejected_without_artifacts(tmp_path,engine):
     rows = [
         {"user_id": 200000000000000000 + i, "before": i + 1, "after": i + 2}
         for i in range(62)
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "identifier_bar",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="user_id",
@@ -98,12 +87,11 @@ def test_high_cardinality_numeric_identifier_bar_is_rejected_without_artifacts(t
     assert not chart_dir.exists()
 
 
-def test_high_cardinality_text_bar_is_rejected_without_artifacts(tmp_path):
+def test_high_cardinality_text_bar_is_rejected_without_artifacts(tmp_path,engine):
     rows = [{"segment": f"segment-{i}", "value": i + 1} for i in range(41)]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "wide_category_bar",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -115,15 +103,14 @@ def test_high_cardinality_text_bar_is_rejected_without_artifacts(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_low_cardinality_numeric_identifier_bar_uses_category_axis(tmp_path):
+def test_low_cardinality_numeric_identifier_bar_uses_category_axis(tmp_path,engine):
     rows = [
         {"user_id": 200000000000000001, "revenue": 10},
         {"user_id": 200000000000000002, "revenue": 20},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "small_identifier_bar",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="user_id",
@@ -142,15 +129,14 @@ def test_low_cardinality_numeric_identifier_bar_uses_category_axis(tmp_path):
     assert "identifier_to_category" in metadata["transformations"]
 
 
-def test_measure_vs_measure_bar_is_rejected_without_artifacts(tmp_path):
+def test_measure_vs_measure_bar_is_rejected_without_artifacts(tmp_path,engine):
     rows = [
         {"bounce_count": value, "confirm_per_person": 0.5 + value / 10_000}
         for value in range(172, 4271, 137)
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "continuous_measure_bar",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="bounce_count",
@@ -167,15 +153,14 @@ def test_measure_vs_measure_bar_is_rejected_without_artifacts(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_scatter_drops_incomplete_pairs_and_records_plot_counts(tmp_path):
+def test_scatter_drops_incomplete_pairs_and_records_plot_counts(tmp_path,engine):
     rows = [
         {"bounce_count": value, "confirm_per_person": 0.5 + value / 10_000}
         for value in range(172, 4271, 137)
     ] + [{"bounce_count": None, "confirm_per_person": None}]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "scatter_complete_pairs",
+        engine,
         chart_type="scatter",
         data_json=json.dumps(rows),
         x_col="bounce_count",
@@ -197,7 +182,7 @@ def test_scatter_drops_incomplete_pairs_and_records_plot_counts(tmp_path):
     assert "drop_missing_required_fields" in metadata["transformations"]
 
 
-def test_mostly_non_numeric_measure_is_rejected(tmp_path):
+def test_mostly_non_numeric_measure_is_rejected(tmp_path,engine):
     rows = [
         {"segment": "A", "value": "bad"},
         {"segment": "B", "value": 2},
@@ -205,8 +190,7 @@ def test_mostly_non_numeric_measure_is_rejected(tmp_path):
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "bad_measure",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -219,15 +203,14 @@ def test_mostly_non_numeric_measure_is_rejected(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_duplicate_bar_categories_require_explicit_aggregation(tmp_path):
+def test_duplicate_bar_categories_require_explicit_aggregation(tmp_path,engine):
     rows = [
         {"period": "before", "value": 10},
         {"period": "before", "value": 20},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "duplicate_bar",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="period",
@@ -246,15 +229,14 @@ def test_duplicate_bar_categories_require_explicit_aggregation(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_duplicate_date_line_requires_explicit_aggregation(tmp_path):
+def test_duplicate_date_line_requires_explicit_aggregation(tmp_path,engine):
     rows = [
         {"paid_at": "2026-05-01 10:00:00", "revenue": 10},
         {"paid_at": "2026-05-01 10:00:00", "revenue": 20},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "duplicate_line",
+        engine,
         chart_type="line",
         data_json=json.dumps(rows),
         x_col="paid_at",
@@ -266,15 +248,14 @@ def test_duplicate_date_line_requires_explicit_aggregation(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_divergent_multi_metric_bar_requires_explicit_scale_mode(tmp_path):
+def test_divergent_multi_metric_bar_requires_explicit_scale_mode(tmp_path,engine):
     rows = [
         {"segment": "A", "revenue": 100, "exposure": 200_000_000},
         {"segment": "B", "revenue": 200, "exposure": 400_000_000},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "divergent_bar",
+        engine,
         chart_type="bar",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -286,15 +267,14 @@ def test_divergent_multi_metric_bar_requires_explicit_scale_mode(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_stacked_bar_duplicate_groups_require_explicit_aggregation(tmp_path):
+def test_stacked_bar_duplicate_groups_require_explicit_aggregation(tmp_path,engine):
     rows = [
         {"segment": "A", "period": "before", "value": 10},
         {"segment": "A", "period": "before", "value": 20},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "duplicate_stacked_bar",
+        engine,
         chart_type="stacked_bar",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -307,12 +287,11 @@ def test_stacked_bar_duplicate_groups_require_explicit_aggregation(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_line_rejects_identifier_axis_even_without_trend_words(tmp_path):
+def test_line_rejects_identifier_axis_even_without_trend_words(tmp_path,engine):
     rows = [{"user_id": i, "value": i * 2} for i in range(1, 8)]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "identifier_line",
+        engine,
         chart_type="line",
         data_json=json.dumps(rows),
         x_col="user_id",
@@ -324,12 +303,11 @@ def test_line_rejects_identifier_axis_even_without_trend_words(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_line_rejects_high_cardinality_unordered_category_axis(tmp_path):
+def test_line_rejects_high_cardinality_unordered_category_axis(tmp_path,engine):
     rows = [{"label": f"label-{i}", "value": i + 1} for i in range(41)]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "unordered_line",
+        engine,
         chart_type="line",
         data_json=json.dumps(rows),
         x_col="label",
@@ -341,15 +319,14 @@ def test_line_rejects_high_cardinality_unordered_category_axis(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_scatter_rejects_numeric_identifier_measure(tmp_path):
+def test_scatter_rejects_numeric_identifier_measure(tmp_path,engine):
     rows = [
         {"user_id": 1001, "revenue": 10},
         {"user_id": 1002, "revenue": 20},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "identifier_scatter",
+        engine,
         chart_type="scatter",
         data_json=json.dumps(rows),
         x_col="user_id",
@@ -361,7 +338,7 @@ def test_scatter_rejects_numeric_identifier_measure(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_scatter_rejects_mostly_non_numeric_axis(tmp_path):
+def test_scatter_rejects_mostly_non_numeric_axis(tmp_path,engine):
     rows = [
         {"input": "bad", "output": 10},
         {"input": 2, "output": 20},
@@ -369,8 +346,7 @@ def test_scatter_rejects_mostly_non_numeric_axis(tmp_path):
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "dirty_scatter",
+        engine,
         chart_type="scatter",
         data_json=json.dumps(rows),
         x_col="input",
@@ -382,12 +358,11 @@ def test_scatter_rejects_mostly_non_numeric_axis(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_histogram_rejects_numeric_identifier(tmp_path):
+def test_histogram_rejects_numeric_identifier(tmp_path,engine):
     rows = [{"order_id": 10001}, {"order_id": 10002}]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "identifier_histogram",
+        engine,
         chart_type="histogram",
         data_json=json.dumps(rows),
         x_col="order_id",
@@ -398,12 +373,11 @@ def test_histogram_rejects_numeric_identifier(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_histogram_rejects_mostly_non_numeric_values(tmp_path):
+def test_histogram_rejects_mostly_non_numeric_values(tmp_path,engine):
     rows = [{"value": "bad"}, {"value": 2}, {"value": "also bad"}]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "dirty_histogram",
+        engine,
         chart_type="histogram",
         data_json=json.dumps(rows),
         x_col="value",
@@ -414,10 +388,9 @@ def test_histogram_rejects_mostly_non_numeric_values(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_histogram_without_numeric_columns_is_rejected_before_save(tmp_path):
+def test_histogram_without_numeric_columns_is_rejected_before_save(tmp_path,engine):
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "empty_histogram",
+        engine,
         chart_type="histogram",
         data_json=json.dumps([{"label": "A"}, {"label": "B"}]),
         title="Distribution",
@@ -427,7 +400,7 @@ def test_histogram_without_numeric_columns_is_rejected_before_save(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_box_uses_x_as_category_and_y_as_measure(tmp_path):
+def test_box_uses_x_as_category_and_y_as_measure(tmp_path,engine):
     rows = [
         {"period": "before", "value": 10},
         {"period": "before", "value": 20},
@@ -436,8 +409,7 @@ def test_box_uses_x_as_category_and_y_as_measure(tmp_path):
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "grouped_box",
+        engine,
         chart_type="box",
         data_json=json.dumps(rows),
         x_col="period",
@@ -451,15 +423,14 @@ def test_box_uses_x_as_category_and_y_as_measure(tmp_path):
     assert '"y":[10,20,12,18]' in html
 
 
-def test_pie_uses_category_labels_and_supplied_measure(tmp_path):
+def test_pie_uses_category_labels_and_supplied_measure(tmp_path,engine):
     rows = [
         {"segment": "A", "revenue": 100},
         {"segment": "B", "revenue": 20},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "measure_pie",
+        engine,
         chart_type="pie",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -473,15 +444,14 @@ def test_pie_uses_category_labels_and_supplied_measure(tmp_path):
     assert '"values":[100,20]' in html
 
 
-def test_pie_rejects_negative_measure(tmp_path):
+def test_pie_rejects_negative_measure(tmp_path,engine):
     rows = [
         {"segment": "A", "profit": 10},
         {"segment": "B", "profit": -5},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "negative_pie",
+        engine,
         chart_type="pie",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -493,12 +463,11 @@ def test_pie_rejects_negative_measure(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_pie_rejects_high_cardinality_instead_of_silent_top_ten(tmp_path):
+def test_pie_rejects_high_cardinality_instead_of_silent_top_ten(tmp_path,engine):
     rows = [{"segment": f"S{i}"} for i in range(12)]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "wide_pie",
+        engine,
         chart_type="pie",
         data_json=json.dumps(rows),
         x_col="segment",
@@ -509,15 +478,14 @@ def test_pie_rejects_high_cardinality_instead_of_silent_top_ten(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_heatmap_uses_only_explicit_numeric_columns(tmp_path):
+def test_heatmap_uses_only_explicit_numeric_columns(tmp_path,engine):
     rows = [
         {"a": 1, "b": 2, "unrelated": 99},
         {"a": 2, "b": 4, "unrelated": 98},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "selected_heatmap",
+        engine,
         chart_type="heatmap",
         data_json=json.dumps(rows),
         x_col="a",
@@ -530,10 +498,9 @@ def test_heatmap_uses_only_explicit_numeric_columns(tmp_path):
     assert "unrelated" not in html
 
 
-def test_empty_chart_spec_is_rejected_before_save(tmp_path):
+def test_empty_chart_spec_is_rejected_before_save(tmp_path,engine):
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "empty_bar",
+        engine,
         chart_type="bar",
         data_json='[{"label":"A"}]',
         title="Empty bar",
@@ -544,15 +511,14 @@ def test_empty_chart_spec_is_rejected_before_save(tmp_path):
     assert not chart_dir.exists()
 
 
-def test_constant_heatmap_is_rejected_before_save(tmp_path):
+def test_constant_heatmap_is_rejected_before_save(tmp_path,engine):
     rows = [
         {"a": 1, "b": 2},
         {"a": 1, "b": 2},
     ]
 
     result, chart_dir = _create_chart_in_session(
-        tmp_path,
-        "constant_heatmap",
+        engine,
         chart_type="heatmap",
         data_json=json.dumps(rows),
         x_col="a",

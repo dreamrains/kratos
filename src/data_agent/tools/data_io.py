@@ -24,7 +24,7 @@ def _resolve_source(source: str) -> Path:
         return resolve_upload_source_reference(get_current_context(), source[len("upload:"):])
     cfg = get_config()
     from data_agent.session.artifact_paths import ARTIFACT_DIRS, resolve_reference
-    from data_agent.tools.visualization import current_session_id
+    from data_agent.agent.context import current_session_id
     sid = current_session_id() or ""
     normalized = source.replace("\\", "/")
     parts = normalized.split("/")
@@ -472,7 +472,7 @@ def _load_data(
         # 间接提示词注入检测
         injection_warnings = _detect_injection_patterns(raw_df)
 
-        from data_agent.tools.visualization import current_session_id
+        from data_agent.agent.context import current_session_id
         sid = current_session_id() or ""
         own = (get_config().sessions_resolved/sid).resolve() if sid else None
         resolved = path.resolve()

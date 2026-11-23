@@ -16,7 +16,6 @@ import weakref
 from dataclasses import dataclass
 from contextlib import contextmanager
 
-import pandas as pd
 
 from data_agent.config import get_config
 from data_agent.llm.client import LLMClient
@@ -535,9 +534,6 @@ class AgentLoop:
         if active_project:
             with self.__context_operation("use"):
                 workspace.set_project(active_project)
-        # 注入 session_id 到 visualization/report
-        from data_agent.tools.visualization import set_chart_session
-        set_chart_session(self.session_id)
 
         # CLI pauser: set by repl.py to pause Live rendering during user input
         self.cli_pauser = None
@@ -611,10 +607,10 @@ class AgentLoop:
             self._restore_workspace_scoped()
 
     def _restore_workspace_scoped(self) -> None:
-        """Restore workspace datasets from persisted metadata.
+        """Restore exact owned snapshots without executing another input.
 
-        Identity-bearing metadata requires the exact persisted snapshot.
-        Legacy metadata may reload its original file or use a backup.
+        Old metadata remains history. Without a version/SHA it cannot trigger
+        parsing, cleaning, SQL, backup promotion or a new source identity.
         """
         from data_agent.session.history import _session_dir
         from data_agent.session.workspace import workspace
@@ -637,80 +633,18 @@ class AgentLoop:
             return
 
         restored = 0
-        from data_agent.migration import read_session_migration_status
-        migration_status = read_session_migration_status(self.session_id)
-        is_read_only_missing_original = migration_status.get("mode") == "read_only_missing_original"
         for name, info in meta.items():
-            df = None
-            identity = info.get("data_identity") or {}
-
-            # Host rehydration is distinct from a task tool writing raw data.
-            # Preserve the execution scope while restoring only an exact owned
-            # snapshot; never re-query SQL or widen tool-visible datasets.
-            if identity:
-                if workspace._restore_persisted_snapshot(name):
-                    restored += 1
-                else:
-                    logger.warning("Stored dataset snapshot invalid or already loaded; restore refused", extra={"extra_data": {"dataset": name}})
+            if not info.get("data_identity"):
+                logger.warning("Historical input identity unavailable; a new authorized load is required",
+                    extra={"extra_data":{"dataset":name,"session_id":self.session_id}})
                 continue
-
-            # Legacy metadata without a version identity keeps its original recovery path.
-            source_path = info.get("source_path", "")
-            if source_path and not identity:
-                from pathlib import Path as _Path
-                sp = _Path(source_path)
-                if sp.exists():
-                    try:
-                        fmt = info.get("source_fmt", "")
-                        if fmt == "csv":
-                            try:
-                                df = pd.read_csv(sp, encoding="utf-8-sig")
-                            except UnicodeDecodeError:
-                                df = pd.read_csv(sp, encoding="gbk")
-                        elif fmt == "excel":
-                            df = pd.read_excel(sp)
-                        elif fmt == "json":
-                            df = pd.read_json(sp)
-                        if df is not None:
-                            from data_agent.tools.data_clean import auto_clean
-                            df, _, _ = auto_clean(df)
-                    except Exception:
-                        df = None
-
-            # A migrated session whose original input is gone is intentionally
-            # read-only. Do not present its backup as a re-uploaded source.
-            if df is None and not is_read_only_missing_original:
-                parquet_path = sdir / "data" / f"{name}.parquet"
-                if parquet_path.exists():
-                    try:
-                        df = pd.read_parquet(parquet_path)
-                    except Exception:
-                        pass
-                if df is None:
-                    pickle_path = sdir / "data" / f"{name}.pkl"
-                    if pickle_path.exists():
-                        try:
-                            df = pd.read_pickle(pickle_path)
-                        except Exception:
-                            pass
-
-            if df is not None:
-                added = workspace.add(name, df)
-                if added.startswith("Error:"):
-                    logger.warning("Dataset restore denied by current scope", extra={"extra_data": {"dataset": name}})
-                    continue
-                if info.get("context"):
-                    workspace.set_metadata(name, "context", info["context"])
-                workspace.set_metadata(name, "_source_path", source_path)
-                workspace.set_metadata(name, "_source_fmt", info.get("source_fmt", ""))
-                if "column_algebra" in info:
-                    workspace.set_metadata(name,"_column_algebra",copy.deepcopy(info["column_algebra"]))
-                for group,keys in (("upload_binding",("_upload_id","_original_filename","_source_sha256")),
-                                   ("version_archive",("archived_from","archived_version_id"))):
-                    for key in keys:
-                        if (info.get(group) or {}).get(key):
-                            workspace.set_metadata(name,key,info[group][key])
+            # Materialize only this session's exact persisted snapshot. The
+            # storage owner verifies bytes/identity and grants no tool scope.
+            if workspace._restore_persisted_snapshot(name):
                 restored += 1
+            else:
+                logger.warning("Stored dataset snapshot invalid or already loaded; restore refused",
+                    extra={"extra_data":{"dataset":name}})
 
         # Original snapshots/identities were checked before this same-owner metadata restore.
         workspace._restore_persisted_namespace_metadata()

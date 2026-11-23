@@ -33,18 +33,8 @@ def _mark_statistical_detail_status(payload: dict) -> dict:
     return payload
 
 def _session_id() -> str:
-    try:
-        from data_agent.agent.context import get_current_context
-        ctx = get_current_context()
-        if ctx is not None:
-            return ctx.session_id
-    except Exception:
-        pass
-    try:
-        from data_agent.tools.visualization import current_session_id
-        return current_session_id()
-    except Exception:
-        return ""
+    from data_agent.agent.context import current_session_id
+    return current_session_id()
 
 
 def _current_state():

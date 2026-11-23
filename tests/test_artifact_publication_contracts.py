@@ -20,7 +20,6 @@ def context(tmp_path, monkeypatch):
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
     monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
-    monkeypatch.setattr("data_agent.tools.visualization._current_session_id", "")
     ctx = AgentContext(session_id="artifact-contracts", workspace=Workspace())
     ctx.analysis_state = AnalysisSessionState(session_id=ctx.session_id)
     with use_agent_context(ctx):

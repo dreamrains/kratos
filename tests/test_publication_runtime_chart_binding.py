@@ -1,5 +1,7 @@
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data,load_original_input
 from data_agent.tools.registry import registry
-from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
+from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original
 from data_agent.agent import operation_effects
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Chart source bindings, original count receipts, and literal captions."""
@@ -45,7 +47,7 @@ def test_chart_selectors_source_binding_s3_chart_binding(engine,monkeypatch,rout
  import data_agent.tools.visualization as v
  loop,cfg=engine;w=loop.context.workspace;persist_original_data(loop,'orders',pd.DataFrame({'x':[1,2,3,4,5],'y':[100,50,30,20,10],'step':['A','B','C','D','E'],'count':[100,50,30,20,10]}));persist_original_data(loop,'alternative',pd.DataFrame({'x':[1,2,3,4],'actual':[999,998,997,996]}));loop._reset_turn_tracking()
  p={'chart_type':'line','x_col':'x','y_col':'y','data':'orders','data_json':'[{"x":1,"y":999},{"x":2,"y":888}]'}
- before={n:w.get_data_identity(n) for n in w.list_datasets()};saved=[]
+ before=w._publication_source_identities();saved=[]
  if case in {'funnel_json','json_only_funnel','dataset_only_funnel'}:p={'chart_type':'funnel','data':'orders','data_json':'[{"step":"A","count":999},{"step":"B","count":1}]'}
  if case=='json_only_funnel':p.pop('data')
  if case=='dataset_only_funnel':p.pop('data_json')
@@ -57,13 +59,15 @@ def test_chart_selectors_source_binding_s3_chart_binding(engine,monkeypatch,rout
   if case=='result_json':p['data_json']='[{"x":1,"actual":999},{"x":2,"actual":888}]'
   if case=='result_same':p['data']='orders'
   if case=='result_tamper':(cfg.sessions_resolved/loop.session_id/ref).write_bytes(b'{"chart_data":[]}')
-  if case=='result_ambiguous':loop.context.analysis_state.tool_receipts[-1]['data_identities']['alternative']=w.get_data_identity('alternative')
+  if case=='result_ambiguous':loop.context.analysis_state.tool_receipts[-1]['data_identities']['alternative']=w._publication_data_identity('alternative')
  def stop(fig,title,metadata):saved.append({'metadata':deepcopy(metadata),'figure':json.loads(fig.to_json())});raise RuntimeError('stop before file write')
- monkeypatch.setattr(v,'_save_chart',stop);result=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
- after={n:w.get_data_identity(n) for n in w.list_datasets()};_save_chart_binding_probe(case+'_'+route+'.json',{'input':p,'saved':saved,'result':result,'before':before,'after':after,'actual_chart_writes':0,'provider_calls':0});assert before==after
+ monkeypatch.setattr(v,'_save_chart',stop);result=native_method_result(loop,'create_chart',p,route=route).summary
+ after=w._publication_source_identities();_save_chart_binding_probe(case+'_'+route+'.json',{'input':p,'saved':saved,'result':result,'before':before,'after':after,'actual_chart_writes':0,'provider_calls':0});assert before==after
  if case in {'funnel_json','line_json','result_data','result_missing','result_json','result_tamper','result_ambiguous'}:
   assert not saved,'Conflicting or unverified chart source reached save'
-  err=json.loads(result);assert err['error_type']=='chart_validation' and err['error_code']==('chart_source_conflict' if case in {'funnel_json','line_json','result_json'} else 'chart_result_source_invalid')
+  err=json.loads(result)
+  if case in {'funnel_json','line_json','result_json'}:assert err['error_type']=='chart_validation' and err['error_code']=='chart_source_conflict'
+  else:assert err['code']=='chart_result_source_invalid' and err['phase']=='admission'
  else:
   assert len(saved)==1
   meta=saved[0]['metadata']
@@ -306,7 +310,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  from tests.support.slice3_publication import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')
  if fault=='sum':frame['amount']=[1]*len(frame)
- path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count',purpose='evidence',scale_mode='raw')
+ path=tmp_path/'source.csv';frame.to_csv(path,index=False);loaded,loaded_result=load_original_input(loop,path,'sales');assert loaded,loaded_result;p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count',purpose='evidence',scale_mode='raw')
  if typ=='stacked_bar':p['color_col']='segment'
  if fault=='sum':p['y_col']='amount'
  request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']])

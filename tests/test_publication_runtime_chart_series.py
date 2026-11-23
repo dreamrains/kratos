@@ -1,4 +1,6 @@
 """Chart series identity, temporal axes, and exact timestamp precision."""
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data
 
 import base64
 import io
@@ -63,10 +65,10 @@ def _check_chart_series(case,metadata):
 @pytest.mark.parametrize('case',['color_raw','color_normalize','raw_warning','single_color','line_color','multi_no_color','count_color','unknown_color','single_normalize'])
 def test_series_cross_interfaces_s3_chart_series(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_chart_series_frame(case);loop.context.workspace.add('series_input',f);before=loop.context.workspace.get_data_identity('series_input');p=_chart_series_args(case,'series_input');captured=[]
+ loop,_=engine;f=_chart_series_frame(case);persist_original_data(loop,'series_input',f);before=loop.context.workspace._publication_data_identity('series_input');p=_chart_series_args(case,'series_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
- _save_chart_series_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'result':r,'captured':captured,'before':before,'after':loop.context.workspace.get_data_identity('series_input'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;m=dict(captured[0]['metadata'],figure=captured[0]['figure']);_check_chart_series(case,m)
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
+ _save_chart_series_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'result':r,'captured':captured,'before':before,'after':loop.context.workspace._publication_data_identity('series_input'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;m=dict(captured[0]['metadata'],figure=captured[0]['figure']);_check_chart_series(case,m)
 
 
 @pytest.mark.parametrize('case', ['color_raw', 'color_normalize', 'raw_warning', 'single_color', 'line_color', 'count_color', 'unknown_color', 'single_normalize'])
@@ -107,9 +109,9 @@ def test_series_identity_and_label_controls_s3_chart_series(engine,monkeypatch,r
  loop,_=engine;f=_chart_series_frame();p=_chart_series_args('color_raw','series_extra');p['scale_mode']=mode
  if variant=='missing_color':f.loc[f['segment']=='X','segment']=None
  else:f['product']=['p | a','p | a','p | b','p | b'];p.pop('x_col');p['label_columns']='group,product'
- loop.context.workspace.add('series_extra',f);captured=[]
+ persist_original_data(loop,'series_extra',f);captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe save interception')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _save_chart_series_probe('extra_'+variant+'_'+mode+'_'+route+'.json',{'input':p,'result':r,'captured':captured,'rows':f.to_dict('records'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r
  traces=captured[0]['figure']['data'];assert len(traces)==4 and all(len(t['x'])==2 for t in traces)
  for trace in traces:
@@ -156,10 +158,10 @@ def _check_line_time(case,m):
 @pytest.mark.parametrize('case',_S3_LINE_TIME_CASES)
 def test_time_axis_cross_interfaces_s3_line_time(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_line_time_frame(case);loop.context.workspace.add('time_input',f);before=loop.context.workspace.get_data_identity('time_input');p=_line_time_args(case,'time_input');captured=[]
+ loop,_=engine;f=_line_time_frame(case);persist_original_data(loop,'time_input',f);before=loop.context.workspace._publication_data_identity('time_input');p=_line_time_args(case,'time_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_line_time_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace.get_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
- if case=='exact_noagg':assert not captured and json.loads(r)['error_code']=='aggregation_required';return
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary;_save_line_time_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace._publication_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
+ if case=='exact_noagg':assert not captured and json.loads(r)['code']=='aggregation_required';return
  assert len(captured)==1,r;_check_line_time(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 
@@ -205,9 +207,9 @@ def test_timestamp_precision_color_scope_s3_line_time(engine,monkeypatch,route,c
  else:
   f=pd.DataFrame({'event_time':pd.to_datetime(['2026-10-14 10:00:00','2026-10-14 09:00:00','2026-10-14 10:00:00','2026-10-14 09:00:00']),'amount':[200,10,20,100],'segment':['Y','X','X','Y']});p={'chart_type':'line','data':'time_input','x_col':'event_time','y_col':'amount','color_col':'segment','title':'Timestamp groups'}
   if case=='color_duplicates':f.loc[1,'amount']=3;f=pd.concat([f,pd.DataFrame({'event_time':[pd.Timestamp('2026-10-14 09:00:00')],'amount':[7],'segment':['X']})],ignore_index=True);p['aggregation']='sum'
- loop.context.workspace.add('time_input',f);before=loop.context.workspace.get_data_identity('time_input');captured=[]
+ persist_original_data(loop,'time_input',f);before=loop.context.workspace._publication_data_identity('time_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_line_time_probe('extra_'+case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace.get_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;ts=captured[0]['figure']['data']
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary;_save_line_time_probe('extra_'+case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace._publication_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;ts=captured[0]['figure']['data']
  if case=='precision_timezone':assert ts[0]['x']==[t.isoformat() for t in sorted(stamps)] and _line_time_values(ts[0]['y'])==[10,20,30]
  else:
   assert {t['name']:_line_time_values(t['y']) for t in ts}=={'X':[10,20],'Y':[100,200]};assert all(t['x']==['2026-10-14T09:00:00','2026-10-14T10:00:00'] for t in ts)

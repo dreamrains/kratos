@@ -1,4 +1,6 @@
 """Original chart sources, actual artifacts, and saved publication."""
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data
 
 import io
 import json
@@ -24,9 +26,9 @@ _s3chart_out=Path(os.environ.get('DATA_AGENT_S3_CHART_SOURCE_EVIDENCE','tmp/s3-c
 def test_original_chart_source_contract_s3_chart_source(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as module
  loop,cfg=engine;owner=loop.context.workspace
- if case in {'unavailable','main','largest'}:owner.add('alternative',pd.DataFrame({'day':pd.date_range('2026-10-01',periods=20),'amount':list(range(100,120))}))
- if case=='main':owner.add('main',pd.DataFrame({'day':pd.to_datetime(['2026-10-01']),'amount':[777]}))
- names=deepcopy(owner.list_datasets());before={n:owner.get_data_identity(n) for n in names};reads=[];saved=[]
+ if case in {'unavailable','main','largest'}:persist_original_data(loop,'alternative',pd.DataFrame({'day':pd.date_range('2026-10-01',periods=20),'amount':list(range(100,120))}))
+ if case=='main':persist_original_data(loop,'main',pd.DataFrame({'day':pd.to_datetime(['2026-10-01']),'amount':[777]}))
+ names=list(owner._publication_source_identities());before={n:owner._publication_data_identity(n) for n in names};reads=[];saved=[]
  class View:
   def list_datasets(self):return owner.list_datasets()
   def get(self,name):reads.append(name);return None if case=='unavailable' and name=='orders' else owner.get(name)
@@ -37,7 +39,7 @@ def test_original_chart_source_contract_s3_chart_source(engine,monkeypatch,route
  if case in {'missing','missing_json'}:p['data']='not_loaded'
  elif case in {'unavailable','explicit'}:p['data']='orders'
  if case=='missing_json':p['data_json']='[{"day":"2026-10-01","amount":999}]'
- result=module.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;after={n:owner.get_data_identity(n) for n in names}
+ result=native_method_result(loop,'create_chart',p,route=route).summary;after={n:owner._publication_data_identity(n) for n in names}
  (_s3chart_out/(case+'_'+route+'.json')).write_text(json.dumps({'case':case,'route':route,'input':p,'reads':reads,'save_called':saved,'result':result,'before':before,'after':after,'actual_chart_writes':0,'provider_calls':0},ensure_ascii=False,indent=2,default=str),encoding='utf-8');assert before==after
  if case in {'missing','missing_json','unavailable'}:
   assert not saved,'Explicit unavailable source reached chart save through fallback'

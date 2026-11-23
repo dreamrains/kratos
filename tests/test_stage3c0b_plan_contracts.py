@@ -16,7 +16,8 @@ from tests.support.publication_inputs import persist_original_data
 def test_all_six_original_chart_deliveries_survive_without_any_result(engine):
     loop,_=engine
     root=native_operation_request(loop,'保留 orders 的六个独立图表，任何未到达项仍需明确列出。',['create_chart'])
-    needs=[(root['id'],'chart',{'datasets':['orders'],'parameters':{'chart_type':'view_'+str(i)}}) for i in range(1,7)]
+    needs=[(root['id'],'chart',{'datasets':['orders'],'parameters':{'chart_type':kind}})
+        for kind in ('line','bar','scatter','box','histogram','pie')]
     declared=declare_goal_deliveries(loop,needs)
     before=deepcopy(loop.context.analysis_state.answer_requirements)
     host=component_snapshot(loop).as_dict()

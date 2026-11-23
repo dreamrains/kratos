@@ -135,9 +135,11 @@ def test_timestamp_chart_first_static_attempt_uses_canonical_figure(context):
     assert fig.layout.width is None and fig.layout.height is None
 
 
-def test_combined_bar_labels_keep_full_identity_and_use_bounded_ticks(context):
+def test_combined_bar_labels_keep_full_identity_and_use_bounded_ticks(engine):
     from data_agent.config import get_config
-    from data_agent.tools.visualization import create_chart
+    from tests.support.publication_runtime import native_method_result
+    from tests.support.publication_inputs import persist_original_data,read_original_frame
+    loop,_=engine;context=loop.context
 
     frame = pd.DataFrame({
         'region': [f'超长区域名称-{index:02d}' for index in range(15)],
@@ -145,10 +147,10 @@ def test_combined_bar_labels_keep_full_identity_and_use_bounded_ticks(context):
         'campaign': [f'活动批次-{index:02d}-长标签' for index in range(15)],
         'revenue': list(range(15)),
     })
-    context.workspace.add('combinations', frame)
-    original = context.workspace.get('combinations').copy(deep=True)
-    result = create_chart('bar', data='combinations', label_columns='region,channel,campaign',
-                          y_col='revenue', title='组合收入')
+    persist_original_data(loop,'combinations',frame)
+    original = read_original_frame(loop,'combinations').copy(deep=True)
+    result = native_method_result(loop,'create_chart',{'chart_type':'bar','data':'combinations',
+        'label_columns':'region,channel,campaign','y_col':'revenue','title':'组合收入'})
     assert 'Chart saved:' in result.to_cli()
     root = get_config().sessions_resolved / context.session_id / 'charts'
     meta = json.loads(next(root.glob('*.json')).read_text('utf8'))
@@ -162,7 +164,7 @@ def test_combined_bar_labels_keep_full_identity_and_use_bounded_ticks(context):
     assert xaxis['tickangle'] == -90
     assert meta['axis_label_presentation']['truncated_count'] > 0
     assert meta['figure']['data'][0]['x'] == xaxis['tickvals']
-    pd.testing.assert_frame_equal(context.workspace.get('combinations'), original)
+    pd.testing.assert_frame_equal(read_original_frame(loop,'combinations'), original)
 
 
 def test_html_export_bounds_wide_content_and_workbench_collapses_details():

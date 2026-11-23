@@ -2,13 +2,14 @@ import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
+from copy import deepcopy
 from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.config import get_config
 from data_agent.session.history import save_session
 from data_agent.session.workspace import Workspace
-from data_agent.tools.report import export_conversation
+from data_agent.tools.report import export_session_history
 
 
 def _use_tmp_sessions(tmp_path):
@@ -35,8 +36,8 @@ def test_export_conversation_supports_markdown_and_html(tmp_path):
 
     try:
         with use_agent_context(ctx):
-            md_result = json.loads(export_conversation(format="markdown"))
-            html_result = json.loads(export_conversation(format="html"))
+            md_result = export_session_history(session_id,format="markdown")
+            html_result = export_session_history(session_id,format="html")
 
         assert md_result["artifact_path"].endswith(".md")
         assert html_result["artifact_path"].endswith(".html")
@@ -126,7 +127,7 @@ def test_export_includes_publication_receipt_and_pending_findings(engine):
         sdk, streaming=True)
     assert gap['requirement_outcomes'][0]['status'] != 'answered'
     for fmt in ("markdown","html"):
-        result=json.loads(export_conversation(format=fmt))
+        result=export_session_history(loop.session_id,format=fmt)
         text=(cfg.sessions_resolved.parent/result["artifact_path"]).read_text(encoding="utf-8")
         assert "接受答案来源" in text and all(row["answer_id"] in text for row in (measured, gap))
         assert rid in text and "原需求交付" in text
@@ -380,3 +381,35 @@ def test_current_comparison_exports_render_same_saved_details_through_cold_http(
                 assert read_answer(sid, saved['answer_ref']) == answer
     Context().run(cold_exports)
     assert (len(main.views), len(reviewer.wire)) == calls
+
+
+def test_native_export_and_download_use_the_same_exact_persisted_answer(engine,monkeypatch):
+    from tests.test_n2_multiturn_context import ReturnAuthor,SUM,run
+    from tests.test_native_business_contracts import seed
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from data_agent.web.app import create_app
+    import data_agent.tools.report as report
+    loop,cfg=engine;seed(loop)
+    answer=run(loop,ReturnAuthor('当前 amount 合计',[
+        ('start_analysis',{'datasets':['orders']}),SUM],('start_analysis','describe_dataset')),[])
+    native_operation_request(loop,'将同一已保存公开会话导出为HTML，不重算原答案。',['export_conversation'])
+    rid,exported=native_tool_receipt(loop,'registry','export_conversation',{'format':'html'})
+    assert rid and exported['status']=='exported',exported
+    references=deepcopy(loop.context.analysis_state.accepted_answers)
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    def forbidden(*args,**kwargs):raise AssertionError('HTTP download cannot invoke a model tool')
+    monkeypatch.setattr(report,'export_conversation',forbidden)
+    with create_app().test_client() as http:
+        response=http.get('/api/sessions/'+loop.session_id+'/export?format=html')
+        assert response.status_code==200,response.get_json()
+        downloaded=response.get_json()
+        assert downloaded['source_binding']==exported['source_binding']
+        assert downloaded['parameters']==exported['parameters']
+        for result in (exported,downloaded):
+            file=cfg.sessions_resolved.parent/result['artifact_path']
+            text=file.read_text(encoding='utf-8')
+            assert answer['answer_id'] in text and '180' in text
+            assert http.get('/api/files/'+result['artifact_path']).status_code==200
+        assert http.get('/api/sessions/'+loop.session_id+'/export?format=unknown').status_code==400
+    assert loop.context.analysis_state.accepted_answers==references
+    assert loop.context.analysis_state.tool_receipts==receipts

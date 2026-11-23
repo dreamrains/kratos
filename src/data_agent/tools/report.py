@@ -105,20 +105,8 @@ def _json_result(payload: dict[str, Any]) -> str:
 
 
 def _session_id() -> str:
-    try:
-        from data_agent.agent.context import get_current_context
-
-        context = get_current_context()
-        if context is not None:
-            return context.session_id
-    except Exception:
-        pass
-    try:
-        from data_agent.tools.visualization import current_session_id
-
-        return current_session_id()
-    except Exception:
-        return ""
+    from data_agent.agent.context import current_session_id
+    return current_session_id()
 
 
 def _report_dirs(session_id: str) -> tuple[Path, str]:
@@ -375,14 +363,27 @@ def export_conversation(
     if not session_id:
         return _json_result({"error": "No active session", "error_type": "no_session"})
     try:
-        normalized = _conversation_format(format)
         if reply_target not in {"conversation", "current_answer"}:
             raise ValueError("Unknown reply target")
         if reply_target == "current_answer":
+            normalized = _conversation_format(format)
             if normalized not in {"markdown", "html"}:
                 raise ValueError("Current accepted reply export supports markdown/html")
             return _json_result({"status":"deferred", "reply_target":"current_answer",
                 "reason":"Host exports the exact current reply only after its accepted answer is persisted."})
+        return _json_result(export_session_history(session_id,title=title,format=format,include_charts=include_charts))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+        return _json_result({"error": str(exc), "error_type": "unsupported_export_format" if isinstance(exc, _UnsupportedConversationFormat) else "conversation_export_failed"})
+
+
+def export_session_history(session_id: str, *, title: str = "Conversation Export", format: str = "html", include_charts: bool = True) -> dict:
+    """Export an exact persisted session through its storage owner.
+
+    A UI download selects the session directly. It does not execute a model
+    tool or acquire a C14 scope; the same snapshot/AA transaction owns bytes.
+    """
+    try:
+        normalized = _conversation_format(format)
         if not isinstance(title, str) or type(include_charts) is not bool:
             raise ValueError("Expected a string title and boolean include_charts")
         messages, source = _conversation_source(session_id, include_charts)
@@ -390,15 +391,15 @@ def export_conversation(
         with rollback_atomic_writes():
             result = json.loads(_render_public_messages(session_id, title, normalized, messages, include_charts))
             if result.get("error"):
-                return _json_result(result)
+                return result
             _, current = _conversation_source(session_id, include_charts, source)
             if current != source:
                 raise ValueError("Conversation source changed during export")
             result.update(source_binding=source, parameters={"title":title,"format":normalized,"include_charts":include_charts})
             result["outputs"] = _conversation_outputs(session_id, result)
-            return _json_result(result)
+            return result
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
-        return _json_result({"error": str(exc), "error_type": "unsupported_export_format" if isinstance(exc, _UnsupportedConversationFormat) else "conversation_export_failed"})
+        return {"error": str(exc), "error_type": "unsupported_export_format" if isinstance(exc, _UnsupportedConversationFormat) else "conversation_export_failed"}
 
 
 class _UnsupportedConversationFormat(ValueError):

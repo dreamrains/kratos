@@ -149,6 +149,18 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
         compares = [r for r in state.tool_receipts if r['tool_name'] == 'compare_periods'
                     and r['request_requirement_id'] == root['id']]
         assert len(compares) == 6
+        from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
+        accepted=published_refs(answer,'claim')
+        facts=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
+        for number,name in enumerate(M03_SOURCES,1):
+            claim,=[c for c in facts if c['scope']['dataset']==name
+                and c['basis_refs'][0]['result_path']==['metrics']]
+            metric=complete_comparison_metrics(claim,answer['source_snapshot']['claims'])['amount']
+            assert [metric[k] for k in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
+            assert [metric['observation'][k]['source_rows'] for k in ('period_a','period_b')]==[1,1]
+            receipt,=[r for r in compares if r['method_parameters']['name']==name]
+            assert receipt['method_parameters']['period_a']=='2026-09-01~2026-09-01'
+            assert receipt['method_parameters']['period_b']=='2026-09-02~2026-09-02'
         # Exactly one authorization SDK round: the charts never reopen C14.
         assert len(review.authorization_requests) == 1, review.authorization_requests
         # Each chart carries the host evidence binding to its producing receipt.
@@ -164,6 +176,13 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
             assert '逐源图表尚未交付' in outcome['reason']
         else:
             assert len(charts) == len(artifacts) == 6
+            assert {a['target']['dataset'] for a in artifacts}==set(M03_SOURCES)
+            for artifact in artifacts:
+                import hashlib
+                from data_agent.config import get_config
+                path=get_config().sessions_resolved/sid/artifact['path']
+                assert artifact['sha256']=='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+                assert artifact['target']['parameters']['purpose']=='evidence'
             assert outcome['status'] == 'answered'
 
 

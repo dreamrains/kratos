@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 from tests.support.publication_runtime import declare_review_original
+from tests.test_trusted_publication_semantics import engine
 
 import json
 import os
@@ -748,81 +749,49 @@ class TestSessionPersistence:
             df_back = pd.read_pickle(path)
         assert df_back.shape[0] == 20
 
-    def test_workspace_restore_strategy_a(self, tmp_path, clean_workspace):
-        """恢复策略A：从原始文件重新加载。"""
-        from data_agent.session.workspace import workspace
-        from data_agent.session.history import _session_dir
-
-        # 保存
-        csv_path = tmp_path / "restore_test.csv"
-        df = _make_df(40)
-        df.to_csv(csv_path, index=False, encoding="utf-8-sig")
-
-        workspace.add("restore_a", df)
-        workspace.set_metadata("restore_a", "_source_path", str(csv_path))
-        workspace.set_metadata("restore_a", "_source_fmt", "csv")
-
-        session_id = "restore_a_test"
-        sdir = _session_dir(session_id)
-        sdir.mkdir(parents=True, exist_ok=True)
-        workspace.save_meta(session_id)
-
-        # 清空 workspace
-        workspace.remove("restore_a")
-        assert workspace.get("restore_a") is None
-
-        # 恢复
+    def test_workspace_restore_strategy_a(self, tmp_path, engine, monkeypatch):
+        """Keep the 40-row original; history cannot silently execute a load."""
         from data_agent.agent.loop import AgentLoop
-        loop = AgentLoop(session_id=session_id)
-        loop._get_system_prompt = lambda: ""
-        loop._restore_workspace()
-
-        # Legacy metadata without an identity may reload the original file.
-        # Identity-bearing sessions must restore their exact saved snapshot.
-        meta_path = sdir / "workspace_meta.json"
+        from tests.support.publication_inputs import load_original_input,read_original_frame
+        loop,cfg=engine
+        csv_path=tmp_path/'restore_test.csv';_make_df(40).to_csv(csv_path,index=False,encoding='utf-8-sig')
+        original_bytes=csv_path.read_bytes()
+        loaded,result=load_original_input(loop,csv_path,'restore_a');assert loaded,result
+        original=read_original_frame(loop,'restore_a');assert len(original)==40
+        restored=AgentLoop(client=object(),session_id=loop.session_id);restored._restore_workspace()
+        pd.testing.assert_frame_equal(read_original_frame(restored,'restore_a'),original)
+        # Drop only the historical identity in this independent fixture. The
+        # original bytes still exist, but cannot be parsed on cold restoration.
+        meta_path=cfg.sessions_resolved/loop.session_id/'workspace_meta.json'
         from data_agent.session.workspace_metadata import workspace_metadata_datasets
-        # This original case deliberately writes a legacy flat, missing-identity fixture.
-        meta = workspace_metadata_datasets(json.loads(meta_path.read_text(encoding="utf-8")))
-        meta["restore_a"].pop("data_identity", None)
-        meta_path.write_text(json.dumps(meta), encoding="utf-8")
-        loop._restore_workspace()
-        from data_agent.agent.context import use_agent_context
-        with use_agent_context(loop.context):
-            restored = loop.context.workspace.get("restore_a")
-        assert restored is not None
-        assert restored.shape[0] == 40
+        meta=workspace_metadata_datasets(json.loads(meta_path.read_bytes()))
+        meta['restore_a'].pop('data_identity',None);meta_path.write_text(json.dumps({'restore_a':meta['restore_a']}),encoding='utf-8')
+        history=AgentLoop(client=object(),session_id=loop.session_id);entered=[]
+        def forbidden(*args,**kwargs):entered.append(True);raise AssertionError('No implicit source reload')
+        with monkeypatch.context() as guard:
+            guard.setattr(pd,'read_csv',forbidden);history._restore_workspace()
+        assert not entered and history.context.workspace._publication_source_identities()=={}
+        assert history.context.workspace.get('restore_a') is None and csv_path.read_bytes()==original_bytes
+        # A new explicit request, real C14 and input transaction may load the
+        # same untouched original; no retired recovery permission is reused.
+        loaded,result=load_original_input(history,csv_path,'restore_a');assert loaded,result
+        pd.testing.assert_frame_equal(read_original_frame(history,'restore_a'),original)
 
-    def test_workspace_restore_strategy_b_dataset_backup(self, tmp_path, clean_workspace):
-        """恢复策略B：从数据备份恢复（原始文件不存在时）。"""
-        from data_agent.session.workspace import workspace
-        from data_agent.session.history import _session_dir
-
-        df = _make_df(25)
-        workspace.add("restore_b", df)
-        workspace.set_metadata("restore_b", "_source_path", "/nonexistent/file.csv")
-        workspace.set_metadata("restore_b", "_source_fmt", "csv")
-
-        session_id = "restore_b_test"
-        sdir = _session_dir(session_id)
-        sdir.mkdir(parents=True, exist_ok=True)
-        workspace.save_meta(session_id)
-        workspace.persist_dataset(session_id, "restore_b")
-
-        # 清空
-        workspace.remove("restore_b")
-        assert workspace.get("restore_b") is None
-
-        # 恢复
+    def test_workspace_restore_strategy_b_dataset_backup(self, tmp_path, engine):
+        """The original 25 rows restore only from their exact owned snapshot."""
         from data_agent.agent.loop import AgentLoop
-        loop = AgentLoop(session_id=session_id)
-        loop._get_system_prompt = lambda: ""
-        loop._restore_workspace()
-
-        from data_agent.agent.context import use_agent_context
-        with use_agent_context(loop.context):
-            restored = loop.context.workspace.get("restore_b")
-        assert restored is not None
-        assert restored.shape[0] == 25
+        from tests.support.publication_inputs import load_original_input,read_original_frame
+        loop,cfg=engine
+        source=tmp_path/'restore_b.csv';_make_df(25).to_csv(source,index=False,encoding='utf-8-sig')
+        loaded,result=load_original_input(loop,source,'restore_b');assert loaded,result
+        original=read_original_frame(loop,'restore_b');identity=loop.context.workspace._publication_data_identity('restore_b')
+        source.unlink()
+        restored=AgentLoop(client=object(),session_id=loop.session_id);scope=restored.context.refresh_workspace_scope()
+        restored._restore_workspace()
+        pd.testing.assert_frame_equal(read_original_frame(restored,'restore_b'),original)
+        assert len(original)==25 and restored.context.workspace._publication_data_identity('restore_b')==identity
+        assert restored.context.workspace_scope==scope and scope.phase=='idle'
+        assert restored.context.workspace.get('restore_b') is None
 
     def test_agent_manager_auto_restore(self,tmp_path,clean_workspace):
         """Restore a real current accepted session; never upgrade the original legacy fixture to writable."""

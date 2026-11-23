@@ -1,4 +1,6 @@
 """Chart modes, finite values, and immutable rendering metadata."""
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 
@@ -86,11 +88,11 @@ def _check_chart_modes(case,m):
 @pytest.mark.parametrize('case',_S3_MODES_CASES)
 def test_modes_cross_interfaces_s3_chart_modes(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_chart_modes_frame(case);loop.context.workspace.add('mode_input',f);p=_chart_modes_args(case,'mode_input');captured=[];before=loop.context.workspace.get_data_identity('mode_input')
+ loop,_=engine;f=_chart_modes_frame(case);persist_original_data(loop,'mode_input',f);p=_chart_modes_args(case,'mode_input');captured=[];before=loop.context.workspace._publication_data_identity('mode_input')
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
- _save_chart_modes_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'result':r,'captured':captured,'before':before,'after':loop.context.workspace.get_data_identity('mode_input'),'actual_chart_writes':0,'provider_calls':0})
- if case in _S3_MODES_REFUSE:assert not captured,'Ignored or duplicate selector reached chart _save_chart_modes_probe';assert json.loads(r)['error_type']=='chart_validation';return
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
+ _save_chart_modes_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'result':r,'captured':captured,'before':before,'after':loop.context.workspace._publication_data_identity('mode_input'),'actual_chart_writes':0,'provider_calls':0})
+ if case in _S3_MODES_REFUSE:assert not captured,'Ignored or duplicate selector reached chart _save_chart_modes_probe';assert json.loads(r)['code']==({'heat_dup':'invalid_heatmap_measures','heat_dup_y':'invalid_heatmap_measures','heat_color':'unsupported_heatmap_parameters','heat_aggregation':'unsupported_heatmap_parameters'}.get(case,'single_chart_measure_required'));return
  assert len(captured)==1,r;_check_chart_modes(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 
@@ -138,7 +140,7 @@ def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
 @pytest.mark.parametrize('stage',['collection','commit'])
 def test_heatmap_metadata_immutable_range_proof_s3_chart_modes(engine,stage):
  from data_agent.agent.publication.products import collect_products
- loop,cfg=engine;loop.context.workspace.add('orders',_chart_modes_frame('heat_finite'));request(loop,'交付热图',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_chart_modes_args('heat_finite','orders'))
+ loop,cfg=engine;persist_original_data(loop,'orders',_chart_modes_frame('heat_finite'));request(loop,'交付热图',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_chart_modes_args('heat_finite','orders'))
  assert result['completion_gap'] and result['correlation_audit']['pairwise_counts']['a']['b']==4
  path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
  if stage=='commit':
@@ -182,10 +184,10 @@ def _check_finite_chart(case,m):
 @pytest.mark.parametrize('case',_S3_FINITE_CHART_CASES)
 def test_finite_chart_cross_interfaces_s3_chart_finite(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_finite_chart_frame(case);loop.context.workspace.add('time_input',f);before=loop.context.workspace.get_data_identity('time_input');p=_finite_chart_args(case,'time_input');captured=[]
+ loop,_=engine;f=_finite_chart_frame(case);persist_original_data(loop,'time_input',f);before=loop.context.workspace._publication_data_identity('time_input');p=_finite_chart_args(case,'time_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_finite_chart_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace.get_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
- if case=='exact_noagg':assert not captured and json.loads(r)['error_code']=='aggregation_required';return
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary;_save_finite_chart_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace._publication_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
+ if case=='exact_noagg':assert not captured and json.loads(r)['code']=='aggregation_required';return
  assert len(captured)==1,r;_check_finite_chart(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 
@@ -230,17 +232,17 @@ def test_actual_fields_range_s3_chart_finite(engine,monkeypatch,route,chart_type
  f=pd.DataFrame({'group':['A']*5+['B']*5,'segment':['X','Y']*5,'when':pd.date_range('2026-10-01',periods=10).astype(str),'input_value':list(range(1,11)),'amount':values});p={'chart_type':chart_type,'data':'scope_input','x_col':'when' if chart_type=='line' else 'input_value' if chart_type=='scatter' else '' if chart_type=='histogram' else 'group','y_col':'amount','title':'Actual selected fields'}
  if chart_type in {'line','bar','stacked_bar','pie'}:p['aggregation']='sum'
  if chart_type=='stacked_bar':p['color_col']='segment'
- loop.context.workspace.add('scope_input',f);before=loop.context.workspace.get_data_identity('scope_input');captured=[]
+ persist_original_data(loop,'scope_input',f);before=loop.context.workspace._publication_data_identity('scope_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_finite_chart_probe('range_'+chart_type+'_'+mode+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace.get_data_identity('scope_input'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;m=captured[0]['metadata'];audit=m['observation_audit'];col=audit['columns']['amount'];assert col=={'source_rows':10,'missing_count':int(mode=='missing'),'non_numeric_count':int(mode=='conversion_failed'),'nonfinite_count':int(mode=='nonfinite'),'finite_count':9};assert set(audit['columns'])==({'input_value','amount'} if chart_type=='scatter' else {'amount'});assert audit['joint_unusable_numeric_rows']==int(mode!='missing');assert bool(m.get('completion_gap'))==(mode!='missing');assert any('实际数值范围' in z['text'] for z in captured[0]['figure']['layout']['annotations'])
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary;_save_finite_chart_probe('range_'+chart_type+'_'+mode+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace._publication_data_identity('scope_input'),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;m=captured[0]['metadata'];audit=m['observation_audit'];col=audit['columns']['amount'];assert col=={'source_rows':10,'missing_count':int(mode=='missing'),'non_numeric_count':int(mode=='conversion_failed'),'nonfinite_count':int(mode=='nonfinite'),'finite_count':9};assert set(audit['columns'])==({'input_value','amount'} if chart_type=='scatter' else {'amount'});assert audit['joint_unusable_numeric_rows']==int(mode!='missing');assert bool(m.get('completion_gap'))==(mode!='missing');assert any('实际数值范围' in z['text'] for z in captured[0]['figure']['layout']['annotations'])
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_count_nonfinite_entries_remains_count_s3_chart_finite(engine,monkeypatch,route):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_finite_chart_frame('bar_nonfinite');loop.context.workspace.add('count_input',f);captured=[]
+ loop,_=engine;f=_finite_chart_frame('bar_nonfinite');persist_original_data(loop,'count_input',f);captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);p={'chart_type':'bar','data':'count_input','x_col':'group','y_col':'amount','aggregation':'count'};r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_finite_chart_probe('count_nonfinite_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;m=captured[0]['metadata'];assert _finite_chart_values(captured[0]['figure']['data'][0]['y'])==[2,1,1] and not m.get('completion_gap');assert m['aggregation_audit']['count_semantics'].startswith('original_column_nonmissing')
+ monkeypatch.setattr(v,'_save_chart',stop);p={'chart_type':'bar','data':'count_input','x_col':'group','y_col':'amount','aggregation':'count'};r=native_method_result(loop,'create_chart',p,route=route).summary;_save_finite_chart_probe('count_nonfinite_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'actual_chart_writes':0,'provider_calls':0});assert len(captured)==1,r;m=captured[0]['metadata'];assert _finite_chart_values(captured[0]['figure']['data'][0]['y'])==[2,1,1] and not m.get('completion_gap');assert m['aggregation_audit']['count_semantics'].startswith('original_column_nonmissing')
 
 
 @pytest.mark.parametrize('stage',['collection','commit'])
@@ -249,7 +251,7 @@ def test_finite_chart_metadata_proof_s3_chart_finite(engine,monkeypatch,stage,ch
  from data_agent.agent.publication.products import collect_products
  import plotly.graph_objects as go
  def no_png(*a,**kw):raise RuntimeError('controlled original first PNG failure')
- monkeypatch.setattr(go.Figure,'to_image',no_png);loop,cfg=engine;case=chart_type+'_nonfinite';loop.context.workspace.add('orders',_finite_chart_frame(case));request(loop,'交付原范围图表',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_finite_chart_args(case,'orders'));assert result['completion_gap'] and result['observation_audit']['columns']['amount']['nonfinite_count']==1;path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
+ monkeypatch.setattr(go.Figure,'to_image',no_png);loop,cfg=engine;case=chart_type+'_nonfinite';persist_original_data(loop,'orders',_finite_chart_frame(case));request(loop,'交付原范围图表',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_finite_chart_args(case,'orders'));assert result['completion_gap'] and result['observation_audit']['columns']['amount']['nonfinite_count']==1;path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
  if stage=='commit':
   snap=component_snapshot(loop);host=snap.as_dict();proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(proposal).get('sections', []));assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=persist_component_answer(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
  else:

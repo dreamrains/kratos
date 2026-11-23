@@ -1,4 +1,6 @@
 """Chart selectors and handling of explicit parameters."""
+from tests.support.publication_runtime import native_method_result
+from tests.support.publication_inputs import persist_original_data
 
 import base64
 import io
@@ -57,10 +59,10 @@ def _check_partial_selectors(case,m):
 @pytest.mark.parametrize('case',_S3_PARTIAL_SELECTORS_CASES)
 def test_partial_selectors_cross_interfaces_s3_chart_selectors(engine,monkeypatch,route,case):
  import data_agent.tools.visualization as v
- loop,_=engine;f=_partial_selectors_frame(case);loop.context.workspace.add('time_input',f);before=loop.context.workspace.get_data_identity('time_input');p=_partial_selectors_args(case,'time_input');captured=[]
+ loop,_=engine;f=_partial_selectors_frame(case);persist_original_data(loop,'time_input',f);before=loop.context.workspace._publication_data_identity('time_input');p=_partial_selectors_args(case,'time_input');captured=[]
  def stop(fig,title,metadata):captured.append({'figure':json.loads(fig.to_json()),'metadata':deepcopy(metadata)});raise RuntimeError('safe interception before chart write')
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary;_save_partial_selectors_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace.get_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
- if case in {'scatter_xonly','scatter_yonly'}:assert not captured and json.loads(r)['error_code']=='incomplete_scatter_axes';return
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary;_save_partial_selectors_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'before':before,'after':loop.context.workspace._publication_data_identity('time_input'),'actual_chart_writes':0,'provider_calls':0})
+ if case in {'scatter_xonly','scatter_yonly'}:assert not captured and json.loads(r)['code']=='incomplete_scatter_axes';return
  assert len(captured)==1,r;_check_partial_selectors(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 
@@ -124,13 +126,13 @@ def _chart_parameters_args(case,name):
 @pytest.mark.parametrize('case',_S3_CHART_PARAMETERS_CASES+[c+'_control' for c in _S3_CHART_PARAMETERS_CASES])
 def test_explicit_chart_parameter_cannot_be_silently_ignored_s3_chart_parameters(engine,monkeypatch,route,case):
  from data_agent.tools import visualization as v
- loop,_=engine;f=_chart_parameters_frame(case);loop.context.workspace.add('parameter_input',f);captured=[];p=_chart_parameters_args(case,'parameter_input')
- def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});return 'intercepted before write'
- monkeypatch.setattr(v,'_save_chart',stop);r=v.create_chart(**p) if route=='direct' else registry.execute('create_chart',p).summary
+ loop,_=engine;f=_chart_parameters_frame(case);persist_original_data(loop,'parameter_input',f);captured=[];p=_chart_parameters_args(case,'parameter_input')
+ def stop(fig,title,metadata):captured.append({'figure':fig.to_plotly_json(),'metadata':metadata});raise RuntimeError('intercepted before write')
+ monkeypatch.setattr(v,'_save_chart',stop);r=native_method_result(loop,'create_chart',p,route=route).summary
  _save_chart_parameters_probe(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):assert len(captured)==1;return
  assert not captured,'Unsupported explicit parameter reached chart _save_chart_parameters_probe and was ignored'
- error=json.loads(str(r));assert error['error_type']=='chart_validation' and error['error_code']==('unsupported_chart_color' if '_color' in case else 'unsupported_chart_aggregation')
+ error=json.loads(str(r));assert error['phase']=='admission' and error['code']==('unsupported_chart_color' if '_color' in case else 'unsupported_chart_aggregation')
 
 
 @pytest.mark.parametrize('case',['box_color','box_color_control','histogram_color_control','pie_color_control','scatter_aggregation_control'])

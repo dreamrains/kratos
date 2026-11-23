@@ -893,8 +893,7 @@ _reset_test_data()
 
 
 def test_chart_line():
-    from data_agent.tools.visualization import create_chart, set_chart_session
-    set_chart_session("test_session")
+    from data_agent.tools.visualization import create_chart
     result = create_chart(chart_type="line", data="test", x_col="date", y_col="sales", title="Test Line")
     if "Error" in result:
         return f"line chart failed: {result}"
@@ -1015,9 +1014,6 @@ print("\n" + "=" * 60)
 print("九、file_ops 工具")
 print("=" * 60)
 
-# 清除 chart session 以免 file_ops 使用 session 目录
-from data_agent.tools.visualization import set_chart_session
-set_chart_session("")
 
 _reset_test_data()
 

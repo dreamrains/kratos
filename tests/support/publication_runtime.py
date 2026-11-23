@@ -105,7 +105,7 @@ def kernel_response(loop, calls):
     with bind_request_frame(frame):
         return Response(tool_calls=calls)
 
-def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None,before_execute=None):
+def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None,before_execute=None,tool_result=False):
     """Cross-interface kernel fixture with real admission, never a fixture plan."""
     import json
     from data_agent.llm.client import ToolCall
@@ -170,7 +170,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
             if rid:
                 finish(rid)
-            return rid,data
+            return rid,result if tool_result else data
         except ContractError as error:
             return '',error.as_tool_error(phase='admission')
 
@@ -188,8 +188,11 @@ def native_method_result(loop, name, arguments, *, route='registry'):
     assert name not in {'load_data','reload_data','load_sql','read_file','list_files'}
     tool=registry.get(name)
     actual_route='automatic' if tool.argument_errors(arguments) else route
-    _,data=native_tool_receipt(loop,actual_route,name,arguments)
-    return ToolResult(summary=json.dumps(data,ensure_ascii=False,allow_nan=False),data=data)
+    _,result=native_tool_receipt(loop,actual_route,name,arguments,tool_result=True)
+    # Retain the real summary and artifacts for chart/file consumers. Invalid
+    # public input can return before the producer and therefore has only data.
+    return result if isinstance(result,ToolResult) else ToolResult(
+        summary=json.dumps(result,ensure_ascii=False,allow_nan=False),data=result)
 
 
 def native_method_call(loop, name, *args, **kwargs):

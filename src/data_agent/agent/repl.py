@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 import sys
 import threading
@@ -447,8 +448,7 @@ def run_repl() -> None:
                     loop._last_jsonl_idx = len(data["messages"])
                     loop._last_data_file = data.get("data_file", "")
                     loop.restore_project_context()
-                    from data_agent.tools.visualization import set_chart_session
-                    set_chart_session(data["session_id"])
+                    loop._restore_workspace()
                     obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
                     console.print(f"[green]已恢复会话: {session_id} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
                     _print_resumed_conversation(data["messages"])
@@ -515,11 +515,9 @@ def run_repl() -> None:
 
     def cmd_export(args: str):
         fmt = args.strip().lower() if args else "html"
-        if fmt == "pdf":
-            return "PDF conversation export is currently disabled. Please use /export html or /export markdown."
-        if fmt not in ("html", "markdown", "md"):
+        if fmt not in ("html", "markdown", "md", "pdf"):
             fmt = "html"
-        format_str = "markdown" if fmt in ("markdown", "md") else "html"
+        format_str = "markdown" if fmt in ("markdown", "md") else fmt
         return f"请将当前对话中的分析结果导出为{format_str}格式文件，使用 export_conversation 工具。"
 
     def cmd_compact(args: str):
@@ -630,8 +628,7 @@ def run_repl() -> None:
             new_loop._last_jsonl_idx = len(data["messages"])
             new_loop._last_data_file = data.get("data_file", "")
             new_loop.restore_project_context()
-            from data_agent.tools.visualization import set_chart_session
-            set_chart_session(data["session_id"])
+            new_loop._restore_workspace()
             loop = new_loop
             # Ensure session directory exists
             from data_agent.session.history import _session_dir
@@ -641,6 +638,7 @@ def run_repl() -> None:
         return None
 
     def cmd_resume(args: str):
+        nonlocal loop
         session_id_arg = args.strip()
 
         if session_id_arg:
@@ -648,12 +646,12 @@ def run_repl() -> None:
             if data is None:
                 console.print(f"[red]Session not found: {session_id_arg}[/red]")
                 return None
+            loop = AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=data["session_id"])
             loop.messages = data["messages"]
-            loop.session_id = data["session_id"]
+            loop._last_jsonl_idx = len(data["messages"])
             loop._last_data_file = data.get("data_file", "")
-            from data_agent.tools.visualization import set_chart_session
-            set_chart_session(data["session_id"])
             loop.restore_project_context()
+            loop._restore_workspace()
             obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
             console.print(f"[green]Session resumed: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
             _print_resumed_conversation(data["messages"])
@@ -703,12 +701,12 @@ def run_repl() -> None:
             console.print(f"[red]Session not found: {selected['session_id']}[/red]")
             return None
 
+        loop = AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=data["session_id"])
         loop.messages = data["messages"]
-        loop.session_id = data["session_id"]
+        loop._last_jsonl_idx = len(data["messages"])
         loop._last_data_file = data.get("data_file", "")
-        from data_agent.tools.visualization import set_chart_session
-        set_chart_session(data["session_id"])
         loop.restore_project_context()
+        loop._restore_workspace()
         obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
         console.print(f"[green]Session resumed: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
         _print_resumed_conversation(data["messages"])
@@ -753,8 +751,8 @@ def run_repl() -> None:
         return None
 
     def cmd_skill(args: str):
-        from data_agent.tools.skill_tools import list_skills
-        console.print(list_skills())
+        from data_agent.skills.catalogue import method_catalogue
+        console.print(json.dumps({"skills":method_catalogue()[0]},ensure_ascii=False,indent=2))
 
 
     def cmd_project(args:str):
