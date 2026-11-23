@@ -927,12 +927,14 @@ def _sanitize_messages(messages: list[dict]) -> list[dict]:
 
 
 @_history_synchronized
-def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, expected_history, metadata):
+def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, expected_history, metadata, *, interrupt_event):
     """CAS commit through the existing history/state files, with rollback."""
     with _artifact_manifest_lock:
         import copy
-        from data_agent.agent.publication.contracts import digest, encode, SCHEMA
+        from data_agent.agent.publication.contracts import digest, encode, SCHEMA, ContractError
         from data_agent.utils.atomic_files import rollback_atomic_writes
+        if interrupt_event.is_set():
+            raise ContractError("cancelled", "本轮已停止。")
         sdir=_session_dir(session_id)
         current=_read_canonical_snapshot(sdir)
         if (current.revision,current.sha256)!=(expected_history.revision,expected_history.sha256):
@@ -977,6 +979,8 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
                                   "accepted_answer", "当前接受答案与事实引用")
                 save_session(committed,session_id,extra_meta=metadata,merge_protect=False,
                     expected_history_revision=current.revision,expected_history_sha256=current.sha256)
+                if interrupt_event.is_set():
+                    raise ContractError("cancelled", "本轮已停止。")
         except BaseException:
             state.accepted_answers, state.workbench_answers, state.updated_at = old_refs, old_scopes, old_updated
             raise

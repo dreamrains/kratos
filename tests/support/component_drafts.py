@@ -143,7 +143,8 @@ def persist_component_answer(loop, assistant_message, body):
     answer=loop._accepted_answer
     assert answer['body']==body
     messages=commit_accepted_answer(loop.session_id,loop.messages,assistant_message,
-        loop.context.analysis_state,answer,loop._component_history,loop._build_session_meta())
+        loop.context.analysis_state,answer,loop._component_history,loop._build_session_meta(),
+        interrupt_event=loop._interrupt_event)
     loop.messages[:]=messages
     loop._last_jsonl_idx=len(messages)
     loop._component_history=load_canonical_history(loop.session_id)

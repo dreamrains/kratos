@@ -724,10 +724,8 @@ def _commit(loop,assistant_msg,final_text):
         if host["mode"]=="consultation" and not host["uses_result_context"]:
             assistant_msg["context_kind"]="knowledge"
         metadata = loop._build_session_meta()
-        interrupted = getattr(loop, '_interrupt_event', None)
-        if interrupted is not None and interrupted.is_set():
-            raise ContractError('cancelled', '本轮已停止。')
-        committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata)
+        committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata,
+            interrupt_event=loop._interrupt_event)
         loop.messages[:]=committed
         loop._last_jsonl_idx=len(loop.messages)
         return None

@@ -17,7 +17,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 _answer_targets_out=Path('tmp/s3-answer-targets-20261013-r1')
 
 
-_answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback']
+_answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback','cancel_after_save','cancel_after_history']
 
 
 
@@ -44,6 +44,8 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
          ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})],
         lambda row: row['kind'] == 'claim' and row.get('target', {}).get('statistic') in {'mean', 'sum'})
     fired, observations = [], []
+    active_interrupt = [None]
+    save_history = history.save_session
     commit = history.commit_accepted_answer
     save, replace = AnalysisSessionState.save, atomic_files.replace_file
 
@@ -61,6 +63,9 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         if mode == 'after_save' and not fired:
             fired.append(mode)
             raise OSError('after accepted state save')
+        if mode == 'cancel_after_save' and not fired:
+            fired.append(mode)
+            active_interrupt[0].set()
         if mode == 'readback' and not fired:
             fired.append(mode)
             atomic_files.write_text_atomic(path, '{"corrupted":true}')
@@ -72,13 +77,23 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
             fired.append(mode)
             raise OSError('after accepted state replacement')
 
-    def observe(session_id, messages, message, state, answer, history_view, metadata):
+    def history_fault(*args,**kwargs):
+        result=save_history(*args,**kwargs)
+        if mode=='cancel_after_history' and not fired:
+            fired.append(mode)
+            active_interrupt[0].set()
+        return result
+
+    def observe(session_id, messages, message, state, answer, history_view, metadata, *, interrupt_event):
+        assert interrupt_event is manager.get(session_id)._interrupt_event
+        active_interrupt[0]=interrupt_event
         before, before_disk = deepcopy(state.to_dict()), disk()
         try:
             with monkeypatch.context() as fault:
                 fault.setattr(AnalysisSessionState, 'save', save_fault)
                 fault.setattr(atomic_files, 'replace_file', replace_fault)
-                return commit(session_id, messages, message, state, answer, history_view, metadata)
+                fault.setattr(history, 'save_session', history_fault)
+                return commit(session_id, messages, message, state, answer, history_view, metadata,interrupt_event=interrupt_event)
         finally:
             observations.append((before, before_disk, deepcopy(state.to_dict()), disk(), answer))
 
@@ -104,7 +119,9 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     else:
         assert fired == [mode] and before == after and before_disk == after_disk
         assert not any(row.get('answer_ref') for row in history.load_session(sid)['messages'])
-        assert any(name == 'error' for name, _ in events)
+        if mode.startswith('cancel_'):
+            assert any(name=='turn_end' and data.get('status')=='cancelled' for name,data in events),events
+        else:assert any(name == 'error' for name, _ in events)
     (tmp_path / 'target-persistence.json').write_text(json.dumps({
         'original': original, 'prompt': prompt, 'candidate': answer, 'before': before, 'after': after,
         'before_disk': before_disk, 'after_disk': after_disk, 'events': events, 'fired': fired,
