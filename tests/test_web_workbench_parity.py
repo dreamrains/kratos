@@ -13,7 +13,8 @@ def _restore_state(cfg, old_sessions):
 def test_web_capabilities_describe_cli_parity_and_local_mode():
     from data_agent.web.app import create_app
 
-    client = create_app().test_client()
+    app = create_app()
+    client = app.test_client()
     resp = client.get("/api/capabilities")
 
     assert resp.status_code == 200
@@ -22,6 +23,9 @@ def test_web_capabilities_describe_cli_parity_and_local_mode():
     assert body["mode"]["profile"] == "local_personal_client"
     assert body["mode"]["local_execution"] is True
     assert body["privacy"]["default_host"] == "127.0.0.1"
+    assert body['privacy']['llm_role'] == 'request_understanding_analysis_and_explanation'
+    assert '/api/upload' in body['endpoints'] and '/api/uploads' not in body['endpoints']
+    assert any(rule.rule=='/api/upload' and 'POST' in rule.methods for rule in app.url_map.iter_rules())
 
     command_names = {item["name"] for item in body["commands"]}
     assert {"project", "analysis", "export"} <= command_names

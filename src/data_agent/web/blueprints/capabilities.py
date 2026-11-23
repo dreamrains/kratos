@@ -20,7 +20,7 @@ def get_capabilities():
         "privacy": {
             "default_host": "127.0.0.1",
             "data_execution": "local",
-            "llm_role": "intent_planning_explanation",
+            "llm_role": "request_understanding_analysis_and_explanation",
             "payload_policy": "unchanged_from_agent_flow",
         },
         "terminology": {
@@ -81,6 +81,6 @@ def get_capabilities():
             "/api/sessions/<session_id>/export",
             "/api/projects",
             "/api/skills",
-            "/api/uploads",
+            "/api/upload",
         ],
     })
