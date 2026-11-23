@@ -163,7 +163,9 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
 def test_s1_forecast_rejects_retired_algorithm_aliases(engine,method):
     loop,_=engine
     result=native_method_result(loop, "forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3,"method":method})
-    assert result.data and "error" in result.data,result
+    assert result.data and result.data['error_type']=='invalid_tool_arguments',result
+    assert result.data['phase']=='admission' and result.data['path']==['method']
+    assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='forecast']
 
 
 @pytest.mark.parametrize("args",[{"date_col":"missing"},{"value_col":"missing"},{"value_col":"amount","target_col":"other"}])
