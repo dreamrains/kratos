@@ -1,4 +1,7 @@
 from data_agent.agent.confirmation import runtime as confirmation_runtime
+from tests.support.publication_runtime import native_tool_receipt
+from tests.support.publication_inputs import persist_original_data
+from tests.support.source_units import external_source_write
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import pytest
 from dataclasses import replace
@@ -590,39 +593,28 @@ def _request_runtime_question(loop):
 class _ToolCall:
     id = "tc_confirm"
     name = "ask_user_question"
-    arguments = {"question": "Which metric?", "options": [{"label":"Revenue","value":"revenue"},{"label":"Orders","value":"orders"}]}
+    arguments = {"question": "Which metric?", "options": [{"label":"Revenue","value":"revenue"},{"label":"Orders","value":"orders"}],
+                 "confirmation_type":"metric_scope","blocking_reason":"The next calculation depends on this metric."}
 
 
 class _ToolResponse:
     tool_calls = [_ToolCall()]
 
 
-def _raise_direct_question(_name, _arguments):
-    raise UserConfirmationRequired(
-        question="Which metric?",
-        options=[
-            {"label": "Revenue", "value": "revenue"},
-            {"label": "Orders", "value": "orders"},
-        ],
-        context="Choose the metric used by the next calculation.",
-        confirmation_type="metric_scope",
-        blocking_reason="The next calculation depends on this metric.",
-    )
 
 
-def _patch_direct_question_tool(monkeypatch, tmp_path):
-    import data_agent.agent.loop as loop_module
-
-    cfg = loop_module.get_config()
-    monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
-
-    monkeypatch.setattr(loop_module, "get_config", lambda: cfg)
-    monkeypatch.setattr(loop_module.registry, "expand_from_tool_call", lambda _name: None)
-    monkeypatch.setattr(loop_module.registry, "execute", _raise_direct_question)
+def _configure_question_runtime(monkeypatch,tmp_path):
+    from data_agent.tools import discover_tools
+    import data_agent.agent.loop as owner
+    discover_tools()
+    cfg=owner.get_config()
+    monkeypatch.setattr(cfg,'sessions_dir',tmp_path)
+    monkeypatch.setattr(cfg,'project_dir',tmp_path/'project')
+    monkeypatch.setattr(cfg,'workspace_dir',tmp_path/'workspace')
 
 
 def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypatch):
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="loop_direct_question")
 
     result = _request_runtime_question(loop)
@@ -640,7 +632,7 @@ def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypa
 
 
 def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path, monkeypatch):
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="stream_direct_question")
 
     from tests.support.publication_runtime import kernel_response
@@ -661,7 +653,7 @@ def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path,
 
 def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,monkeypatch):
     from tests.support.publication_runtime import kernel_request_frame
-    _patch_direct_question_tool(monkeypatch,tmp_path)
+    _configure_question_runtime(monkeypatch,tmp_path)
     loop=AgentLoop(client=None,session_id="loop_no_legacy_pending")
     call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?',proposed=[call])
     state=loop.context.analysis_state
@@ -676,7 +668,7 @@ def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,mon
 def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
     from data_agent.agent.confirmation.models import ConfirmationStatus
 
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_question")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
@@ -699,7 +691,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
 
 
 def test_resume_turn_is_idempotent_for_same_runtime_answer(tmp_path, monkeypatch):
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_idempotent")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
@@ -734,7 +726,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.llm.client import Response
 
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_streaming")
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
@@ -769,7 +761,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
 
 
 def test_resume_turn_uses_client_idempotency_key(tmp_path, monkeypatch):
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_client_key")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
@@ -792,7 +784,7 @@ def test_resume_turn_rejects_legacy_suspension_file(tmp_path, monkeypatch):
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.loop import SuspensionManager
 
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     SuspensionManager(tmp_path).save(
         SuspendedForConfirmation(
             suspension_id="legacy_only",
@@ -812,7 +804,7 @@ def test_resume_turn_rejects_legacy_suspension_file(tmp_path, monkeypatch):
 
 
 def test_resume_turn_requires_runtime_idempotency_key(tmp_path, monkeypatch):
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_requires_key")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
@@ -831,7 +823,7 @@ def test_resume_turn_requires_runtime_idempotency_key(tmp_path, monkeypatch):
 def test_sync_loop_blocks_final_response_when_runtime_confirmation_pending(tmp_path, monkeypatch):
     from data_agent.llm.client import Response
 
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="final_guard_pending")
     loop._get_system_prompt = lambda: ""
     candidate = __import__(
@@ -869,7 +861,7 @@ def test_sync_loop_blocks_final_response_when_runtime_confirmation_pending(tmp_p
 def test_stream_loop_blocks_final_response_when_runtime_confirmation_pending(tmp_path, monkeypatch):
     from data_agent.llm.client import Response
 
-    _patch_direct_question_tool(monkeypatch, tmp_path)
+    _configure_question_runtime(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="final_guard_stream_pending")
     loop._get_system_prompt = lambda: ""
     loop._prepare_analysis_turn = lambda _user_input: []
@@ -971,7 +963,6 @@ def test_s3_business_reuse_has_one_disposition_across_adapters(tmp_path, monkeyp
 def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
     import json
     import data_agent.agent.loop as module
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
     discover_tools();cfg=module.get_config()
@@ -985,7 +976,7 @@ def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
     def invoke(questions):
         args={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope","blocking_reason":"只有比较窗口仍未定义。"}
         try:
-            ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+            native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as request:
             return confirmation_runtime.suspend_confirmation(loop, request,turn_id="batch")
         raise AssertionError("Expected original interaction signal")
@@ -1086,11 +1077,18 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
     from tests.support.source_units import unit_request as request
     cfg=module.get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
+    monkeypatch.setattr(cfg,"project_dir",tmp_path/"project")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
+    import os
+    from pathlib import Path
+    if not os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE'):
+        monkeypatch.setenv('DATA_AGENT_S3_ASK_EVIDENCE',str(tmp_path/'evidence'))
+    Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']).mkdir(parents=True,exist_ok=True)
 
     loop=AgentLoop(client=None,session_id=session_id)
     with use_agent_context(loop.context):
-        loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-10-01",periods=7),"amount":[10]*7}))
+        from tests.support.publication_inputs import persist_original_data
+        persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-01",periods=7),"amount":[10]*7}))
         request(loop,"计算orders的金额合计，窗口由我选择。",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}})
     with use_agent_context(loop.context):
         from tests.support.execution_authorization import authorize_existing_request
@@ -1098,8 +1096,10 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
         from data_agent.llm.client import ToolCall
         authorize_existing_request(loop,permitted='all',proposed=[ToolCall('original_question','ask_user_question',{'question':'Choose the original observation window.'})])
         kernel_request_frame(loop,['ask_user_question'])
+        metadata_receipt,metadata=native_tool_receipt(loop,'registry','list_data',{})
+        assert metadata_receipt and metadata['datasets']['orders']['rows']==7
     loop.context.analysis_state.save()
-    loop._publication_turn_id="request_one"
+    loop._publication_turn_id=loop._active_request_frame.request_id
     return loop
 
 
@@ -1110,7 +1110,6 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
     from tests.support.source_units import unit_request as request
@@ -1120,7 +1119,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
         with use_agent_context(loop.context):
             if route=="automatic":return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
             try:
-                ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
+                native_tool_receipt(loop,route,'ask_user_question',payload)
             except UserConfirmationRequired as question:
                 return confirmation_runtime.suspend_confirmation(loop, question,turn_id=loop._publication_turn_id)
             raise AssertionError("original question signal missing")
@@ -1131,13 +1130,16 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     resolved=service.respond(loop.session_id,active.confirmation_id,"2026-10-01~2026-10-07",active.version,"bound_once")
     v1=loop.context.workspace.get_data_identity("orders")
     with use_agent_context(loop.context):
-        if mode=="unrelated":loop.context.workspace.add("unrelated",pd.DataFrame({"id":[99]}))
-        elif mode=="changed_source":loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
+        if mode=="unrelated":persist_original_data(loop,"unrelated",pd.DataFrame({"id":[99]}))
+        elif mode=="changed_source":
+            identity=loop.context.workspace._publication_data_identity('orders')
+            external_source_write(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
+            assert not loop.context.workspace._receipt_identity_matches('orders',identity)
         elif mode=="wrong_permission":
             limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
         elif mode=="tampered_requirement":loop.context.analysis_state.answer_requirements[0]["source_end"]+=1
         elif mode=="ambiguous_requirements":
-            old=list(loop.context.turn_requirement_ids);loop.context.workspace.add("other",pd.DataFrame({"amount":[999]}))
+            old=list(loop.context.turn_requirement_ids);persist_original_data(loop,"other",pd.DataFrame({"amount":[999]}))
             request(loop,"另算other的合计。",{"kind":"measurement","scope":{"datasets":["other"],"metrics":["amount"],"quantity":"sum"}})
             loop.context.turn_requirement_ids=old+loop.context.turn_requirement_ids
         elif mode=="different_goal":
@@ -1166,14 +1168,13 @@ def test_s3_model_origin_tags_cannot_supply_a_multi_question_safe_default(tmp_pa
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.tools import discover_tools
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     discover_tools();loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     item={"question":"比较窗口采用近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}
     if origin:item.update(safe_default="window7",default_origin=origin)
     args={"questions":json.dumps([item],ensure_ascii=False),"confirmation_type":"metric_scope","blocking_reason":"窗口尚未由用户选择。"}
     with use_agent_context(loop.context):
-        try:ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+        try:native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="origin")
         else:raise AssertionError("original question signal missing")
     assert isinstance(result,SuspendedForConfirmation),"A model-supplied host-origin label is not actual host evidence."
@@ -1188,7 +1189,6 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.confirmation.service import ConfirmationVersionConflict
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     from data_agent.tools import discover_tools
     discover_tools();loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
@@ -1196,7 +1196,7 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     def invoke():
         with use_agent_context(loop.context):
             if route=="automatic":return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-            try:ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
+            try:native_tool_receipt(loop,route,'ask_user_question',payload)
             except UserConfirmationRequired as question:return confirmation_runtime.suspend_confirmation(loop, question,turn_id="pending")
             raise AssertionError("original question signal missing")
     first=invoke();service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,first.confirmation_id)
@@ -1204,7 +1204,7 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     def observe(self,*args,**kw):calls.append(args);return original(self,*args,**kw)
     monkeypatch.setattr(AnalysisSessionState,"apply_state_updates",observe)
     with use_agent_context(loop.context):
-        if mode=="changed_source":loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
+        if mode=="changed_source":external_source_write(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
         elif mode=="wrong_permission":
             limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
         if mode=="same":
@@ -1265,8 +1265,7 @@ def test_s3_cli_mixed_selected_and_free_answer_is_preserved_and_state_gate_remai
     options=[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]
     question={"question":"orders采用哪些范围和补充口径？","options":options,"multi_select":True,"confirmation_type":"time_window"}
     if grouped:
-        from data_agent.tools.interaction import ask_user_question
-        try:ask_user_question(questions=json.dumps([question],ensure_ascii=False),confirmation_type="time_window",state_updates='{"stage":"plan"}' if state_action else '')
+        try:native_tool_receipt(loop,'direct','ask_user_question',dict(questions=json.dumps([question],ensure_ascii=False), confirmation_type="time_window", state_updates='{"stage":"plan"}' if state_action else ''))
         except UserConfirmationRequired as signal:payload=signal
         else:raise AssertionError("original multi-question signal missing")
     else:payload=UserConfirmationRequired(**question,state_updates='{"stage":"plan"}' if state_action else '')
@@ -1304,14 +1303,13 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
     from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     from data_agent.session.history import save_session
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     if not bound:loop.context.turn_requirement_ids=[]
     payload={"question":"orders当前统计窗口如何定义？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window","blocking_reason":"缺少当前业务窗口。"}
     def invoke():
         if route=="automatic":return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-        try:ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
+        try:native_tool_receipt(loop,route,'ask_user_question',payload)
         except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
         raise AssertionError("original question signal missing")
     with use_agent_context(loop.context):
@@ -1351,13 +1349,12 @@ def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_origina
     from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.confirmation.decision import resolved_question_records
     from data_agent.session.history import save_session
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch);loop.context.turn_requirement_ids=[]
     questions=[{"question":"成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}],"confirmation_type":"metric_scope"},{"question":"窗口是近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}]
     payload={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope"}
     def invoke():
-        try:ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
+        try:native_tool_receipt(loop,route,'ask_user_question',payload)
         except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
         raise AssertionError("original grouped question signal missing")
     with use_agent_context(loop.context):
@@ -1375,7 +1372,6 @@ def test_s3_q12_model_child_fields_do_not_create_host_authority(tmp_path, monkey
     import json, os
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path, monkeypatch)
     child = {"question":"比较窗口选择近7天还是近30天？", "confirmation_type":"time_window",
@@ -1393,7 +1389,7 @@ def test_s3_q12_model_child_fields_do_not_create_host_authority(tmp_path, monkey
     with use_agent_context(loop.context):
         before=loop.context.workspace._publication_data_identity("orders")
         try:
-            ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+            native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:
             result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="q12_"+claim)
         else:raise AssertionError("original direct question signal missing")
@@ -1418,7 +1414,6 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     # Replace the fixture's initial declaration before the exercised request;
@@ -1432,7 +1427,7 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
                "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],
                "dataset_ref":"another_session/private", "affected_operations":["*"], "blocked_surfaces":["*"]}
         args={"questions":json.dumps([child],ensure_ascii=False),"confirmation_type":"metric_scope"}
-        try:ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+        try:native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="q12_unrelated")
         else:raise AssertionError("original question signal missing")
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
@@ -1446,7 +1441,7 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
 def test_s3_r07_loop_explicit_invalid_version_is_not_a_default(tmp_path,monkeypatch,streaming,version_kind):
     import json,os
     from pathlib import Path
-    _patch_direct_question_tool(monkeypatch,tmp_path)
+    _configure_question_runtime(monkeypatch,tmp_path)
     loop=AgentLoop(client=None,session_id="r07_invalid_version")
     suspended=_request_runtime_question(loop)
     service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspended.confirmation_id)
@@ -1471,7 +1466,6 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     loop.context.analysis_state.answer_requirements=[];loop.context.analysis_state.requirement_revision=0;loop.messages=[]
@@ -1485,7 +1479,7 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
         if mode=="changed_source":required["source_data_identities"]["orders"]["fingerprint"]="forged_current_source"
         args={"question":"比较窗口选择近7天还是近30天？","confirmation_type":"time_window","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
         if mode=="state_action":args["state_updates"]='{"stage":"scope"}'
-        try:ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+        try:native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="q12_proof_control")
         else:raise AssertionError("original question signal missing")
     record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,result.confirmation_id)
@@ -1503,22 +1497,27 @@ def test_s3_r09_concurrent_bound_adapters_have_one_pending_card(tmp_path, monkey
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="r09_"+route)
     payload={"question":"金额合计使用近7天还是近30天？","confirmation_type":"time_window",
              "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
     service=confirmation_runtime.confirmation_service(loop);barrier=Barrier(2)
+    # Concurrent card arrivals exercise the existing service, after one real
+    # producer signal. They are not parallel SDK dispatches on a mutable Loop.
+    question=None
+    if route!='automatic':
+        with use_agent_context(loop.context):
+            try:native_tool_receipt(loop,route,'ask_user_question',payload)
+            except UserConfirmationRequired as signal:question=signal
+            else:raise AssertionError('Original question producer did not signal')
+    frame=loop._active_request_frame
     def arrive(index):
         with use_agent_context(loop.context):
             barrier.wait(timeout=10)
             if route == "automatic":
                 return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-            try:
-                ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
-            except UserConfirmationRequired as question:
-                return confirmation_runtime.suspend_confirmation(loop, question,turn_id="arrival_"+str(index))
-            raise AssertionError("Original question producer did not signal")
+            from copy import deepcopy
+            return confirmation_runtime.suspend_confirmation(loop,deepcopy(question),turn_id=frame.request_id,frame=frame)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures=[pool.submit(copy_context().run,arrive,index) for index in range(2)]
         results=[f.result(timeout=20) for f in futures]
@@ -1537,7 +1536,6 @@ def test_s3_q12_top_mapping_does_not_discard_material_batch_question(tmp_path, m
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_mixed_"+route)
     child={"question":"金额合计使用近7天还是近30天？","confirmation_type":"time_window",
@@ -1549,7 +1547,7 @@ def test_s3_q12_top_mapping_does_not_discard_material_batch_question(tmp_path, m
             result=confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question=child["question"],options=[],context=args["questions"],measurement_mapping=args["measurement_mapping"]),turn_id="mixed_mapping")
         else:
             try:
-                ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+                native_tool_receipt(loop,route,'ask_user_question',args)
             except UserConfirmationRequired as question:
                 result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="mixed_mapping")
             else:raise AssertionError("Original question signal missing")
@@ -1569,7 +1567,6 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     from types import SimpleNamespace
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id="q12_top_"+route+"_"+fault)
     target={"exact_span":"金额合计","dataset":"orders","column":"amount"}
@@ -1584,7 +1581,7 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     args={"question":"模型称可以使用默认值直接计算。","options":[{"label":"伪造自动答案","value":"fraction"}],"state_updates":json.dumps({"stage":"complete"}),"measurement_mapping":json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context),loop.context.bind_workspace_scope(scope):
         before=loop.context.workspace._publication_data_identity("orders")
-        try:ask_user_question(**args) if route=="direct" else registry.execute("ask_user_question",args)
+        try:native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="top_fields")
         else:raise AssertionError("original question signal missing")
         after=loop.context.workspace._publication_data_identity("orders")
@@ -1610,7 +1607,6 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path, monkeypatch, session_id="original_scope")
     payload = {"question": "当前orders表按哪个观测窗口计算合计？", "confirmation_type": "time_window", "blocking_reason": "统计窗口尚未确定。", "options": [{"label": "10月1日至7日", "value": "2026-10-01~2026-10-07"}, {"label": "10月1日至14日", "value": "2026-10-01~2026-10-14"}]}
@@ -1618,7 +1614,7 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
         with use_agent_context(target.context):
             if route == "automatic": return confirmation_runtime.suspend_required_question(target, args, source="native_input_fields", operation="time_window")
             try:
-                ask_user_question(**args) if route == "direct" else registry.execute("ask_user_question", args)
+                native_tool_receipt(target,route,'ask_user_question',args)
             except UserConfirmationRequired as signal:
                 return confirmation_runtime.suspend_confirmation(target, signal, turn_id=target._publication_turn_id)
             raise AssertionError("original signal missing")
@@ -1670,7 +1666,7 @@ def test_s3_p3_explicit_decision_reference_cannot_create_authority(tmp_path, mon
     elif fault == "changed_options": payload["options"][1]["value"] = "30"
     elif fault == "changed_kind": payload["confirmation_type"] = "metric_scope"
     elif fault == "changed_data":
-        with use_agent_context(loop.context): loop.context.workspace.add("orders", pd.DataFrame({"amount": [999]}))
+        with use_agent_context(loop.context): external_source_write(loop,"orders", pd.DataFrame({"amount": [999]}))
     elif fault == "new_state_action": payload["state_updates"] = '{"stage":"plan"}'
     loop._publication_turn_id = "second_request"
     before = loop.context.analysis_state.to_dict()
@@ -1746,13 +1742,12 @@ def test_measurement_mapping_record_rechecks_actual_current_source_and_permissio
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
-    from data_agent.tools.interaction import ask_user_question
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id='mapping_current_'+route+'_'+fault)
     target={'exact_span':'金额合计','dataset':'orders','column':'amount'}
     args={'question':'请确认原金额字段的尺度。','measurement_mapping':json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context):
-        try:ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args)
+        try:native_tool_receipt(loop,route,'ask_user_question',args)
         except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id='mapping_current')
         else:raise AssertionError('Expected original typed question signal.')
         service=confirmation_runtime.confirmation_service(loop);record=service.checkpoint(loop.session_id)
