@@ -15,6 +15,8 @@ ORIGINALS = Path('artifacts/n2-request-delivery-20261105-r1/real-originals.zip')
 
 
 def original_call(session_id, tool, *, scope=False):
+    if not ORIGINALS.is_file():
+        pytest.skip('原件不足：'+str(ORIGINALS)+'；未回放、未验证原提议。')
     with ZipFile(ORIGINALS) as archive:
         messages = json.loads(archive.read(f'sessions/{session_id}/conversation.json'))
     calls = [json.loads(call['function']['arguments']) for message in messages
@@ -45,6 +47,8 @@ def test_explicit_comparison_survives_scope_proposal_about_unobserved_action(eng
     from data_agent.agent.publication.contracts import ContractError
 
     loop, _ = engine
+    if not ORIGINALS.is_file():
+        pytest.skip('原件不足：'+str(ORIGINALS)+'；未回放、未验证原提议。')
     with ZipFile(ORIGINALS) as archive:
         captured = json.loads(archive.read('provider-requests/0011-request.json'))
     view = json.loads(captured['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])

@@ -292,12 +292,6 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:rules)
     class Main(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
-            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
-                from data_agent.llm.client import Response
-                assert messages[-1]['content'] == '什么是p值，如何正确解释？'
-                # Exercise the original once-review path, rather than claiming
-                # the separate consultation-isolation proof in this witness.
-                return Response(text=encode({'answer':'', 'needs_analysis':True}))
             self.actual_system=system
             response=super().chat(messages,system=system,tools=tools,**kw)
             if numeric_rule and response.tool_calls and response.tool_calls[0].name=='submit_answer':

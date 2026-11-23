@@ -135,11 +135,6 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
     from data_agent.agent.publication.accepted_answers import read_answer
 
     class Model(_NativeProductModel):
-        def chat_once(self,messages,system='',response_format=None,**kwargs):
-            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
-                assert response_format=={'type':'json_object'}
-                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
-            return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools):

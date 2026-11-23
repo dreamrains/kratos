@@ -15,13 +15,7 @@ def stream_loop(tmp_path,monkeypatch):
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
     loop=AgentLoop(client=object(),session_id="stream-lifecycle")
-    class ControlledResponseClient(AppClient):
-        def chat_once(self, messages, system='', response_format=None, **kwargs):
-            if response_format == {'type': 'json_object'} and system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-                from data_agent.llm.client import Response
-                return Response(text='{"answer":"","needs_analysis":true}', finish_reason='stop')
-            return super().chat_once(messages, system=system, response_format=response_format, **kwargs)
-    loop.client=ControlledResponseClient(loop)
+    loop.client=AppClient(loop)
     return loop
 
 

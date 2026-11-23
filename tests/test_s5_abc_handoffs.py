@@ -77,15 +77,6 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
 
             self.review_texts.add(REWRITE)
 
-        def chat_once(self,messages,system='',response_format=None,**kwargs):
-            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
-                assert response_format=={'type':'json_object'}
-                question=messages[-1]['content']
-                if question=='没有数据任务，请解释回归与因果的区别。':
-                    return Response(text=json.dumps({'answer':ORIGINAL,'needs_analysis':False},ensure_ascii=False))
-                assert question in {'本轮把刚才的原答案用大白话改写，保留原结论与边界。','今后本会话都用大白话；先把刚才的原答案改写，保留原结论与边界。'}
-                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
-            return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools):

@@ -985,11 +985,6 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
             response=super().chat(messages,system,tools,**kw)
             return response
 
-        def chat_once(self,messages,system='',response_format=None,**kwargs):
-            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
-                assert response_format=={'type':'json_object'} and messages[-1]['content']==consultation
-                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
-            return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
 
         def review_live(self,view):
             response=super().review_live(view);self.audit_count+=1

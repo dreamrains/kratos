@@ -229,8 +229,6 @@ class _FixedFirstAnswer:
     def chat(self, messages, system="", tools=None, **_kwargs):
         from data_agent.llm.client import Response, ToolCall
         from tests.support.execution_authorization import is_authorization_request,authorization_response
-        if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-            return Response(text=json.dumps({'answer':'','needs_analysis':True}))
         if is_authorization_request(tools):
             request=decode_review_request(messages)
             self.authorization_requests.append(deepcopy(request))

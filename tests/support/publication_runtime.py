@@ -358,11 +358,6 @@ class AppClient:
             return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         tools=kwargs.get('tools');system=kwargs.get('system') or ''
-        if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-            from data_agent.llm.client import Response
-            if not hasattr(self,'consultation_requests'):self.consultation_requests=[]
-            self.consultation_requests.append(deepcopy({'messages':args[0] if args else kwargs['messages'],'system':system}))
-            return Response(text=json.dumps({'answer':self.native.content,'needs_analysis':False},ensure_ascii=False))
         if (self.authorization_permissions=='none' and self.tool is not None
                 and not is_authorization_request(tools) and not is_publication_review(system)):
             from data_agent.llm.client import Response,ToolCall

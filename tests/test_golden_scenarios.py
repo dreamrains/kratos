@@ -372,11 +372,6 @@ class CurrentGoldenClient:
 
     def chat_once(self,messages,system='',response_format=None,**kwargs):
         assert response_format == {'type':'json_object'}
-        if system.startswith('回答通用数据分析咨询或普通寒暄。'):
-            assert messages == [{'role':'user','content':self.original}]
-            # Explicit author requests the controlled route to persist its data
-            # requirements; neither a keyword classifier nor a source ticket.
-            return Response(text=json.dumps({'answer':'','needs_analysis':True}))
         return self.native.chat_once(messages,system=system,response_format=response_format,**kwargs)
 
     def chat(self,messages,tools=None,system=None,**kwargs):

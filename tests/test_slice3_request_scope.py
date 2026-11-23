@@ -443,26 +443,12 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
 @pytest.mark.parametrize('kind',['method','formula_only'])
 def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path,kind):
     from data_agent.agent.loop import AgentLoop
-    from data_agent.llm.client import Response
-    from data_agent.agent.publication.contracts import encode
-    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     content=("应该如何分析收入下降原因？目前没有数据，只讨论分析方法。" if kind=='method'
              else "只解释毛利率的计算公式，不分析数据，不给行动建议。")
     explanation=('先明确收入定义、观察窗口及数据完整性，再逐渠道核订单与退款构成；控制混杂并设计对照，描述性下降不证明原因。'
                  if kind=='method' else '毛利率＝（收入－成本）÷收入。收入为零时该比率未定义；公式本身不是数据结论。')
-    class Consultation(_NativeOriginalModel):
-        def __init__(self):
-            super().__init__(explanation,None,None,None,[],review_original=content)
-        def chat_once(self,messages,system='',response_format=None,**kwargs):
-            if is_publication_review(system):
-                return self.chat(messages,system=system,**kwargs)
-            # This explicit no-data author implements the current isolated
-            # consultation input, rather than parsing a controlled-tool frame.
-            assert messages==[{'role':'user','content':content}]
-            assert response_format=={'type':'json_object'}
-            self.calls.append('isolated_consultation')
-            return Response(text=encode({'answer':self.content,'needs_analysis':False}))
-    model=Consultation();loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id="original_i03_consultation");
+    model=_NativeOriginalModel(explanation,None,None,None,[],review_original=content)
+    loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id="original_i03_consultation")
     declare_review_original(loop,original=content)
     result=loop.run_turn_structured(content)
     assert explanation in result.content and loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
