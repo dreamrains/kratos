@@ -10,6 +10,8 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import interpret_original_frames,persist_original_data,read_original_frame
+from tests.support.publication_runtime import native_operation_request,native_method_result
 
 # === 4.1 Session Restore: analysis_state sync ===
 
@@ -17,7 +19,9 @@ from tests.test_trusted_publication_semantics import engine
 class TestSessionRestoreSync:
     """Test that restore_project_context reloads analysis_state with correct project."""
 
-    def test_restore_reloads_analysis_state(self):
+    def test_restore_reloads_analysis_state(self,tmp_path,monkeypatch):
+        from data_agent.config import get_config
+        monkeypatch.setattr(get_config(),"sessions_dir",tmp_path/"sessions")
         from data_agent.agent.analysis_state import AnalysisSessionState, _state_path
 
         session_id = "test_restore_sync_001"
@@ -43,7 +47,9 @@ class TestSessionRestoreSync:
         # Cleanup
         _state_path(session_id).unlink(missing_ok=True)
 
-    def test_restore_project_context_updates_state(self):
+    def test_restore_project_context_updates_state(self,tmp_path,monkeypatch):
+        from data_agent.config import get_config
+        monkeypatch.setattr(get_config(),"sessions_dir",tmp_path/"sessions")
         """Verify the actual restore_project_context code path reloads analysis_state."""
         from data_agent.agent.loop import AgentLoop
         from data_agent.agent.analysis_state import AnalysisSessionState, _state_path
@@ -56,7 +62,7 @@ class TestSessionRestoreSync:
         state.save()
 
         try:
-            loop = AgentLoop(session_id=session_id, project_name=project)
+            loop = AgentLoop(client=object(),session_id=session_id, project_name=project)
 
             # Verify initial state loaded
             assert loop.context.analysis_state is not None
@@ -72,10 +78,10 @@ class TestSessionRestoreSync:
 class TestMultiDatasetSupport:
     """Test cross-dataset analysis recommendations."""
 
-    def test_interpret_dataset_with_multiple_datasets(self):
+    def test_interpret_dataset_with_multiple_datasets(self,engine):
         """interpret_dataset should include cross-dataset hints when other datasets exist."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         ws = Workspace()
 
@@ -95,43 +101,22 @@ class TestMultiDatasetSupport:
         })
         ws.add("users", df2)
 
-        with patch("data_agent.tools.data_understand.workspace", ws):
-            with patch("data_agent.tools._utils.workspace", ws):
-                result = interpret_dataset("orders")
+        result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},"orders")
+        data=result.data;hints=data['cross_dataset_hints']
+        assert hints and {h['other_dataset'] for h in hints}=={'users'}
+        assert any('user_id' in h['shared_columns'] for h in hints)
 
-                # Should include cross-dataset hints about shared user_id
-                from data_agent.tools.registry import ToolResult
-                if isinstance(result, ToolResult):
-                    data = result.data
-                else:
-                    # String result means error or no cross-dataset detection
-                    data = {}
-
-                if data and "cross_dataset_hints" in data:
-                    hints = data["cross_dataset_hints"]
-                    assert len(hints) >= 1
-                    # Should detect user_id as shared column
-                    found = any(
-                        "user_id" in h.get("shared_columns", [])
-                        for h in hints
-                    )
-                    assert found, f"Expected user_id in shared columns, got {hints}"
-
-    def test_interpret_dataset_single_dataset_no_cross_hints(self):
+    def test_interpret_dataset_single_dataset_no_cross_hints(self,engine):
         """Single dataset should not have cross-dataset hints."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         ws = Workspace()
         df = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
         ws.add("solo", df)
 
-        with patch("data_agent.tools.data_understand.workspace", ws):
-            with patch("data_agent.tools._utils.workspace", ws):
-                result = interpret_dataset("solo")
-                from data_agent.tools.registry import ToolResult
-                if isinstance(result, ToolResult):
-                    assert (result.data or {}).get("cross_dataset_hints") == []  # Explicit empty table supports formal delivery.
+        result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},"solo")
+        assert result.data['cross_dataset_hints']==[] and result.data['dataset_reads']==['solo']
 
 
 # === 4.4 User Proficiency Detection ===
@@ -216,8 +201,8 @@ class TestParallelToolExecution:
         loop, _ = engine
         df1 = pd.DataFrame({"x": [1, 2, 3]})
         df2 = pd.DataFrame({"y": [4, 5, 6]})
-        loop.context.workspace.add("test1", df1)
-        loop.context.workspace.add("test2", df2)
+        persist_original_data(loop,"test1",df1)
+        persist_original_data(loop,"test2",df2)
         class OrderedCatalog(_NativeProductModel):
             def chat(self, *args, **kwargs):
                 response = super().chat(*args, **kwargs)
@@ -269,20 +254,9 @@ class TestParallelToolExecution:
             assert catalog["datasets"]["test1"]["rows"] == catalog["datasets"]["test2"]["rows"] == 3
 
     def test_sequential_execution_fallback(self):
-        """Test that sequential execution works for mixed tool types."""
-        from data_agent.agent.loop import AgentLoop, FinalResponse
-
-        loop = AgentLoop(session_id="test_seq_001")
-
-        # Create a write tool call (should go sequential)
-        mock_tc = MagicMock()
-        mock_tc.id = "call_write_001"
-        mock_tc.name = "transform_data"
-        mock_tc.arguments = {"name": "x", "operation": "filter", "condition": "col > 0"}
-
-        # Should fall back to sequential since transform_data is not read-only
+        """Original metadata boundary: a write producer is not a read-only batch."""
         from data_agent.tools.registry import READ_ONLY_TOOLS
-        assert "transform_data" not in READ_ONLY_TOOLS
+        assert 'transform_data' not in READ_ONLY_TOOLS
 
 
 # === Integration: build_system_prompt with proficiency ===

@@ -136,3 +136,25 @@ def load_original_text(loop,path,name='main',**options):
     receipt,result=load_original_input(loop,path,name,**options)
     assert receipt,result
     return json.dumps(result,ensure_ascii=False)
+
+
+def interpret_original_frames(loop, frames, target):
+    """Explicit test-owned inputs and selected peers through the current owner.
+
+    The author supplies the entire input set. This adapter reads no main
+    state to choose expected relationships and grants no unlisted dataset.
+    """
+    from data_agent.tools.registry import registry
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    assert target in frames and frames
+    for name,frame in frames.items():persist_original_data(loop,name,frame)
+    native_operation_request(loop,'仅解释明确选定的 '+', '.join(frames)+'，核 '+target+' 的候选角色、粒度及真实共享列；线索不确认关联键或方法就绪。',['interpret_dataset'])
+    domain=registry.get('interpret_dataset').execution_domain
+    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={
+        'decision':'allow','businesses':[],'datasets':list(frames),'operations':[domain],
+        'method_limits':[{'operation':domain,'methods':['interpret_dataset']}],
+        'parameter_limits':[],'allow_derived_datasets':False,'files':[]})
+    receipt,result=native_tool_receipt(loop,'registry','interpret_dataset',{'name':target},result_kind='tool')
+    assert receipt and not result.is_error and len(author.requests)==1,result
+    return result

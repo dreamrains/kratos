@@ -11,6 +11,8 @@ Test data files (from reference/test_doc):
 
 from __future__ import annotations
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import interpret_original_frames,persist_original_data,read_original_frame
+from tests.support.publication_runtime import native_operation_request,native_method_result
 from tests.support.publication_runtime import native_tool_receipt
 
 import json
@@ -25,17 +27,12 @@ import pytest
 
 from tests.support.real_data_manifest import REFERENCE_DATA_DIR
 
-# Ensure UTF-8 output on Windows
-if sys.platform == "win32":
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-
 TEST_DATA_DIR = REFERENCE_DATA_DIR
 
 
 def _data_path(filename: str) -> str:
     p = TEST_DATA_DIR / filename
-    assert p.exists(), f"Test data file not found: {p}"
+    if not p.is_file():pytest.skip('缺必要原件：'+p.name+'；不计通过')
     return str(p)
 
 
@@ -129,22 +126,13 @@ class TestPhase1ErrorRecovery:
         formatted = registry.format_result("list_data", result)
         assert json.loads(formatted)==result.data and '恢复建议' not in formatted
 
-    def test_real_data_wrong_column_error_recovery(self):
-        """Load real data, use wrong column name, verify recovery hint."""
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.registry import registry
-        registry._ensure_discovered()
-        df = _load_excel("游戏互推.xlsx")
-        workspace.add("game_cross_err", df)
-
-        try:
-            result = registry.execute("analyze_time_series", {
-                "name": "game_cross_err", "date_col": "wrong_date_col", "value_col": "wrong_val",
-            })
-            formatted = registry.format_result("analyze_time_series", result)
-            assert "恢复建议" in formatted or "error" in result.to_cli().lower()
-        finally:
-            workspace._datasets.pop("game_cross_err", None)
+    def test_real_data_wrong_column_error_recovery(self,engine):
+        loop,_=engine;df=_load_excel('游戏互推.xlsx')
+        persist_original_data(loop,'game_cross_err',df)
+        native_operation_request(loop,'分析game_cross_err的wrong_date_col／wrong_val；真实缺列须准确报告，不猜列或扩大方法。',['analyze_time_series'])
+        result=native_method_result(loop,'analyze_time_series',{'name':'game_cross_err','date_col':'wrong_date_col','value_col':'wrong_val'})
+        assert result.is_error and ('wrong_date_col' in result.summary or 'wrong_val' in result.summary)
+        pd.testing.assert_frame_equal(read_original_frame(loop,'game_cross_err'),df)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -231,69 +219,38 @@ class TestPhase2AutoInsight:
 class TestPhase2ToolParameterUpgrade:
     """Phase 2.1: Structured tool parameters."""
 
-    def test_transform_data_filter_structured(self):
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.registry import registry
-        registry._ensure_discovered()
-        df = _load_excel("游戏互推.xlsx")
-        workspace.add("cross_filter", df)
+    def test_transform_data_filter_structured(self,engine):
+        loop,_=engine;df=_load_excel('游戏互推.xlsx');persist_original_data(loop,'cross_filter',df)
+        args={'name':'cross_filter',**{'operation': 'filter', 'condition': '曝光次数 > 100000'}}
+        native_operation_request(loop,'按以下原结构化参数执行游戏互推变换，保原列、来源及实际新表：'+json.dumps(args,ensure_ascii=False),['transform_data'])
+        result=native_method_result(loop,'transform_data',args);parsed=result.data
+        assert not result.is_error and parsed['operation']=='filter'
+        actual=read_original_frame(loop,parsed['dataset'])
+        assert parsed['rows']==len(actual) and len(actual)>0
+        pd.testing.assert_frame_equal(actual.reset_index(drop=True),df[df['曝光次数']>100000].reset_index(drop=True))
+        pd.testing.assert_frame_equal(read_original_frame(loop,'cross_filter'),df)
 
-        try:
-            # Use int column for filter (卖量收入 is object type)
-            result = registry.execute("transform_data", {
-                "name": "cross_filter", "operation": "filter",
-                "condition": "曝光次数 > 100000",
-            })
-            output = result.to_cli()
-            parsed = json.loads(output)
-            assert parsed["operation"] == "filter"
-            assert parsed["rows"] > 0
-        finally:
-            workspace._datasets.pop("cross_filter", None)
-            workspace._datasets.pop("cross_filter__filtered", None)
+    def test_transform_data_group_aggregate_structured(self,engine):
+        loop,_=engine;df=_load_excel('游戏互推.xlsx');persist_original_data(loop,'cross_grp',df)
+        args={'name':'cross_grp',**{'operation': 'group_aggregate', 'group_by': ['流量主游戏'], 'aggregations': [{'column': '曝光次数', 'functions': ['sum', 'mean']}, {'column': '有效点击次数', 'functions': ['sum']}]}}
+        native_operation_request(loop,'按以下原结构化参数执行游戏互推变换，保原列、来源及实际新表：'+json.dumps(args,ensure_ascii=False),['transform_data'])
+        result=native_method_result(loop,'transform_data',args);parsed=result.data
+        assert not result.is_error and parsed['operation']=='group_aggregate'
+        actual=read_original_frame(loop,parsed['dataset'])
+        assert parsed['rows']==len(actual) and len(actual)>0
+        assert len(actual)==df['流量主游戏'].nunique(dropna=False)
+        pd.testing.assert_frame_equal(read_original_frame(loop,'cross_grp'),df)
 
-    def test_transform_data_group_aggregate_structured(self):
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.registry import registry
-        registry._ensure_discovered()
-        df = _load_excel("游戏互推.xlsx")
-        workspace.add("cross_grp", df)
-
-        try:
-            result = registry.execute("transform_data", {
-                "name": "cross_grp", "operation": "group_aggregate",
-                "group_by": ["流量主游戏"],
-                "aggregations": [
-                    {"column": "曝光次数", "functions": ["sum", "mean"]},
-                    {"column": "有效点击次数", "functions": ["sum"]},
-                ],
-            })
-            output = result.to_cli()
-            parsed = json.loads(output)
-            assert parsed["operation"] == "group_aggregate"
-            assert parsed["rows"] > 0
-        finally:
-            workspace._datasets.pop("cross_grp", None)
-            workspace._datasets.pop("cross_grp__grouped", None)
-
-    def test_transform_data_sort_structured(self):
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.registry import registry
-        registry._ensure_discovered()
-        df = _load_excel("游戏互推.xlsx")
-        workspace.add("cross_sort", df)
-
-        try:
-            result = registry.execute("transform_data", {
-                "name": "cross_sort", "operation": "sort",
-                "sort_by": ["曝光次数"], "ascending": False,
-            })
-            output = result.to_cli()
-            parsed = json.loads(output)
-            assert parsed["operation"] == "sort"
-        finally:
-            workspace._datasets.pop("cross_sort", None)
-            workspace._datasets.pop("cross_sort__sorted", None)
+    def test_transform_data_sort_structured(self,engine):
+        loop,_=engine;df=_load_excel('游戏互推.xlsx');persist_original_data(loop,'cross_sort',df)
+        args={'name':'cross_sort',**{'operation': 'sort', 'sort_by': ['曝光次数'], 'ascending': False}}
+        native_operation_request(loop,'按以下原结构化参数执行游戏互推变换，保原列、来源及实际新表：'+json.dumps(args,ensure_ascii=False),['transform_data'])
+        result=native_method_result(loop,'transform_data',args);parsed=result.data
+        assert not result.is_error and parsed['operation']=='sort'
+        actual=read_original_frame(loop,parsed['dataset'])
+        assert parsed['rows']==len(actual) and len(actual)>0
+        pd.testing.assert_frame_equal(actual.reset_index(drop=True),df.sort_values(['曝光次数'],ascending=False).reset_index(drop=True))
+        pd.testing.assert_frame_equal(read_original_frame(loop,'cross_sort'),df)
 
 
 class TestPhase2ToolDescriptions:
@@ -386,11 +343,11 @@ class TestPhase3ConfidenceCalibration:
     """Phase 3.3: Confidence calibration in evidence records."""
 
     def test_high_confidence_small_sample_downgraded(self, engine):
-        from data_agent.tools.analysis_flow import record_evidence_record
         from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
+        native_operation_request(loop,'只计算orders的amount原合计180并保存原研究注释；自报AB／置信度不授推断。',['describe_dataset','record_evidence_record'])
+        rid, _ = execute(loop, "describe_dataset", {"name":"orders","record_count":False,"sum_columns":["amount"]})
         record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
             "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
             "limitations":[],"confidence":'high',"sample_size":5,"significance":"not significant"}
@@ -403,11 +360,11 @@ class TestPhase3ConfidenceCalibration:
 
 
     def test_medium_confidence_not_downgraded(self, engine):
-        from data_agent.tools.analysis_flow import record_evidence_record
         from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
+        native_operation_request(loop,'只计算orders的amount原合计180并保存原研究注释；自报AB／置信度不授推断。',['describe_dataset','record_evidence_record'])
+        rid, _ = execute(loop, "describe_dataset", {"name":"orders","record_count":False,"sum_columns":["amount"]})
         record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
             "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
             "limitations":[],"confidence":'medium',"sample_size":5,"significance":"not significant"}
@@ -422,27 +379,16 @@ class TestPhase3ConfidenceCalibration:
 class TestPhase3ConversationMode:
     """Phase 3.4: Conversation mode with read-only query tools."""
 
-    def test_get_analysis_summary_returns_state(self):
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
+    def test_get_analysis_summary_returns_state(self,engine):
         from data_agent.agent.analysis_state import AnalysisSessionState
-        from data_agent.tools.registry import registry
-
-        registry._ensure_discovered()
-        ctx = AgentContext(session_id="test_conv")
-        state = AnalysisSessionState(
-            session_id="test_conv", stage="execute", goal="test goal",
-            evidence_records=[{"claim": "test claim", "confidence": "high"}],
-        )
-        ctx.analysis_state = state
-        token = set_current_context(ctx)
-        try:
-            result = registry.execute("get_analysis_summary", {})
-            parsed = json.loads(result.to_cli())
-            assert parsed["stage"] == "execute"
-            assert parsed["goal"] == "test goal"
-            assert parsed["evidence_count"] == 1
-        finally:
-            reset_current_context(token)
+        loop,_=engine
+        state=AnalysisSessionState(session_id=loop.session_id,stage='execute',goal='test goal',
+            evidence_records=[{'claim':'test claim','confidence':'high'}])
+        loop.context.analysis_state=state
+        native_operation_request(loop,'只读取本会话保存的分析导航摘要，不把历史研究注释升级为已核事实。',['get_analysis_summary'])
+        result=native_method_result(loop,'get_analysis_summary',{});parsed=result.data
+        assert not result.is_error and parsed['stage']=='execute' and parsed['goal']=='test goal' and parsed['evidence_count']==1
+        assert not state.accepted_answers and state.evidence_records==[{'claim':'test claim','confidence':'high'}]
 
     def test_conversation_prompt_mentions_summary_tool(self):
         from data_agent.agent.prompts import MAIN_AGENT_ROLE
@@ -456,7 +402,9 @@ class TestPhase3ConversationMode:
 class TestPhase4SessionRestore:
     """Phase 4.1: Session restore syncs analysis_state."""
 
-    def test_restore_with_project_change(self):
+    def test_restore_with_project_change(self,tmp_path,monkeypatch):
+        from data_agent.config import get_config
+        monkeypatch.setattr(get_config(),"sessions_dir",tmp_path/"sessions")
         from data_agent.agent.analysis_state import AnalysisSessionState, _state_path
         session_id = "test_restore_phase4"
 
@@ -474,10 +422,10 @@ class TestPhase4SessionRestore:
 class TestPhase4MultiDataset:
     """Phase 4.2: Multi-dataset analysis support."""
 
-    def test_cross_dataset_hints_with_shared_user_id(self):
+    def test_cross_dataset_hints_with_shared_user_id(self,engine):
         """Savings card orders and transactions share user_id."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         ws = _fresh_workspace()
         df_orders = _load_excel("省钱卡订单.xlsx")
@@ -485,23 +433,15 @@ class TestPhase4MultiDataset:
         ws.add("orders", df_orders)
         ws.add("transactions", df_transactions)
 
-        with patch("data_agent.tools.data_understand.workspace", ws):
-            with patch("data_agent.tools._utils.workspace", ws):
-                result = interpret_dataset("orders")
-                from data_agent.tools.registry import ToolResult
-                if isinstance(result, ToolResult) and result.data:
-                    hints = result.data.get("cross_dataset_hints", [])
-                    # Should detect user_id as shared column
-                    if hints:
-                        all_shared = []
-                        for h in hints:
-                            all_shared.extend(h.get("shared_columns", []))
-                        assert "user_id" in all_shared, f"Expected user_id in shared, got {all_shared}"
+        result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},"orders")
+        hints=result.data['cross_dataset_hints']
+        assert hints and {h['other_dataset'] for h in hints}=={'transactions'}
+        assert any('user_id' in h['shared_columns'] for h in hints)
 
-    def test_game_banner_and_iap_cross_hints(self):
+    def test_game_banner_and_iap_cross_hints(self,engine):
         """Banner and IAP data share 日期 column."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         ws = _fresh_workspace()
         df_banner = _load_excel("游戏Abanner汇总数据.xlsx")
@@ -509,19 +449,11 @@ class TestPhase4MultiDataset:
         ws.add("banner", df_banner)
         ws.add("iap", df_iap)
 
-        with patch("data_agent.tools.data_understand.workspace", ws):
-            with patch("data_agent.tools._utils.workspace", ws):
-                result = interpret_dataset("banner")
-                from data_agent.tools.registry import ToolResult
-                if isinstance(result, ToolResult) and result.data:
-                    hints = result.data.get("cross_dataset_hints", [])
-                    if hints:
-                        all_shared = []
-                        for h in hints:
-                            all_shared.extend(h.get("shared_columns", []))
-                        # Should detect 日期 or 活跃用户 shared columns
-                        found = any(c in all_shared for c in ("日期", "活跃用户", "活跃用户数", "新增用户", "新增用户数"))
-                        assert found, f"Expected shared columns between banner/iap, got {all_shared}"
+        result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},"banner")
+        hints=result.data['cross_dataset_hints']
+        assert hints and {h['other_dataset'] for h in hints}=={'iap'}
+        all_shared={c for h in hints for c in h['shared_columns']}
+        assert any(c in all_shared for c in ('日期','活跃用户','活跃用户数','新增用户','新增用户数'))
 
     def test_multi_dataset_strategy_in_prompt(self):
         from data_agent.agent.prompts import MAIN_AGENT_ROLE
@@ -616,7 +548,7 @@ class TestPhase4ParallelExecution:
         from data_agent.llm.client import ToolCall
         loop, _ = engine
         df = _load_excel("游戏互推.xlsx")
-        loop.context.workspace.add("game_cross", df)
+        persist_original_data(loop,"game_cross",df)
         calls=[ToolCall('call_describe','describe_dataset',{'name':'game_cross'}),
                ToolCall('call_preview','preview_data',{'name':'game_cross','n':3})]
         results=_phase_original_read_batch(loop,calls)
@@ -638,7 +570,7 @@ class TestPhase4ParallelExecution:
         from tests.support.publication_runtime import kernel_response
         loop, _ = engine
         df = _load_excel("省钱卡0201到0510购卡用户付费数据.xlsx")
-        loop.context.workspace.add("savings", df)
+        persist_original_data(loop,"savings",df)
         calls=[ToolCall('call_describe1','describe_dataset',{'name':'savings'}),
                ToolCall('call_describe2','describe_dataset',{'name':'savings'})]
         response = kernel_response(loop, calls)
@@ -744,32 +676,16 @@ class TestCrossPhaseIntegration:
 
         assert state.stage=="execute" and not state.regression_history
 
-    def test_multi_dataset_transform_analyze(self):
-        """Load two datasets → merge → analyze the merged result."""
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.registry import registry
-
-        registry._ensure_discovered()
-        df_banner = _load_excel("游戏Abanner汇总数据.xlsx")
-        df_iap = _load_excel("游戏A内购数据.xlsx")
-        workspace.add("banner_merge", df_banner)
-        workspace.add("iap_merge", df_iap)
-
-        try:
-            # Merge on 日期
-            result = registry.execute("transform_data", {
-                "name": "banner_merge", "operation": "merge",
-                "other_name": "iap_merge", "merge_on": "日期",
-            })
-            output = result.to_cli()
-            parsed = json.loads(output)
-            assert parsed["operation"] == "merge"
-            assert parsed["rows"] > 0
-            assert len(parsed["columns"]) > 18
-        finally:
-            for key in list(workspace._datasets.keys()):
-                if "banner_merge" in key or "iap_merge" in key:
-                    workspace._datasets.pop(key, None)
+    def test_multi_dataset_transform_analyze(self,engine):
+        loop,_=engine;banner=_load_excel('游戏Abanner汇总数据.xlsx');iap=_load_excel('游戏A内购数据.xlsx')
+        persist_original_data(loop,'banner_merge',banner);persist_original_data(loop,'iap_merge',iap)
+        native_operation_request(loop,'按原日期inner合并banner_merge和iap_merge，保两来源及所有原列，不据合并推断因果。',['transform_data'])
+        args={'name':'banner_merge','operation':'merge','other_name':'iap_merge','merge_on':'日期'}
+        result=native_method_result(loop,'transform_data',args);parsed=result.data
+        assert not result.is_error and parsed['operation']=='merge'
+        expected=pd.merge(banner,iap,on='日期',how='inner')
+        assert parsed['rows']==len(expected)>0 and len(parsed['columns'])>18
+        pd.testing.assert_frame_equal(read_original_frame(loop,parsed['dataset']).reset_index(drop=True),expected.reset_index(drop=True))
 
     def test_proficiency_affects_evidence_recording(self):
         """Advanced user should get different prompt than beginner when recording evidence."""
@@ -782,56 +698,20 @@ class TestCrossPhaseIntegration:
         assert "通俗" in beg_instruction
         assert "方法论" in adv_instruction or "显著性" in adv_instruction
 
-    def test_confidence_calibration_with_real_data_analysis(self):
-        """Use real data to verify confidence calibration on small samples."""
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        from data_agent.tools.registry import registry
-        from data_agent.session.workspace import Workspace
-
-        registry._ensure_discovered()
-        ws = _fresh_workspace()
-        # Use small subset of game data
-        df = _load_excel("省钱卡订单.xlsx").head(5)
-        ws.add("tiny", df)
-
-        ctx = AgentContext(session_id="test_conf_cal")
-        ctx.analysis_state = AnalysisSessionState(session_id="test_conf_cal")
-        token = set_current_context(ctx)
-        try:
-            # P7/R3 拆分：未限定范围的“最受欢迎”是总体推断，小样本仍降级
-            unscoped = json.dumps({
-                "claim": "省钱卡月卡是最受欢迎的商品",
-                "dataset": "tiny",
-                "method": "频率统计",
-                "tool_calls": [{"name": "preview_data"}],
-                "result_summary": "月卡出现3次，占比60%",
-                "limitations": "样本量极小",
-                "confidence": "high",
-                "sample_size": 5,
-            })
-            parsed = json.loads(
-                registry.execute("record_evidence_record", {"record_json": unscoped}).to_cli()
-            )
-            assert not parsed.get("confidence_auto_downgraded")  # Original prose is not a statistical receipt.
-
-            # 记录内限定的同类断言是描述性事实：不降级，但保留总体边界提示
-            scoped = json.dumps({
-                "claim": "在这5条记录内，月卡出现3次、占比60%，是这批记录中次数最多的商品",
-                "dataset": "tiny",
-                "method": "频率统计",
-                "tool_calls": [{"name": "preview_data"}],
-                "result_summary": "月卡出现3次，占比60%",
-                "limitations": "样本量极小",
-                "confidence": "high",
-                "sample_size": 5,
-            })
-            scoped_parsed = json.loads(
-                registry.execute("record_evidence_record", {"record_json": scoped}).to_cli()
-            )
-            assert scoped_parsed.get("confidence_auto_downgraded") is not True
-        finally:
-            reset_current_context(token)
+    def test_confidence_calibration_with_real_data_analysis(self,engine):
+        loop,_=engine;df=_load_excel('省钱卡订单.xlsx').head(5)
+        persist_original_data(loop,'tiny',df)
+        native_operation_request(loop,'只预览tiny原5条记录，再保存两种原商品频率注解；未执行频率统计，不以样本5、3次／60%或high自报授事实。',['preview_data','record_evidence_record'])
+        preview=native_method_result(loop,'preview_data',{'name':'tiny','n':5});assert not preview.is_error
+        originals=[{'claim': '省钱卡月卡是最受欢迎的商品', 'dataset': 'tiny', 'method': '频率统计', 'tool_calls': [{'name': 'preview_data'}], 'result_summary': '月卡出现3次，占比60%', 'limitations': '样本量极小', 'confidence': 'high', 'sample_size': 5},{'claim': '在这5条记录内，月卡出现3次、占比60%，是这批记录中次数最多的商品', 'dataset': 'tiny', 'method': '频率统计', 'tool_calls': [{'name': 'preview_data'}], 'result_summary': '月卡出现3次，占比60%', 'limitations': '样本量极小', 'confidence': 'high', 'sample_size': 5}]
+        for payload in originals:
+            result=native_method_result(loop,'record_evidence_record',{'record_json':json.dumps(payload,ensure_ascii=False)})
+            assert not result.is_error and result.data['evidence_id']
+            saved=loop.context.analysis_state.evidence_records[-1]
+            assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
+            assert saved['confidence']=='high' and not saved.get('confidence_auto_downgraded')
+            assert saved['reported_statistical_details']['sample_size']==5 and not saved['statistical_inference']
+        assert len(loop.context.analysis_state.evidence_records)==2 and not loop.context.analysis_state.accepted_answers
 
     def test_all_six_real_data_files_load_successfully(self):
         """Verify all 6 test data files can load and auto_insight runs."""
@@ -851,10 +731,10 @@ class TestCrossPhaseIntegration:
             assert "scan_mode" in result, f"Auto insight failed for {f}"
             assert "data_health" in result, f"Missing health for {f}"
 
-    def test_all_real_data_interpret_dataset(self):
+    def test_all_real_data_interpret_dataset(self,engine):
         """Verify interpret_dataset works on all 6 files."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         files = [
             "游戏Abanner汇总数据.xlsx",
@@ -870,14 +750,10 @@ class TestCrossPhaseIntegration:
             name = f.replace(".xlsx", "")
             ws.add(name, df)
 
-            with patch("data_agent.tools.data_understand.workspace", ws):
-                with patch("data_agent.tools._utils.workspace", ws):
-                    result = interpret_dataset(name)
-                    from data_agent.tools.registry import ToolResult
-                    if isinstance(result, ToolResult):
-                        assert result.data is not None, f"interpret_dataset returned no data for {f}"
-                        assert "grain" in result.data, f"Missing grain for {f}"
-                        assert "suggested_analyses" in result.data, f"Missing suggested_analyses for {f}"
+            result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},name)
+            assert result.data is not None,f
+            assert 'grain' in result.data and 'suggested_analyses' in result.data
+            assert result.data['dataset_reads']==[name]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -975,43 +851,33 @@ class TestUnifiedFieldClassification:
 class TestSharedCrossDatasetDetection:
     """Cross-dataset detection should use the shared function consistently."""
 
-    def test_interpret_uses_shared_detection(self):
+    def test_interpret_uses_shared_detection(self,engine):
         """interpret_dataset should use detect_cross_dataset_relationships."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         ws = Workspace()
         ws.add("a", pd.DataFrame({"user_id": [1, 2, 3], "val": [10, 20, 30]}))
         ws.add("b", pd.DataFrame({"user_id": [2, 3, 4], "score": [85, 90, 75]}))
 
-        with patch("data_agent.tools.data_understand.workspace", ws):
-            with patch("data_agent.tools._utils.workspace", ws):
-                result = interpret_dataset("a")
-                from data_agent.tools.registry import ToolResult
-                if isinstance(result, ToolResult) and result.data:
-                    hints = result.data.get("cross_dataset_hints", [])
-                    if hints:
-                        # Should detect user_id as shared column
-                        found = any("user_id" in h.get("shared_columns", []) for h in hints)
-                        assert found, f"Expected user_id in hints, got {hints}"
+        result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},"a")
+        hints=result.data['cross_dataset_hints']
+        assert hints and {h['other_dataset'] for h in hints}=={'b'}
+        assert any('user_id' in h['shared_columns'] and h['overlap_pct']==pytest.approx(2/3,abs=.00005) for h in hints)
 
-    def test_overlap_pct_in_hints(self):
+    def test_overlap_pct_in_hints(self,engine):
         """Hints should include overlap percentage from shared detection."""
+        loop,_=engine
         from data_agent.session.workspace import Workspace
-        from data_agent.tools.data_understand import interpret_dataset
 
         ws = Workspace()
         ws.add("x", pd.DataFrame({"key": [1, 2, 3], "v1": [10, 20, 30]}))
         ws.add("y", pd.DataFrame({"key": [2, 3, 4], "v2": [40, 50, 60]}))
 
-        with patch("data_agent.tools.data_understand.workspace", ws):
-            with patch("data_agent.tools._utils.workspace", ws):
-                result = interpret_dataset("x")
-                from data_agent.tools.registry import ToolResult
-                if isinstance(result, ToolResult) and result.data:
-                    hints = result.data.get("cross_dataset_hints", [])
-                    if hints:
-                        assert "overlap_pct" in hints[0], f"Missing overlap_pct, got {hints[0]}"
+        result = interpret_original_frames(loop,{name:ws.get(name) for name in ws.list_datasets()},"x")
+        hints=result.data['cross_dataset_hints']
+        assert hints and {h['other_dataset'] for h in hints}=={'y'}
+        assert any('key' in h['shared_columns'] and h['overlap_pct']==pytest.approx(2/3,abs=.00005) for h in hints)
 
 
 class TestAutoDerivedReadOnlyTools:
