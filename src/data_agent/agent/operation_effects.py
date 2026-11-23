@@ -30,6 +30,14 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
     if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         before.update(request_origin, record_kind=_owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS[action][0],
                       permission_scope='current_session_analysis_record')
+        state = context.analysis_state
+        field = {'record_data_requirement':'data_requirements',
+                 'record_analysis_spec':'analysis_spec','record_evidence_record':'evidence_records'}[action]
+        value = getattr(state, field)
+        before['analysis_preimage'] = {
+            'field':field, 'goal':state.goal, 'stage':state.stage,
+            **({'value':deepcopy(value)} if field == 'analysis_spec' else
+               {'length':len(value), 'prefix_sha256':digest(encode(value))})}
     elif action in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
         before.update(code_sha256=digest(args['code']),permission_scope='current_session_python',
             source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
@@ -224,7 +232,8 @@ def _operation_effect(context, receipt, result, binding):
         obj,extra=_resolve_conversation_effect(session_id,args,before,result)
     else:
         raise ContractError("operation_action", "Unknown operation effect")
-    return _owner_data_agent_agent_operation_contracts._effect_record(session_id, receipt_id, spec, obj, before, binding, extra)
+    effect_before = {key:value for key,value in before.items() if key not in {'business_preimage','analysis_preimage'}}
+    return _owner_data_agent_agent_operation_contracts._effect_record(session_id, receipt_id, spec, obj, effect_before, binding, extra)
 
 def _resolve_conversation_effect(session_id,args,before,result):
     from data_agent.tools.report import _conversation_source,_conversation_reports_root,_conversation_outputs
@@ -314,6 +323,14 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
         from data_agent.agent.analysis_state import BUSINESS_REWIND_FIELDS
         current = capture_options['request_origin']['source_message_ref']
         members = set(offered.get('requirement_ids', ()))
+        request = next(row for row in state.answer_requirements
+                       if row.get('request_root') and row.get('source_message_ref') == current)
+        admission_state = getattr(loop, '_native_admission_state', None)
+        continuation = (admission_state[2].get('_business_continuation')
+            if admission_state and len(admission_state) == 3 and admission_state[0] is loop._active_request_frame else None)
+        transition = continuation or request.get('business_request', {})
+        if transition and transition.get('action') == tool_name:
+            members.add(transition['owner_id'])
         prior = [row for row in state.answer_requirements
                  if row.get('source_message_ref') != current and (row['id'] in members
                      or row.get('business_requirement_id') in members)]

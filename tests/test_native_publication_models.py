@@ -11,8 +11,9 @@ import pandas as pd
 import pytest
 
 from tests.support.native_method_cases import _ml_frame
-from tests.support.native_publication_cases import _s1_register, _save_native_case_observation
+from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids
 from tests.test_trusted_publication_semantics import engine, execute
+
 
 
 @pytest.mark.parametrize("fault",["missing_model","stale_model"])
@@ -152,7 +153,7 @@ def test_actual_tree_shap_keeps_supported_model_kind_labels_and_current_data(eng
     from data_agent.tools.statistics import shap_analysis
     loop,_=engine;persist_original_data(loop,"orders",_ml_frame(kind!="regression",labels=(2,3,4) if kind=="multiclass" else (2,3)))
     trainer=regression_analysis if kind=="regression" else classification
-    trained=json.loads(trainer("orders","target","x,z","rf"));assert "error" not in trained,trained
+    trained=json.loads(native_method_call(loop, trainer.__name__, "orders","target","x,z","rf"));assert "error" not in trained,trained
     result=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert "error" not in result,result
     assert result["status"]=="supported" and {row["feature"] for row in result["shap_importance"]}=={"x","z"}
     assert all(row["mean_abs_shap"]>=0 for row in result["shap_importance"])
@@ -169,6 +170,8 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
     loop,_=engine;frame=_ml_frame();persist_original_data(loop,"orders",frame)
     trained=json.loads(native_method_call(loop, 'regression_analysis', "orders","target","x,z","rf"));assert "error" not in trained
     from data_agent.agent.loop import AgentLoop
+    # End the first controlled component turn before selecting another owner.
+    loop._reset_turn_tracking()
     other=AgentLoop(client=object(),session_id='other_model_owner')
     persist_original_data(other,'orders',frame)
     with use_agent_context(other.context):
@@ -176,6 +179,9 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
         assert "error" in result and "shap_importance" not in result
         result=json.loads(native_method_call(other, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":10}'))
         assert result.get('error') and not result.get('predictions')
+        other._reset_turn_tracking()
+    from tests.support.publication_runtime import native_operation_request
+    native_operation_request(loop, '解释本会话orders的当前回归模型。', ['shap_analysis'])
     result=json.loads(native_method_call(loop, 'shap_analysis', "orders","target"));assert "error" not in result
 
 
@@ -207,11 +213,16 @@ def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,m
     if tool!="shap_analysis":args.update(features="x,z",method=method)
     else:args["model_kind"]="classification"
     rid,result=execute(loop,tool,args);snapshot=component_snapshot(loop)
-    assert any(r["claim_ids"] and r["gap"] is None for r in snapshot.as_dict()["requirements"])
+    selected = [c for c in snapshot.as_dict()['claims'] if c['id'] in declared_product_ids(snapshot.as_dict())]
+    assert selected and any(c['basis_refs'][0]['tool_name'] == tool for c in selected)
+    assert all(r['gap'] is None for r in snapshot.as_dict()['requirements'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert saved["body"]==body
+    assert all(outcome['status']=='answered' for outcome in saved['requirement_outcomes'])
+    assert {claim['id'] for claim in selected}.issubset({row['ref'] for row in saved['render_trace']
+        if row['kind']=='claim' and row['disposition']=='accepted'})
 
 
 @pytest.mark.parametrize("fault",["method","metric","metrics","predictions","cv","positive_class"])
@@ -265,7 +276,7 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert not req["claim_ids"] and req["gap"] and _declared_delivery_gap(loop)=="failed",req
+        assert not [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)] and _declared_delivery_gap(loop)=="failed",req
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
         assert target_rejections and all(o["code"]=="result_contract_mismatch" for o in target_rejections)
     finally:
@@ -326,9 +337,9 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert req["gap"] and _declared_delivery_gap(loop)==("evidence_insufficient" if fault=="identity" else "failed"),req
-        assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in component_snapshot(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
-        assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in component_snapshot(loop).as_dict()["claims"] if c["id"] in req["claim_ids"])
+        assert _declared_delivery_gap(loop)==("evidence_insufficient" if fault=="identity" else "failed"),req
+        assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in actual_snapshot["claims"])
+        assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)])
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
         assert target_rejections and all(o["code"]==("native_method_identity" if fault=="identity" else "result_contract_mismatch") for o in target_rejections)
     finally:
@@ -377,11 +388,11 @@ def test_feature_invalid_declared_input_is_atomic_and_cannot_report_a_fake_colum
     if fault=="negative_lag":kind="lag_features";params='{"lag_periods":[-1]}'
     if fault=="unknown_type":kind="typo"
     if fault=="collision":frame["x_rolling2_mean"]=[99.,99.,99.]
-    persist_original_data(loop,"orders",frame);before=loop.context.workspace.get_data_identity("orders");names=set(loop.context.workspace.list_datasets())
+    persist_original_data(loop,"orders",frame);before=loop.context.workspace._publication_data_identity("orders");names=loop.context.workspace._publication_source_identities()
     result=json.loads(native_method_call(loop, 'derive_features', "orders",kind,columns,params,"features"))
     assert "error" in result and "new_columns" not in result,result
-    assert set(loop.context.workspace.list_datasets())==names and loop.context.workspace.get_data_identity("orders")==before
-    pd.testing.assert_frame_equal(loop.context.workspace.get("orders"),frame)
+    assert loop.context.workspace._publication_source_identities()==names and loop.context.workspace._publication_data_identity("orders")==before
+    pd.testing.assert_frame_equal(read_original_frame(loop,"orders"),frame)
 
 
 @pytest.mark.parametrize("kind,columns,params,expected",[
@@ -400,9 +411,9 @@ def test_feature_invalid_declared_input_is_atomic_and_cannot_report_a_fake_colum
 def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_source(engine,kind,columns,params,expected):
     from data_agent.tools.derive_features import derive_features
     loop,_=engine;frame=pd.DataFrame({"x":[1.,2.,3.],"den":[2.,0.,2.],"group":["A","B","A"],"day":["2026-10-10","2026-10-09","2026-10-11"]})
-    persist_original_data(loop,"orders",frame);identity=loop.context.workspace.get_data_identity("orders")
+    persist_original_data(loop,"orders",frame);identity=loop.context.workspace._publication_data_identity("orders")
     result=json.loads(native_method_call(loop, 'derive_features', "orders",kind,columns,params,"features"));assert "error" not in result,result
-    output=loop.context.workspace.get("features")
+    output=read_original_frame(loop,"features")
     assert set(result["new_columns"])==set(expected) and all(col in output for col in result["new_columns"])
     for col,values in expected.items():
         actual=[None if pd.isna(v) else v for v in output[col].tolist()]
@@ -410,11 +421,14 @@ def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_so
             if isinstance(b,float):assert a==pytest.approx(b)
             else:assert a==b
     pd.testing.assert_frame_equal(output[frame.columns],frame)
-    pd.testing.assert_frame_equal(loop.context.workspace.get("orders"),frame)
-    assert loop.context.workspace.get_data_identity("orders")==identity
-    child=loop.context.workspace.get_data_identity("features")
+    pd.testing.assert_frame_equal(read_original_frame(loop,"orders"),frame)
+    assert loop.context.workspace._publication_data_identity("orders")==identity
+    child=loop.context.workspace._publication_data_identity("features")
     assert child["parent_version_ids"]==[identity["version_id"]] and child["source_origins"]==identity["source_origins"]
     assert result["source_data_identity"]==identity and result["data_identity"]==child
+    from data_agent.session.workspace import persisted_receipt_identity_matches
+    assert persisted_receipt_identity_matches(loop.session_id, 'orders', identity)
+    assert persisted_receipt_identity_matches(loop.session_id, 'features', child)
     assert result["parameters"]==json.loads(params or '{}')
     if kind in {"lag_features","rolling_features"}:assert result["row_order"]=="existing_dataset_order" and "排序" in " ".join(result["limitations"])
 
@@ -446,7 +460,20 @@ def test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate(engine,
 def test_optimize_rejects_invalid_basis_or_constraint(engine,values,constraints,goal):
     from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":values}))
-    raw=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal,constraints=constraints)
+    import math
+    if math.isfinite(goal):
+        raw=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal,constraints=constraints)
+    else:
+        # Infinity is not a JSON proposal. Exercise the real public argument
+        # validator before frame serialization/dispatch, retaining the value.
+        from data_agent.tools.registry import registry
+        before = loop.context.workspace._publication_source_identities()
+        raw = registry.execute('what_if_simulation', {'name':'orders','mode':'optimize',
+            'target_metric':'amount','dimension':'group','goal_pct':goal,'constraints':constraints})
+        assert raw.data['error_type'] == 'invalid_tool_arguments'
+        assert any(error['path']==['goal_pct'] for error in raw.data['details'])
+        assert loop.context.workspace._publication_source_identities() == before
+        assert not loop.context.analysis_state.tool_receipts
     result=raw.data if hasattr(raw,"data") else json.loads(raw)
     assert "error" in result and "breakdown" not in result
 
@@ -474,6 +501,8 @@ def test_optimize_receipt_adapter_rechecks_candidate_instead_of_trusting_feasibl
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":[100.,100.]}))
     tool=registry.get("what_if_simulation");original=tool.func
     cfg=engine[1];producer_observations=[];recorded=None;actual_error=None
+    from functools import wraps
+    @wraps(original)
     def corrupted(**kw):
         raw=original(**kw);result=raw.data
         before_payload=deepcopy(result);before_summary=raw.summary
@@ -624,8 +653,11 @@ def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(e
     assert n==len(pred["baseline"])==len(pred["projected"])
     assert result["baseline"]==round(sum(pred["baseline"])/n,4)
     assert result["projected"]==round(sum(pred["projected"])/n,4)
-    req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert req["gap"] is None and len(req["claim_ids"])==3
+    host=component_snapshot(loop).as_dict()
+    selected=[c for c in host['claims'] if c['id'] in declared_product_ids(host)]
+    assert len(selected)==3 and all(c['basis_refs'][0]['tool_name']=='what_if_simulation' for c in selected)
+    assert {c['value'] for c in selected} == {result['baseline'],result['projected'],result['impact']}
+    assert all(req['gap'] is None for req in host['requirements'])
 
 
 @pytest.mark.parametrize("fault",["identity","parameters","mean","missing_prediction"])

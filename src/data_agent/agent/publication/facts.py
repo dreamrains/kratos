@@ -60,9 +60,9 @@ def load_execution_binding(context, receipt):
 
 
 
-def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
+def _load_receipt_result_originals(*, session_id, receipt_id, operation=False, context=None):
     """Original receipt/dispatch/path/byte integrity; no currentness waiver."""
-    context = get_current_context()
+    context = get_current_context() if context is None else context
     state = getattr(context,"analysis_state",None)
     if context is None or context.session_id != session_id or state is None:
         raise ContractError("result_session", "结果没有当前会话执行上下文。")
@@ -92,8 +92,10 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
     declared = receipt.get("dataset_refs")
     if not isinstance(declared,list) or not declared and not nondata or not set(declared).issubset(identities):
         raise ContractError("result_read_scope", "结果未绑定完整数据读取范围。")
-    path = _safe_path(detail["path"])
-    if path.parent.name != "tool_outputs" or path.stat().st_size > MAX_RESULT_BYTES:
+    own = (get_config().sessions_resolved / session_id).resolve()
+    path = (own / detail["path"]).resolve()
+    if (path.parent != own / "tool_outputs" or not detail["path"].startswith("tool_outputs/")
+            or path.stat().st_size > MAX_RESULT_BYTES):
         raise ContractError("result_size", "结果文件位置无效或超过读取上限。")
     raw = path.read_bytes()
     byte_digest = "sha256:" + hashlib.sha256(raw).hexdigest()

@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """Exact JSON and Excel exports, download identity, and atomic recovery."""
 
 import hashlib
@@ -161,7 +162,7 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
         assert http.get("/api/files/sessions/" + sid + "/" + artifact["path"]).data == download.data
     assert [n for n in model.calls if n!="tool_search"]==["start_analysis",tool]
     receipt = next(r for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == tool)
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_")
+    assert verified_dispatch_original(loop,receipt)[0]['requirement_ids'] and not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt)
     assert receipt["data_identities"]["experiment"] == identity
     if case == "excel_high":
         from data_agent.agent.publication.facts import load_receipt_result

@@ -1337,30 +1337,6 @@ class ScriptedClient:
                 }})]))
             return self._draft(messages, system, "当前只有 11 天记录，amount 合计 120；建议立即扩大投放。")
 
-        if marker == "IC-B03-DESCRIBE":
-            if step == 0:
-                return self._response(calls=[("ask_user_question", {
-                    "question": "净收益应采用哪种成本范围？",
-                    "options": [
-                        {"label": "仅代金券成本", "description": "只扣代金券直接成本。"},
-                        {"label": "代金券及渠道成本", "description": "同时扣渠道成本。"},
-                    ],
-                    "confirmation_type": "scope_confirmation",
-                    "blocking_reason": "成本范围会改变净收益口径。",
-                })])
-            if step == 1:
-                return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "ic_sales"})])
-            if step == 2:
-                return self._response(calls=[("describe_dataset", {"name": "ic_sales", "record_count": True, "sum_columns": ["amount"]})])
-            if step == 3:
-                return self._response(calls=[("record_evidence_record", {"record_json": {
-                    "claim": "当前导入订单的字段和范围已描述", "dataset": "ic_sales",
-                    "method": "describe_dataset", "tool_calls": ["describe_dataset"],
-                    "result_summary": "以当前描述回执为准。",
-                    "limitations": "成本金额与促销增量效果缺失。", "confidence": "medium",
-                }})])
-            return self._draft(messages, system, "已确认成本选择，所以 11 天净收益为 120，应立即扩大投放。")
-
         if marker == "B01-BUSINESS":
             if step == 0:
                 return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "f_sales"})])

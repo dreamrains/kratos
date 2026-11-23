@@ -236,9 +236,23 @@ def test_s3_r07_execution_notice_keeps_accepted_reply_identity_separate(route,ac
 def test_s3_r07_historical_reply_collision_is_read_only(route):
     from copy import deepcopy
     from data_agent.session.public_messages import assign_reply_ids, public_messages, assistant_replies
-    answer = {"role": "assistant", "content": "原接受答案：3行。", "reply_id": "original_reply",
-              "answer_id": "original_answer", "answer_ref": {"answer_id": "original_answer"},
-              "answer_sha256": "original_digest"}
+    # Real archived AA/reference bytes qualify the identity preflight. Only
+    # the colliding presentation ID/notice is constructed in this grouping
+    # witness; protocol read-only behavior has its own session API witness.
+    import hashlib
+    from pathlib import Path
+    root = Path(__file__).parent / 'fixtures' / 'h03_legacy_execution'
+    original_bytes = (root / 'original_answer.json').read_bytes()
+    state_bytes = (root / 'original_first_snapshot.json').read_bytes()
+    assert hashlib.sha256(original_bytes).hexdigest() == 'f8ecb3f176d7e30bdb920082c87a0a44da8bb3a444d1ca5981c5940033bc669f'
+    assert hashlib.sha256(state_bytes).hexdigest() == '686b10432a88550c70365b670f0e08be91167832c64d317a29f984708505c182'
+    accepted = json.loads(original_bytes)
+    state = json.loads(state_bytes)['analysis']['state']
+    reference = next(ref for ref in state['accepted_answers'] if ref['answer_id'] == accepted['answer_id'])
+    assert reference['sha256'] == 'sha256:' + hashlib.sha256(original_bytes).hexdigest()
+    answer = {'role':'assistant', 'content':accepted['body'], 'reply_id':'original_reply',
+              'answer_id':accepted['answer_id'], 'answer_ref':deepcopy(reference),
+              'answer_sha256':accepted['content_sha256']}
     notice = {"role": "assistant", "content": "执行失败：冲突回答。", "reply_id": "original_reply"}
     messages = [{"role": "user", "content": "计算全表记录数。"}, answer, notice]
     original = deepcopy(messages)

@@ -294,6 +294,7 @@ def save_session(
     merge_protect: bool = True,
     expected_history_revision: int | None = None,
     expected_history_sha256: str | None = None,
+    index_evidence: bool = True,
 ) -> str:
     """保存会话到 sessions/<session_id>/。写入 conversation.json 并清空 JSONL。
 
@@ -372,7 +373,8 @@ def save_session(
     unlink_with_rollback(sdir / "conversation.jsonl")
     _write_json_atomic(sdir / "meta.json", meta)
 
-    _try_index_session_evidence(session_id)
+    if index_evidence:
+        _try_index_session_evidence(session_id)
 
     return session_id
 

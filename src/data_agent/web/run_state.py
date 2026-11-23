@@ -6,7 +6,7 @@ import json
 import threading
 
 from data_agent.session.history import _session_dir
-from data_agent.utils.atomic_files import replace_file
+from data_agent.utils.atomic_files import write_text_atomic
 
 
 ACTIVE = {"running", "cancelling"}
@@ -33,9 +33,7 @@ class RunStates:
         path = _session_dir(sid) / "run_state.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         state = {**state, "session_id": sid, "updated_at": datetime.now(timezone.utc).isoformat()}
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-        replace_file(temporary, path)
+        write_text_atomic(path, json.dumps(state, ensure_ascii=False))
         return state
 
     def snapshot(self, sid):

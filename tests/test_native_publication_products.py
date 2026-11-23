@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import read_original_frame
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -80,7 +81,7 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     loop,_=engine
     persist_original_data(loop,"orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     code="df=get_dataset('orders'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}"
     args={"code":code+"\nresult={'calculation':result}","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]}
     native_operation_request(loop,'Compute product of current operands',['start_analysis','run_python'],

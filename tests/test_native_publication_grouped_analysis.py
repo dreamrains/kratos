@@ -1,4 +1,5 @@
-from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_inputs import verified_dispatch_original
+from tests.support.publication_inputs import persist_original_data, read_original_frame
 from tests.support.publication_runtime import native_method_call, native_method_result
 """Native funnel, cohort, segmentation, ranking, and contribution analysis."""
 import json as _component_json
@@ -18,6 +19,8 @@ from tests.support.native_publication_cases import (
     _operation_spec,
     _s1_register,
     _save_native_case_observation,
+    declared_product_ids,
+    declared_delivery_gaps,
 )
 from tests.support.rendered_text import table_rows, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
@@ -77,7 +80,7 @@ def test_funnel_missing_step_and_zero_denominator_stay_unknown(engine,counts,ste
                                      'parameters':dict(parameters,funnel_output='overall_conversion')}}])
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":steps})
     assert [s["count"] for s in r["steps"]]==expected and r["overall_conversion"] is None
-    assert component_snapshot(loop).as_dict()["requirements"][0]["gap"]["status"]=="evidence_insufficient"
+    assert {gap['status'] for gap in declared_delivery_gaps(loop)}=={'evidence_insufficient'}
 
 
 @pytest.mark.parametrize("values",[[80.,40.],[.4,.8],[float("inf"),.2],[-.1,0.]])
@@ -150,17 +153,17 @@ def test_funnel_typed_delivery_requires_exact_original_business_parameters(engin
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"step":["A","B"],"count":[100,10],"dim":["X","X"]}))
     params={"funnel_mode":"aggregate","funnel_steps":"A,B","funnel_step_col":"step","funnel_count_col":"count","funnel_dimension":"dim","funnel_window_hours":0,"funnel_output":"steps"}
     if fault:params[{"mode":"funnel_mode","steps":"funnel_steps","column":"funnel_count_col","dimension":"funnel_dimension","window":"funnel_window_hours"}[fault]]={"mode":"rates","steps":"B,A","column":"wrong","dimension":"wrong","window":1}[fault]
-    identity=loop.context.workspace.get_data_identity("orders")
-    plan=_s1_register(loop,"交付指定漏斗步骤",[{"kind":"table","scope":{"datasets":["orders"],"parameters":params}}])
+    identity=loop.context.workspace._publication_data_identity("orders")
+    declaration=_s1_register(loop,"交付指定漏斗步骤",[{"kind":"table","scope":{"datasets":["orders"],"parameters":params}}])
     args={"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":"A,B","dimension":"dim"}
     rid,result=execute(loop,"funnel_analysis",args);snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    _save_native_case_observation(tmp_path,loop,"funnel-formal-scope",fault=fault,plan=plan,receipt=receipt,result=result,host=host)
-    assert bool(req["claim_ids"])==(fault is None)
+    _save_native_case_observation(tmp_path,loop,"funnel-formal-scope",fault=fault,declaration=declaration,receipt=receipt,result=result,host=host)
+    assert bool(declared_product_ids(host))==(fault is None)
     if fault is not None:
-        assert not req["claim_ids"]
+        assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert req["gap"] is None and receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args
     assert receipt["data_identities"]["orders"]==identity
     expected_steps=[{"step":"A","count":100},{"step":"B","count":10,"step_conversion":.1}]
@@ -168,12 +171,12 @@ def test_funnel_typed_delivery_requires_exact_original_business_parameters(engin
     assert result["dimension_funnels"]["X"]["steps"]==expected_steps and result["dimension_funnels"]["X"]["overall_conversion"]==.1
     assert result["parameters"]=={"mode":"aggregate","user_col":"","event_col":"","time_col":"","steps":"A,B","step_col":"step","count_col":"count","rate_cols":"","dimension":"dim","window_hours":0}
     assert result["analysis_unit"]=="reported_counts" and result["temporal_order_verified"] is False
-    claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==expected_steps
     claim=claims[0]
     assert claim["target"]["business_product"]["parameters"]==dict(params,funnel_user_col="",funnel_event_col="",funnel_time_col="",funnel_rate_cols="")
     assert claim["basis_refs"][0]["receipt_id"]==rid and claim["basis_refs"][0]["data_identities"]["orders"]==identity
-    loop.auxiliary_llm_client=_NativeProductModel('explicit funnel fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit funnel fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert has_record(body,{"step":"A","count":100}) and has_record(body,{"step":"B","count":10,"step_conversion":.1})
@@ -211,8 +214,8 @@ def test_cohort_exclusion_audit_counts_union_without_losing_valid_months(engine)
     assert r["observation"]=={"source_rows":8,"effective_rows":4,"excluded_rows":4,"missing_user_rows":2,"missing_time_rows":1,"invalid_time_rows":2}
     assert r["status"]=="partial" and r["cohorts"][0]["retention"]["month_2"]==50.
     host=component_snapshot(loop).as_dict();req=host["requirements"][0]
-    assert req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
-    assert any(c["value"]==r["cohorts"] for c in host["claims"] if c["id"] in req["claim_ids"])
+    assert declared_product_ids(host) and {gap['status'] for gap in declared_delivery_gaps(loop)}=={'evidence_insufficient'}
+    assert any(c["value"]==r["cohorts"] for c in host["claims"] if c["id"] in declared_product_ids(host))
 
 
 def test_cohort_explicit_absent_event_column_refuses_without_silent_omission(engine):
@@ -274,17 +277,17 @@ def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,t
     loop,_=engine;persist_original_data(loop, "orders",_cohort_axis_frame())
     params={"cohort_user_col":"user","cohort_time_col":"day","cohort_event_col":"type","cohort_output":"cohorts"}
     if fault:params["cohort_"+fault+"_col"]="wrong"
-    identity=loop.context.workspace.get_data_identity("orders")
-    plan=_s1_register(loop,"交付指定留存矩阵",[{"kind":"table","scope":{"datasets":["orders"],"parameters":params}}])
+    identity=loop.context.workspace._publication_data_identity("orders")
+    declaration=_s1_register(loop,"交付指定留存矩阵",[{"kind":"table","scope":{"datasets":["orders"],"parameters":params}}])
     args={"name":"orders","user_col":"user","time_col":"day","event_col":"type"}
     rid,result=execute(loop,"cohort_analysis",args);snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    _save_native_case_observation(tmp_path,loop,"cohort-formal-scope",fault=fault,plan=plan,receipt=receipt,result=result,host=host)
-    assert bool(req["claim_ids"])==(fault is None)
+    _save_native_case_observation(tmp_path,loop,"cohort-formal-scope",fault=fault,declaration=declaration,receipt=receipt,result=result,host=host)
+    assert bool(declared_product_ids(host))==(fault is None)
     if fault is not None:
-        assert not req["claim_ids"]
+        assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert req["gap"] is None and receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==identity
     expected=[{"cohort":"2026-01","size":2,"retention":{"month_0":100.,"month_1":0.,"month_2":50.},"user_counts":{"month_0":2,"month_1":0,"month_2":1}},
         {"cohort":"2026-02","size":1,"retention":{"month_0":100.,"month_1":0.,"month_2":None},"user_counts":{"month_0":1,"month_1":0,"month_2":None}}]
@@ -292,13 +295,13 @@ def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,t
     assert result["parameters"]=={"user_col":"user","time_col":"day","event_col":"type"}
     assert result["analysis_unit"]=="distinct_user" and result["cohort_definition"]=="first_observed_event_month"
     assert result["observation_window"]==["2026-01-01","2026-03-01"] and result["final_month_incomplete"] is True
-    claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==expected
     claim=claims[0]
     assert claim["target"]["business_product"]["parameters"]==params
     assert claim["basis_refs"][0]["receipt_id"]==rid and claim["basis_refs"][0]["data_identities"]["orders"]==identity
     assert not claim["target"].get("completion_gap"), "Future months remain unknown without inventing an incomplete observed cohort."
-    loop.auxiliary_llm_client=_NativeProductModel('explicit cohort fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit cohort fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     tables=table_rows(body)
@@ -435,17 +438,17 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
     elif fault=="count":params["segmentation_n_clusters"]=3
     elif fault=="metric":scope["metrics"]=["wrong"]
     elif fault=="type":kind="measurement";scope["quantity"]="value"
-    identity=loop.context.workspace.get_data_identity("orders")
-    plan=_s1_register(loop,"交付指定特征和请求簇数的分群",[{"kind":kind,"scope":scope}])
+    identity=loop.context.workspace._publication_data_identity("orders")
+    declaration=_s1_register(loop,"交付指定特征和请求簇数的分群",[{"kind":kind,"scope":scope}])
     args={"name":"orders","features":"x,y","n_clusters":2}
     rid,result=execute(loop,"segmentation_analysis",args);snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    _save_native_case_observation(tmp_path,loop,"segmentation-formal-scope",fault=fault,plan=plan,receipt=receipt,result=result,host=host)
-    assert bool(req["claim_ids"])==(fault is None)
+    _save_native_case_observation(tmp_path,loop,"segmentation-formal-scope",fault=fault,declaration=declaration,receipt=receipt,result=result,host=host)
+    assert bool(declared_product_ids(host))==(fault is None)
     if fault is not None:
-        assert not req["claim_ids"]
+        assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert req["gap"] is None and receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==identity
     clusters=result["clusters"]
     expected=[{"size":2,"percentage":50.,"profile":{"x":{"mean":0.,"std":0.},"y":{"mean":2.,"std":1.4142}}},
@@ -455,12 +458,12 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
     assert result["requested_n_clusters"]==result["n_clusters"]==2 and result["total_samples"]==sum(c["size"] for c in clusters)==4
     assert result["parameters"]=={"features":["x","y"],"n_clusters":2,"scaler":"StandardScaler","algorithm":"KMeans","random_state":42,"n_init":10}
     assert result["analysis_unit"]=="input_record" and result["status"]=="complete"
-    claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==clusters
     claim=claims[0]
     assert claim["target"]["business_product"]["parameters"]==params and claim["target"]["business_product"]["metrics"]==["x","y"]
     assert claim["basis_refs"][0]["receipt_id"]==rid and claim["basis_refs"][0]["data_identities"]["orders"]==identity
-    loop.auxiliary_llm_client=_NativeProductModel('explicit segmentation fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit segmentation fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     cluster_trace=body
@@ -525,8 +528,8 @@ def test_topn_original_values_actual_sort_scope_and_real_derived_table(engine,as
     assert r["parameters"]=={"sort_by":"amount","ascending":ascending,"n":n,"columns":columns.split(",") if columns else ["id","amount"]}
     assert r["observation"]=={"source_rows":4,"returned_rows":len(ids)}
     if columns!="id":assert r["records"][0]["amount"]==amount[0 if ascending else 3]
-    derived=loop.context.workspace.get("ranked");assert derived.to_dict("records")==r["records"]
-    assert loop.context.workspace.get_data_identity("ranked")["parent_version_ids"]==[loop.context.workspace.get_data_identity("orders")["version_id"]]
+    derived=read_original_frame(loop,"ranked");assert derived.to_dict("records")==r["records"]
+    assert loop.context.workspace._publication_data_identity("ranked")["parent_version_ids"]==[loop.context.workspace._publication_data_identity("orders")["version_id"]]
 
 
 @pytest.mark.parametrize("fault",["records","n","sort","direction","parameters"])
@@ -573,27 +576,27 @@ def test_topn_exact_delivery_parameters_do_not_match_other_rankings(engine,tmp_p
     elif fault=="columns":params["topn_columns"]=["amount","id"]
     elif fault=="metric":scope["metrics"]=["other"]
     elif fault=="kind":kind="measurement";scope["quantity"]="value"
-    identity=loop.context.workspace.get_data_identity("orders")
-    plan=_s1_register(loop,"交付当前原值排行",[{"kind":kind,"scope":scope}])
+    identity=loop.context.workspace._publication_data_identity("orders")
+    declaration=_s1_register(loop,"交付当前原值排行",[{"kind":kind,"scope":scope}])
     args={"name":"orders","n":1}
     rid,result=execute(loop,"top_n",args);snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    _save_native_case_observation(tmp_path,loop,"topn-formal-scope",fault=fault,plan=plan,receipt=receipt,result=result,host=host)
-    assert bool(req["claim_ids"])==(fault is None)
+    _save_native_case_observation(tmp_path,loop,"topn-formal-scope",fault=fault,declaration=declaration,receipt=receipt,result=result,host=host)
+    assert bool(declared_product_ids(host))==(fault is None)
     assert not host["effects"]
     if fault is not None:
-        assert not req["claim_ids"]
+        assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert req["gap"] is None and receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==identity
     assert result["records"]==[{"id":"B","amount":2.}] and result["n"]==1
     assert result["parameters"]=={"sort_by":"amount","ascending":False,"n":1,"columns":["id","amount"]}
     assert result["observation"]=={"source_rows":2,"returned_rows":1}
-    claims=[c for c in host["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==[{"id":"B","amount":2.}]
     assert claims[0]["target"]["business_product"]["parameters"]==params
     assert claims[0]["basis_refs"][0]["receipt_id"]==rid and claims[0]["basis_refs"][0]["data_identities"]["orders"]==identity
-    loop.auxiliary_llm_client=_NativeProductModel('explicit TopN fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit TopN fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     shown=table_rows(body)[0]
@@ -617,8 +620,8 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     loop,_=engine;args={"name":"orders","sort_by":"amount","n":2,"save_as":"ranked"}
-    source_identity=loop.context.workspace.get_data_identity("orders")
-    plan=_s1_register(loop,"只保存指定排行新表",[_operation_spec("top_n",args,["orders"])])
+    source_identity=loop.context.workspace._publication_data_identity("orders")
+    declaration=_s1_register(loop,"只保存指定排行新表",[_operation_spec("top_n",args,["orders"])])
     rid,result=execute(loop,"top_n",args);receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     before_receipt=deepcopy(receipt);before_child=loop.context.workspace._publication_data_identity("ranked")
     parent_aliases_receipt_source=receipt["operation_binding"]["source_data_identities"]["orders"] is receipt["data_identities"]["orders"]
@@ -664,15 +667,15 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
         effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
         assert effect["object"]["identity"]==loop.context.workspace._publication_data_identity("ranked")
         snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host["requirements"][0]
-        assert req["gap"] is None and req["effect_ids"]==[effect["id"]] and req["claim_ids"]==[]
+        assert not declared_delivery_gaps(loop) and declared_product_ids(host, 'effect')=={effect['id']} and not declared_product_ids(host)
         assert load_attempts and load_attempts[0]["returned"]
-        assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0" and receipt["arguments"]==args
+        assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids']) and receipt["arguments"]==args
         assert effect["receipt_id"]==rid and effect["object"]["name"]=="ranked" and effect["permission_scope"]=="current_task_dataset"
         assert effect["before"]["source_data_identities"]["orders"]==source_identity and effect["object"]["identity"]["parent_version_ids"]==[source_identity["version_id"]]
         assert len(result["records"])==2 and [r["amount"] for r in result["records"]]==[20,20] and result["observation"]=={"source_rows":12,"returned_rows":2}
         assert loop.context.workspace._publication_top_n_result(args)==result
         assert loop.context.workspace._publication_persisted_identity_matches("ranked",effect["object"]["identity"])
-        loop.auxiliary_llm_client=_NativeProductModel('explicit TopN effect mechanism review',None,None,{},[])
+        loop.auxiliary_llm_client=_NativeProductModel('explicit TopN effect mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
         body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
         assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered" and "操作完成" in body and "ranked" in visible_text(body)
         assert any(t.get("kind")=="effect" and t.get("ref")==effect["id"] and t.get("disposition")=="accepted" for t in loop._accepted_answer["render_trace"])
@@ -688,9 +691,9 @@ def test_topn_operation_without_new_target_refuses_and_collision_keeps_original(
     from data_agent.tools.eda import top_n
     loop,_=engine
     with pytest.raises(ValueError):operation_spec("top_n",{"name":"orders","n":1})
-    before=loop.context.workspace.get_data_identity("orders")
+    before=loop.context.workspace._publication_data_identity("orders")
     r=json.loads(native_method_call(loop, 'top_n', "orders",sort_by="amount",n=1,save_as="orders"));assert "error" in r
-    assert loop.context.workspace.get_data_identity("orders")==before
+    assert loop.context.workspace._publication_data_identity("orders")==before
 
 
 def test_topn_missing_values_and_dates_preserve_original_sort_and_unknown_serialization(engine):
@@ -775,17 +778,17 @@ def test_contribution_exact_business_window_dimension_and_aggregation_binding(en
     elif fault=="window":params["period_a"]="2026-09-01~2026-09-02"
     elif fault=="metric":scope["metrics"]=["other"]
     elif fault=="kind":kind="measurement";scope["quantity"]="value"
-    source_identity=loop.context.workspace.get_data_identity("orders")
-    plan=_s1_register(loop,"交付指定原窗口的均值贡献分解",[{"kind":kind,"scope":scope}])
+    source_identity=loop.context.workspace._publication_data_identity("orders")
+    declaration=_s1_register(loop,"交付指定原窗口的均值贡献分解",[{"kind":kind,"scope":scope}])
     rid,result=execute(loop,"contribute_decomposition",_contribution_args())
     snapshot=component_snapshot(loop)
-    req=snapshot.as_dict()["requirements"][0];assert bool(req["claim_ids"])==(fault is None)
+    req=snapshot.as_dict()["requirements"][0];assert bool(declared_product_ids(snapshot.as_dict()))==(fault is None)
     host=snapshot.as_dict();receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    _save_native_case_observation(tmp_path,loop,"contribution-formal",fault=fault,plan=plan,receipt=receipt,result=result,source_identity=source_identity,host=host)
+    _save_native_case_observation(tmp_path,loop,"contribution-formal",fault=fault,declaration=declaration,receipt=receipt,result=result,source_identity=source_identity,host=host)
     if fault is not None:
-        assert not req["claim_ids"], "Mismatched required scope must not claim this result; other host products remain inspectable."
+        assert not declared_product_ids(component_snapshot(loop).as_dict()), "Mismatched required scope must not claim this result; other host products remain inspectable."
         return
-    assert receipt["arguments"]==_contribution_args() and receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert receipt["arguments"]==_contribution_args() and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["data_identities"]["orders"]==source_identity
     expected={"A":{"period_a_mean":10.,"period_b_mean":20.,"count_a":1,"count_b":1,"weight_a":.5,"weight_b":.5,"contribution":5.},
         "B":{"period_a_mean":30.,"period_b_mean":50.,"count_a":1,"count_b":1,"weight_a":.5,"weight_b":.5,"contribution":10.}}
@@ -797,14 +800,14 @@ def test_contribution_exact_business_window_dimension_and_aggregation_binding(en
     assert result["percentage_denominators"]=={"contribution_pct":"abs(total_change)","total_change_pct":"abs(period_a.value)"}
     assert result["parameters"]=={k:_contribution_args()[k] for k in ("metric","dimension","date_col","period_a","period_b","agg_func")}
     result_path=["decomposition"]
-    required={c["id"] for c in host["claims"] if c["id"] in req["claim_ids"]}
+    required={c["id"] for c in host["claims"] if c["id"] in declared_product_ids(host)}
     products=[c for c in host["claims"] if c["id"] in required and c["basis_refs"][0]["receipt_id"]==rid and c["basis_refs"][0]["result_path"]==result_path]
     assert len(products)==1
     claim=products[0];assert claim["value"]==result[result_path[0]]
     assert claim["target"]["business_product"]["metrics"]==["amount"] and claim["target"]["business_product"]["parameters"]==params
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
-    loop.auxiliary_llm_client=_NativeProductModel("explicit contribution formal mechanism review",None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel("explicit contribution formal mechanism review",None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_record(body,dict(value=group,**values)) for group,values in expected.items())

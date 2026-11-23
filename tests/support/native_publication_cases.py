@@ -2,7 +2,6 @@
 
 import json
 
-from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 
 
 def _save_native_case_observation(tmp_path,loop,name,**observations):
@@ -60,3 +59,26 @@ def card_method_part(method_text):
             {'text':'金额区间分布=按['},{'constant':'lower'},{'text':','},{'constant':'middle'},
             {'text':')、['},{'constant':'middle'},{'text':','},{'constant':'upper'},{'text':')统计支付记录数'}]}},
         {'text':suffix}]}
+
+
+def declared_product_ids(host, kind='claim'):
+    """Exact products of independently authored duties, without host promotion."""
+    selected = {ref for requirement in host['requirements']
+                for origin in requirement.get('obligation_origins', ()) for ref in origin.get('products', ())}
+    key = {'claim':'claims','artifact':'artifacts','effect':'effects'}[kind]
+    return selected.intersection(product['id'] for product in host[key])
+
+
+def declared_delivery_gaps(loop):
+    """Inspect each original declaration's real gap before semantic review."""
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.deliveries import project_deliveries
+    state = loop.context.analysis_state
+    claims, artifacts, gaps, _, effects = collect_products(state, loop.session_id)
+    _, projection = project_deliveries(state.answer_requirements, claims, artifacts,
+        effects=effects, product_gaps=gaps, state=state)
+    declarations = [origin['delivery'] for requirement in state.answer_requirements
+                    if requirement.get('request_root') and requirement.get('lifecycle_status') == 'active'
+                    for origin in requirement.get('request_obligations', ())]
+    assert declarations, 'The test must predeclare its independent original duty.'
+    return [projection[delivery['id']]['gap'] for delivery in declarations if projection[delivery['id']]['gap']]

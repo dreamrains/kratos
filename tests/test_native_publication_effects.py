@@ -14,7 +14,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
 
-from tests.support.native_publication_cases import _operation_spec, _s1_register
+from tests.support.native_publication_cases import _operation_spec, _s1_register, declared_product_ids, declared_delivery_gaps
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt, native_terminal_draft
 from tests.test_trusted_publication_semantics import engine, execute
 
@@ -37,7 +37,7 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
     assert len([e for e in host["effects"] if e["receipt_id"]==rid])==1
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["action"]==tool and effect["session_id"]==loop.session_id
-    if datasets:assert effect["id"] in req["effect_ids"]
+    if datasets:assert effect['id'] in declared_product_ids(host, 'effect')
     else:assert req["request_root"] and req["effect_ids"]==[]
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     if datasets:
@@ -66,7 +66,7 @@ def test_operation_effect_rejects_mismatched_parameters_parent_object_and_author
     rid,result=execute(loop,"derive_features",args)
     if fault=="parameters":
         row=component_snapshot(loop).as_dict()['requirements'][0]
-        assert row['gap'] and not row['effect_ids'],row
+        assert declared_delivery_gaps(loop) and not declared_product_ids(component_snapshot(loop).as_dict(), 'effect'),row
         assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)['arguments']==dict(args,params='')
         return
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
@@ -107,7 +107,7 @@ def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
     loop,_=engine;args={"name":"orders","auto":True}
     _s1_register(loop,"自动类型转换",[_operation_spec("apply_type_conversion",args,["orders"])])
     execute(loop,"apply_type_conversion",args)
-    assert component_snapshot(loop).as_dict()["requirements"][0]["effect_ids"]
+    assert declared_product_ids(component_snapshot(loop).as_dict(), 'effect')
 
 
 

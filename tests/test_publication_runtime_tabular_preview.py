@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """Original data previews, diagnostics, and the boundary of method readiness."""
 from data_agent.tools.registry import registry
 from tests.support.component_drafts import component_snapshot
@@ -57,7 +58,7 @@ def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_e
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]==tool)
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert verified_dispatch_original(manager.get(sid),receipt)[0]['requirement_ids'] and not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt) and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
 
 @pytest.mark.parametrize("n", [-1, 0, 51, 100, True, 1.5, "10", None])
@@ -212,7 +213,7 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
         assert values["observation"]["requested_rows"] == n and values["observation"]["returned_rows"] == expected and values["observation"]["source_rows"] == total
         assert "预览" in answer["body"] and "全表" in answer["body"]
         receipt = next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "preview_data")
-        assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+        assert verified_dispatch_original(manager.get(sid),receipt)[0]['requirement_ids'] and not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt) and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
     assert [name for name in model.calls if name!="tool_search"]==["load_data", "start_analysis", "preview_data"]
     loaded = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "load_data"]
     assert len(loaded) == 1 and loaded[0]["arguments"] == {"source": "upload:" + ticket["upload_id"], "name": "experiment"}

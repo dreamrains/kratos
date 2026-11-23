@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """Explicit native ratio selection; no inferred metric or natural-model claim."""
 from copy import deepcopy
 import json
@@ -100,7 +101,9 @@ def test_inline_ratio_normal_http_producer_publication_cold_refresh_export(engin
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
         receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods']
         assert receipt['arguments']==args
-        assert receipt['plan_id'] and receipt['step_id']
+        dispatch,_ = verified_dispatch_original(loop,receipt)
+        assert dispatch['request_requirement_id'] in dispatch['requirement_ids']
+        assert not {'plan_id','step_id','plan_sha256','task_id'}.intersection(receipt)
         result = json.loads((cfg.sessions_resolved/sid/receipt['detail_ref']['path']).read_text('utf-8'))
         assert result['metrics']['cost_per_order']['exact_aggregates']['period_b']==175/77
         assert result['parameters']['metrics']==METRICS+['cost_per_order']

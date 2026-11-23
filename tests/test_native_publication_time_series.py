@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_method_call, native_method_result
@@ -20,7 +21,7 @@ from tests.support.native_method_cases import (
     _time_series_args,
     _time_series_frame,
 )
-from tests.support.native_publication_cases import _s1_register, _save_native_case_observation
+from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids, declared_delivery_gaps
 from tests.support.rendered_text import has_number, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
 
@@ -36,7 +37,13 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
                 if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     # Explicit rootless component capacity: 365 host-owned required references.
     # The model's authored-part limit does not limit this host binding.
-    host=component_snapshot(loop,bindings={initial.as_dict()['requirements'][0]['id']:{'claim_ids':scalar_ids}})
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    mechanical = initial.as_dict()
+    mechanical.pop('schema', None)
+    requirement = mechanical['requirements'][0]
+    requirement.update(request_root=False, claim_ids=scalar_ids, open_purposes=[], gap=None)
+    requirement.pop('obligation_origins', None)
+    host=freeze_host_snapshot(**mechanical)
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]
     assert points[-1]['value']==round(.5*365**(-.4),4)
@@ -285,25 +292,25 @@ def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tm
     if fault=="date":params["time_series_date_col"]="missing"
     if fault=="value":params["time_series_value_col"]="other"
     spec={"kind":"fit" if fault=="kind" else "table","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
-    plan=_s1_register(loop,"交付原时间序列统计和边界",[spec]);rid,result=execute(loop,"analyze_time_series",_time_series_args())
+    declaration=_s1_register(loop,"交付原时间序列统计和边界",[spec]);rid,result=execute(loop,"analyze_time_series",_time_series_args())
     snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
-    _save_native_case_observation(tmp_path,loop,"time-series-formal-scope",fault=fault,plan=plan,
+    _save_native_case_observation(tmp_path,loop,"time-series-formal-scope",fault=fault,declaration=declaration,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=host)
-    assert bool(row["gap"])==bool(fault),row
+    assert bool(declared_delivery_gaps(loop))==bool(fault),row
     if fault is not None:
-        assert not row["claim_ids"], "A wrong formal method scope cannot gain delivery credit."
+        assert not declared_product_ids(snapshot.as_dict()), "A wrong formal method scope cannot gain delivery credit."
         return
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==_time_series_args()
     expected={"mean":15.5,"std":8.6554,"min":1.,"max":30.}
     assert result["statistics"]==expected and result["parameters"]=={"date_col":"day","value_col":"amount"}
     assert result["seasonality"]["seasonality_validated"] is False
-    claims=[c for c in host["claims"] if c["id"] in row["claim_ids"]]
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==expected
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
-    loop.auxiliary_llm_client=_NativeProductModel('explicit time-series fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit time-series fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_number(body,k,v) for k,v in expected.items())
@@ -430,26 +437,26 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,f
     if fault=="date":params["forecast_date_col"]="other"
     if fault=="method":params["forecast_method"]="backtest"
     spec={"kind":"table" if fault=="kind" else "forecast","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
-    plan=_s1_register(loop,"交付未来三小时点预测及未校准启发带",[spec]);rid,result=execute(loop,"forecast",_forecast_args());snapshot=component_snapshot(loop);snap=snapshot.as_dict();row=snap["requirements"][0]
-    _save_native_case_observation(tmp_path,loop,"forecast-formal-scope",fault=fault,plan=plan,
+    declaration=_s1_register(loop,"交付未来三小时点预测及未校准启发带",[spec]);rid,result=execute(loop,"forecast",_forecast_args());snapshot=component_snapshot(loop);snap=snapshot.as_dict();row=snap["requirements"][0]
+    _save_native_case_observation(tmp_path,loop,"forecast-formal-scope",fault=fault,declaration=declaration,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=snap)
-    assert bool(row["gap"])==bool(fault),snap
+    assert bool(declared_delivery_gaps(loop))==bool(fault),snap
     if fault is not None:
-        assert not row["claim_ids"], "A wrong formal method scope cannot gain delivery credit."
+        assert not declared_product_ids(snapshot.as_dict()), "A wrong formal method scope cannot gain delivery credit."
         return
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==_forecast_args()
     assert [pd.Timestamp(v["date"]) for v in result["forecast"]]==list(pd.date_range("2026-09-02 06:00:00",periods=3,freq="h"))
     assert [v["yhat"] for v in result["forecast"]]==[31.,32.,33.]
     assert result["parameters"]["backtest_scheme"]=="ordered_holdout" and result["parameters"]["validation_points"]==3
     assert result["interval"]["coverage_probability"] is None and result["interval"]["future_uncertainty_validated"] is False
     assert result["interval"]["method"]=="uncalibrated_residual_heuristic"
-    claims=[c for c in snap["claims"] if c["id"] in row["claim_ids"]]
+    claims=[c for c in snap["claims"] if c["id"] in declared_product_ids(snap)]
     assert len(claims)==1 and claims[0]["value"]==result["forecast"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
-    loop.auxiliary_llm_client=_NativeProductModel('explicit forecast fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit forecast fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert "未校准" in visible_text(body)
@@ -567,24 +574,24 @@ def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine
     if fault=="dimensions":params["comparison_dimensions"]=["group"]
     if fault=="formula":params["comparison_formulas"]={"amount":{"operator":"ratio_of_sums","numerator":"amount","denominator":"other"}}
     spec={"kind":"fit" if fault=="kind" else "table","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
-    plan=_s1_register(loop,"交付原两期比较和有效范围",[spec]);rid,result=execute(loop,"compare_periods",_periods_args());snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
+    declaration=_s1_register(loop,"交付原两期比较和有效范围",[spec]);rid,result=execute(loop,"compare_periods",_periods_args());snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    _save_native_case_observation(tmp_path,loop,"period-formal-scope",fault=fault,plan=plan,receipt=receipt,result=result,host=host)
-    assert bool(row["gap"])==bool(fault),row
+    _save_native_case_observation(tmp_path,loop,"period-formal-scope",fault=fault,declaration=declaration,receipt=receipt,result=result,host=host)
+    assert bool(declared_delivery_gaps(loop))==bool(fault),row
     if fault is not None:
-        assert not row["claim_ids"], "A wrong formal scope cannot gain delivery credit."
+        assert not declared_product_ids(snapshot.as_dict()), "A wrong formal scope cannot gain delivery credit."
         return
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==_periods_args()
     item=result["metrics"]["amount"]
     assert item["exact_aggregates"]=={"period_a":30.,"period_b":70.,"diff":40.}
     assert {k:item[k] for k in ("daily_avg_a","daily_avg_b","daily_avg_diff","change_pct","daily_avg_change_pct")}=={
         "daily_avg_a":15.,"daily_avg_b":35.,"daily_avg_diff":20.,"change_pct":133.33,"daily_avg_change_pct":133.33}
-    claims=[c for c in host["claims"] if c["id"] in row["claim_ids"]]
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==result["metrics"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==dict(params,comparison_formulas={})
-    loop.auxiliary_llm_client=_NativeProductModel('explicit period fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit period fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert has_record(body,{"前期合计":30.,"后期合计":70.,"差值":40.,"变化率":"133.33%","前期日均":15.,"后期日均":35.,"日均差值":20.,"日均变化率":"133.33%"})
@@ -617,20 +624,19 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     from tests.support.rendered_text import has_record
     loop,_=engine;persist_original_data(loop, "orders",_periods_frame("invalid_date"))
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_output":output,"period_a":"2026-09-01~2026-09-02","period_b":"2026-09-03~2026-09-04"}
-    plan=_s1_register(loop,"交付完整审计表和真实范围",[{"kind":"table","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":params}}])
+    declaration=_s1_register(loop,"交付完整审计表和真实范围",[{"kind":"table","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":params}}])
     rid,result=execute(loop,"compare_periods",_periods_args())
     from data_agent.agent.publication.products import collect_products
     products=collect_products(loop.context.analysis_state,loop.session_id)
     _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,products[0],products[1],effects=products[4],product_gaps=products[2])
-    need=loop.context.analysis_state.answer_requirements[0]['necessary_deliveries'][0]
+    need=declaration['deliveries'][0]
     actual=projected[need['id']]
-    binding={'claim_ids':actual['claim_ids']}
-    if actual['gap']:binding['gap']=actual['gap']
-    snapshot=component_snapshot(loop,bindings={need['requirement_id']:binding});host=snapshot.as_dict()
+    snapshot=component_snapshot(loop);host=snapshot.as_dict()
+    assert set(actual['claim_ids']) == declared_product_ids(host)
     rows,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],effects=host['effects'])
     view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,projection=projection,
         completed_detail={'claim':set(),'artifact':set(),'effect':set()})
-    required={cid for req in host["requirements"] for cid in req["claim_ids"]}
+    required=declared_product_ids(host)
     assert required and required.issubset({row[0] for row in view["claims"]})
     original={c["id"]:c for c in host["claims"]}
     for row in view["claims"]:
@@ -639,7 +645,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     assert not required.intersection(cid for d in view["deferred_details"] for cid in d["claim_ids"])
     assert snapshot.as_dict()==host
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0" and receipt["arguments"]==_periods_args()
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids']) and receipt["arguments"]==_periods_args()
     assert result["observation"]["source_rows"]==6 and result["observation"]["valid_date_rows"]==4
     assert result["observation"]["date_excluded_rows"]==2 and result["observation"]["invalid_date"]==result["observation"]["missing_date"]==1
     assert result["completion_gaps"] and result["metrics"]["amount"]["exact_aggregates"]["diff"]==40.
@@ -647,7 +653,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     assert len(claims)==1 and claims[0]["value"]==result["observation" if output=="observation" else "metrics"]
     expected_status="partial" if output=="comparison" else "answered"
     assert bool(claims[0]["target"].get("completion_gap"))==(output=="comparison")
-    loop.auxiliary_llm_client=_NativeProductModel('explicit period audit mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit period audit mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]==expected_status
     if output=="comparison":assert has_record(body,{"前期合计":30.,"后期合计":70.,"差值":40.,"变化率":"133.33%"})
@@ -657,7 +663,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"] and accepted["source_snapshot"]["claims"]==host["claims"]
     assert accepted["requirement_outcomes"][0]["status"]==expected_status
-    _save_native_case_observation(tmp_path,loop,"period-explicit-audit-"+output,plan=plan,receipt=receipt,result=result,host=host,model_view=view,answer=accepted,message=saved)
+    _save_native_case_observation(tmp_path,loop,"period-explicit-audit-"+output,declaration=declaration,receipt=receipt,result=result,host=host,model_view=view,answer=accepted,message=saved)
 
 
 def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
@@ -671,14 +677,14 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     persist_original_data(loop, "orders",_forecast_frame())
     params={"forecast_periods":3,"forecast_date_col":"day","forecast_method":"backtest","forecast_output":"forecast"}
     spec={"kind":"forecast","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":params}}
-    plan=_s1_register(loop,"使用backtest方案交付amount未来三小时点预测及未校准启发带",[spec])
+    declaration=_s1_register(loop,"使用backtest方案交付amount未来三小时点预测及未校准启发带",[spec])
     args=_forecast_args(method="backtest")
     rid,result=execute(loop,"forecast",args)
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
-    _save_native_case_observation(tmp_path,loop,"forecast-backtest-formal",plan=plan,receipt=receipt,
+    _save_native_case_observation(tmp_path,loop,"forecast-backtest-formal",declaration=declaration,receipt=receipt,
         result=result,host=host)
-    assert receipt["plan_sha256"]==plan["plan_sha256"] and receipt["step_id"]=="s1_0"
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["arguments"]["method"]=="backtest"
     assert result["parameters"]["requested_method"]=="backtest"
     assert result["parameters"]["backtest_scheme"]=="ordered_holdout" and result["parameters"]["validation_points"]==3
@@ -688,12 +694,12 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     assert [v["yhat"] for v in result["forecast"]]==[31.,32.,33.]
     assert result["interval"]["method"]=="uncalibrated_residual_heuristic"
     assert result["interval"]["coverage_probability"] is None and result["interval"]["future_uncertainty_validated"] is False
-    assert row["gap"] is None,row
-    claims=[c for c in host["claims"] if c["id"] in row["claim_ids"]]
+    assert not declared_delivery_gaps(loop),row
+    claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==result["forecast"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
-    loop.auxiliary_llm_client=_NativeProductModel('explicit backtest fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit backtest fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["audit_status"]=="reviewed"
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"

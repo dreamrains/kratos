@@ -104,8 +104,14 @@ def strict_loads(raw: str, *, max_bytes: int = MAX_DRAFT_BYTES):
         raise ContractError("invalid_unicode", "协议包含无效 Unicode 文本。") from exc
     if size > max_bytes:
         raise ContractError("protocol_size", "协议不是文本或超过大小上限。")
+    def finite_float(value):
+        import math
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError('nonfinite')
+        return number
     try:
-        return json.loads(raw, object_pairs_hook=_pairs,
+        return json.loads(raw, object_pairs_hook=_pairs, parse_float=finite_float,
                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite")))
     except (ValueError, RecursionError) as exc:
         if isinstance(exc, ContractError):

@@ -612,3 +612,26 @@ def test_rewind_state_transaction_keeps_every_original_on_conflict_or_storage_fa
     assert {path.relative_to(own):path.read_bytes() for path in own.rglob('*') if path.is_file()} == originals
     assert loop.messages == messages and loop.context.analysis_state is before_context
     assert loop._last_jsonl_idx == len(messages)
+
+
+@pytest.mark.parametrize('status', ['running','cancelling','unknown'])
+def test_rewind_never_truncates_an_active_or_unknown_run(tmp_path, monkeypatch, status):
+    from data_agent.web.run_state import RunStates
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    messages = [{'role':'user','content':'保留原请求','request_id':'original'}]
+    history.save_session(messages, 'busy_rewind')
+    runs = RunStates()
+    if status == 'unknown':
+        runs._write('busy_rewind', {'turn_id':'unsettled','status':'unknown'})
+    else:
+        runs.begin('busy_rewind', 'in_flight')
+        if status == 'cancelling':
+            runs.request_stop('busy_rewind','in_flight',lambda:None)
+    own = sessions / 'busy_rewind'
+    originals = {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
+    app = _sessions_app(None)
+    app.config['agent_manager'].runs = runs
+    response = app.test_client().post('/api/sessions/busy_rewind/rewind', json={'round':1})
+    assert response.status_code == 409 and response.json['error'] == 'session_busy'
+    assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()} == originals
+    assert history.load_canonical_history('busy_rewind').messages == messages

@@ -68,8 +68,7 @@ def verified_dispatch_original(loop,receipt):
     import hashlib,json
     from data_agent.config import get_config
     from data_agent.agent.publication.facts import load_execution_binding
-    from data_agent.agent.context import use_agent_context
-    with use_agent_context(loop.context):binding=load_execution_binding(loop.context,receipt)
+    binding=load_execution_binding(loop.context,receipt)
     reference=receipt['execution_binding_ref']
     path=get_config().sessions_resolved/loop.session_id/reference['path']
     raw=path.read_bytes()

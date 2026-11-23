@@ -283,8 +283,8 @@ class AnalysisSessionState:
         """
         from copy import deepcopy
         from data_agent.agent.publication.facts import load_execution_binding
-        from data_agent.agent.publication.contracts import digest, ContractError
-        from data_agent.agent.operation_contracts import BUSINESS_OPERATIONS, operation_spec
+        from data_agent.agent.publication.contracts import digest, encode, ContractError
+        from data_agent.agent.operation_contracts import BUSINESS_OPERATIONS, RECORD_OPERATIONS, operation_spec
 
         kept_sources = {m['request_id'] for m in messages
                         if m.get('role') == 'user' and m.get('request_id')}
@@ -296,10 +296,47 @@ class AnalysisSessionState:
         removed_ids = set(rows) - kept_ids
         unproved = set()
         for receipt in reversed(self.tool_receipts):
-            if receipt.get('request_requirement_id') not in removed_ids or receipt.get('tool_name') not in BUSINESS_OPERATIONS:
+            if receipt.get('request_requirement_id') not in removed_ids or receipt.get('tool_name') not in BUSINESS_OPERATIONS | RECORD_OPERATIONS.keys():
                 continue
             binding = load_execution_binding(self, receipt)
             before = binding.get('operation_binding', {})
+            if receipt['tool_name'] in RECORD_OPERATIONS:
+                projection = before.get('analysis_preimage')
+                field = {'record_data_requirement':'data_requirements',
+                    'record_analysis_spec':'analysis_spec','record_evidence_record':'evidence_records'}[receipt['tool_name']]
+                if projection is None:
+                    # The exact saved record can exit current supply, but its
+                    # old result cannot prove a predecessor. Keep other records.
+                    from types import SimpleNamespace
+                    from data_agent.agent.publication.facts import _load_receipt_result_originals
+                    from data_agent.agent.operation_effects import _operation_effect
+                    context = SimpleNamespace(session_id=self.session_id, analysis_state=self)
+                    _, _, _, raw, dispatch = _load_receipt_result_originals(
+                        session_id=self.session_id, receipt_id=receipt['id'], operation=True, context=context)
+                    result = json.loads(raw)
+                    _operation_effect(context, receipt, result, dispatch)
+                    record_id = result[RECORD_OPERATIONS[receipt['tool_name']][1]]
+                    if field == 'analysis_spec':
+                        if self.analysis_spec and self.analysis_spec.get('id') == record_id:
+                            self.analysis_spec = None
+                    else:
+                        collection = getattr(self, field)
+                        index = next((i for i in reversed(range(len(collection)))
+                                      if collection[i].get('id') == record_id), None)
+                        if index is not None:
+                            del collection[index]
+                    continue
+                if projection['field'] != field:
+                    raise ContractError('rewind_record_origin', '研究记录前像类型与实际方法不一致。')
+                if field == 'analysis_spec':
+                    self.analysis_spec = deepcopy(projection['value'])
+                else:
+                    prefix = getattr(self, field)[:projection['length']]
+                    if digest(encode(prefix)) != projection['prefix_sha256']:
+                        raise ContractError('rewind_record_origin', '研究记录前缀与原事务不一致。')
+                    setattr(self, field, prefix)
+                self.goal, self.stage = projection['goal'], projection['stage']
+                continue
             preimage = before.get('business_preimage')
             if preimage is None:
                 # Old originals prove that a change happened, not its inverse.
@@ -333,6 +370,14 @@ class AnalysisSessionState:
             if row['id'] in unproved or row.get('business_requirement_id') in unproved or any(change.get('source_message_ref') not in kept_sources
                                            for change in row.get('business_changes', ())):
                 row.update(lifecycle_status='retired', retired_by={'reason':'rewind_preimage_unavailable'})
+        from data_agent.session.workspace_metadata import workspace_metadata_datasets
+        metadata_path = _state_path(self.session_id).parent / 'workspace_meta.json'
+        metadata = workspace_metadata_datasets(json.loads(metadata_path.read_bytes())) if metadata_path.exists() else {}
+        for row in self.answer_requirements:
+            if any(any(metadata.get(name, {}).get('data_identity', {}).get(key) != identity.get(key)
+                       for key in ('version_id','fingerprint'))
+                   for name, identity in row.get('source_data_identities', {}).items()):
+                row.update(lifecycle_status='retired', retired_by={'reason':'rewind_source_unavailable'})
         self.tool_receipts = [r for r in self.tool_receipts if r.get('request_requirement_id') not in removed_ids]
         answer_ids = {m['answer_ref']['answer_id'] for m in messages if m.get('answer_ref')}
         self.accepted_answers = [ref for ref in self.accepted_answers if ref['answer_id'] in answer_ids]

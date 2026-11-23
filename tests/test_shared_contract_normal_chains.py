@@ -1024,3 +1024,76 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
     assert any(action['name'] == 'withdraw_current_analysis' for request in reviewer.authorization_requests
                for action in request['proposed_actions'].values())
     assert read_answer(session_id, saved['answer_ref']) == answer
+
+
+def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_path):
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_canonical_history
+    _, cfg = engine
+    first = _Main([('start_analysis',{'datasets':['orders']}),
+                   ('describe_dataset',_COUNT_ARGS)], _COUNT_FILTERS)
+    first_review = _Reviewer(_COUNT_PROMPT, _count_checks(15),
+        ('tool_search','load_data','start_analysis','describe_dataset'))
+    app, manager = _app(first, first_review)
+    sid = 'shared_normal_rewind_resend'
+    with app.test_client() as http:
+        ticket = _upload(http, 'orders-v1.csv')
+        first.tickets = {'orders':ticket}
+        events = _events(http.post('/api/chat', json={
+            'session_id':sid,'message':_COUNT_PROMPT,'uploads':[ticket]}))
+        loop, kept, kept_answer = _answer(http, manager, sid, events)
+        owner = deepcopy(next(r for r in loop.context.analysis_state.answer_requirements
+                              if r['id']==loop.context.analysis_state.active_business_requirement_id))
+        kept_path = cfg.sessions_resolved / sid / kept['answer_ref']['path']
+        kept_bytes = kept_path.read_bytes()
+        continued = '继续原orders业务。'
+        continuation = _Main([('continue_analysis',{'task_id':owner['id']})],
+                              [{'kind':'effect','action':'continue_analysis'}])
+        continue_review = _NativeProductModel('',None,None,{},[], review_original=continued)
+        continue_review.review_originals.add(_COUNT_PROMPT)
+        loop.client, loop.auxiliary_llm_client = continuation, continue_review
+        events = _events(http.post('/api/chat', json={'session_id':sid,'message':continued}))
+        loop, removed, removed_answer = _answer(http, manager, sid, events)
+        assert len(continue_review.authorization_requests)==len(continue_review.audit_requests)==1
+        source = next(m['request_id'] for m in load_canonical_history(sid).messages
+                      if m.get('role')=='user' and m.get('content')==continued)
+        removed_root = next(r['id'] for r in loop.context.analysis_state.answer_requirements
+                            if r.get('source_message_ref')==source)
+        removed_path = cfg.sessions_resolved / sid / removed['answer_ref']['path']
+        removed_bytes = removed_path.read_bytes()
+        event_paths = list((cfg.sessions_resolved / sid / 'confirmations').glob('*.jsonl'))
+        confirmation_originals = {path:path.read_bytes() for path in event_paths}
+        response = http.post(f'/api/sessions/{sid}/rewind', json={'round':2})
+        assert response.status_code==200 and response.json['user_message']==continued, response.json
+        assert http.get(f'/api/sessions/{sid}/run-state').json['status']=='idle'
+        refreshed = http.get(f'/api/sessions/{sid}').json
+        assert [m['answer_ref']['answer_id'] for m in refreshed['messages'] if m.get('answer_ref')]==[kept_answer['answer_id']]
+        cold = load_analysis_state(sid)
+        assert removed_root not in {r['id'] for r in cold.answer_requirements}
+        assert all(r.get('request_requirement_id')!=removed_root for r in cold.tool_receipts)
+        restored = next(r for r in cold.answer_requirements if r['id']==owner['id'])
+        assert restored['source_data_identities']==owner['source_data_identities']
+        assert restored.get('business_scope')==owner.get('business_scope') and not restored.get('continuation_refs')
+        assert [ref['answer_id'] for ref in cold.accepted_answers]==[kept_answer['answer_id']]
+        assert removed['answer_ref']['sha256'] not in cold.workbench_answers
+        assert kept_path.read_bytes()==kept_bytes and removed_path.read_bytes()==removed_bytes
+        assert all(path.read_bytes()==raw for path,raw in confirmation_originals.items())
+        # A distinct original obtains its own front decision and actual result.
+        original = '计算orders的记录数和amount均值，只用当前原表。'
+        main = _Main([('describe_dataset',_COUNT_ARGS)], _COUNT_FILTERS)
+        reviewer = _Reviewer(original, _count_checks(15), ('tool_search','describe_dataset'),
+                             prior_texts=(_COUNT_PROMPT,))
+        loop.client, loop.auxiliary_llm_client = main, reviewer
+        events = _events(http.post('/api/chat', json={'session_id':sid,'message':original}))
+        loop, saved, answer = _answer(http, manager, sid, events)
+        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
+        assert answer['source_snapshot']['requirements'][0]['source_request']==original
+        final = load_analysis_state(sid)
+        assert {ref['answer_id'] for ref in final.accepted_answers}=={kept_answer['answer_id'],answer['answer_id']}
+        assert removed_answer['answer_id'] not in json.dumps(refreshed,ensure_ascii=False)
+    cold_kept = _cold_refresh_export(cfg, sid, kept, kept_answer)
+    cold_new = _cold_refresh_export(cfg, sid, saved, answer)
+    assert all(m.get('answer_id')!=removed_answer['answer_id'] for m in cold_new['refresh']['messages'])
+    assert kept_path.read_bytes()==kept_bytes and removed_path.read_bytes()==removed_bytes
+    _write(tmp_path,'normal-rewind-resend',first=kept_answer,removed=removed_answer,
+        final=answer,cold_kept=cold_kept,cold_new=cold_new,Provider=0)

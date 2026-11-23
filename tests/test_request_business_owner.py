@@ -235,7 +235,7 @@ def test_metadata_lookup_cannot_inherit_a_producer_step_or_deliveries(engine):
     lookup = next(r for r in state.tool_receipts if r['tool_name']=='tool_search')
     assert producer['required_delivery_ids'] and producer['data_identities']
     assert not lookup['required_delivery_ids'] and not lookup['execution_deliveries']
-    assert not lookup['plan_id'] and not lookup['step_id'] and not lookup['data_identities']
+    assert not {'plan_id','step_id','plan_sha256','task_id'}.intersection(lookup) and not lookup['data_identities']
     assert lookup['requirement_ids'] == [state.answer_requirements[0]['id']]
 
 
@@ -1927,6 +1927,7 @@ def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_or
 
 
 def test_rewind_removed_continuation_does_not_block_new_original(engine):
+    import json
     from flask import Flask
     from types import SimpleNamespace
     from data_agent.agent.analysis_state import load_analysis_state
@@ -1944,6 +1945,13 @@ def test_rewind_removed_continuation_does_not_block_new_original(engine):
     receipt_id, result = native_tool_receipt(loop, 'registry', 'continue_analysis', {})
     assert receipt_id and result['status'] == 'continued'
     assert result['business_requirement_id'] == original['id']
+    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt_id)
+    dispatch_path = cfg.sessions_resolved / loop.session_id / receipt['execution_binding_ref']['path']
+    dispatch_bytes = dispatch_path.read_bytes()
+    assert json.loads(dispatch_bytes)['operation_binding']['business_preimage']['requirements']
+    from data_agent.agent.publication.products import collect_products
+    assert all('business_preimage' not in effect['before'] for effect in
+               collect_products(loop.context.analysis_state, loop.session_id)[4])
     history = load_canonical_history(loop.session_id)
     users = [m for m in history.messages if m.get('role') == 'user']
     target = next(i+1 for i,m in enumerate(users) if m['request_id'] == continued['source_message_ref'])
@@ -1960,6 +1968,7 @@ def test_rewind_removed_continuation_does_not_block_new_original(engine):
     assert continued['id'] not in {r['id'] for r in cold.answer_requirements}
     assert receipt_id not in {r['id'] for r in cold.tool_receipts}
     # Both dispatch and source originals survive; only current ownership exits.
+    assert dispatch_path.read_bytes() == dispatch_bytes
     new_original = '计算orders的amount合计。'
     author = AppClient(loop, 'describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = author

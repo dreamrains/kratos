@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 from tests.support.publication_inputs import persist_original_data
 """Original non-M05 capabilities through the actual public native entry.
 
@@ -71,7 +72,9 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(r['status']=='answered' for r in answer['requirement_outcomes']),answer
     receipt=next(r for r in state.tool_receipts if r['tool_name']==tool)
-    assert receipt['step_id'] and receipt['required_delivery_ids']
+    dispatch,_ = verified_dispatch_original(loop,receipt)
+    assert dispatch['request_requirement_id'] in dispatch['requirement_ids'] and receipt['required_delivery_ids']
+    assert not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt)
     assert 'record_analysis_plan' not in model.calls
     if tool=='create_chart':
         from data_agent.tools.registry import registry

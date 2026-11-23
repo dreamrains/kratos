@@ -14,12 +14,17 @@ from types import UnionType
 
 
 @lru_cache(maxsize=1)
-def _strict_integer_validator_class():
+def _executable_argument_validator_class():
     """Reuse only the schema-independent validator type, never tool validity."""
     from jsonschema import Draft7Validator, validators
 
-    return validators.extend(Draft7Validator, type_checker=
-        Draft7Validator.TYPE_CHECKER.redefine('integer', lambda checker, value: type(value) is int))
+    import math
+    checker = Draft7Validator.TYPE_CHECKER
+    checker = checker.redefine('integer', lambda checker, value: type(value) is int)
+    checker = checker.redefine('number', lambda checker, value:
+        Draft7Validator.TYPE_CHECKER.is_type(value, 'number')
+        and (not isinstance(value, float) or math.isfinite(value)))
+    return validators.extend(Draft7Validator, type_checker=checker)
 
 
 # === ToolResult: structured return value ===
@@ -459,7 +464,7 @@ class ToolDefinition:
         errors = []
         # Executable integer arguments must match the Python callable contract.
         # JSON Schema otherwise accepts 1.0, which reaches tools as a float.
-        validator = _strict_integer_validator_class()
+        validator = _executable_argument_validator_class()
         for error in validator(schema).iter_errors(params):
             if error.validator == 'additionalProperties' and isinstance(error.instance, dict):
                 unknown = sorted(k for k in error.instance if k not in error.schema.get('properties', {})

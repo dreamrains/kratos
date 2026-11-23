@@ -28,6 +28,11 @@ class RawTransport:
         self.calls.append({'purpose':purpose,'stream': bool(kwargs.get('stream')), 'num_retries': kwargs['num_retries'],
                            'tools': [c.name for c in response.tool_calls]})
         raw_calls = [NS(id=c.id, function=NS(name=c.name, arguments=json.dumps(c.arguments, ensure_ascii=False))) for c in response.tool_calls]
+        if self.fault == 'nonfinite_arguments':
+            for call in raw_calls:
+                if call.function.name == 'distribution_analysis':
+                    self.fault_emitted = True
+                    call.function.arguments = '{"name":"原始金额","columns":"amount","source_unit_columns":{"amount":1e309}}'
         if not kwargs.get('stream'):
             return NS(choices=[NS(message=NS(content=response.text, tool_calls=raw_calls), finish_reason='stop')])
 
@@ -53,7 +58,7 @@ class RawTransport:
         return chunks()
 
 
-@pytest.mark.parametrize('fault', ['malformed_arguments', 'missing_terminal', 'none'])
+@pytest.mark.parametrize('fault', ['malformed_arguments', 'nonfinite_arguments', 'missing_terminal', 'none'])
 def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path, fault):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
@@ -122,7 +127,7 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
             errors=[m['execution_error'] for m in saved['messages'] if m.get('execution_error')]
             assert len(errors)==1
             detail=str(errors[0])
-            assert ('invalid_json' in detail) if fault=='malformed_arguments' else ('finish_reason' in detail)
+            assert ('invalid_json' in detail) if fault in {'malformed_arguments','nonfinite_arguments'} else ('finish_reason' in detail)
         else:
             answer = read_answer(sid, answers[-1]['answer_ref'])
             body = ''.join(d['text'] for e, d in events if e == 'text_delta')

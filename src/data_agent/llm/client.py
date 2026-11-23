@@ -260,6 +260,18 @@ def _usage_fields(usage):
             "reasoning_tokens":reasoning}
 
 
+def _parse_tool_arguments(raw: str):
+    """Keep malformed/non-JSON numeric proposals as raw input for correction."""
+    try:
+        parsed = json.loads(raw) if raw else {}
+        # JSON's numeric values must remain finite after Python decoding, too
+        # (for example 1e309). Never pass infinity to the immutable frame codec.
+        json.dumps(parsed, allow_nan=False)
+    except ValueError:
+        return {'raw':raw}
+    return parsed
+
+
 def _parse_response(resp: Any) -> Response:
     """将 LiteLLM 响应转换为统一的 Response 对象。"""
     choice = resp.choices[0]
@@ -274,10 +286,7 @@ def _parse_response(resp: Any) -> Response:
             original_args = args if isinstance(args, str) else None
             if isinstance(args, str):
                 args = _sanitize(args)
-                try:
-                    args = json.loads(args)
-                except json.JSONDecodeError:
-                    args = {"raw": args}
+                args = _parse_tool_arguments(args)
             tool_calls.append(ToolCall(id=tc.id, name=tc.function.name, arguments=args, raw_arguments=original_args))
 
     usage = getattr(resp, "usage", None)
@@ -627,10 +636,7 @@ class LLMClient:
         for index in sorted(tc_accum):
             entry = tc_accum[index]
             raw = _sanitize(entry["arguments"])
-            try:
-                arguments = json.loads(raw) if raw else {}
-            except json.JSONDecodeError:
-                arguments = {"raw": raw}
+            arguments = _parse_tool_arguments(raw)
             calls.append(ToolCall(entry["id"], entry["name"], arguments, raw_arguments=entry['arguments']))
         if finish_reason is None:
             raise RuntimeError("Provider stream ended without finish_reason")

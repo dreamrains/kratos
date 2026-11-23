@@ -196,7 +196,7 @@ def rewind_session(session_id: str):
         locks.enter_context(_session_lock(get_config().sessions_resolved, session_id))
         locks.enter_context(_history_lock)
         try:
-            return _rewind_idle_session(session_id, round_num, loop)
+            return _rewind_idle_session(session_id, round_num, loop, runs=runs)
         except CanonicalHistoryConflict:
             return jsonify({'error':'canonical_history_conflict',
                 'message':'回退期间会话已有新消息，已保留最新历史。'}), 409
@@ -206,7 +206,7 @@ def rewind_session(session_id: str):
                 'message':'回退未完成，已保留回退前的历史与业务状态。'}), 409
 
 
-def _rewind_idle_session(session_id, round_num, loop):
+def _rewind_idle_session(session_id, round_num, loop, *, runs=None):
     from datetime import datetime
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.public_messages import _expanded_public_history
@@ -225,6 +225,7 @@ def _rewind_idle_session(session_id, round_num, loop):
     state = load_analysis_state(session_id)
     from copy import deepcopy
     previous = deepcopy(state.to_dict())
+    previous_run = runs.snapshot(session_id) if runs is not None else {}
     state.rewind_requests(truncated, messages)
     ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     path = _session_dir(session_id) / 'rewind_snapshots' / f'rewind_{ts}.json'
@@ -238,9 +239,10 @@ def _rewind_idle_session(session_id, round_num, loop):
         with rollback_atomic_writes():
             write_text_atomic(path, json.dumps({'messages':snapshot.messages, 'analysis_state':previous,
                 'history_revision':snapshot.revision, 'history_sha256':snapshot.sha256,
-                'rewound_at':ts}, ensure_ascii=False, indent=2))
+                'run_state':previous_run, 'rewound_at':ts}, ensure_ascii=False, indent=2))
             save_session(truncated, session_id, merge_protect=False,
-                expected_history_revision=snapshot.revision, expected_history_sha256=snapshot.sha256)
+                expected_history_revision=snapshot.revision, expected_history_sha256=snapshot.sha256,
+                index_evidence=False)
             state.save(archive_current=True)
             written = load_canonical_history(session_id)
             from data_agent.session.history import _history_sha256
@@ -249,6 +251,9 @@ def _rewind_idle_session(session_id, round_num, loop):
             cold = load_analysis_state(session_id)
             if cold.to_dict() != state.to_dict():
                 raise OSError('Rewound business state differs after cold readback')
+            if runs is not None and previous_run:
+                runs._write(session_id, {'turn_id':'', 'status':'idle', 'reason':'history_rewound',
+                    'history_revision':written.revision})
             if loop is not None:
                 loop.context.analysis_state = state
                 loop.messages = written.messages
@@ -273,6 +278,8 @@ def _rewind_idle_session(session_id, round_num, loop):
             if scope_before is not None and callable(getattr(loop, '_AgentLoop__context_operation', None)):
                 loop._AgentLoop__context_operation('bind_dispatch', scope_before)
         raise
+    from data_agent.session.history import _try_index_session_evidence
+    _try_index_session_evidence(session_id)
     return jsonify({'message':f'Rewound to before round {round_num}, removed {removed} messages',
         'removed':removed, 'round':round_num, 'user_message':target if isinstance(target,str) else '',
         'history_revision':written.revision})
