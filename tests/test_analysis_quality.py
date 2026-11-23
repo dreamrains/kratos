@@ -1,6 +1,6 @@
 """分析结果质量评估测试。
 
-使用真实数据评估分析流程的关键质量维度：
+真实原件的独立计算判据及当前生产者／注解／公开合同组件；不代整链验收：
 1. 计算方式透明度：指标计算方法是否可复现
 2. 置信度声明：是否有适当的置信度和局限性标注
 3. 统计显著性：差异声明是否有统计支撑
@@ -15,30 +15,35 @@ from __future__ import annotations
 from tests.test_trusted_publication_semantics import engine
 
 import json
-import os
-import sys
-import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from tests.support.publication_inputs import load_original_input,persist_original_data,read_original_frame
+from tests.support.publication_runtime import native_operation_request,native_method_call,native_tool_receipt
+
+
+def _research_record(loop,payload,*,producer,arguments):
+    persist_original_data(loop,'main',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10]*12}))
+    native_operation_request(loop,'实际对main执行 '+producer+' '+json.dumps(arguments,ensure_ascii=False)+'，再保存研究备注；自报数值、置信度和方法名不授事实或因果权威。',
+        [producer,'record_evidence_record'])
+    receipt,actual=native_tool_receipt(loop,'registry',producer,arguments)
+    assert receipt,actual
+    result=json.loads(native_method_call(loop,'record_evidence_record',json.dumps(payload)))
+    return receipt,actual,result
+
+
 from tests.support.real_data_manifest import (
-    REFERENCE_DATA_AVAILABLE,
     REFERENCE_DATA_DIR,
     reference_data_path,
 )
 
-if sys.platform == "win32":
-    os.system("")
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
 TEST_DATA_DIR = REFERENCE_DATA_DIR
-HAS_REAL_DATA = REFERENCE_DATA_AVAILABLE
 
 CARD_PAYMENT = reference_data_path("savings_card_user_payments")
 VOUCHER_DETAIL = reference_data_path("savings_card_vouchers")
@@ -48,47 +53,32 @@ CARD_ORDER = reference_data_path("savings_card_orders")
 
 @pytest.fixture
 def analysis_env(tmp_path):
-    """创建分析测试环境。"""
+    """Owned host data for independent oracles; model tools use the same Loop."""
     from data_agent import config
     from data_agent.config import AgentConfig
     from data_agent.session.workspace import Workspace
-    from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-
-    old_cfg = config._config
-    config._config = AgentConfig(
-        PROJECT_DIR=tmp_path / "project",
-        SESSIONS_DIR=tmp_path / "sessions",
-    )
-
-    ctx = AgentContext(session_id="quality_test", workspace=Workspace())
-    token = set_current_context(ctx)
-    yield ctx, tmp_path
-
-    reset_current_context(token)
-    config._config = old_cfg
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.context import use_agent_context
+    from data_agent.tools import discover_tools
+    old=config._config
+    config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+    try:
+        discover_tools();store=Workspace();loop=AgentLoop(client=object(),session_id='quality_test')
+        loop.context.workspace=store
+        with use_agent_context(loop.context):yield loop,store,tmp_path
+    finally:config._config=old
 
 
-def _load_real_or_skip():
-    """加载真实数据或跳过测试。"""
-    if not HAS_REAL_DATA:
-        pytest.skip("真实数据文件不存在")
-
-    from data_agent.tools.data_io import load_data
-    from data_agent.session.workspace import workspace
-
-    datasets = {
-        "购卡用户付费数据": str(CARD_PAYMENT),
-        "代金券明细订单": str(VOUCHER_DETAIL),
-        "购卡前后订单": str(BEFORE_AFTER),
-        "省钱卡订单": str(CARD_ORDER),
-    }
-
-    for name, path in datasets.items():
-        result = load_data(path, name=name)
-        if "Error" in result:
-            pytest.skip(f"加载数据失败: {name}")
-
-    return workspace
+def _load_real_or_skip(loop,store):
+    """Actual file preparation, not an assertion of complete agent analysis."""
+    datasets={'购卡用户付费数据':CARD_PAYMENT,'代金券明细订单':VOUCHER_DETAIL,
+        '购卡前后订单':BEFORE_AFTER,'省钱卡订单':CARD_ORDER}
+    missing=[path.name for path in datasets.values() if not path.is_file()]
+    if missing:pytest.skip('缺必要原件：'+', '.join(missing)+'；不计通过')
+    for name,path in datasets.items():
+        receipt,result=load_original_input(loop,path,name)
+        assert receipt and result['status']=='loaded',result
+    return store
 
 
 # ============================================================
@@ -100,8 +90,8 @@ class TestCalculationTransparency:
 
     def test_period_comparison_calculations(self, analysis_env):
         """购卡前后对比的计算方法应可复现。"""
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         # 获取购卡前后数据
         df = ws.get("购卡前后订单")
@@ -151,8 +141,8 @@ class TestCalculationTransparency:
 
     def test_savings_card_revenue_calculation(self, analysis_env):
         """省钱卡收益计算方法验证。"""
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         card_orders = ws.get("省钱卡订单")
         assert card_orders is not None
@@ -188,8 +178,8 @@ class TestCalculationTransparency:
 
     def test_voucher_subsidy_calculation(self, analysis_env):
         """代金券补贴成本计算验证。"""
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         vouchers = ws.get("代金券明细订单")
         assert vouchers is not None
@@ -235,8 +225,8 @@ class TestStatisticalRigor:
         - 是否有季节性因素
         - 自然衰减趋势
         """
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         before_after = ws.get("购卡前后订单")
         assert before_after is not None
@@ -280,8 +270,8 @@ class TestStatisticalRigor:
 
     def test_ab_test_for_payment_change(self, analysis_env):
         """购卡前后付费变化应有统计检验。"""
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         before_after = ws.get("购卡前后订单")
         assert before_after is not None
@@ -320,8 +310,8 @@ class TestStatisticalRigor:
 
         旧报告基于63个用户得出结论，需要验证这个样本量是否足够。
         """
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         card_orders = ws.get("省钱卡订单")
         assert card_orders is not None
@@ -365,8 +355,8 @@ class TestAnalysisCompleteness:
 
     def test_all_9_metrics_calculable(self, analysis_env):
         """验证所有9个指标的计算数据是否就绪。"""
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         before_after = ws.get("购卡前后订单")
         card_orders = ws.get("省钱卡订单")
@@ -441,8 +431,8 @@ class TestContinuousPaymentAnalysis:
 
     def test_consecutive_payment_days(self, analysis_env):
         """计算连续付费天数，验证旧报告的结论。"""
-        ctx, tmp_path = analysis_env
-        ws = _load_real_or_skip()
+        loop,store,tmp_path = analysis_env
+        ws = _load_real_or_skip(loop,store)
 
         before_after = ws.get("购卡前后订单")
         type_col = [c for c in before_after.columns if "用户类型" in c][0]
@@ -510,54 +500,34 @@ class TestContinuousPaymentAnalysis:
 class TestCausalInferenceAwareness:
     """测试系统是否在相关分析中标注因果局限。"""
 
-    def test_evidence_record_causal_limitation(self, analysis_env):
-        """证据记录应自动标注因果局限性。"""
-        ctx, tmp_path = analysis_env
-        from data_agent.tools.analysis_flow import record_evidence_record
-
-        # 模拟一个因果声明
-        evidence = json.dumps({
-            "claim": "省钱卡使付费增加了35%",
-            "dataset": "main",
-            "method": "before_after_comparison",
-            "tool_calls": ["transform_data"],
-            "result_summary": "购卡后35%用户付费增加",
-            "limitations": ["无对照组"],
-            "confidence": "high",
-        })
-
-        result = record_evidence_record(evidence)
-        parsed = json.loads(result)
-
-        # "省钱卡使付费增加" 是因果声明
-        # "无对照组" 的 before_after_comparison 应限制置信度
-        # 系统应在某处标注这是描述性而非因果性
-        result_text = json.dumps(parsed, ensure_ascii=False).lower()
-        causal_aware = any(kw in result_text for kw in [
-            "causal", "因果", "descriptive", "描述", "correlation", "相关",
-            "calibration", "校准",
-        ])
-
-        # 即使没有自动标注，至少不应崩溃
-        assert "error" not in result_text or "saved" in result_text, \
-            "因果声明+高置信度+无对照组应被处理"
+    def test_evidence_record_causal_limitation(self,analysis_env):
+        loop,store,_=analysis_env
+        payload={'claim': '省钱卡使付费增加了35%', 'dataset': 'main', 'method': 'before_after_comparison', 'tool_calls': ['transform_data'], 'result_summary': '购卡后35%用户付费增加', 'limitations': ['无对照组'], 'confidence': 'high'}
+        receipt,actual,result=_research_record(loop,payload,producer='transform_data',arguments={'name':'main','operation':'select','columns':['amount'],'save_as':'selected'})
+        assert result['type']=='evidence_record' and result['evidence_id']
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
+        assert saved['limitations']==payload['limitations'] and saved['confidence']==payload['confidence']
+        assert saved['tool_receipt_ids']==[receipt] and not saved.get('auto_generated_limitations')
+        assert saved['statistical_inference'] is False
+        assert not loop.context.analysis_state.accepted_answers
 
     def test_optional_analysis_material_keeps_original_limitations(self,analysis_env):
         """Optional method material retains limitations without fact authority."""
-        from data_agent.tools.analysis_flow import record_analysis_spec
-        ctx,_=analysis_env
+        loop,store,_=analysis_env
         original_limits=['无对照组，不能建立因果关系','63个用户样本量有限']
         evidence=['收益','复购率','付费频次','局限性']
         spec=dict(goal='省钱卡效果分析',question_type='evaluation',metrics=['收益','复购率','付费频次'],
             dimensions=['时间','用户类型'],assumptions=['比较窗口为购卡前后30天'],required_data=['购卡前后订单'],
             method_plan=[dict(step='计算省钱卡效果指标并说明统计与因果限制',expected_output='带有局限性说明的省钱卡效果证据',evidence_requirements=evidence)],
             limitations=original_limits)
-        saved=json.loads(record_analysis_spec(json.dumps(spec,ensure_ascii=False)))
+        native_operation_request(loop,'仅保存下面省钱卡方法材料与原局限性，不执行数据计算或创建任务。',['record_analysis_spec'])
+        saved=json.loads(native_method_call(loop,'record_analysis_spec',json.dumps(spec,ensure_ascii=False)))
         assert saved.get('saved'),saved
-        state=ctx.analysis_state
+        state=loop.context.analysis_state
         assert state.analysis_spec['limitations']==original_limits
         assert state.analysis_spec['method_plan'][0]['evidence_requirements']==evidence
-        assert not state.tool_receipts and not state.evidence_records
+        assert [r['tool_name'] for r in state.tool_receipts]==['record_analysis_spec'] and not state.evidence_records
         assert not hasattr(state,'analysis_plan')
 
 
@@ -569,10 +539,10 @@ class TestUserRequirementsInAnalysis:
     """验证用户的具体质量要求在整个分析流程中被保留。"""
 
     def test_requirements_not_lost_in_compact(self, analysis_env):
-        """用户要求在 compact 后应被保留。"""
+        """单轮不伪造可压缩；原质量要求及工具配对完整保留。"""
         from data_agent.agent.compact import compact_history, CompactState, estimate_tokens
 
-        ctx, tmp_path = analysis_env
+        loop,store,tmp_path = analysis_env
 
         # 模拟包含用户要求的消息历史
         messages = [
@@ -612,14 +582,12 @@ class TestUserRequirementsInAnalysis:
             token_threshold=0,  # 强制压缩
         )
 
-        # 压缩后的第一条消息（摘要）应包含用户要求
-        if compacted and compacted[0].get("role") == "user":
-            summary_content = compacted[0]["content"]
-            # 检查摘要 prompt 是否要求保留用户要求
-            assert "用户对输出格式" in summary_content or \
-                   "质量" in summary_content or \
-                   "要求" in summary_content or \
-                   "计算方式" in summary_content
+        # A single original turn has no complete prior-turn boundary. Keep it
+        # verbatim; real multi-turn compaction and full-original replay have
+        # separate existing pipeline/optimization witnesses.
+        assert compacted==messages and not state.has_compacted
+        mock_client.chat.assert_not_called()
+        assert compacted[0]['content']=='请详细说明关键指标、结论的计算方式方法与流程，以便我验证与对其他人说明'
 
 
 # ============================================================
@@ -630,42 +598,21 @@ class TestStatisticalTestRecommendation:
     """测试 compare_periods 的统计检验推荐。"""
 
     @pytest.fixture
-    def compare_env(self, tmp_path):
-        from data_agent import config
-        from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        ctx = AgentContext(session_id="compare_test", workspace=Workspace())
-        token = set_current_context(ctx)
-
-        # Load data with before/after structure
-        from data_agent.session.workspace import workspace
-        dates_a = pd.date_range("2026-03-01", periods=30)
-        dates_b = pd.date_range("2026-04-01", periods=30)
-        df = pd.DataFrame({
-            "日期": list(dates_a) + list(dates_b),
-            "金额": list(np.random.uniform(50, 100, 30)) + list(np.random.uniform(30, 70, 30)),
-            "period": ["A"] * 30 + ["B"] * 30,
-        })
-        workspace.add("test_compare", df)
-
-        yield ctx, tmp_path
-
-        reset_current_context(token)
-        config._config = old_cfg
+    def compare_env(self,analysis_env):
+        loop,store,tmp_path=analysis_env
+        dates_a=pd.date_range('2026-03-01',periods=30);dates_b=pd.date_range('2026-04-01',periods=30)
+        df=pd.DataFrame({'日期':list(dates_a)+list(dates_b),
+            '金额':list(np.random.uniform(50,100,30))+list(np.random.uniform(30,70,30)),
+            'period':['A']*30+['B']*30})
+        persist_original_data(loop,'test_compare',df)
+        return loop,store,tmp_path
 
     def test_compare_periods_includes_recommendation(self, compare_env):
         """compare_periods 结果应包含 statistical_test_recommendation。"""
-        from data_agent.tools.eda import compare_periods
+        loop,store,_=compare_env
 
-        result = compare_periods(
+        native_operation_request(loop,'比较test_compare两期2026-03-01至30日和2026-04-01至30日金额原合计，保统计检验建议但不自动执行。',['compare_periods'])
+        result = native_method_call(loop,'compare_periods',
             name="test_compare",
             date_col="日期",
             metrics="金额",
@@ -689,14 +636,16 @@ class TestStatisticalTestRecommendation:
         from data_agent.tools.registry import registry
 
         discover_tools()
-        result = registry.execute("compare_periods", {
+        loop,_,_=compare_env
+        native_operation_request(loop,'比较test_compare的2026-03-01至30日和2026-04-01至30日金额；只执行比较，不执行建议检验。',['compare_periods'])
+        receipt,result = native_tool_receipt(loop,'registry',"compare_periods", {
             "name": "test_compare",
             "date_col": "日期",
             "metrics": "金额",
             "period_a": "2026-03-01~2026-03-30",
             "period_b": "2026-04-01~2026-04-30",
-        })
-
+        },result_kind='tool')
+        assert receipt,result
         parsed = json.loads(result.summary)
         assert "error" not in parsed
         assert "metrics" in parsed
@@ -704,17 +653,17 @@ class TestStatisticalTestRecommendation:
 
     def test_compare_periods_includes_timestamped_events_on_the_end_date(self, compare_env):
         """Calendar periods include the full stated end day, not just midnight."""
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.eda import compare_periods
+        loop,store,_=compare_env
 
-        workspace.add("inclusive_period_end", pd.DataFrame({
+        persist_original_data(loop, "inclusive_period_end", pd.DataFrame({
             "日期": pd.to_datetime([
                 "2026-03-01 09:00:00", "2026-03-02 23:59:59",
                 "2026-03-03 08:00:00", "2026-03-04 23:59:59",
             ]),
             "金额": [10, 45, 20, 30],
         }))
-        parsed = json.loads(compare_periods(
+        native_operation_request(loop,'比较inclusive_period_end的2026-03-01至02日和2026-03-03至04日金额，包含结束日全天。',['compare_periods'])
+        parsed = json.loads(native_method_call(loop,'compare_periods',
             name="inclusive_period_end",
             date_col="日期",
             metrics="金额",
@@ -727,194 +676,82 @@ class TestStatisticalTestRecommendation:
         assert parsed["metrics"]["金额"]["period_a"] == 55.0
         assert parsed["metrics"]["金额"]["period_b"] == 50.0
 
-    def test_compare_periods_no_recommendation_when_no_diff(self, tmp_path):
-        """两组数据无差异时不应推荐统计检验。"""
-        from data_agent import config
-        from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-        from data_agent.session.workspace import workspace
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        ctx = AgentContext(session_id="no_diff_test", workspace=Workspace())
-        token = set_current_context(ctx)
-
-        try:
-            # 两组完全相同
-            dates_a = pd.date_range("2026-03-01", periods=10)
-            dates_b = pd.date_range("2026-04-01", periods=10)
-            same_val = [100.0] * 10
-            df = pd.DataFrame({
-                "日期": list(dates_a) + list(dates_b),
-                "金额": same_val + same_val,
-            })
-            workspace.add("no_diff", df)
-
-            from data_agent.tools.eda import compare_periods
-            result = compare_periods(
-                name="no_diff",
-                date_col="日期",
-                metrics="金额",
-                period_a="2026-03-01~2026-03-10",
-                period_b="2026-04-01~2026-04-10",
-            )
-
-            parsed = json.loads(result)
-            # change_pct 应为 0 或 None，不应推荐检验
-            metrics = parsed.get("metrics", {})
-            amt_data = metrics.get("金额", {})
-            if amt_data.get("change_pct") == 0:
-                assert "statistical_test_recommendation" not in parsed or \
-                       parsed.get("statistical_test_recommendation") is None
-        finally:
-            reset_current_context(token)
-            config._config = old_cfg
+    def test_compare_periods_no_recommendation_when_no_diff(self,analysis_env):
+        """Both original 10-day windows equal1000; no extra test is required."""
+        loop,store,_=analysis_env
+        df=pd.DataFrame({'日期':list(pd.date_range('2026-03-01',periods=10))+list(pd.date_range('2026-04-01',periods=10)),
+            '金额':[100.]*20})
+        persist_original_data(loop,'no_diff',df)
+        native_operation_request(loop,'比较no_diff的两个指定10天窗口原合计，相同结果不追加统计检验义务。',['compare_periods'])
+        parsed=json.loads(native_method_call(loop,'compare_periods',name='no_diff',date_col='日期',metrics='金额',
+            period_a='2026-03-01~2026-03-10',period_b='2026-04-01~2026-04-10'))
+        assert parsed['period_a']['rows']==parsed['period_b']['rows']==10
+        assert parsed['metrics']['金额']['exact_aggregates']=={'period_a':1000.,'period_b':1000.,'diff':0.}
+        assert parsed['metrics']['金额']['change_pct']==0
+        assert parsed.get('statistical_test_recommendation') is None
+        pd.testing.assert_frame_equal(store.get('no_diff'),df)
 
 
 class TestAutoGeneratedLimitations:
-    """测试 evidence record 的局限性自动生成。"""
+    """原研究局限性保注解；实际回执不按固定阈值自动判因果或小样本。"""
 
-    def test_before_after_generates_no_control_limitation(self, tmp_path):
-        """前后对比方法应自动生成'无对照组'局限性。"""
-        from data_agent import config
-        from data_agent.config import AgentConfig
+    def test_before_after_generates_no_control_limitation(self,analysis_env):
+        loop,store,_=analysis_env
+        payload={'claim': '购卡后付费下降30%', 'dataset': 'main', 'method': 'compare_periods before_after', 'tool_calls': ['compare_periods'], 'result_summary': '购卡后ARPU下降31.8%', 'limitations': ['仅对比30天'], 'confidence': 'medium', 'sample_size': 63}
+        receipt,actual,result=_research_record(loop,payload,producer='compare_periods',arguments={'name':'main','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})
+        assert result['type']=='evidence_record' and result['evidence_id']
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
+        assert saved['limitations']==payload['limitations'] and saved['confidence']==payload['confidence']
+        assert saved['tool_receipt_ids']==[receipt] and not saved.get('auto_generated_limitations')
+        assert saved['statistical_inference'] is False
+        assert not loop.context.analysis_state.accepted_answers
+        assert saved['reported_statistical_details']['sample_size']==payload['sample_size']
+        assert saved['sample_size']==12
 
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
+    def test_small_sample_generates_limitation(self,analysis_env):
+        loop,store,_=analysis_env
+        payload={'claim': '两个版本的用户留存差异显著', 'dataset': 'main', 'method': 'descriptive_stats', 'tool_calls': ['transform_data'], 'result_summary': '7/63用户复购', 'limitations': ['数据周期短'], 'confidence': 'medium', 'sample_size': 15}
+        receipt,actual,result=_research_record(loop,payload,producer='transform_data',arguments={'name':'main','operation':'select','columns':['amount'],'save_as':'selected'})
+        assert result['type']=='evidence_record' and result['evidence_id']
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
+        assert saved['limitations']==payload['limitations'] and saved['confidence']==payload['confidence']
+        assert saved['tool_receipt_ids']==[receipt] and not saved.get('auto_generated_limitations')
+        assert saved['statistical_inference'] is False
+        assert not loop.context.analysis_state.accepted_answers
+        assert saved['reported_statistical_details']['sample_size']==payload['sample_size']
+        assert saved['sample_size']==12
 
-        try:
-            from data_agent.tools.analysis_flow import record_evidence_record
+    def test_small_sample_descriptive_total_not_flagged(self,analysis_env):
+        loop,store,_=analysis_env
+        payload={'claim': '当前 12 条订单记录合计 120。', 'dataset': 'main', 'method': 'descriptive_sum', 'tool_calls': ['transform_data'], 'result_summary': 'sum(amount)=120 over 12 rows', 'limitations': [], 'confidence': 'medium', 'sample_size': 12}
+        receipt,actual,result=_research_record(loop,payload,producer='transform_data',arguments={'name':'main','operation':'select','columns':['amount'],'save_as':'selected'})
+        assert result['type']=='evidence_record' and result['evidence_id']
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
+        assert saved['limitations']==payload['limitations'] and saved['confidence']==payload['confidence']
+        assert saved['tool_receipt_ids']==[receipt] and not saved.get('auto_generated_limitations')
+        assert saved['statistical_inference'] is False
+        assert not loop.context.analysis_state.accepted_answers
+        assert saved['reported_statistical_details']['sample_size']==payload['sample_size']
+        assert saved['sample_size']==12
 
-            evidence = json.dumps({
-                "claim": "购卡后付费下降30%",
-                "dataset": "main",
-                "method": "compare_periods before_after",
-                "tool_calls": ["compare_periods"],
-                "result_summary": "购卡后ARPU下降31.8%",
-                "limitations": ["仅对比30天"],
-                "confidence": "medium",
-                "sample_size": 63,
-            })
-
-            result = record_evidence_record(evidence)
-            parsed = json.loads(result)
-
-            # 应自动生成"无对照组"局限性
-            auto_lim = parsed.get("auto_generated_limitations", [])
-            has_control_warning = any("对照" in l for l in auto_lim)
-            assert not has_control_warning and auto_lim==[]  # Method prose is annotation, never limitation authority.
-        finally:
-            config._config = old_cfg
-
-    def test_small_sample_generates_limitation(self, tmp_path):
-        """小样本局限性只作用于推断类主张；记录内描述性结果不再触发（P3/C01 契约更新）。"""
-        from data_agent import config
-        from data_agent.config import AgentConfig
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        try:
-            from data_agent.tools.analysis_flow import record_evidence_record
-
-            evidence = json.dumps({
-                "claim": "两个版本的用户留存差异显著",
-                "dataset": "main",
-                "method": "descriptive_stats",
-                "tool_calls": ["transform_data"],
-                "result_summary": "7/63用户复购",
-                "limitations": ["数据周期短"],
-                "confidence": "medium",
-                "sample_size": 15,
-            })
-
-            result = record_evidence_record(evidence)
-            parsed = json.loads(result)
-
-            auto_lim = parsed.get("auto_generated_limitations", [])
-            has_sample_warning = any("样本" in l for l in auto_lim)
-            assert not has_sample_warning and auto_lim==[]  # Sample thresholds cannot infer the claim meaning.
-        finally:
-            config._config = old_cfg
-
-    def test_small_sample_descriptive_total_not_flagged(self, tmp_path):
-        """记录内精确描述性加总不因 n<30 触发样本量局限（P3/C01）。"""
-        from data_agent import config
-        from data_agent.config import AgentConfig
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        try:
-            from data_agent.tools.analysis_flow import record_evidence_record
-
-            evidence = json.dumps({
-                "claim": "当前 12 条订单记录合计 120。",
-                "dataset": "main",
-                "method": "descriptive_sum",
-                "tool_calls": ["transform_data"],
-                "result_summary": "sum(amount)=120 over 12 rows",
-                "limitations": [],
-                "confidence": "medium",
-                "sample_size": 12,
-            })
-
-            result = record_evidence_record(evidence)
-            parsed = json.loads(result)
-
-            auto_lim = parsed.get("auto_generated_limitations", [])
-            assert not any("样本" in l for l in auto_lim), f"描述性加总不应触发样本量局限，实际: {auto_lim}"
-        finally:
-            config._config = old_cfg
-
-    def test_no_duplicate_limitations(self, tmp_path):
-        """已有类似局限性时不应重复生成。"""
-        from data_agent import config
-        from data_agent.config import AgentConfig
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        try:
-            from data_agent.tools.analysis_flow import record_evidence_record
-
-            evidence = json.dumps({
-                "claim": "测试",
-                "dataset": "main",
-                "method": "compare_periods",
-                "tool_calls": [],
-                "result_summary": "测试",
-                "limitations": ["无对照组，不能建立因果关系"],
-                "confidence": "medium",
-                "sample_size": 50,
-            })
-
-            result = record_evidence_record(evidence)
-            parsed = json.loads(result)
-
-            auto_lim = parsed.get("auto_generated_limitations", [])
-            # 不应重复生成"无对照组"
-            control_count = sum(1 for l in auto_lim if "对照" in l)
-            assert control_count == 0, f"已有对照组局限性时不应重复生成: {auto_lim}"
-        finally:
-            config._config = old_cfg
+    def test_no_duplicate_limitations(self,analysis_env):
+        loop,store,_=analysis_env
+        payload={'claim': '测试', 'dataset': 'main', 'method': 'compare_periods', 'tool_calls': [], 'result_summary': '测试', 'limitations': ['无对照组，不能建立因果关系'], 'confidence': 'medium', 'sample_size': 50}
+        receipt,actual,result=_research_record(loop,payload,producer='transform_data',arguments={'name':'main','operation':'select','columns':['amount'],'save_as':'selected'})
+        assert result['error_type']=='missing_tool_receipt' and not loop.context.analysis_state.evidence_records
+        result=json.loads(native_method_call(loop,'record_evidence_record',json.dumps({**payload,'tool_calls':['transform_data']})))
+        assert result['type']=='evidence_record' and result['evidence_id']
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
+        assert saved['limitations']==payload['limitations'] and saved['confidence']==payload['confidence']
+        assert saved['tool_receipt_ids']==[receipt] and not saved.get('auto_generated_limitations')
+        assert saved['statistical_inference'] is False
+        assert not loop.context.analysis_state.accepted_answers
+        assert saved['reported_statistical_details']['sample_size']==payload['sample_size']
+        assert saved['sample_size']==12
 
 
 class TestPromptConfidenceRules:
@@ -929,7 +766,7 @@ class TestPromptConfidenceRules:
         state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
         receipt=next(r for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
         original=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
-        assert original['data_points']==12 and loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
+        assert original['data_points']==12 and read_original_frame(loop,'orders')['amount'].tolist()==[10]*6+[20]*6
         assert len(state.answer_requirements)==1 and len(model.audit_requests)==1
         assert all(c['limitations'] for c in answer['source_snapshot']['claims'])
         assert not any(r['tool_name'] in {'causal_analysis','ab_test'} for r in state.tool_receipts)

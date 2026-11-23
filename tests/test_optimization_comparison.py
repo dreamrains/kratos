@@ -30,7 +30,6 @@ from tests.support.publication_runtime import native_operation_request, native_m
 
 
 from tests.support.real_data_manifest import (
-    REFERENCE_DATA_AVAILABLE,
     REFERENCE_DATA_DIR,
     reference_data_path,
 )
@@ -39,8 +38,6 @@ from tests.support.real_data_manifest import (
 # === 真实数据文件路径 ===
 TEST_DATA_DIR = REFERENCE_DATA_DIR
 
-HAS_REAL_DATA = REFERENCE_DATA_AVAILABLE
-HAS_TEST_DATA = REFERENCE_DATA_AVAILABLE
 
 # 旧会话使用的文件
 CARD_PAYMENT = reference_data_path("savings_card_user_payments")
@@ -119,7 +116,8 @@ class TestContextBloating:
 
     def test_load_data_output_size_reduction(self,clean_ctx,tmp_path):
         """Observe the original flow file; identity proofs are not a new size gate."""
-        if not HAS_TEST_DATA:pytest.skip('测试数据文件不存在')
+        if not all(path.is_file() for path in (ECARD_FLOW,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (ECARD_FLOW,) if not path.is_file())+'；不计通过')
         loop=clean_ctx;raw=_load_original(loop,str(ECARD_FLOW),name='flow_test');payload=json.loads(raw)
         assert payload['status']=='loaded' and payload['data_identity']
         assert '[profile]' not in raw and '[insights]' not in raw
@@ -131,8 +129,8 @@ class TestContextBloating:
     def test_load_data_summary_contains_key_info(self, clean_ctx):
         """阶段化摘要应保留关键信息：行数、列数、字段名。"""
         loop = clean_ctx
-        if not HAS_TEST_DATA:
-            pytest.skip("测试数据文件不存在")
+        if not all(path.is_file() for path in (ECARD_ORDER,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (ECARD_ORDER,) if not path.is_file())+'；不计通过')
 
 
         result = _load_original(loop, str(ECARD_ORDER), name="order_test")
@@ -143,7 +141,8 @@ class TestContextBloating:
 
     def test_load_data_detail_file_persisted(self, tmp_path, clean_ctx,monkeypatch):
         """Observe actual full-result writes, then follow the real receipt reference."""
-        if not HAS_REAL_DATA:pytest.skip('真实数据文件不存在')
+        if not all(path.is_file() for path in (ECARD_FLOW,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (ECARD_FLOW,) if not path.is_file())+'；不计通过')
         loop=clean_ctx
         import hashlib
         from data_agent.tools import _utils as owner
@@ -169,8 +168,8 @@ class TestContextBloating:
     def test_load_4_datasets_context_growth(self, clean_ctx, tmp_path):
         """Keep four real loads and complete proofs; observe cost without a hard SLO."""
         loop = clean_ctx
-        if not HAS_REAL_DATA:
-            pytest.skip("真实数据文件不存在")
+        if not all(path.is_file() for path in (BEFORE_AFTER,CARD_ORDER,CARD_PAYMENT,VOUCHER_DETAIL,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (BEFORE_AFTER,CARD_ORDER,CARD_PAYMENT,VOUCHER_DETAIL,) if not path.is_file())+'；不计通过')
 
         import hashlib
 
@@ -233,7 +232,8 @@ class TestContextBloating:
 
     def test_load_data_output_not_json_bomb(self,clean_ctx):
         """Load keeps exact identity without inlining an unrequested full profile."""
-        if not HAS_TEST_DATA:pytest.skip('测试数据文件不存在')
+        if not all(path.is_file() for path in (ECARD_FLOW,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (ECARD_FLOW,) if not path.is_file())+'；不计通过')
         loop=clean_ctx;payload=json.loads(_load_original(loop,str(ECARD_FLOW),name='json_test'))
         assert payload['status']=='loaded' and payload['data_identity'] and payload['raw_identity']
         assert not {'data_profile','insights','cross_dataset_hints','domain_detected'}.intersection(payload)
@@ -692,7 +692,8 @@ class TestOldSessionIssues:
 
     def test_context_size_comparison_simulation(self,full_env):
         """Retain the historical 9000-character estimate as an observed comparison."""
-        if not HAS_TEST_DATA:pytest.skip('测试数据文件不存在')
+        if not all(path.is_file() for path in (ECARD_FLOW,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (ECARD_FLOW,) if not path.is_file())+'；不计通过')
         loop,tmp_path=full_env;raw=_load_original(loop,str(ECARD_FLOW),name='flow')
         payload=json.loads(raw);assert payload['status']=='loaded' and payload['data_identity']
         (tmp_path/'original-estimate-comparison.json').write_text(json.dumps({
@@ -726,7 +727,8 @@ class TestFullPipelineComparison:
             config._config=old_cfg
     def test_full_4_dataset_load(self,pipeline_env):
         """Four original files and their actual full receipts; no whole-analysis cost claim."""
-        if not HAS_REAL_DATA:pytest.skip('真实数据文件不存在')
+        if not all(path.is_file() for path in (BEFORE_AFTER,CARD_ORDER,CARD_PAYMENT,VOUCHER_DETAIL,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (BEFORE_AFTER,CARD_ORDER,CARD_PAYMENT,VOUCHER_DETAIL,) if not path.is_file())+'；不计通过')
         loop,tmp_path=pipeline_env
         datasets=[(CARD_PAYMENT,'购卡用户付费数据'),(VOUCHER_DETAIL,'代金券明细订单'),
             (BEFORE_AFTER,'购卡前后订单'),(CARD_ORDER,'省钱卡订单')]
@@ -749,7 +751,8 @@ class TestFullPipelineComparison:
 
     def test_detail_files_created(self, pipeline_env,monkeypatch):
         """Observe actual full-result writes, then follow the real receipt reference."""
-        if not HAS_REAL_DATA:pytest.skip('真实数据文件不存在')
+        if not all(path.is_file() for path in (CARD_PAYMENT,)):
+            pytest.skip('缺必要原件：'+', '.join(path.name for path in (CARD_PAYMENT,) if not path.is_file())+'；不计通过')
         loop=pipeline_env[0]
         import hashlib
         from data_agent.tools import _utils as owner
