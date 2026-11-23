@@ -308,7 +308,8 @@ def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_
 
 def test_actual_input_handoff_refuses_external_version_before_next_computation(engine,monkeypatch):
     import pandas as pd
-    from tests.support.publication_inputs import external_source_write,read_original_frame
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.source_units import external_source_write
     from data_agent.agent.loop import AgentLoop
     from data_agent.tools.registry import registry
     main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)

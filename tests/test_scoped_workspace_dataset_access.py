@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import json
-from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -187,14 +186,12 @@ def test_execution_scope_blocks_project_identity_mutations(
     surface,
     operation,
 ):
-    import data_agent.object_manager as object_manager_module
+    import data_agent.project_manager as project_manager_module
     import data_agent.session.workspace as workspace_module
 
-    monkeypatch.setattr(
-        object_manager_module,
-        "get_object_manager",
-        lambda: SimpleNamespace(get=lambda name: {"name": name}),
-    )
+    def forbidden_manager():
+        raise AssertionError('A scoped action must stop before project identity management')
+    monkeypatch.setattr(project_manager_module,'get_project_manager',forbidden_manager)
     store = Workspace()
     store.add("bound", pd.DataFrame({"visible": [1]}))
     store.add("secret", pd.DataFrame({"token": [9876]}))
@@ -327,7 +324,8 @@ def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundar
     from tests.support.execution_authorization import FixedAuthorizationClient
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
     from data_agent.tools.data_io import _record_trust_workflow
-    from tests.support.publication_inputs import external_source_write,read_original_frame
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.source_units import external_source_write
     store=Workspace()
     for name in ['left','right','secret']:store.add(name,pd.DataFrame({'key':[1],'value':[1]}))
     store.derive_multi(['left','secret'],'foreign',pd.DataFrame({'value':[9876]}),expression='foreign join')

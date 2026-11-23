@@ -168,7 +168,7 @@ def test_evidence_binding_rejections_preserve_records_s3_evidence_record(engine,
 @pytest.mark.parametrize('case',['current','forged_measurement','wrong_arithmetic','cross_scope'])
 def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_original(engine,tmp_path,route,case):
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence,_measurement
-    from tests.support.slice3_original_inputs import _h_scope_formal_plan
+    from tests.support.slice3_original_inputs import declare_hypothesis_duties
     from tests.support.slice3_publication import _p1_original_call
     from tests.support.publication_inputs import load_original_input
     from data_agent.agent.publication.source_archives import hydrate_refs
@@ -181,7 +181,7 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     _h_bind_original_business(loop,route,['sales'],content,proposals=[
         ('propose_hypotheses',{'data':'sales','candidates':amount_candidates()}),
         ('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
-    _h_scope_formal_plan(loop,route,['sales'],'canonical_original');state=loop.context.analysis_state
+    declare_hypothesis_duties(loop,route,['sales'],'canonical_original');state=loop.context.analysis_state
     hs=register_amount_candidates(loop,route,'sales');hid=hs['hypotheses'][0]['id'];rid,raw,_=_p1_original_call(loop,route,'analyze_time_series',dict(name='sales',date_col='day',value_col='amount'));assert raw['trend']['slope']==1.
     value=999. if case=='forged_measurement' else 1.;payload=_canonical_evidence();payload.update(dataset='sales',dataset_contract_id=next(c['id'] for c in state.dataset_contracts if c.get('dataset')=='sales'),method='analyze_time_series',tool_calls=['analyze_time_series'],tool_receipt_ids=[rid],measurements=[dict(_measurement('amount',value,'amount/day'),delta=value)],competing_hypotheses=[dict(hypothesis_id=hid,relation='supports',metric='amount',observed='increased')])
     payload['derived_measurements']=[dict(id='derived_amount',operation='sum',operand_refs=['amount'],result=999. if case=='wrong_arithmetic' else value,unit='amount/day',scale=1,rounding='none',scope_ref='sales_current')]
