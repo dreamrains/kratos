@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import hashlib
 import json
 import pytest
-from tests.support.publication_runtime import _NativeProductModel, draft, request
+from tests.support.publication_runtime import _NativeProductModel, draft, request, native_tool_receipt
 
 _QUALITY_CASES = ["clean", "constant", "all_missing", "empty", "non_finite", "tiny_bounds"]
 
@@ -581,6 +581,18 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
 
+
+def _authorize_page_source(loop,path,raw):
+    """Explicit component source, one current C14; page proposals grant nothing."""
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    assert path.read_bytes()==raw
+    native_operation_request(loop,'读取本轮明确选定read.txt的原文，保原SHA、分页范围及字符，不授其他文件或计算权。',['read_file'])
+    return authorize_existing_request(loop,permitted=['read_file'],proposed=[ToolCall('selected_page','read_file',{'path':str(path)})],
+        files=[{'path':str(path.resolve()),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+
+
 @pytest.mark.parametrize("raw,limit,max_chars,expected",[
     (b"alpha\nbeta\ngamma\n",1,2000,"alpha\n"),
     (b"alpha\nbeta\ngamma\n",2,2000,"alpha\nbeta\n"),
@@ -592,76 +604,99 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     ("你😊\r\n二\r第三\n".encode("utf-8"),2,2000,"你😊\n二\n"),
 ])
 def test_read_page_real_content_line_character_limits_and_raw_identity(engine,raw,limit,max_chars,expected):
-    from data_agent.tools.file_ops import read_file
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+    _authorize_page_source(loop,path,raw)
+    args={'path':str(path),'limit':limit,'max_chars':max_chars}
+    first,original=native_tool_receipt(loop,'direct','read_file',args,result_kind='native')
+    assert isinstance(original,str)
+    page=json.loads(original)
+    second,other=native_tool_receipt(loop,'registry','read_file',args)
+    assert first and second and page==other
+    assert page['schema_version']=='file_page.v1' and page['content']==expected
+    assert page['sha256']==hashlib.sha256(raw).hexdigest() and page['offset']==0
+    assert page['end_offset']==page['returned_chars']==len(expected)
+    assert page['total_chars']==len(raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n'))
+    assert page['limit']==limit and page['max_chars']==max_chars and page['returned_lines']==len(expected.splitlines())
+    assert page['next_offset']==(len(expected) if len(expected)<page['total_chars'] else None)
+    assert 'more lines' not in page['content'] and path.read_bytes()==raw
     from data_agent.tools.registry import registry
-    _,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);path=root/"read.txt";path.write_bytes(raw)
-    args={"path":"read.txt","limit":limit,"max_chars":max_chars}
-    direct=read_file(**args);assert isinstance(direct,str);page=json.loads(direct)
-    assert page==registry.execute("read_file",args).data
-    assert page["schema_version"]=="file_page.v1" and page["content"]==expected
-    assert page["sha256"]==hashlib.sha256(raw).hexdigest() and page["offset"]==0
-    assert page["end_offset"]==page["returned_chars"]==len(expected)
-    assert page["total_chars"]==len(raw.decode("utf-8").replace("\r\n","\n").replace("\r","\n"))
-    assert page["limit"]==limit and page["max_chars"]==max_chars
-    assert page["returned_lines"]==len(expected.splitlines())
-    assert page["next_offset"]==(len(expected) if len(expected)<page["total_chars"] else None)
-    assert "more lines" not in page["content"] and path.read_bytes()==raw
+    for receipt in loop.context.analysis_state.tool_receipts:
+        assert receipt['method_parameters']==registry.get('read_file').effective_arguments(args)
+        assert not {'view','source_answer','scope'}.intersection(receipt['file_binding']['arguments'])
 
 
 @pytest.mark.parametrize("argument,value",[("limit",-1),("limit",0),("limit",True),("limit",1.5),("limit","1"),("offset",-1),("offset",True),("offset",1.5),("max_chars",0),("max_chars",2001),("max_chars",True),("max_chars",1.5)])
 def test_read_page_invalid_bounds_rejected_by_direct_and_registry(engine,argument,value):
-    from data_agent.tools.file_ops import read_file
     from data_agent.tools.registry import registry
-    _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True);(cfg.project_resolved/"read.txt").write_text("secret",encoding="utf-8")
-    args={"path":"read.txt",argument:value};result=registry.execute("read_file",args)
-    assert "secret" not in result.summary and ((result.data or {}).get("error") or result.summary.startswith("Error:"))
-    assert read_file(**args).startswith("Error:")
+    from data_agent.agent.publication.contracts import ContractError
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True);raw=b'secret';path.write_bytes(raw)
+    _authorize_page_source(loop,path,raw)
+    valid={'path':str(path),'offset':0,'limit':1,'max_chars':2000};invalid={**valid,argument:value};observed=[]
+    def at_actual_dispatch():
+        with pytest.raises(ContractError) as direct:registry.get('read_file').func(**invalid)
+        assert direct.value.code=='execution_dispatch_binding' and 'secret' not in str(direct.value)
+        rejected=registry.execute('read_file',invalid)
+        assert rejected.is_error and rejected.data['error_type']=='invalid_tool_arguments' and 'secret' not in rejected.summary
+        observed.append(True)
+    receipt,positive=native_tool_receipt(loop,'registry','read_file',valid,before_execute=at_actual_dispatch)
+    assert receipt and positive['content']=='secret' and observed==[True]
+    assert len(loop.context.analysis_state.tool_receipts)==1
 
 
 @pytest.mark.parametrize("offset",[0,2,5])
 def test_read_page_actual_offset_and_eof_range(engine,offset):
-    from data_agent.tools.file_ops import read_file
-    _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True);(cfg.project_resolved/"read.txt").write_text("a\nb\nc",encoding="utf-8")
-    page=json.loads(read_file("read.txt",offset=offset,limit=1,max_chars=2))
-    expected="a\n" if offset==0 else "b\n" if offset==2 else ""
-    assert page["content"]==expected and page["offset"]==offset and page["end_offset"]==offset+len(expected)
-    assert page["next_offset"]==(offset+len(expected) if offset+len(expected)<5 else None)
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True);raw=b'a\nb\nc';path.write_bytes(raw)
+    _authorize_page_source(loop,path,raw)
+    rid,page=native_tool_receipt(loop,'direct','read_file',{'path':str(path),'offset':offset,'limit':1,'max_chars':2})
+    assert rid
+    expected='a\n' if offset==0 else 'b\n' if offset==2 else ''
+    assert page['content']==expected and page['offset']==offset and page['end_offset']==offset+len(expected)
+    assert page['next_offset']==(offset+len(expected) if offset+len(expected)<5 else None)
 
 
 def test_read_page_no_mix_after_source_replacement_and_no_replacement_characters(engine):
-    from data_agent.tools.file_ops import read_file
-    _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True);path=cfg.project_resolved/"read.txt";path.write_bytes(b"alpha\nbeta\n")
-    page=json.loads(read_file("read.txt",limit=1));path.write_bytes(b"alpha\nchanged\n")
-    assert "file_changed" in read_file("read.txt",offset=page["next_offset"],expected_sha256=page["sha256"])
-    path.write_bytes(b"bad-utf8-\xff");result=read_file("read.txt")
-    assert result.startswith("Error:") and "\ufffd" not in result
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True);raw=b'alpha\nbeta\n';path.write_bytes(raw)
+    _authorize_page_source(loop,path,raw)
+    rid,page=native_tool_receipt(loop,'direct','read_file',{'path':str(path),'limit':1});assert rid
+    prior=deepcopy(loop.context.analysis_state.tool_receipts[-1]);ref=prior['detail_ref'];original=cfg.sessions_resolved/loop.session_id/ref['path'];original_bytes=original.read_bytes()
+    path.write_bytes(b'alpha\nchanged\n')
+    rid,rejected=native_tool_receipt(loop,'direct','read_file',{'path':str(path),'offset':page['next_offset'],'expected_sha256':page['sha256']})
+    assert not rid and rejected['error_type']=='execution_not_authorized'
+    bad=b'bad-utf8-\xff';path.write_bytes(bad)
+    _authorize_page_source(loop,path,bad)
+    rid,rejected=native_tool_receipt(loop,'direct','read_file',{'path':str(path)},result_kind='native')
+    assert not rid and isinstance(rejected,str) and rejected.startswith('Error:') and '\ufffd' not in rejected
+    assert original.read_bytes()==original_bytes and loop.context.analysis_state.tool_receipts[0]==prior
 
 
 @pytest.mark.parametrize("path",["../secret.txt","sessions/other/output/secret.txt","sessions/native_contract/messages.jsonl"])
 def test_read_page_preserves_workspace_and_session_permission_boundary(engine,path):
-    from data_agent.tools.registry import registry
-    _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True)
-    (cfg.project_resolved.parent/"secret.txt").write_text("hidden-secret",encoding="utf-8")
-    other=cfg.sessions_resolved/"other"/"output";other.mkdir(parents=True,exist_ok=True);(other/"secret.txt").write_text("hidden-secret",encoding="utf-8")
-    result=registry.execute("read_file",{"path":path})
-    error=result.data or (json.loads(result.summary) if result.summary.startswith("{") else {})
-    assert "hidden-secret" not in result.summary and (error.get("error") or result.summary.startswith("Error:"))
+    loop,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True)
+    (cfg.project_resolved.parent/'secret.txt').write_bytes(b'hidden-secret')
+    other=cfg.sessions_resolved/'other/output';other.mkdir(parents=True,exist_ok=True);(other/'secret.txt').write_bytes(b'hidden-secret')
+    private=cfg.sessions_resolved/loop.session_id/'messages.jsonl';private.parent.mkdir(parents=True,exist_ok=True);private.write_bytes(b'hidden-secret')
+    selected=cfg.project_resolved/'read.txt';selected.write_bytes(b'visible')
+    _authorize_page_source(loop,selected,b'visible')
+    rid,error=native_tool_receipt(loop,'registry','read_file',{'path':path})
+    assert not rid and error['error_type']=='execution_not_authorized' and 'hidden-secret' not in json.dumps(error)
+    assert not loop.context.analysis_state.tool_receipts
 
 
 def test_read_page_full_unicode_reassembly_and_compaction_keeps_exact_page(engine):
-    from data_agent.tools.file_ops import read_file
     from data_agent.tools.registry import ToolResult
-    loop,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True)
-    raw=("你😊\r\n"+"x"*2100+"\r尾\n").encode("utf-8");(cfg.project_resolved/"read.txt").write_bytes(raw)
-    parts=[];offset=0;sha=hashlib.sha256(raw).hexdigest()
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True)
+    raw=('你😊\r\n'+'x'*2100+'\r尾\n').encode('utf-8');path.write_bytes(raw)
+    author=_authorize_page_source(loop,path,raw);parts=[];offset=0;sha=hashlib.sha256(raw).hexdigest()
     for index in range(20):
-        original=read_file("read.txt",offset=offset,limit=1,max_chars=700,expected_sha256=sha)
-        delivered=loop._compact_tool_output(ToolResult.from_str(original),SimpleNamespace(id="read-page-"+str(index),name="read_file"))
-        assert original==delivered;page=json.loads(delivered);parts.append(page["content"])
-        if page["next_offset"] is None:break
-        assert page["next_offset"]>offset;offset=page["next_offset"]
-    else:pytest.fail("paging did not reach EOF")
-    assert "".join(parts)==raw.decode("utf-8").replace("\r\n","\n").replace("\r","\n")
+        rid,original=native_tool_receipt(loop,'direct','read_file',{'path':str(path),'offset':offset,'limit':1,'max_chars':700,'expected_sha256':sha},result_kind='native')
+        assert rid and isinstance(original,str)
+        page=json.loads(original)
+        delivered=loop._compact_tool_output(ToolResult.from_str(original),SimpleNamespace(id='read-page-'+str(index),name='read_file'))
+        assert original==delivered;parts.append(page['content'])
+        if page['next_offset'] is None:break
+        assert page['next_offset']>offset;offset=page['next_offset']
+    else:pytest.fail('paging did not reach EOF')
+    assert ''.join(parts)==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n') and len(author.requests)==1
 
 
 class _ReadPagingModel(_NativeProductModel):
@@ -739,22 +774,25 @@ def test_read_page_public_schema_exposes_exact_supported_bounds():
 
 
 def test_read_page_offset_beyond_eof_does_not_report_reversed_range(engine):
-    from data_agent.tools.file_ops import read_file
-    _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True);(cfg.project_resolved/"read.txt").write_text("abc",encoding="utf-8")
-    result=read_file("read.txt",offset=4)
-    assert result.startswith("Error:") and "offset" in result
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'abc')
+    _authorize_page_source(loop,path,b'abc')
+    rid,result=native_tool_receipt(loop,'direct','read_file',{'path':str(path),'offset':4},result_kind='native')
+    assert not rid and isinstance(result,str) and result.startswith('Error:') and 'offset' in result
+    assert not loop.context.analysis_state.tool_receipts
 
 
 def test_read_page_invalid_limit_rejected_before_file_content_read(engine,monkeypatch):
     from pathlib import Path
-    from data_agent.tools.file_ops import read_file
-    _,cfg=engine;cfg.project_resolved.mkdir(parents=True,exist_ok=True);path=cfg.project_resolved/"read.txt";path.write_text("secret",encoding="utf-8")
-    original=Path.read_bytes;reads=[]
-    def tracked(self):
-        if self==path:reads.append(self)
-        return original(self)
-    monkeypatch.setattr(Path,"read_bytes",tracked)
-    assert read_file("read.txt",limit=0).startswith("Error:") and reads==[]
+    loop,cfg=engine;path=cfg.project_resolved/'read.txt';path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'secret')
+    _authorize_page_source(loop,path,b'secret')
+    read=Path.read_bytes;reads=[]
+    def tracked(current):
+        if current.resolve()==path.resolve():reads.append(str(current))
+        return read(current)
+    monkeypatch.setattr(Path,'read_bytes',tracked)
+    rid,result=native_tool_receipt(loop,'automatic','read_file',{'path':str(path),'limit':0})
+    assert not rid and result['error_type']=='invalid_tool_arguments' and result['path']==['limit']
+    assert reads==[] and not loop.context.analysis_state.tool_receipts
 
 
 def _file_receipt(loop,tool,args,*,source_files=('read.txt',)):
