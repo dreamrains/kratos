@@ -144,7 +144,8 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     from data_agent.agent.request_requirements import _verify_source_measurements
     loop, _ = engine
     frame = pd.DataFrame({'A': [1., 2.], 'B': [3., 4.], 'A合计和B': [5., 6.]})
-    loop.context.workspace.add('orders', frame)
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'orders',frame)
     quote = '报告orders的' + quotes[0] + 'A合计和B' + quotes[1] + '合计'
     measures = _verify_source_measurements(quote, 'orders.csv', False, dataset='orders')
     assert measures == [{'quantity': 'sum', 'metrics': ['A合计和B']}]

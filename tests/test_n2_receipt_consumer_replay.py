@@ -53,7 +53,9 @@ def test_explicit_comparison_survives_scope_proposal_about_unobserved_action(eng
     prompt = view['answer_request']['text']
     # Bind the original question to this occurrence. Its captured source refs
     # are remapped by exact source text, never by choice label or position.
-    loop.context.workspace.add('M01-action', pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv'))
+    from tests.support.publication_inputs import load_original_input
+    receipt,loaded=load_original_input(loop,'tests/fixtures/s5rf02-m01/M01-action.csv','M01-action')
+    assert receipt and loaded['status']=='loaded',loaded
     native_operation_request(loop, prompt, ['ask_user_question'])
     frame = kernel_request_frame(loop, ['ask_user_question'])
     old = {row['ref']: row['text'] for row in view['request_source']['spans']}

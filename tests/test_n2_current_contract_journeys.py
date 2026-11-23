@@ -252,12 +252,9 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop, _ = engine
-    data = pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv', parse_dates=['date'])
-    loop.context.workspace.add('M01-action', data)
-    from data_agent.tools.data_io import _record_trust_workflow
-    loop.context.workspace.save_meta(loop.session_id)
-    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='M01-action',
-        df=data, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    from tests.support.publication_inputs import load_original_input
+    receipt,loaded=load_original_input(loop,'tests/fixtures/s5rf02-m01/M01-action.csv','M01-action')
+    assert receipt and loaded['status']=='loaded',loaded
     prompt = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))[
         'scenario_inputs']['M01']['prompts'][3]
     if limited:

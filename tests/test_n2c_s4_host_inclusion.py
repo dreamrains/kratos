@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.accepted_answers import read_answer
-from data_agent.tools.data_io import _record_trust_workflow
+from tests.support.publication_inputs import load_original_input
 from data_agent.agent.publication.deliveries import catalogue
 from tests.support.publication_runtime import published_refs
 from tests.test_n2_request_delivery import DirectMain, RemainingReview
@@ -27,11 +27,8 @@ QUOTE = '比较M01-action两个原窗口的amount，只报告差值'
 
 def seed_m01(loop):
     data = pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv', parse_dates=['date'])
-    loop.context.workspace.add('M01-action', data)
-    loop.context.workspace.save_meta(loop.session_id)
-    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
-        dataset='M01-action', df=data, applied=[], needs_confirm=[], quality={},
-        interpretation_data={}, detail_path='')
+    receipt,loaded=load_original_input(loop,'tests/fixtures/s5rf02-m01/M01-action.csv','M01-action')
+    assert receipt and loaded['status']=='loaded',loaded
     return data
 
 

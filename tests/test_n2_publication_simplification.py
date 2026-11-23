@@ -878,13 +878,14 @@ def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(eng
 
 
 def test_only_difference_and_negated_total_do_not_select_other_eligible_products(engine):
-    import pandas as pd
-    from data_agent.tools.data_io import _record_trust_workflow
-    loop, _ = engine
-    data = pd.read_csv(io.BytesIO(sealed_file('M01-action.csv')),parse_dates=['date'])
-    loop.context.workspace.add('M01-action',data)
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='M01-action',
-        df=data,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    from tests.support.publication_inputs import load_original_input
+    loop,cfg=engine
+    source=cfg.workspace_resolved/'inbox'/'M01-action.csv'
+    source.parent.mkdir(parents=True,exist_ok=True)
+    raw=sealed_file('M01-action.csv')
+    source.write_bytes(raw)
+    receipt,loaded=load_original_input(loop,source,'M01-action')
+    assert receipt and loaded['status']=='loaded' and source.read_bytes()==raw,loaded
     main = ReceiptAuthor([('start_analysis',{'datasets':['M01-action']}),('compare_periods',{
         'name':'M01-action','date_col':'date','metrics':['amount'],
         'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})],
