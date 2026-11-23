@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_candidate, component_snapshot
 import json as _component_json
@@ -139,7 +140,7 @@ def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
     mixed=[_measurement("a",10,identity="v1"),_measurement("b",12,identity="v2")]
     assert validate_derived_measurements([_derived("difference",["a","b"],-2,"count")],mixed).error_type=="derived_source_mismatch"
     loop,_=engine
-    loop.context.workspace.add("retention",pd.DataFrame({"day":range(1,8),"value":[.55,.42,.31,.24,.18,.13,.1]}))
+    persist_original_data(loop,"retention",pd.DataFrame({"day":range(1,8),"value":[.55,.42,.31,.24,.18,.13,.1]}))
     request(loop,"显示未验证参数情景",{'kind': 'series', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     execute(loop,"curve_fitting",{"name":"retention","x_col":"day","y_col":"value","scenario_points":[30]})
     snapshot=component_snapshot(loop);answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
@@ -177,7 +178,7 @@ def _actual_product(engine,rate,expected_rounded,wrong_display):
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
-    loop.context.workspace.add("population",pd.DataFrame({"population":[22400],"rate":[float(rate)]}))
+    persist_original_data(loop,"population",pd.DataFrame({"population":[22400],"rate":[float(rate)]}))
     request(loop,"计算当前留存人数示例",{'kind': 'table', 'scope': {'datasets': ['population']}})
     execute(loop,"run_python",{"code":"df=get_dataset('population')\nvalue=float(df['population'].iloc[0])*float(df['rate'].iloc[0])\nresult={'summary':{'rounded_count':round(value),'raw_product':value}}\nresult",
         "inputs":["population"],"outputs":[{"key":"summary","kind":"table"}]})

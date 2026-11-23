@@ -1,8 +1,10 @@
+from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
 import hashlib
+from tests.support.source_units import changed_original_data
 import json
 
 import pytest
@@ -28,13 +30,14 @@ def test_ac02_digest_changes_for_value_limit_version_and_verification(engine):
     assert component_snapshot(loop).digest==before.digest
     loop.context.analysis_state.verification_reports=[{"overall_status":"fail","confidence":0}]
     assert component_snapshot(loop).digest==before.digest
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[10,20,30]}))
-    stale=component_snapshot(loop)
-    assert stale.digest!=before.digest and stale.as_dict()["claims"]==[]
-    execute(loop,"describe_dataset",{"name":"orders"})
-    current=component_snapshot(loop)
-    assert current.digest not in {before.digest,stale.digest}
-    assert next(c["value"] for c in current.as_dict()["claims"] if c["label"]=="记录数")==3
+    with changed_original_data(loop,"orders",pd.DataFrame({"amount":[10,20,30]})) as reopened:
+        stale=component_snapshot(reopened)
+        assert stale.digest!=before.digest and stale.as_dict()["claims"]==[]
+        request(reopened,"计算新版本 orders 的当前记录数",{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}})
+        execute(reopened,"describe_dataset",{"name":"orders"})
+        current=component_snapshot(reopened)
+        assert current.digest not in {before.digest,stale.digest}
+        assert next(c["value"] for c in current.as_dict()["claims"] if c["label"]=="记录数")==3
 
 
 def test_ac03_packet_keeps_current_data_identity_without_cross_session_lookup(engine):
@@ -227,19 +230,23 @@ def test_ac38_small_medium_large_fixtures_stay_bounded_without_provider_calls(en
     loop,_=engine
     manifest=json.loads((Path(__file__).parent/"fixtures/answer_content/manifest.json").read_text(encoding="utf-8"))
     for case in manifest["cases"]:
-        _group_data(loop,case["group_count"])
-        code="result = {'groups': get_dataset('orders').to_dict('records')}"
-        request(loop,"保留完整分组 "+case["id"],{'kind': 'table', 'scope': {'datasets': ['orders']}})
-        execute(loop,"run_python",{"code":code,'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
-        from tests.support.publication_runtime import kernel_request_frame
-        kernel_request_frame(loop,[])
-        current=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
-        groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
-        assert len(groups)==case["group_count"] and groups[-1]["count"]==(case["group_count"]-1)*10
-        assert len(_publication_owner.publication_prompt(loop))<=manifest["prompt_max_chars"]
+        with changed_original_data(loop,"orders",_group_frame(case["group_count"])) as loop:
+            code="result = {'groups': get_dataset('orders').to_dict('records')}"
+            request(loop,"保留完整分组 "+case["id"],{'kind': 'table', 'scope': {'datasets': ['orders']}})
+            execute(loop,"run_python",{"code":code,'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
+            from tests.support.publication_runtime import kernel_request_frame
+            kernel_request_frame(loop,[])
+            current=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
+            groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
+            assert len(groups)==case["group_count"] and groups[-1]["count"]==(case["group_count"]-1)*10
+            assert len(_publication_owner.publication_prompt(loop))<=manifest["prompt_max_chars"]
     assert manifest["provider_calls"]==0
 
 
-def _group_data(loop,count):
+def _group_frame(count):
     import pandas as pd
-    loop.context.workspace.add("orders",pd.DataFrame({"name":[f"segment_{i}" for i in range(count)],"count":[i*10 for i in range(count)],"revenue":[i*100 for i in range(count)]}))
+    return pd.DataFrame({"name":[f"segment_{i}" for i in range(count)],"count":[i*10 for i in range(count)],"revenue":[i*100 for i in range(count)]})
+
+
+def _group_data(loop,count):
+    persist_original_data(loop,"orders",_group_frame(count))

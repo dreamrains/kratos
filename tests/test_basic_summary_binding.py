@@ -1,8 +1,10 @@
+from tests.support.publication_inputs import persist_original_data
 from tests.support.component_drafts import component_candidate, component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """Descriptive summaries retain actual source values and reject model substitution."""
 from copy import deepcopy
+from tests.support.source_units import external_source_write
 import json
 import pandas as pd
 import pytest
@@ -11,7 +13,7 @@ from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.publication.contracts import encode
 from data_agent.agent.publication.service import PublicationService
 def _small(loop):
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=2),"amount":[10,20]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=2),"amount":[10,20]}))
 
 
 def _values(snapshot):
@@ -55,7 +57,7 @@ def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engi
         answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
         assert answer["issues"] and _values(snapshot)["amount：sum"]==30
     else:
-        if fault=="stale_version": loop.context.workspace.add("orders",pd.DataFrame({"amount":[999]}))
+        if fault=="stale_version": external_source_write(loop,"orders",pd.DataFrame({"amount":[999]}))
         else:
             receipt=loop.context.analysis_state.tool_receipts[-1]
             (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("tampered",encoding="utf-8")

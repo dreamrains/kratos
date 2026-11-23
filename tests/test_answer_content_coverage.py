@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Current compositor coverage with explicit requirements and real products."""
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import pandas as pd
@@ -42,8 +43,9 @@ def test_ac17_nine_items_allow_eight_answers_and_one_specific_gap(engine):
     loop,_=engine
     facts=[];requirements=[]
     for number in range(1,9):
+        persist_original_data(loop,'metric_'+str(number),pd.DataFrame({'amount':[number]}))
+    for number in range(1,9):
         name='metric_'+str(number)
-        loop.context.workspace.add(name,pd.DataFrame({'amount':[number]}))
         actual=_facts(loop,name);total=_sum(actual)
         facts.extend(actual)
         requirements.append(requirement('指标'+str(number),claims=[total['id']]))
