@@ -22,6 +22,7 @@ from tests.support.publication_runtime import (
     request,
 )
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.publication_inputs import load_original_input
 
 
 def _s3_budget_evidence(cfg):
@@ -64,7 +65,7 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
- _,cfg=engine
+ origin,cfg=engine;origin._reset_turn_tracking()
  monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000 if mode=='soft' else 120000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  name='experiment';n=3000;text='分析上传数据，将其命名为experiment；按amount降序交付全部3000条amount和label记录，保持完整尾部和原值。'+('并解释排行含义。' if mode=='hard' else '不添加解释。')
  args={'name':name,'sort_by':'amount','ascending':False,'n':n,'columns':'amount,label'};params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':n,'topn_columns':['amount','label'],'topn_output':'records'}
@@ -75,7 +76,7 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
  _s3_budget_output(cfg,'normal_'+mode,{'requests':model.requests,'calls':model.calls,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0,'refresh':refresh},model=model)
  assert answer is not None,events
- assert [name for name in model.calls if name!="tool_search"]==["start_analysis",'top_n']
+ assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis",'top_n']
  assert all(x['budget']['tokens']<=x['budget']['input_allowance'] for x in model.requests)
  final=model.requests[-1]['view'];assert bool(final.get('model_view_issue'))==(mode=='hard'),[(len(x['view'].get('claims',[])),x['budget']['tokens'],x['view'].get('model_view_issue')) for x in model.requests]
  claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')];rows=next(c['value'] for c in claims if isinstance(c['value'],list));assert len(rows)==n and rows[0]['amount']==2999 and rows[-1]['amount']==0
@@ -90,14 +91,11 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  import pandas as pd
  from data_agent.agent.publication.runtime import model_publication_context
  from data_agent.tools.registry import registry
- from data_agent.tools.file_ops import read_file
  from tests.support.publication_runtime import native_operation_request,native_tool_receipt
- loop,cfg=engine;frame=pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]});loop.context.workspace.add('orders',frame)
- assert loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
- native_operation_request(loop,'报告全部条数',['interpret_dataset','start_analysis','top_n'])
- from tests.test_native_business_contracts import seed
- seed(loop)
- native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+ loop,cfg=engine;frame=pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]})
+ source=cfg.workspace_resolved/'inbox/large-orders.csv';source.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(source,index=False)
+ loaded,input_result=load_original_input(loop,source,'orders',action='reload_data');assert loaded and input_result['status']=='loaded'
+ native_operation_request(loop,'报告全部条数',['top_n','read_file'])
  rid,_=native_tool_receipt(loop,'automatic','top_n',{'name':'orders','n':3000})
  host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);before=host.as_dict();v=json.loads(_publication_owner.publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
  d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
@@ -105,14 +103,18 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  if fault=='tail':fp.write_bytes(raw+b'changed')
  pages=[];offsets=[]
  for _ in range(1000):
-  r=registry.execute('read_file',args) if route=='registry' else read_file(**args);s=r.summary if hasattr(r,'summary') else r
-  if s.startswith('Error:') or (hasattr(r,'data') and isinstance(r.data,dict) and r.data.get('error')):break
-  page=json.loads(s);pages.append(page);offsets.append(page['offset'])
+  page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
+  if page.get('error'):
+   assert not page_receipt
+   s=json.dumps(page,ensure_ascii=False);break
+  assert page_receipt,page
+  pages.append(page);offsets.append(page['offset'])
   if page['next_offset'] is None:break
   args['offset']=page['next_offset']
  else:raise AssertionError('unbounded read')
  _s3_budget_output(cfg,'cross_'+route+'_'+fault,{'view':v,'host':before,'reference':d,'physical_sha256':digest,'raw_hex':raw.hex(),'pages':pages,'error':s if fault!='none' else None,'provider_calls':0})
- if fault!='none':assert not pages and 'file_changed' in s
+ if fault!='none':
+  assert not pages and json.loads(s)['error_type']==('file_changed' if fault=='hash' else 'execution_not_authorized')
  else:
   restored=''.join(p['content'] for p in pages);assert restored==raw.decode().replace('\r\n','\n');detail=json.loads(restored);assert len(detail['records'])==3000 and detail['records'][-1]['amount']==0;assert all(p['sha256']==digest for p in pages)
  assert host.as_dict()==before
@@ -168,10 +170,10 @@ def test_s3_original_e05_normal_original_detail_read(engine,monkeypatch,fault):
   assert answer is None and [d['status'] for e,d in events if e=='turn_end']==['failed'],events
   assert 'file_changed' in audit_execution_errors(manager.get(sid).messages)
   assert not any('file_changed' in str(d.get('execution_notice','')) for e,d in events if e=='turn_end')
-  assert [name for name in model.calls if name!="tool_search"]==["start_analysis",'top_n','read_file','read_file']
+  assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis",'top_n','read_file','read_file']
   return
  assert answer is not None,events
- assert [name for name in model.calls if name!="tool_search"]==["start_analysis",'top_n','read_file','read_file'] and len(model.pages)==2,events
+ assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis",'top_n','read_file','read_file'] and len(model.pages)==2,events
  assert '3000' in answer['body'] and 'row-0' not in answer['body']
  if fault:assert 'file_changed' in encode(model.pages[-1])
  else:assert 'row-0' in model.pages[-1]['content'] and model.pages[-1]['sha256']==model.reference['file_sha256']

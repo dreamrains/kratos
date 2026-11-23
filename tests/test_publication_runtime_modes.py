@@ -719,7 +719,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     assert host.as_dict()==before
     assert {row[0] for row in view["claims"]}=={cid for req in before["requirements"] for cid in req["context_claim_ids"]}
     assert not view['deferred_details']
-    from data_agent.tools.file_ops import read_file
+    from data_agent.tools.file_ops import _read_file_page
     import hashlib
     from data_agent.agent.publication.facts import load_receipt_result
     receipts=[r for r in state.tool_receipts if r['tool_name']=='compare_periods']
@@ -727,7 +727,8 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     for receipt in receipts:
         detail=receipt['detail_ref'];sha=detail['sha256'].removeprefix('sha256:')
         assert hashlib.sha256((cfg.sessions_resolved/loop.session_id/detail['path']).read_bytes()).hexdigest()==sha
-        assert not read_file(detail['path'],expected_sha256=sha).startswith('Error:')
+        page=_read_file_page(cfg.sessions_resolved/loop.session_id/detail['path'],detail['path'],expected_sha256=sha)
+        assert page['sha256']==sha and page['content']
         result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
         number=names.index(receipt['arguments']['name'])+1
         assert receipt['arguments']=={'name':names[number-1],'date_col':'date','metrics':'amount',**periods}

@@ -77,11 +77,17 @@ def test_static_method_directory_and_exact_read_have_no_management_state(engine)
     assert all(set(r) == {'name','description','version','path','sha256'} for r in rows)
     assert all(r['description'] for r in rows)
     loop,_=engine
-    native_operation_request(loop,'列出当前受版本控制的只读方法材料，保真实文件身份和目录；不启用、安装或注入技能。',['list_skills'])
+    native_operation_request(loop,'列出当前受版本控制的只读方法材料并读取所列原文片段，保真实文件身份和目录；不启用、安装或注入技能。',['list_skills','read_file'])
+    from tests.support.execution_authorization import authorize_existing_request
+    author=authorize_existing_request(loop,permitted=['list_skills','read_file'])
     receipt,result=native_tool_receipt(loop,'registry','list_skills',{})
     assert receipt and result['skills']==rows
     for r in rows:
-        assert 'sha256:' + hashlib.sha256(method_path(r['path']).read_bytes()).hexdigest() == r['sha256']
+        raw=method_path(r['path']).read_bytes()
+        assert 'sha256:'+hashlib.sha256(raw).hexdigest()==r['sha256']
+        read,page=native_tool_receipt(loop,'registry','read_file',{'path':r['path'],'expected_sha256':r['sha256']})
+        assert read and page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
+    assert len(author.requests)==1
     with pytest.raises(ValueError): method_path('methods/../../config.py')
     from data_agent.tools.registry import registry
     assert not {'load_skill','unload_skill','enable_skill','disable_skill','delete_skill','write_file','edit_file'}.intersection(registry.tool_names)

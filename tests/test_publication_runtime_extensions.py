@@ -22,7 +22,7 @@ import hashlib
 import io
 import json
 import pytest
-from tests.support.publication_runtime import _NativeProductModel, draft, request
+from tests.support.publication_runtime import _NativeProductModel, draft, request,native_tool_receipt,native_operation_request,native_method_result
 
 _SKILLS_CATALOG_OUT=Path('tmp/s3-skills-catalog-20261013-r1')
 
@@ -46,7 +46,11 @@ def _setup_skills_catalog(engine, tmp_path, monkeypatch, empty):
 @pytest.mark.parametrize('route',['store','registry'])
 def test_actual_skill_catalogue_can_be_empty_without_missing_data(engine,tmp_path,monkeypatch,empty,route):
  owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,empty)
- result={'skills':owner.method_catalogue()[0]} if route=='store' else json.loads(registry.execute('list_skills',{}).summary)
+ loop,_=engine
+ if route=='store':result={'skills':owner.method_catalogue()[0]}
+ else:
+  native_operation_request(loop,'仅列出当前静态方法目录，保真实空目录及所有来源字节。',['list_skills'])
+  rid,result=native_tool_receipt(loop,'registry','list_skills',{});assert rid,result
  assert len(result['skills'])==(0 if empty else 2)
  for row in result['skills']:
   assert set(row)=={'name','description','version','path','sha256'}
@@ -105,7 +109,7 @@ def test_skills_catalog_rejects_tampered_result_source_configuration_and_loading
 
 @pytest.mark.parametrize('fault',['read_denied','parse_failure','missing_materials'])
 def test_skills_catalog_unreadable_or_unverified_source_is_not_empty_success(engine,tmp_path,monkeypatch,fault):
- from data_agent.tools.skill_tools import list_skills,_capture_skills_binding
+ from data_agent.tools.skill_tools import _capture_skills_binding
  import data_agent.skills.catalogue as catalogue
  loop,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False)
  if fault=='read_denied':
@@ -117,7 +121,10 @@ def test_skills_catalog_unreadable_or_unverified_source_is_not_empty_success(eng
  elif fault=='parse_failure':(root/'catalog_on/SKILL.md').write_text('---\n[invalid\n---\nbody',encoding='utf-8')
  else:monkeypatch.setattr(catalogue,'MATERIALS_ROOT',tmp_path/'absent')
  with pytest.raises((ValueError,OSError)):_capture_skills_binding(loop.context)
- with pytest.raises((ValueError,OSError)):list_skills()
+ native_operation_request(loop,'列出当前方法材料；来源不可读、坏元信息或目录缺失时须报告故障，不能称为空目录。',['list_skills'])
+ rid,result=native_tool_receipt(loop,'automatic','list_skills',{})
+ assert not rid and result['error_type']=='workspace_scope_guard_error' and 'skills' not in result
+ assert not loop.context.analysis_state.accepted_answers
 
 
 @pytest.mark.parametrize('kind',['measurement','forecast','chart','fit','series','scenario'])
@@ -155,11 +162,13 @@ def _conv_capture(n,v):
 @pytest.mark.parametrize('route',['tool','registry','api'])
 @pytest.mark.parametrize('fmt',['markdown','txt','pdf'])
 def test_conv_export_format_agreement(engine,tmp_path,monkeypatch,route,fmt):
- from data_agent.tools.report import export_conversation
  from data_agent.web.app import create_app
  _,cfg=engine;loop=engine[0];sid=loop.session_id;save_session(_CONV_EXPORT_MESSAGES,sid)
- if route=='tool':result=json.loads(export_conversation(format=fmt));status=None;mime=None
- elif route=='registry':response=registry.execute('export_conversation',{'format':fmt});result=response.data or json.loads(response.summary);status=None;mime=None
+ if route in {'tool','registry'}:
+  loop.messages=deepcopy(load_session(sid)['messages']);loop._last_jsonl_idx=len(loop.messages)
+  native_operation_request(loop,'仅将本会话已保存的公开原消息导出为'+fmt+'，不做新的数据计算。',['export_conversation'])
+  response=native_method_result(loop,'export_conversation',{'format':fmt},route='direct' if route=='tool' else 'registry')
+  result=response.data or json.loads(response.summary);status=None;mime=None
  else:
   with create_app().test_client() as http:response=http.get('/api/sessions/'+sid+'/export?format='+fmt);result=response.get_json(silent=True) or {'raw':response.get_data(as_text=True)};status=response.status_code;mime=response.mimetype
  files=[{'path':str(p),'sha256':__import__('hashlib').sha256(p.read_bytes()).hexdigest()} for p in (cfg.sessions_resolved/sid/'reports').glob('*')]
@@ -173,7 +182,7 @@ def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,f
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.agent.publication.accepted_answers import read_answer
- _,cfg=engine;sid='export_only_'+fmt
+ origin,cfg=engine;origin._reset_turn_tracking();sid='export_only_'+fmt
  case=fmt;fmt='pdf' if case.startswith('pdf') else 'html' if case=='html_chart' or case in {'direct_native','custom_title'} else 'markdown' if case=='storage_failed' else fmt
  if case in {'pdf_missing','pdf_failed','pdf_empty'}:_conv_pdf_fault(monkeypatch,case)
  if case=='storage_failed':
@@ -396,4 +405,44 @@ def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp
     record,=records
     assert record['error'],record
     assert record['before'].messages==record['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+
+
+@pytest.mark.parametrize('route',['direct','registry','automatic'])
+@pytest.mark.parametrize('fault',['unlisted','changed','forged_catalog','no_producer'])
+def test_static_method_reads_follow_actual_current_catalogue_without_directory_grants(engine,tmp_path,monkeypatch,route,fault):
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,_=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False)
+    selected='methods/catalog_on/SKILL.md';source=root/'catalog_on/SKILL.md';raw=source.read_bytes()
+    other=root/'catalog_on/private.txt';other.write_bytes(raw)
+    native_operation_request(loop,'列出当前静态方法目录并读取catalog_on材料原文片段；只引用目录实际列出的材料，不安装或注入。',['list_skills','read_file'])
+    author=authorize_existing_request(loop,permitted=['list_skills','read_file'])
+    receipt=None
+    if fault!='no_producer':
+        rid,result=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(result['skills'])==2
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+        binding=deepcopy(receipt['skills_binding'])
+    target=selected
+    if fault=='unlisted':target='methods/catalog_on/private.txt'
+    elif fault=='changed':source.write_bytes(raw+b'changed')
+    elif fault=='forged_catalog':
+        target='methods/catalog_on/private.txt'
+        receipt['skills_binding']['files'].append({'path':str(other.resolve()),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()})
+    candidate=other if fault in {'unlisted','forged_catalog'} else source
+    read=Path.read_bytes;reads=[]
+    def observe(path):
+        if path.resolve()==candidate.resolve():reads.append(str(path))
+        return read(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path,'read_bytes',observe)
+        denied,result=native_tool_receipt(loop,route,'read_file',{'path':target})
+    assert not denied and result['error_type']=='execution_not_authorized'
+    if fault in {'unlisted','forged_catalog','no_producer'}:assert not reads
+    if fault=='changed':source.write_bytes(raw)
+    elif fault=='forged_catalog':receipt['skills_binding']=binding
+    elif fault=='no_producer':
+        rid,catalogue=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(catalogue['skills'])==2
+    good,page=native_tool_receipt(loop,route,'read_file',{'path':selected,'expected_sha256':'sha256:'+hashlib.sha256(raw).hexdigest()})
+    assert good and page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
+    assert source.read_bytes()==raw and len(author.requests)==1
     assert not loop.context.analysis_state.accepted_answers

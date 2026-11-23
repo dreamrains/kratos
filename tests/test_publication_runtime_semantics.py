@@ -556,9 +556,8 @@ def test_actual_compaction_restores_public_reply_export_without_expanding_model_
     reply = next(r for r in assistant_replies(public, loop.session_id) if r.get("answer_ref"))
     exported = export_assistant_reply(loop.session_id, reply_id=reply["reply_id"])
     assert body in (cfg.sessions_resolved.parent / exported["artifact_path"]).read_text("utf-8")
-    from data_agent.tools.report import export_conversation
-    monkeypatch.setattr("data_agent.tools.report._session_id", lambda: loop.session_id)
-    whole = json.loads(export_conversation(format="markdown"))
+    from data_agent.tools.report import export_session_history
+    whole=export_session_history(loop.session_id,format='markdown')
     whole_text = (cfg.sessions_resolved.parent / whole["artifact_path"]).read_text("utf-8")
     assert body in whole_text and "计算当前记录数" in whole_text
     assert "Context compressed at turn boundary" not in whole_text

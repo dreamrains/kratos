@@ -10,15 +10,21 @@ from pathlib import Path
 import pytest
 
 from data_agent.agent.confirmation.models import UserConfirmationRequired
-from data_agent.tools.interaction import ask_user_question
 from data_agent.tools.registry import registry
 
 from tests.support.execution_authorization import authorization_response, is_authorization_request
-from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events
+from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events, native_tool_receipt,native_operation_request
 from tests.test_trusted_publication_semantics import engine
 
 
-_askq_out=Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE','tmp/s3-ask-question-20261013-r1/evidence-green'))
+_askq_out=None
+
+
+@pytest.fixture(autouse=True)
+def _question_evidence_destination(tmp_path,monkeypatch):
+ path=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']) if os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE') else tmp_path/'evidence'
+ path.mkdir(parents=True,exist_ok=True);monkeypatch.setitem(globals(),'_askq_out',path)
+
 
 
 _askq_cases=['single','one','four','five','malformed','not_array','empty','bad_late']
@@ -51,12 +57,15 @@ def _askq_same_visible_questions(visible, expected):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',_askq_cases)
 def test_explicit_question_input_not_silently_replaced_s3_ask_question(engine,case,route):
- loop,cfg=engine;args=_askq_inputs(case);before=deepcopy(loop.context.analysis_state.to_dict());result=None;error=None;signal=None
+ loop,cfg=engine;args=_askq_inputs(case);before=[];result=None;error=None;signal=None
+ native_operation_request(loop,'仅展示给定原业务问题及全部选项；坏多问题结构须明确拒绝，不静默截短或换回第一题。',['ask_user_question'])
+ def actual_producer_checkpoint():before.append(deepcopy(loop.context.analysis_state.to_dict()))
  try:
-  result=ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args).summary
+  _,actual=native_tool_receipt(loop,route,'ask_user_question',args,before_execute=actual_producer_checkpoint,result_kind='native')
+  result=actual if isinstance(actual,str) else actual.summary if hasattr(actual,'summary') else json.dumps(actual,ensure_ascii=False)
  except UserConfirmationRequired as exc:signal={'question':exc.question,'options':exc.options,'context':exc.context,'multi_select':exc.multi_select}
  except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
- after=deepcopy(loop.context.analysis_state.to_dict());_askq_capture(case+'_'+route,dict(case=case,route=route,input=args,result=result,error=error,signal=signal,before=before,after=after,provider_calls=0));assert before==after
+ after=deepcopy(loop.context.analysis_state.to_dict());_askq_capture(case+'_'+route,dict(case=case,route=route,input=args,result=result,error=error,signal=signal,before=before,after=after,provider_calls=0));assert len(before)==1 and before[0]==after
  if case in {'single','one','four'}:
   assert signal is not None
   if case in {'one','four'}:assert json.loads(signal['context'])==json.loads(args['questions'])
@@ -75,7 +84,7 @@ def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(e
  from data_agent.agent.context import use_agent_context
  from data_agent.tools.report import export_assistant_reply
  from data_agent.llm.client import Response,ToolCall
- _,cfg=engine
+ origin,cfg=engine;origin._reset_turn_tracking()
  content='加载上传数据并命名为experiment，先询问业务口径；我答复后再按全表计算真实记录数。若询问参数有错先明确报告，不能把缺失问题当作已回答。'
  args=_askq_inputs(case);corrected=dict(_askq_inputs('one'));corrected['questions']=json.dumps([{'question':'修正后业务口径：是否采用全部上传记录？','options':[{'label':'全表','value':'all'},{'label':'另选','value':'custom'}]}],ensure_ascii=False)
  original_args=deepcopy(args)

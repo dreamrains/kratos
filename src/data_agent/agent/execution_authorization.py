@@ -787,9 +787,15 @@ def _create_execution_authorization_owner():
                     for receipt in loop.context.analysis_state.tool_receipts:
                         if (receipt.get('request_requirement_id')!=root['id']
                                 or receipt.get('execution_authorization_ref')!=record['request_ref']):continue
-                        for key in ('detail_ref','product_ref','summary_ref'):
-                            ref=receipt.get(key) or {}
-                            if not isinstance(ref,dict) or not ref.get('path') or _safe_path(ref['path']).resolve()!=path:continue
+                        references=[(key,receipt.get(key) or {}) for key in ('detail_ref','product_ref','summary_ref')]
+                        material_binding=receipt.get('skills_binding')
+                        if (receipt.get('tool_name')=='list_skills' and path_arg.replace('\\','/').startswith('methods/')
+                                and isinstance(material_binding,dict) and isinstance(material_binding.get('files'),list)):
+                            references.extend(('method_material',item) for item in material_binding['files'])
+                        for key,ref in references:
+                            if not isinstance(ref,dict) or not ref.get('path'):continue
+                            referenced=Path(ref['path']).resolve() if key=='method_material' else _safe_path(ref['path']).resolve()
+                            if referenced!=path:continue
                             if key=='summary_ref':
                                 if (not isinstance(receipt.get('tool_call_id'),str) or not receipt['tool_call_id']
                                         or not isinstance(ref.get('sha256'),str) or not re.fullmatch(r'sha256:[0-9a-f]{64}',ref['sha256'])
