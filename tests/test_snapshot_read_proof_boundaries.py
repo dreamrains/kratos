@@ -20,17 +20,16 @@ import pytest
 
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.support.publication_runtime import request, draft
+from tests.support.publication_inputs import load_original_input
 
 
 def _source(engine, tmp_path, *, formal=True):
-    from data_agent.tools.data_io import reload_data
-
     loop, cfg = engine
     frame = pd.DataFrame({'amount': [10., 20.], 'currency': ['CNY', 'CNY']})
     source = tmp_path / 'proof-source.csv'
     frame.to_csv(source, index=False)
-    loaded = json.loads(reload_data(str(source), 'orders'))
-    assert 'error' not in loaded and loaded.get('status') == 'loaded' and loaded.get('dataset') == 'orders', loaded
+    receipt, loaded = load_original_input(loop, source, 'orders', action='reload_data')
+    assert receipt and 'error' not in loaded and loaded.get('status') == 'loaded' and loaded.get('dataset') == 'orders', loaded
     identity = loop.context.workspace._publication_data_identity('orders')
     assert identity and loop.context.workspace._publication_persisted_identity_matches('orders', identity)
     state = loop.context.analysis_state
@@ -134,7 +133,6 @@ def test_collect_group_snapshot_rechecks_unassessed_original_recovered_mid_proje
 @pytest.mark.parametrize('fault', ['parent_version', 'child_version', 'original_permission', 'duplicate_receipt'])
 def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engine, tmp_path, fault):
     from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
-    from data_agent.tools.data_io import load_data
     from tests.support.slice3_publication import _p1_original_call
     from tests.support.source_units import _ac25_remaining_transform_input
 
@@ -143,8 +141,8 @@ def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engi
     for name, frame in zip(names, frames):
         path = tmp_path / (name + '.csv')
         frame.to_csv(path, index=False)
-        loaded = json.loads(load_data(str(path), name))
-        assert 'error' not in loaded and loaded.get('status') == 'loaded' and loaded.get('dataset') == name, loaded
+        loaded_id, loaded = load_original_input(loop, path, name)
+        assert loaded_id and 'error' not in loaded and loaded.get('status') == 'loaded' and loaded.get('dataset') == name, loaded
     request(loop, '生成真实双父合并对象，保留全部父源、参数及权限。',
         {'kind': 'operation', 'scope': {'datasets': names,
             'operation': {'action': 'transform_data', 'arguments': arguments}}})
@@ -188,7 +186,6 @@ def test_changed_reference_alias_cannot_reuse_the_prior_current_projection(engin
 
 def test_new_source_reference_group_uses_fresh_supersession_inside_same_proof(engine, tmp_path):
     from data_agent.agent.publication.source_archives import begin_collect_read_proof, hydrate_refs
-    from data_agent.tools.data_io import reload_data
 
     loop, _, _ = _source(engine, tmp_path, formal=False)
     state = loop.context.analysis_state
@@ -200,9 +197,8 @@ def test_new_source_reference_group_uses_fresh_supersession_inside_same_proof(en
         old_version = original[0]['source_binding']['data_identity']['version_id']
         replacement = tmp_path / 'replacement.csv'
         pd.DataFrame({'amount': [10., 20., 30.], 'currency': ['CNY']*3}).to_csv(replacement, index=False)
-        loop.prepare_for_bound_upload()
-        loaded = json.loads(reload_data(str(replacement), 'orders'))
-        assert 'error' not in loaded and loaded.get('status') == 'loaded' and loaded.get('dataset') == 'orders', loaded
+        loaded_id, loaded = load_original_input(loop, replacement, 'orders', action='reload_data')
+        assert loaded_id and 'error' not in loaded and loaded.get('status') == 'loaded' and loaded.get('dataset') == 'orders', loaded
         refs = [r for r in state.dataset_contracts if r['dataset'] == 'orders']
         reused = hydrate_refs(refs, trust_records=True, read_proof=proof)
         fresh = hydrate_refs(refs, trust_records=True)
@@ -277,12 +273,30 @@ def test_returned_hydrated_projection_cannot_mutate_another_hit_or_original(engi
 
 
 @pytest.mark.parametrize('boundary', ['new_collect', 'issued_view', 'before_commit'])
-def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, boundary):
+@pytest.mark.parametrize('fault', ['source_bytes', 'result_bytes', 'execution_binding_bytes'])
+def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, boundary, fault):
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.contracts import PreparedDraft, ContractError
 
-    loop, _, ref = _source(engine, tmp_path, formal=boundary != 'before_commit')
+    loop, cfg, ref = _source(engine, tmp_path, formal=boundary != 'before_commit')
     state = loop.context.analysis_state
+    mutated = []
+    def change_actual_original():
+        if fault == 'source_bytes':
+            path = Path(ref['artifact_path'])
+            raw = path.read_bytes()
+            _same_stat_change(path)
+        else:
+            receipt = next(r for r in reversed(state.tool_receipts) if r['tool_name'] == 'describe_dataset')
+            original_ref = receipt['detail_ref' if fault == 'result_bytes' else 'execution_binding_ref']
+            path = cfg.sessions_resolved / loop.session_id / original_ref['path']
+            raw = path.read_bytes()
+            import hashlib
+            assert original_ref['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+            path.write_bytes(raw + b'\n')
+        (tmp_path / ('late-original-' + fault + '.bin')).write_bytes(raw)
+        assert path.read_bytes() != raw
+        mutated.append(path)
     if boundary == 'before_commit':
         from tests.test_native_business_contracts import run
         from unittest.mock import patch
@@ -292,7 +306,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
         def change_at_commit(owner, message, body):
             candidate = owner._accepted_answer
             assert [claim['value'] for claim in _amounts(candidate['source_snapshot']['claims'])] == [30.]
-            _same_stat_change(ref['artifact_path'])
+            change_actual_original()
             changed.append(candidate['answer_id'])
             return real_commit(owner, message, body)
 
@@ -301,7 +315,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
                 ('start_analysis', {'datasets': ['orders']}),
                 ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})],
                 batch_actions=True)
-        assert len(changed) == 1, result
+        assert len(changed) == len(mutated) == 1, result
         for reference in state.accepted_answers:
             assert reference['answer_id'] != changed[0]
             saved = accepted_answer_owner.read_answer(loop.session_id, reference)
@@ -310,7 +324,8 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
         return
     first = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     assert [c['value'] for c in _amounts(first.as_dict()['claims'])] == [30.]
-    _same_stat_change(ref['artifact_path'])
+    change_actual_original()
+    assert len(mutated) == 1
     if boundary == 'new_collect':
         assert not _amounts(_owner_data_agent_agent_publication_products.collect_products(state, loop.session_id)[0])
     else:

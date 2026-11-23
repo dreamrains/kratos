@@ -173,6 +173,25 @@ class TestRecordEvidenceRecord:
         assert result['error_type'] == 'missing_tool_receipt'
         assert not record_engine[0].context.analysis_state.evidence_records
 
+    @pytest.mark.parametrize('annotation,code', [
+        ({'claim': '省钱卡功能直接净收益为-1,752元', 'result_summary': '净收益=销售收入-代金券成本',
+          'confidence': 'high', 'tool_calls': []}, 'missing_tool_receipt'),
+        ({'claim': '游戏B的新用户留存率遵循幂律衰减模型。',
+          'result_summary': '幂律模型R²=0.9825，已生成拟合曲线和预测曲线。',
+          'tool_calls': ['run_python', 'create_chart'], 'metrics': {'sample_size': 56, 'r2': 0.9825}},
+         'unbound_tool_receipt'),
+    ])
+    def test_original_unexecuted_savings_and_retention_notes_cannot_complete_business(self, record_engine, route,
+                                                                                   annotation, code):
+        # Originals from the mixed TaskManager suite: keep their numbers and
+        # strength after the general todo/plan status authority has exited.
+        result = _record(record_engine, route, _evidence(**annotation))
+        assert result['error_type'] == code
+        state = record_engine[0].context.analysis_state
+        assert not state.evidence_records and not state.hypothesis_sets and not state.accepted_answers
+        if code == 'unbound_tool_receipt':
+            assert set(result['missing_tool_receipts']) == {'run_python', 'create_chart'}
+
     def test_statistical_detail_status_marked(self):
         from data_agent.tools.evidence_statistics import _project_computed_statistics
         from data_agent.tools.analysis_flow import _mark_statistical_detail_status

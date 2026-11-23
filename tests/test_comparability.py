@@ -13,11 +13,13 @@ import json
 
 import numpy as np
 import pandas as pd
-from data_agent.session.workspace import workspace
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_method_call, native_operation_request
 from data_agent.tools._utils import analyze_period_structure, compare_period_structures
 
 
-def _reset_test_data():
+def _reset_test_data(loop):
     """创建并注册测试数据集。"""
     np.random.seed(42)
     n = 30
@@ -27,7 +29,7 @@ def _reset_test_data():
         "dau": np.random.randint(5000, 20000, n),
         "channel": np.random.choice(["organic", "paid"], n),
     })
-    workspace.add("test", df)
+    persist_original_data(loop, "test", df)
 
 
 # ── analyze_period_structure 测试 ─────────────────────────
@@ -112,12 +114,13 @@ def test_same_length_diff_composition():
 
 
 # ── compare_periods 工具测试 ──────────────────────────────
-def test_compare_periods_daily_avg():
+def test_compare_periods_daily_avg(engine):
     """3天 vs 7天对比应输出日均值和可比性警告。"""
-    _reset_test_data()
-    from data_agent.tools.eda import compare_periods
+    loop, _ = engine
+    _reset_test_data(loop)
+    native_operation_request(loop, '比较test的revenue/dau，窗口为2025-09-28~2025-09-30与2025-10-01~2025-10-07，保日均、全部期间值及可比性局限。', ['compare_periods'])
 
-    result_str = compare_periods(
+    result_str = native_method_call(loop, 'compare_periods',
         "test",
         date_col="date",
         metrics="revenue,dau",
@@ -153,12 +156,13 @@ def test_compare_periods_daily_avg():
 
 
 
-def test_compare_periods_equal_lengths():
+def test_compare_periods_equal_lengths(engine):
     """等长时段对比应有日均值但标记不需要特别关注。"""
-    _reset_test_data()
-    from data_agent.tools.eda import compare_periods
+    loop, _ = engine
+    _reset_test_data(loop)
+    native_operation_request(loop, '比较test的revenue，窗口为2025-09-28~2025-10-04与2025-10-05~2025-10-11，保日均和期间总值。', ['compare_periods'])
 
-    result_str = compare_periods(
+    result_str = native_method_call(loop, 'compare_periods',
         "test",
         date_col="date",
         metrics="revenue",
@@ -173,12 +177,13 @@ def test_compare_periods_equal_lengths():
     assert "daily_avg_a" in result["metrics"]["revenue"]
 
 
-def test_compare_periods_dimension_path():
+def test_compare_periods_dimension_path(engine):
     """dimension 分组路径也应有日均值。"""
-    _reset_test_data()
-    from data_agent.tools.eda import compare_periods
+    loop, _ = engine
+    _reset_test_data(loop)
+    native_operation_request(loop, '按test.channel比较revenue，窗口为2025-09-28~2025-09-30与2025-10-01~2025-10-07，逐组保日均及原值。', ['compare_periods'])
 
-    result_str = compare_periods(
+    result_str = native_method_call(loop, 'compare_periods',
         "test",
         date_col="date",
         metrics="revenue",
@@ -199,12 +204,13 @@ def test_compare_periods_dimension_path():
 
 
 # ── contribute_decomposition 测试 ─────────────────────────
-def test_contribute_daily_normalized():
+def test_contribute_daily_normalized(engine):
     """不等时段的贡献度分解应包含 daily_normalized 块。"""
-    _reset_test_data()
-    from data_agent.tools.eda import contribute_decomposition
+    loop, _ = engine
+    _reset_test_data(loop)
+    native_operation_request(loop, '按test.channel以sum分解revenue变化，窗口为2025-09-28~2025-09-30与2025-10-01~2025-10-07，保日均归一化与可比性局限。', ['contribute_decomposition'])
 
-    result = contribute_decomposition(
+    result = native_method_call(loop, 'contribute_decomposition',
         "test",
         metric="revenue",
         dimension="channel",
@@ -214,7 +220,7 @@ def test_contribute_daily_normalized():
         agg_func="sum",
     )
 
-    data = result.data if hasattr(result, "data") else json.loads(str(result))
+    data = result.data
 
     assert "comparability" in data, "should have comparability"
     assert data["comparability"]["daily_avg_recommended"] is True
@@ -227,17 +233,17 @@ def test_contribute_daily_normalized():
     assert data["period_b"]["day_count"] == 7
 
     # CLI summary 应包含可比性警告
-    if hasattr(result, "summary"):
-        assert "可比性" in result.summary, "summary should mention comparability"
+    assert "可比性" in result.summary, "summary should mention comparability"
 
 
 
-def test_contribute_equal_lengths():
+def test_contribute_equal_lengths(engine):
     """等时段贡献度分解不应有 daily_normalized。"""
-    _reset_test_data()
-    from data_agent.tools.eda import contribute_decomposition
+    loop, _ = engine
+    _reset_test_data(loop)
+    native_operation_request(loop, '按test.channel以sum分解revenue变化，窗口为2025-09-28~2025-10-04与2025-10-05~2025-10-11，保原期间值。', ['contribute_decomposition'])
 
-    result = contribute_decomposition(
+    result = native_method_call(loop, 'contribute_decomposition',
         "test",
         metric="revenue",
         dimension="channel",
@@ -247,7 +253,7 @@ def test_contribute_equal_lengths():
         agg_func="sum",
     )
 
-    data = result.data if hasattr(result, "data") else json.loads(str(result))
+    data = result.data
 
     assert "comparability" in data
     assert data["comparability"]["lengths_equal"] is True
@@ -255,13 +261,14 @@ def test_contribute_equal_lengths():
 
 
 
-# ── 向后兼容性测试 ────────────────────────────────────────
-def test_backward_compat_existing_keys():
-    """旧代码依赖的 key 仍然存在。"""
-    _reset_test_data()
-    from data_agent.tools.eda import compare_periods
+# ── 当前完整结果字段 ──────────────────────────────────────
+def test_retained_period_result_fields(engine):
+    """当前真实结果保完整期间字段及原数值定义。"""
+    loop, _ = engine
+    _reset_test_data(loop)
+    native_operation_request(loop, '比较test.revenue在2025-09-28~2025-09-30和2025-10-01~2025-10-07的期间值、差值及变化率，保原范围、天数和行数。', ['compare_periods'])
 
-    result_str = compare_periods(
+    result_str = native_method_call(loop, 'compare_periods',
         "test",
         date_col="date",
         metrics="revenue",
@@ -270,7 +277,7 @@ def test_backward_compat_existing_keys():
     )
     result = json.loads(result_str)
 
-    # 旧字段仍在
+    # 当前方法完整结果字段
     assert "period_a" in result
     assert "period_b" in result
     assert "label" in result["period_a"]
