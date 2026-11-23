@@ -274,7 +274,7 @@ class _F1NativeRateModel:
         if is_publication_review(system):return self.delegate.chat(messages,system=system,**kw)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         source=view['request_source']
-        marker=public_request_original(view)
+        marker=public_request_original(view, messages)
         if marker!=self.marker:
             self.marker=marker;self.phase+=1;self._actions()
         self.delegate.tickets={} if self.replacing else self.tickets

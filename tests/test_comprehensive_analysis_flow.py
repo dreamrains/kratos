@@ -266,7 +266,7 @@ class TestMultiTurnConversation:
         r1=loop.run_turn(original)
         stored=load_session(loop.session_id);accepted=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])
         assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
-        assert model.request_sources and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert model.request_sources and all(public_request_original({'request_source':v}, messages)[1]==original for v, messages in zip(model.request_sources, model.request_source_messages, strict=True))
         assert sum(name=='load_data' for name in model.calls)==1
         assert len(model.authorization_requests)==1
         assert [p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()]==[
@@ -370,7 +370,7 @@ class TestConversationFlow:
             assert loop.context.workspace._publication_source_identities().get("sales",{}).get("version_id")
             assert loop.context.workspace.list_datasets()=={}
         self._assert_final_guard_history_is_not_user_visible(loop)
-        assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v}, messages)[1]==original for v, messages in zip(model.request_sources, model.request_source_messages, strict=True))
         assert any(p.get('text')==profile for p in model.audit_requests[0]['parts'].values())
         assert len(model.authorization_requests)==1
         assert not any(name in model.calls for name in ['analyze_time_series','compare_periods','create_chart'])
@@ -401,7 +401,7 @@ class TestConversationFlow:
         assert accepted['requirement_outcomes'][0]['status']!='answered'
         assert 'Final analysis' not in accepted['body']
         self._assert_final_guard_history_is_not_user_visible(loop)
-        assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v}, messages)[1]==original for v, messages in zip(model.request_sources, model.request_source_messages, strict=True))
         assert not [e for e in events if e['type'] in {'error','suspended'}]
 
     def test_streaming_without_guard_buffers_final_text_until_completion(self, clean_workspace):

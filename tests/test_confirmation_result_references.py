@@ -56,7 +56,7 @@ class ProducerAuthor:
             return compacted
         assert not is_authorization_request(tools) and not is_publication_review(system)
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-        source, original = public_request_original(view)
+        source, original = public_request_original(view, messages)
         assert original.split('\n分析文件: ', 1)[0] == _original(self.case)
         offered = {(t.get('function') or t)['name'] for t in tools or []}
         before_choice = self.case != 'producer_after_choice'

@@ -29,7 +29,7 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
         def chat(self, messages, system='', tools=None, **kwargs):
             marker = '</accepted_answer_contract>\n'
             if marker in system:
-                _, original = public_request_original(json.loads(system.split(marker, 1)[1]))
+                _, original = public_request_original(json.loads(system.split(marker, 1)[1]), messages)
                 calls.append(original)
                 assert [m['content'] for m in messages if m['role'] == 'user'] == ['你好']
             return super().chat(messages, system, tools, **kwargs)
@@ -168,34 +168,42 @@ def test_original_classifier_inputs_survive_current_lossless_source_contract(ori
     assert len({r['ref'] for r in source['spans']}) == len(source['spans'])
     for row in source['spans']:
         assert row['text'] == question[row['start']:row['end']]
-    public = public_request_source(source)
+    public = public_request_source(source, history.messages)
     if question == '':
         with pytest.raises(ContractError) as error:
-            expand_request_source(public)
+            expand_request_source(public, history.messages)
         assert error.value.code == 'request_source_view'
     else:
-        decoded = expand_request_source(public)
+        decoded = expand_request_source(public, history.messages)
         assert next(r['text'] for r in decoded['spans'] if r['ref']==decoded['message_ref']) == question
         assert [(r['ref'],r['text']) for r in decoded['spans']] == [(r['ref'],r['text']) for r in source['spans']]
     assert 'original_context' in original and original['original_nodes']
 
 
-@pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole', 'old_shape'])
+@pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole', 'old_shape',
+                                  'message_index', 'message_role', 'message_bytes'])
 def test_public_source_contract_rejects_positional_corruption(fault):
     from data_agent.agent.request_context import request_source_view, public_request_source, expand_request_source
     from data_agent.agent.publication.contracts import ContractError
     question = '你好；保留原问题，计算结果。'
+    messages = [{'role':'user','request_id':'negative','content':question}]
     source = public_request_source(request_source_view(SimpleNamespace(session_id='o01-negative'),
-        history=SimpleNamespace(messages=[{'role':'user','request_id':'negative','content':question}],sha256='unit-history')))
+        history=SimpleNamespace(messages=messages,sha256='unit-history')), messages)
     if fault == 'offset':
         source['spans'][0]['end'] = len(question)+1
     elif fault == 'different_whole':
         next(r for r in source['spans'] if r['ref']==source['message_ref'])['text'] = '缩小'
     elif fault == 'missing_whole':
         source['spans'] = [r for r in source['spans'] if r['ref']!=source['message_ref']]
+    elif fault == 'message_index':
+        source['text_in_history'] = True
+    elif fault == 'message_role':
+        messages[0]['role'] = 'assistant'
+    elif fault == 'message_bytes':
+        messages[0]['content'] += '请删掉原问。'
     else:
         for row in source['spans']:
             row['text'] = question[row.pop('start'):row.pop('end')]
     with pytest.raises(ContractError) as error:
-        expand_request_source(source)
+        expand_request_source(source, messages)
     assert error.value.code == 'request_source_view'

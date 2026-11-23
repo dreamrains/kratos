@@ -217,6 +217,7 @@ class _FixedFirstAnswer:
         self.request, self.content, self.kind, self.outcome, self.unavailable = CASES[case]
         self.review_texts = {row['text'] for row in self.content}
         self.main_views = []
+        self.main_messages = []
         self.audit_requests = []
         self.authorization_requests = []
 
@@ -240,9 +241,10 @@ class _FixedFirstAnswer:
             return self.live_review(wire)
         assert "</accepted_answer_contract>\n" in system, "Unexpected auxiliary/model layer"
         view = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
-        assert public_request_original(view)[1] == self.request
+        assert public_request_original(view, messages)[1] == self.request
         assert "submit_answer" in {(t.get("function") or t)["name"] for t in tools or []}
         self.main_views.append(deepcopy(view))
+        self.main_messages.append(deepcopy(messages))
         assert len(self.main_views) <= 2, "No adaptive author retry is configured"
         payload = {"content": deepcopy(self.content), "products": []}
         return Response(tool_calls=[ToolCall("terminal", "submit_answer", payload,
@@ -394,7 +396,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     if expected_reviews:
         reviewed, = author.audit_requests
         assert [p['text'] for p in reviewed['parts'].values() if p['kind']=='request']==[author.request]
-    assert public_request_original(author.main_views[0])[1] == author.request
+    assert public_request_original(author.main_views[0], author.main_messages[0])[1] == author.request
     assert len(state.accepted_answers) == 1
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     assert body == answer["body"] and not answer["source_snapshot"]["claims"]
@@ -431,7 +433,7 @@ def test_same_concept_in_new_request_cannot_borrow_prior_request_review(engine, 
     assert author.authorization_requests==[]
     second_body = _run(loop, author.request, streaming)
     assert len(author.main_views) == len(author.audit_requests) == 2
-    assert public_request_original(author.main_views[0])[0] != public_request_original(author.main_views[1])[0]
+    assert public_request_original(author.main_views[0], author.main_messages[0])[0] != public_request_original(author.main_views[1], author.main_messages[1])[0]
     second = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert second["body"] == second_body and all(o["status"] == "answered" for o in second["requirement_outcomes"])
     assert second["source_snapshot"]["turn_id"] != first_answer["source_snapshot"]["turn_id"]

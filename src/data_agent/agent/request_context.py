@@ -38,38 +38,59 @@ def request_source_view(loop, history=None):
                 {'ref': ref(start, end), 'start': start, 'end': end, 'text': original[start:end]}
                 for start, end in sorted(ranges)]}
 
-def public_request_source(source):
-    """One original text plus exact host offsets; all offered refs survive."""
-    return {'message_ref': source['message_ref'], 'spans': [
-        {'ref': row['ref'], 'start': row['start'], 'end': row['end'],
-         **({'text': row['text']} if row['ref'] == source['message_ref'] else {})}
-        for row in source['spans']]}
+def public_request_source(source, messages):
+    """Reuse the actual user text; offsets carry no second copy of it.
 
-def expand_request_source(source):
-    """Decode the public source alone, without private request-frame data."""
-    whole = next((row.get('text') for row in source['spans'] if row['ref'] == source['message_ref']), None)
-    if not isinstance(whole, str):
+    This position is a transport text carrier, not request identity authority.
+    The host's message_ref still belongs to the canonical current request.
+    """
+    from data_agent.agent.publication.contracts import digest
+    supplied = [index for index, row in enumerate(messages)
+                if row.get('role') == 'user' and row.get('content') == source['text']]
+    if not supplied:
+        raise ContractError('request_source_view', '实际请求历史未提供完整用户原文。')
+    return {'message_ref': source['message_ref'], 'text_in_history': supplied[-1],
+            'text_sha256': digest(source['text']), 'spans': [
+                {key: row[key] for key in ('ref', 'start', 'end')} for row in source['spans']]}
+
+def expand_request_source(source, messages):
+    """Decode only the actual public SDK view and its supplied messages."""
+    from data_agent.agent.publication.contracts import digest
+    history = list(messages)
+    if (history and history[0].get('role') == 'system'
+            and '</accepted_answer_contract>\n' in history[0].get('content', '')):
+        history = history[1:]
+    index = source.get('text_in_history')
+    if type(index) is not int or not 0 <= index < len(history):
+        raise ContractError('request_source_view', '原问未引用实际提供的用户消息位置。')
+    message = history[index]
+    whole = message.get('content')
+    if (message.get('role') != 'user' or not isinstance(whole, str)
+            or digest(whole) != source.get('text_sha256')):
         raise ContractError('request_source_view', '实际提供的完整原问缺失。')
+    complete = [row for row in source['spans'] if row['ref'] == source['message_ref']]
+    if len(complete) != 1 or complete[0].get('start') != 0 or complete[0].get('end') != len(whole):
+        raise ContractError('request_source_view', '完整原问引用区间无效。')
     rows = []
     for row in source['spans']:
         start, end = row.get('start'), row.get('end')
         if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(whole):
             raise ContractError('request_source_view', '原文引用区间越界。')
         value = whole[start:end]
-        if 'text' in row and row['text'] != value:
-            raise ContractError('request_source_view', '原文引用不等于完整原问的该区间。')
+        if set(row) != {'ref', 'start', 'end'}:
+            raise ContractError('request_source_view', '原文引用须由实际消息位置和原文偏移提供。')
         rows.append({'ref': row['ref'], 'text': value})
     return {'message_ref': source['message_ref'], 'spans': rows}
 
-def answer_request_text(view):
+def answer_request_text(view, messages):
     request = view['answer_request']
     if request.get('source_ref') != view['request_source']['message_ref']:
         raise ContractError('request_context_view', '回答范围未引用本次完整原问。')
-    source = expand_request_source(view['request_source'])
+    source = expand_request_source(view['request_source'], messages)
     return next(row['text'] for row in source['spans'] if row['ref'] == source['message_ref'])
 
-def compact_request_context(view, source):
-    view['request_source'] = public_request_source(source)
+def compact_request_context(view, source, messages):
+    view['request_source'] = public_request_source(source, messages)
     request = view['answer_request']
     if request.get('text') == source['text']:
         request.pop('text')

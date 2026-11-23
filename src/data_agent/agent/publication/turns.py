@@ -324,7 +324,7 @@ class RequestFrame:
         if tools is not None and source != getattr(loop, '_publication_request_source', None):
             raise ContractError('request_source_view', '实际请求原文视图与规范历史不一致。')
         if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v3'
-                or view.get('request_source') != _owned_request_context.public_request_source(source)):
+                or view.get('request_source') != _owned_request_context.public_request_source(source, loop._provider_messages() or [])):
             raise ContractError('request_source_view', '实际请求未提供本版完整原文与全部引用区间。')
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
         return cls(loop.session_id, loop._publication_turn_id, source["request_id"],
@@ -1109,7 +1109,7 @@ def _prepare_terminal_draft(loop, response):
     offered_context = {'text':offered_owner['source_request'],
                        'claim_refs':[ref for ref in offered_owner.get('context_claim_ids',offered_owner['claim_ids'])
                                      if ref in frame.visible_refs()['claim']]}
-    actual_context = {'text': _owned_request_context.answer_request_text(view), 'claim_refs': view['answer_request']['claim_refs']}
+    actual_context = {'text': _owned_request_context.answer_request_text(view, loop._provider_messages() or []), 'claim_refs': view['answer_request']['claim_refs']}
     if actual_context != offered_context:
         raise ContractError('request_context_view', '实际投递的原请求回答范围与宿主冻结绑定不一致。')
     supported = ([] if view.get('model_view_issue') else [ref for ref in

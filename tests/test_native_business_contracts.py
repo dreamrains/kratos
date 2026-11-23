@@ -279,6 +279,8 @@ def test_original_request_owns_direct_calculation_without_business_registration(
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.request_context import answer_request_text
+    from tests.test_n2_multiturn_context import fixed_client
     loop, _ = engine
     seed(loop)
     model = PublicModel([
@@ -288,7 +290,8 @@ def test_original_request_owns_direct_calculation_without_business_registration(
     ])
     model.content = original
     model.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders'}]
-    loop.client = loop.auxiliary_llm_client = model
+    requests = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(model, requests)
     declare_review_original(loop, original=original)
     result = (loop.run_turn_structured(original) if route == 'sync'
               else list(loop.stream_turn(original)))
@@ -309,6 +312,13 @@ def test_original_request_owns_direct_calculation_without_business_registration(
     assert 12 in values and (180 in values) == totals
     assert len(model.audit_requests) == 1
     assert original in encode(model.audit_requests[0])
+    mains = [row for row in requests if row['purpose'] == 'main']
+    assert mains
+    for request in mains:
+        view = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+        assert answer_request_text(view, request['messages']) == original
+        assert original not in encode(view)
+        assert sum(row.get('content') == original for row in request['messages'] if row['role'] == 'user') == 1
     restored = load_analysis_state(loop.session_id)
     assert restored.answer_requirements == state.answer_requirements
     assert read_answer(loop.session_id, restored.accepted_answers[-1]) == answer

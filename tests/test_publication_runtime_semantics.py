@@ -83,7 +83,7 @@ class _UploadObjectChoice:
         from tests.support.publication_runtime import public_request_original
         if not is_authorization_request(tools) and not is_publication_review(system):
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            source_ref, original = public_request_original(view)
+            source_ref, original = public_request_original(view, messages)
             if self.object_selection is None:
                 start = max(index for index, message in enumerate(messages)
                             if message.get('role') == 'user' and message.get('content') == original)
@@ -1316,7 +1316,8 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
         system=actual_prompt()
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         source=view['request_source']
-        calls.append(next(s['text'] for s in source['spans'] if s['ref']==source['message_ref']))
+        from data_agent.agent.request_context import answer_request_text
+        calls.append(answer_request_text(view, loop._provider_messages()))
         assert loop._publication_runtime is not None
         return system
     monkeypatch.setattr(loop,"_get_system_prompt",refresh)

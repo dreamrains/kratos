@@ -227,9 +227,9 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     from data_agent.agent.request_context import compact_request_context
     compact_reference_roles(context)
     compact_reference_tables(context)
-    compact_request_context(context, source)
+    compact_request_context(context, source, provider_messages)
     context['model_view_instruction'] += (
-        ' request_source仅完整message_ref的span有text，其余span按start/end从完整原问精确取原文；全部ref仍可用。'
+        ' request_source.text_in_history是本次messages（不计单独主system参数）中完整原问的零基位置，text_sha256核其原字节；span按start/end从该用户消息取原文，全部ref仍可用。'
         'answer_request.source_ref及原问字段中的{source_ref:...}均指该完整原问，不缩小回答分母。'
         'answer_references的role_ref为reference_roles零基索引，精确代替producer_role；路径、原值、单位和方法能力未删。')
     if context.get('answer_reference_tables'):
@@ -253,8 +253,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         context.pop('reference_roles', None)
         context.pop('catalog_context',None)
         context.pop('rewrite_material', None)
-        context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。request_source完整message_ref的span保text，其余span按start/end取同一完整原问；answer_request.source_ref指该完整原问。'
-        compact_request_context(context, source)
+        context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。request_source.text_in_history指本次messages（不计单独主system参数）的完整用户原问，span按start/end取原文；answer_request.source_ref指该完整原问。'
+        compact_request_context(context, source, provider_messages)
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
     offered_references = expand_reference_tables(context)

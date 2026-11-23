@@ -113,6 +113,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 call=response.tool_calls[0]
                 self.probe_observation={'request_source':deepcopy(view['request_source']),
+                    'messages': deepcopy(messages),
                     'answer_slots':deepcopy(view.get('answer_slots',{})),
                     'reusable_answers':deepcopy(view.get('reusable_answers',[])),
                     'rewrite_tools':[deepcopy(t.get('function') or t) for t in kw.get('tools',[])
@@ -133,7 +134,9 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
         'arguments':{'source_answer':foreign_id,'audience':'analyst','scope':'turn','content':[]},'raw_arguments':None}
     assert probe['answer_slots']=={'answer_'+str(i):b['answer_id'] for i,b in enumerate(probe['reusable_answers'])}
     assert foreign_id not in probe['answer_slots'].values() and all(b['answer_id']!=foreign_id for b in probe['reusable_answers'])
-    original_spans=[s for s in probe['request_source']['spans'] if s['ref']==probe['request_source']['message_ref']]
+    from data_agent.agent.request_context import expand_request_source
+    source = expand_request_source(probe['request_source'], probe['messages'])
+    original_spans=[s for s in source['spans'] if s['ref']==source['message_ref']]
     assert len(original_spans)==1 and original_spans[0]['text']==follow
     assert len(probe['rewrite_tools'])==1 and probe['rewrite_tools'][0]['name']=='submit_answer'
     schema=probe['rewrite_tools'][0]['parameters']

@@ -230,7 +230,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
                             before,after=text.split(literal)
                             part.pop('text');part['runs']=[{'text':before},{'ref':ref,'display':{'style':'percent','decimals':0}},{'text':after}]
                         elif text==_N_PARTS['collection'][1]:
-                            _,original=public_request_original(view)
+                            _,original=public_request_original(view, messages)
                             assert content in original
                             literals=[(key,row) for key,row in _current_answer_references(view).items() if row['kind']=='request_literal']
                             assert len({(row['requirement_id'],row['source_turn']) for key,row in literals})==1

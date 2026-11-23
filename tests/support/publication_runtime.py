@@ -29,9 +29,10 @@ def decode_review_request(messages):
     return json.loads(messages[-1]['content'])
 
 
-def public_request_original(view):
-    """Read the whole original span from the actual offered public catalogue."""
-    source = view['request_source']
+def public_request_original(view, messages):
+    """Read the original from this actual SDK's public message position."""
+    from data_agent.agent.request_context import expand_request_source
+    source = expand_request_source(view['request_source'], messages)
     original = [span['text'] for span in source['spans'] if span['ref'] == source['message_ref']]
     assert len(original) == 1
     return source['message_ref'], original[0]
@@ -80,7 +81,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     # complete public source DTO without refreshing guarded task/data scope.
     loop._publication_request_view = {**getattr(loop, '_publication_request_view', {}),
         'model_view_schema': 'publication_model_view.v3',
-        'request_source': public_request_source(loop._publication_request_source)}
+        'request_source': public_request_source(loop._publication_request_source, loop._provider_messages() or [])}
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
     if proposed:
@@ -360,11 +361,12 @@ class AppClient:
             return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         tools=kwargs.get('tools');system=kwargs.get('system') or ''
+        messages = args[0] if args else kwargs['messages']
         if (self.authorization_permissions=='none' and self.tool is not None
                 and not is_authorization_request(tools) and not is_publication_review(system)):
             from data_agent.llm.client import Response,ToolCall
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            marker=public_request_original(view)[0]
+            marker=public_request_original(view, messages)[0]
             if marker not in self._permission_bad_requests:
                 self._permission_bad_requests.add(marker)
                 self.native.calls.append(self.tool)
@@ -458,6 +460,7 @@ class _NativeProductModel:
         self.source_free_operations = standalone_operations
         self.terminal_requests = set()
         self.request_sources = []
+        self.request_source_messages = []
     @staticmethod
     def current_upload_source(view, ticket):
         # Cached tickets select the independent original fixture only. The
@@ -535,8 +538,9 @@ class _NativeProductModel:
             return self.review_live(request)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         self.original_request_source=deepcopy(view['request_source'])
-        _, self.original_request=public_request_original(view)
+        _, self.original_request=public_request_original(view, messages)
         self.request_sources.append(deepcopy(self.original_request_source))
+        self.request_source_messages.append(deepcopy(messages))
         self.step+=1
         # Direct-client tests receive LLMClient's flat tool definitions; raw
         # transport tests receive the actual SDK function envelope.
@@ -600,7 +604,7 @@ class _NativeProductModel:
             # references. Never derive intent from specs, tools or values.
             proposal=deepcopy(authored)
             source=view['request_source'];message_ref=source['message_ref']
-            assert next(s['text'] for s in source['spans'] if s['ref']==message_ref)==self.original_request
+            assert public_request_original(view, messages)[1] == self.original_request
             for part in proposal.get('choices',[proposal]):
                 for result in part['results']:
                     if result['source_ref']=='$original_message':result['source_ref']=message_ref
@@ -678,7 +682,7 @@ class NativeRewriteModel(_NativeProductModel):
             return super().chat(messages, system, tools, **kwargs)
         from data_agent.llm.client import Response, ToolCall
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-        self.original_request_source,self.original_request=public_request_original(view)
+        self.original_request_source,self.original_request=public_request_original(view, messages)
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
         from tests.support.rewrite_author import rewrite_response
         return rewrite_response(view, source_answer=next(iter(view['answer_slots'])),

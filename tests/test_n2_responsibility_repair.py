@@ -216,6 +216,7 @@ def test_explicit_literal_declaration_preserves_original_prose_without_role_gues
 
 
 def test_public_request_context_shares_whole_original_without_losing_refs(engine):
+    from data_agent.agent.publication.contracts import encode
     from tests.support.publication_runtime import prepare_original_request
     from data_agent.agent.request_context import request_source_view, public_request_source, expand_request_source, compact_request_context, answer_request_text
     loop, _ = engine
@@ -225,16 +226,19 @@ def test_public_request_context_shares_whole_original_without_losing_refs(engine
     old = {'message_ref': source['message_ref'], 'spans': [{'ref': p['ref'], 'text': p['text']} for p in source['spans']]}
     view = {'answer_request': {'text': original, 'claim_refs': []},
             'business_task': {'original_request': original, 'current_request': original}}
-    compact_request_context(view, source)
-    assert expand_request_source(view['request_source']) == old
-    assert answer_request_text(view) == original
-    assert sum('text' in span for span in view['request_source']['spans']) == 1
+    messages = loop._provider_messages()
+    compact_request_context(view, source, messages)
+    assert expand_request_source(view['request_source'], messages) == old
+    assert answer_request_text(view, messages) == original
+    assert not any('text' in span for span in view['request_source']['spans'])
+    assert original not in encode(view)
+    assert messages[view['request_source']['text_in_history']]['content'] == original
     assert view['business_task']['original_request'] == {'source_ref': source['message_ref']}
-    bad = deepcopy(public_request_source(source))
+    bad = deepcopy(public_request_source(source, messages))
     bad['spans'][-1]['end'] = len(original) + 1
     from data_agent.agent.publication.contracts import ContractError
     with pytest.raises(ContractError):
-        expand_request_source(bad)
+        expand_request_source(bad, messages)
 
 
 def test_repeated_reference_roles_roundtrip_with_distinct_sources_values_and_units():

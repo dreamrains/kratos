@@ -46,6 +46,7 @@ class ContentOnlyContinuation(_NativeProductModel):
         self.submissions = []
         self.repairs = []
         self.main_views = []
+        self.main_messages = []
         self.reject_text = reject_text
         self.deliver_median = deliver_median
         self.pending_original = pending_original
@@ -56,6 +57,7 @@ class ContentOnlyContinuation(_NativeProductModel):
         system = kwargs.get('system', args[1] if len(args)>1 else '')
         if '</accepted_answer_contract>\n' in system:
             self.main_views.append(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
+            self.main_messages.append(deepcopy(args[0] if args else kwargs['messages']))
             for tool in kwargs.get('tools', []):
                 properties = tool.get('function', tool)['parameters'].get('properties', {})
                 if 'repair_of' not in properties:
@@ -193,7 +195,7 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     # the saved answer. The owner obligation stays answered on the exact old
     # answer and the carried delivery names that answer.
     from data_agent.agent.request_context import answer_request_text
-    assert answer_request_text(model.main_views[-1])==current
+    assert answer_request_text(model.main_views[-1], model.main_messages[-1])==current
     saved_now = read_answer(loop.session_id, state.accepted_answers[-1])
     owner_row = next(r for r in saved_now['source_snapshot']['requirements'] if r['id']==owner)
     assert any(row['answer_ref']['answer_id']==old['answer_id']

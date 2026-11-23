@@ -47,10 +47,10 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     reviewed = transport.audit_requests[0]
     assert {p['text'] for p in reviewed['parts'].values() if p['kind']=='text'}=={p['text'] for p in FIRST_CONTENT}
     assert all(p['requirement_ids']==[root['id']] for p in host_reviews[0]['parts'] if p['kind']=='text')
-    for view in transport.main_views:
+    for view, messages in zip(transport.main_views, transport.main_messages, strict=True):
         assert not {'execution_targets','prior_goals','requirements','open_content'} & view.keys()
         from tests.support.publication_runtime import public_request_original
-        assert public_request_original(view)[1] == original
+        assert public_request_original(view, messages)[1] == original
         assert 'goal_refs' not in view['request_source'] and 'id' not in view['request_source']
     assert {p['text'] for p in FIRST_CONTENT} <= {p['rendered_text'] for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     run('面向业务负责人表达，保持数字、范围与重要限制。')

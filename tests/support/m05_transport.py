@@ -121,6 +121,7 @@ class M05Transport:
         self.trace = trace
         self.audit_requests = []
         self.main_views = []
+        self.main_messages = []
         self.authorization_requests = []
         self.rewrite_arguments = []
         self.terminal_arguments = []
@@ -200,6 +201,7 @@ class M05Transport:
             context = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
             from copy import deepcopy
             self.main_views.append(deepcopy(context))
+            self.main_messages.append(deepcopy(messages))
             repair = next((tool['function']['parameters']['properties']['repair_of']['const']
                            for tool in kwargs.get('tools') or []
                            if 'repair_of' in tool['function']['parameters'].get('properties', {})), None)

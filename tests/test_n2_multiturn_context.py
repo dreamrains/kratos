@@ -42,7 +42,7 @@ class ReturnAuthor(_NativeProductModel):
     def chat(self, messages, system='', tools=None, **kwargs):
         if '</accepted_answer_contract>\n' in system:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            assert answer_request_text(view) == self.original
+            assert answer_request_text(view, messages) == self.original
             if self.authored_business_batch and not view.get('current_uploads', {}).get('uploads'):
                 self.batch_actions = True
                 self.coalesce_tools = self.authored_business_batch

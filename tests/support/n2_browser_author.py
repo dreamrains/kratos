@@ -29,7 +29,7 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.review_proposals.update(encode(review_proposal_shape(proposal))
             for proposal in curve_registration(['M02-retention'], self.matrix['M02']['prompts'][0])[1]['obligations'])
 
-    def _configure(self, view):
+    def _configure(self, view, messages):
         from data_agent.agent.request_context import answer_request_text
         rid=view['request_source']['message_ref']
         if rid in self.configured:return
@@ -39,7 +39,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             # The browser always appends its file annotation; the frozen matrix
             # carries it only where the original wording did. Compare without it.
             return _re.sub(r'\n分析文件: [^\n]+', '', str(text)).strip()
-        q=answer_request_text(view)
+        q=answer_request_text(view, messages)
         if not any(q == row for rows in self.matrix.values() for row in rows['prompts']):
             for rows in self.matrix.values():
                 for candidate in rows['prompts']:
@@ -147,7 +147,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.trace.append('n2_fixed_compaction', messages=messages, provider_calls=0)
             return Response(text='已有 6 个独立来源的对比与正式图，早期原问和实际交付见归档。')
         if '</accepted_answer_contract>\n' in system:
-            self._configure(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
+            self._configure(json.loads(system.split('</accepted_answer_contract>\n',1)[1]), messages)
         started=time.monotonic()
         response=super().chat(messages,system=system,tools=tools,**kw)
         self.trace.append('n2_fixed_wire',system=system,messages=messages,tools=tools,
@@ -195,7 +195,7 @@ class M06MatrixAuthor:
             return Response(text='原业务范围、实际数据与确认决定保留在会话。')
         else:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            index = self.prompt_indices[answer_request_text(view)]
+            index = self.prompt_indices[answer_request_text(view, messages)]
             self.active_index = index
             if index not in self.turns:
                 self.turns[index] = self._primary(index, view, messages)

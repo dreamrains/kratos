@@ -236,7 +236,7 @@ class PermissionClient:
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);self.main_views.append(deepcopy(view))
         self.offered_views.append({(tool.get('function') or tool)['name'] for tool in tools or []})
         if self.main:return self.main.chat(messages,system=system,tools=tools)
-        request_id=public_request_original(view)[0]
+        request_id=public_request_original(view, messages)[0]
         if self.ask and not self.asked:
             self.asked=True
             return Response(tool_calls=[ToolCall('original_question','ask_user_question',
