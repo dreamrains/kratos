@@ -98,15 +98,23 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
 
 
 def _file_arguments(tool, arguments):
-    defaults={"path":None,"limit":None,"offset":0,"max_chars":2000,"expected_sha256":""} if tool=="read_file" else {"pattern":"**/*"}
-    if tool == 'read_file' and arguments.get('view', 'raw') != 'raw':
-        defaults.update(view='accepted_answer', source_answer='', scope='turn')
-    elif tool == 'read_file' and any(k in arguments for k in ('view', 'source_answer', 'scope')):
-        if arguments.get('view', 'raw') != 'raw' or arguments.get('source_answer') or arguments.get('scope', 'turn') != 'turn':
+    if tool not in {'read_file','list_files'}:
+        raise ValueError('Unknown file invocation')
+    definition=registry.get(tool)
+    if definition is None:
+        raise ValueError('Unknown file invocation')
+    try:
+        args=definition.effective_arguments(arguments)
+    except (TypeError,ValueError) as exc:
+        raise ValueError('Invalid file invocation') from exc
+    # The raw file-binding codec omits answer-selection fields. Defaults still
+    # come from the actual producer signature, as in dispatch and the receipt.
+    if tool=='read_file' and args['view']=='raw':
+        if args['source_answer'] or args['scope']!='turn':
             raise ValueError('Invalid raw source selection')
-        arguments = {k: v for k, v in arguments.items() if k not in {'view', 'source_answer', 'scope'}}
-    if tool not in {"read_file","list_files"} or set(arguments)-set(defaults):raise ValueError("Unknown file invocation")
-    return dict(defaults,**arguments)
+        return {key:value for key,value in args.items()
+                if key not in {'view','source_answer','scope'}}
+    return args
 
 
 def _file_parameters(tool,args):

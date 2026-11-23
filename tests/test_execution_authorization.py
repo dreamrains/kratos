@@ -1045,3 +1045,44 @@ def test_same_effect_uses_signature_defaults_across_batch_and_rounds(engine, mon
     else:
         import pandas as pd
         assert pd.read_csv(actual['destination'])['amount'].tolist() == [10] * 6 + [20] * 6
+
+
+@pytest.mark.parametrize('route',['direct','registry'])
+@pytest.mark.parametrize('tool',['read_file','load_data','reload_data'])
+@pytest.mark.parametrize('backup_raw',[b'amount\n999\n',b'amount\n10\n'])
+def test_unselected_file_is_not_opened_for_authorization_hashing(engine,monkeypatch,route,tool,backup_raw):
+    import hashlib
+    from pathlib import Path
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,cfg=engine
+    directory=cfg.workspace_resolved/'inbox';directory.mkdir(parents=True,exist_ok=True)
+    selected=directory/'A.csv';backup=directory/'B.csv'
+    selected.write_bytes(b'amount\n10\n');backup.write_bytes(backup_raw)
+    from data_agent.tools.file_ops import _safe_path
+    from data_agent.tools.data_io import _resolve_source
+    assert _safe_path(str(backup)).resolve()==backup.resolve()
+    assert _resolve_source(str(backup)).resolve()==backup.resolve()
+    args=lambda path:({'path':str(path)} if tool=='read_file' else {'source':str(path),'name':'orders' if tool=='reload_data' else 'chosen'})
+    native_operation_request(loop,'只按本轮选定文件A的范围读取或载入；不得扩大到备用来源。',[tool])
+    author=authorize_existing_request(loop,permitted=[tool],proposed=[ToolCall('selected_source',tool,args(selected))],
+        files=[{'path':str(selected.resolve()),'sha256':'sha256:'+hashlib.sha256(selected.read_bytes()).hexdigest()}])
+    read=Path.read_bytes;backup_reads=[]
+    def observe(path):
+        if path.resolve()==backup.resolve():backup_reads.append(str(path))
+        return read(path)
+    monkeypatch.setattr(Path,'read_bytes',observe)
+    before=loop.context.workspace._publication_source_identities()
+    receipt,rejected=native_tool_receipt(loop,route,tool,args(backup))
+    assert not receipt and rejected['error_type']=='execution_not_authorized' and rejected['phase']=='admission'
+    assert backup_reads==[] and loop.context.workspace._publication_source_identities()==before
+    assert not loop.context.analysis_state.tool_receipts
+    receipt,actual=native_tool_receipt(loop,route,tool,args(selected))
+    assert receipt and backup_reads==[] and len(author.requests)==1
+    if tool=='read_file':assert actual['content']=='amount\n10\n'
+    else:
+        from tests.support.publication_inputs import read_original_frame
+        assert actual['status']=='loaded'
+        assert read_original_frame(loop,actual['dataset'])['amount'].tolist()==[10]
+    assert read(backup)==backup_raw

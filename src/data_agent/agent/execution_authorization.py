@@ -768,8 +768,14 @@ def _create_execution_authorization_owner():
             try:
                 path=(_safe_path if tool.name=='read_file' else _resolve_source)(path_arg).resolve()
                 entries=[item for item in scope['files'] if (_safe_path if tool.name=='read_file' else _resolve_source)(item['path']).resolve()==path]
-                actual_sha='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
-                permitted=len(entries)==1 and actual_sha==entries[0]['sha256']
+                # An unselected path is not a source to open for hashing.
+                # A current explicit file or verified result handle must own it
+                # before any bytes are read by this authorization guard.
+                actual_sha=None
+                permitted=False
+                if len(entries)==1:
+                    actual_sha='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+                    permitted=actual_sha==entries[0]['sha256']
                 if not permitted and tool.name=='read_file':
                     # Result handles exist only after the actual producer. C14
                     # grants the business scope, never predicts these paths or
@@ -781,10 +787,12 @@ def _create_execution_authorization_owner():
                                 or receipt.get('execution_authorization_ref')!=record['request_ref']):continue
                         for key in ('detail_ref','product_ref'):
                             ref=receipt.get(key) or {}
-                            if (ref.get('sha256')!=actual_sha or not ref.get('path')
-                                    or _safe_path(ref['path']).resolve()!=path):continue
+                            if not ref.get('path') or _safe_path(ref['path']).resolve()!=path:continue
                             load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
                             if key=='product_ref' and not verify_product_seal(loop.context,receipt):continue
+                            if actual_sha is None:
+                                actual_sha='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+                            if ref.get('sha256')!=actual_sha:continue
                             permitted=True
                             break
                         if permitted:break
