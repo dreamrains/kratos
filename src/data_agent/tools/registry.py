@@ -776,14 +776,11 @@ class ToolRegistry:
         return self._tools.get(name)
 
     def _require_current_call(self, name: str, params: dict[str, Any]) -> None:
-        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.contracts import ContractError,encode
         from data_agent.agent.publication.turns import current_turn_owner
         loop, frame = current_turn_owner()
         frame.validate_admission(loop)
         frame.require_offered_tool(loop, self, name)
-        # Direct registry calls consume the same original decision and frame.
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(loop, name, params)
         if name != 'tool_search':
             admission = getattr(loop, '_native_admission_state', None)
             dispatch = admission[2] if admission and len(admission) == 3 and admission[0] is frame else None
@@ -791,7 +788,7 @@ class ToolRegistry:
             try:
                 matched=(isinstance(dispatch,dict) and dispatch.get('method')==name
                     and dispatch.get('execution_binding_ref')
-                    and definition.effective_arguments(dispatch.get('method_parameters',{}))==definition.effective_arguments(params))
+                    and encode(definition.effective_arguments(dispatch.get('method_parameters',{})))==encode(definition.effective_arguments(params)))
             except (TypeError,ValueError,KeyError):
                 matched=False
             if not matched:
@@ -805,6 +802,10 @@ class ToolRegistry:
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 if isinstance(exc,ContractError):raise
                 raise ContractError('execution_dispatch_binding','实际派发原件不能读取或核定。') from exc
+        # Only the exact admitted dispatch can consume current file/source
+        # permission, whose identity checks may open its selected originals.
+        from data_agent.agent.execution_authorization import require_tool_permission
+        require_tool_permission(loop, name, params)
 
     def execute(self, name: str, params: dict[str, Any]) -> ToolResult:
         """执行指定工具，返回 ToolResult。带前置条件检查、超时保护和中间件钩子。"""

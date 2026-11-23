@@ -1086,3 +1086,47 @@ def test_unselected_file_is_not_opened_for_authorization_hashing(engine,monkeypa
         assert actual['status']=='loaded'
         assert read_original_frame(loop,actual['dataset'])['amount'].tolist()==[10]
     assert read(backup)==backup_raw
+
+
+@pytest.mark.parametrize('route',['direct','registry'])
+@pytest.mark.parametrize('field,changed',[('offset',False),('offset',0.0),('limit',True),('limit',1.0),('max_chars',2000.0)])
+def test_direct_parameter_type_alias_cannot_read_before_exact_dispatch_check(engine,monkeypatch,route,field,changed):
+    import hashlib
+    from pathlib import Path
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.facts import load_execution_binding
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,cfg=engine;source=cfg.workspace_resolved/'read.txt';source.parent.mkdir(parents=True,exist_ok=True)
+    raw=b'amount\n10\n';source.write_bytes(raw)
+    args={'path':str(source),'offset':0,'limit':1,'max_chars':2000}
+    native_operation_request(loop,'只读取当前指定read.txt的首行原文，保持准确分页参数和来源。',['read_file'])
+    author=authorize_existing_request(loop,permitted=['read_file'],proposed=[ToolCall('read_original','read_file',args)],
+        files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+    read=Path.read_bytes;reads=[];attempts=[]
+    def observe(path):
+        if path.resolve()==source.resolve():reads.append(str(path))
+        return read(path)
+    monkeypatch.setattr(Path,'read_bytes',observe)
+    invalid={**args,field:changed}
+    def before_producer():
+        before=len(reads)
+        if route=='direct':
+            with pytest.raises(ContractError) as rejected:registry.get('read_file').func(**invalid)
+            assert rejected.value.code=='execution_dispatch_binding'
+        else:
+            rejected=registry.execute('read_file',invalid)
+            assert rejected.is_error and rejected.data['error_type']=='invalid_tool_arguments'
+        assert len(reads)==before
+        attempts.append(True)
+    rid,result=native_tool_receipt(loop,'registry','read_file',args,before_execute=before_producer)
+    assert rid and result['content']=='amount\n' and attempts==[True] and len(author.requests)==1
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    binding=load_execution_binding(loop.context,receipt)
+    assert binding['method_parameters'][field]==args[field]
+    original=deepcopy(receipt);forged=deepcopy(receipt);forged['arguments'][field]=changed
+    with pytest.raises(ContractError) as rejected:load_execution_binding(loop.context,forged)
+    assert rejected.value.code=='execution_parameter_binding' and receipt==original
+    assert read(source)==raw

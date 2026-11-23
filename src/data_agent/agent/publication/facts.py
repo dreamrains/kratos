@@ -50,7 +50,7 @@ def load_execution_binding(context, receipt):
     except (ValueError,TypeError):actual=None
     if (not isinstance(original,dict) or original.get('session_id')!=context.session_id
             or original.get('method')!=receipt.get('tool_name')
-            or actual is None or original.get('method_parameters')!=actual
+            or actual is None or encode(original.get('method_parameters'))!=encode(actual)
             or any(encode(receipt.get(key))!=encode(value) for key,value in original.items())):
         raise ContractError('execution_parameter_binding','原回执与实际派发方法、参数、来源或权限不一致。')
     return original
