@@ -4,7 +4,7 @@
 
 用户已认可核心收敛方向、普通计算取消完整计划／任务图强制依赖，以及证据、竞争假设和建议作为核心保留。实施按唯一计划与当前用户授权持续推进；不做兼容。用户进一步明确外围具体删除按本建议执行，§6 已给出确定的删除／保留范围，实施无需再逐项请求同一范围确认。旧设计与实现状态不能覆盖本文；2026-11-22 前的本文件和唯一计划完整前像保留在 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 及既有冻结原件，不复制平行实施台账。
 
-2026-11-24 用户已批准进一步重构开放语义裁决职责：退出以原问句式／词表重新裁决来源、统计量、范围、图表、读回和修订的运行路径。§3.3–3.5为本次具体替代合同、删除闭包和消费者设计；优先于此前“合并重复解释”中可能被理解为继续扩写正则的实现方式。产品范围、原96项、方法／权限／审核政策不变，不做兼容；状态和实施顺序仍只归唯一计划。用户随后确认补齐分句极性、源尺度声明、图标题尺度和质量相似度四项遗漏，逐函数闭包见§3.4.1，实际全部消费者见§3.5；本轮仍只改文档，不恢复实施。
+2026-11-24 用户已批准进一步重构开放语义裁决职责：退出以原问句式／词表重新裁决来源、统计量、范围、图表、读回和修订的运行路径。§3.3–3.5为本次具体替代合同、删除闭包和消费者设计；优先于此前“合并重复解释”中可能被理解为继续扩写正则的实现方式。产品范围、原96项、方法／权限／审核政策不变，不做兼容；状态和实施顺序仍只归唯一计划。用户随后确认补齐分句极性、源尺度声明、图标题尺度和质量相似度四项遗漏，逐函数闭包见§3.4.1，实际全部消费者见§3.5；该次文档轮不恢复实施；当前授权以唯一计划§7为准。
 
 ## 1. 诊断、需求依据与取舍
 
@@ -120,6 +120,59 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 
 许可来源不得由主模型自报checked、文件名提及、词表命中或工具输出反向生成。主模型的提议和C14独立决定沿既有两种职责保留；真实业务歧义沿原确认服务，不增第二语义授权、C14重试、发布审核次数或调用额度。无动作咨询不为生成这些结构制造调用。
 
+
+### 3.3.1 全链遗漏与中英文支持的替代合同（2026-11-24认可并合入，待实施验收）
+
+本节细化原96项、NL／PUB-SEM／CTX-SEM及§3.3。最新裁决由现有LLM结合用户原话及有效规范历史自然理解语言；提示聚焦数据分析、证据和工具职责，去中文专属对象／答复限制，不需语言清单、识别器、翻译Agent或额外调用。b0f24d40的独立语言字段／偏好投影及仅为此AA升版方案已撤销，不记实施通过；原受众／风格及87452015三处修复不重设计。本worktree只准备七文档，由协调会话在当前职责单元检查点核新现场后增量合入，原实施会话接续，不等原96项全部验收；状态只归唯一计划§7。
+
+| 现有属主／合同 | 替代内容及确定边界 | 全消费者与保持项 |
+| --- | --- | --- |
+| 主循环／prompts、原终稿及表达偏好 | 开放语言、受众及熟练程度要求由现有主模型结合完整原问和有效偏好理解，删除术语数量／初学者词表生成system决定的用途。真实显式设置作为偏好保留，本轮明确要求优先；不以出现专业词证明用户熟练。 | Loop实际system、B、原一次审核、RequestFrame、CLI／Web／恢复共用；detect_audience若无生产用途，同包删函数及专属词表，不恢复为新语言分类器。 |
+| submit_answer／有效规范历史与原受众属主 | “请用英文／以后都用中文”等原话经canonical history及必要压缩原文供主／B／review理解，不增语言字段、zh／en硬枚举、会话语言投影或生效事务。普通提交、准确改写、累计readback与repair均沿同一有效上下文，不从模型本次用词自动写偏好。 | Loop／RequestFrame／compact／归档、原卡、终稿／B／repair／review、history rewind／undo及冷热共迁；受众／风格沿register_rewrite_style／presentation_scope既有政策与前像，语言不接入该事务。 |
+| 发布快照／AA原件与版本 | 维持现有answer_bindings.v4的body／content_sha256／render_trace／submission_trace载体：最小呈现输入在同次RequestFrame／终稿准备内编译，最终文字及来源留现有字段。取消仅为语言升v5的额外迁移；C14已定v5、声明v2与golden v2不变，不因提示文案升版。 | read_answer／_parse_accepted_answer继续核路径、原文件SHA、session／answer身份、schema与正文SHA；原答成员／冷读／导出／规则原件核验沿当前reader。其他独立结构若确需升版，须同包识别历史数据版本，不能只改唯一SCHEMA常量拒旧答；不恢复旧运行作者／许可／wrapper。 |
+| 数值／表达式：numeric_literals、answer_references、answer_expressions | 有符号完整数字、已有科学记数、%／％与percent、百分点与percentage point(s)统一为有限词法与现有单位枚举；明确分组的1,234.56识别为完整数量。原长度／指数／非有限／精度限制不扩大；有歧义的分隔格式不能猜值。正文负号不根据前一个ASCII单词判减法，二元运算沿现有expression结构及明确数学区间核定。 | 主／审核数量候选、直接字面绑定、runs／表达式、公开／冷读原件校验、illustrations、renderer和黄金测量共同迁。原数量位置、符号、单位、舍入与源值绑定；保模型2／日期／版本／列表序号等opaque标签与真实数值的区别，不能让未识别单位按raw取得错误证明。 |
+| 图：真实参数／结果／chart_presentation | 图类型、轴／系列、聚合、尺度由实际参数与生产结果决定；create_chart原位补scatter_mode="markers"，有限markers／lines+markers，保原线点能力，边界见§3.3.2。标题仅开放表达，不裁选mode；原一次审核核标题／图注与真实数组／角色／基准／窗口一致。 | _title_claims_series_comparison／_title_claims_rate／_metric_names_claim_rate／时间标题分支退出方法决定权；真实类型、有限性、系列数、重复分组聚合、坏基准、SHA及正式图来源继续核；Registry、回执、元信息、reader与独有样式断言同包迁。 |
+| 角色／日期／证据范围 | 列名、粒度、主题与日期候选只作提示。方法资格来自真实类型、实际使用列与参数、原方法证明及有效字段含义／原卡；现有固定二元方法证明的边界保持。数据日期列的可解析观测范围与实际分析窗口分别表示，不能把首个date/time命中写成已执行范围。 | column_semantics→chart_contract／visualization／data_clean／data_features／auto_insight／data_understand及真实native／method_parameters共同核；evidence_statistics缺实际窗口时保未核，现有payload.time_scope仅写真实参数／过滤／结果可证范围，各日期观测用已有观察元信息保完整来源、有效／排除数。 |
+| 确认与检索／压缩 | 确认保原决策类别、具体缺失值、受影响操作、来源／scope、有效卡与预算；不按提问散文取消真实业务确认。历史准确提议目标优先供料，漏词／排序／容量不足不证明目标不存在或业务不明。摘要不因任意数字或工具名命中被认定完整。 | decision→policy→runtime／service／预算、_referenced_prior_requests→_prior_business／_fit_business_rows／_history_projection→C14枚举、_rewrite_candidates→snapshot／runtime、compact及持久归档共迁；独立合法项不被无关候选超限一起取消，不新增摘要审核调用。 |
+| 只读规则及索引 | significance_alpha属现有受控配置的有限key规范化，中文稳定key本身不是开放语义错误；保默认／全局／对象／会话真实值、优先级、出处SHA及历史原件，坏值／未知不回默认。核心许可／方法／数值／AA正确性之后规范，不增前置门禁或双协议。自由规则仍沿原语义链；USER_CORRECTION只标实际用户具名修订。 | ProjectRules／rule_context／rule_catalog／answer_references／审核／AA及规则见证；EvidenceStore／history索引／retrieval／management同步无权投影，不恢复规则写管理／自动长期记忆；推测domain不排他隐藏相关材料，英文检索元信息与Registry同源。 |
+| 自然呈现与宿主正式组成 | 先复用content.text／runs／literal_references、产品引用与原一次审核。真实product节点只选引用，不能直接写表头／必要限制，故按§3.3.2最小增加同次终稿presentation槽输入：模型只表达准确位置的文字，宿主仍填真实表格／值／单位／方法／源版／证据／状态，不重交模型重证／抄写。 | RequestFrame／终稿／B／repair／Service／Renderer各表、scope／gap／method／限制／HYP／REC、create_chart.title与图注、正式保存与history／public_messages／workbench／report全链；遗漏／拒绝槽不删必答事实或限制，沿原审核记录表达缺口。异常可暂中文，无整站i18n前置。 |
+| quality_judge／golden v2 | system与absolute／pairwise聚焦数据分析评审角色、原问／有效上下文和同一软维度／证据／方法标准，去中文对象限定而不列语言清单；同义语言变化不自动加减分。每个请求维度机械核返回类型、完整结束、唯一JSON、整数1—5或better／same／worse；合法大小写正规化可保，未知不能补same、坏分不能补3或clamp成有效分。 | soft.absolute／pairwise每维度沿现有测量结果记checked或not_evaluated及原因；有效维度保原分，缺失／非法／截断与传输不可用留原件，不重试或加judge调用。golden evaluate_answer／CLI／摘要／报告／当前测试直切同v2形状，软分不授生产发布、事实或原96验收权。 |
+
+quality_judge._SYSTEM目标文案为：“你是一位数据分析评审。根据业务问题、用户原话、有效上下文、提供的证据及评分维度评价最终答复；准确区分数值、单位、方法、适用边界与证据强度。只返回规定的JSON。”absolute／pairwise及原rubric去中文专属对象限制，维度／权重不变，不列语言清单、不自动翻译。MAIN_AGENT_ROLE、C14说明、B与live_review.INSTRUCTIONS同样聚焦本职分析／证据／工具职责。_VERDICT_ALIASES若仅维持非合同补答则随默认same／补3／clamp退出；未知维度未评估，无新调用／重试，原一次审核只处理开放表达和未决义务。
+
+### 3.3.2 自然呈现、显式scatter样式及历史原件的具体合同（最新裁决）
+
+**现有落点与最小必要增量。** turns.terminal_tool_definition已有content.text／runs／literal_references／text_units／position及products／content.product；product节点oneOf明确排斥文字。turns._prepare_terminal_draft按真实admissions／owners选择默认产品；Renderer._table、_period_heading、_scope_caption、claim_text、hypothesis_text、_public_gap_details及body共同限制仍有固定中文。因此正文自由文本不能替换这些必答产品的表头／方法／限制，删宿主产品再让模型抄表也不成立。保事实属主，只补文字位置，不新建语言层、翻译层或每产品调用。
+
+| 合同位置 | 最小替代合同与边界 | 同包消费者与正反见证 |
+| --- | --- | --- |
+| 同次RequestFrame的准确文字位置 | 在现有view_json提供presentation_slots，由宿主按本次真实组成生成；每位置含slot、owner（现有kind／ref或requirement id）、path、原文字及role，role仅heading／column_label／caption／limitation／status_text。path以原产品result_path／字段key等原事实位置定位，不以渲染行列序号定位；模型只回本次slot，不能指定任意路径或改事实单元格。涵盖产品及共有scope／限制／真实缺口，沿同一frame身份与完整性校验，不重复来源证明或持久化偏好。 | runtime／RequestFrame供料、snapshots／产品槽、turns默认成员选择、Renderer.bind_products／合并表头／共同限制及状态块。未选标签不取消included_by_default或原问义务；跨frame／错slot／重复冲突／已撤产品的文字不得写入别处。 |
+| 同次可选产品／晚加入与合并 | 实际frame内全部已admitted且可选的product_slots均同时供必要文字槽，不仅默认产品；模型可在同次submit_answer选择非默认product并提交其presentation，无“先选→prepare→再终稿”。槽身份基于准确owner／原事实位置／role，不能用选择集合、合并表序号或最终列号命名。共有scope／限制按原事实位置保owner关系，组表合并只是投影，不改变槽绑定；不同owner文字有冲突时分别保留，不任取另一产品文字。 | runtime／RequestFrame可选产品供料、turns products／content.product与presentation同次编译、Service真实成员选择、Renderer.bind_products／_flush_claims／共同限制及trace。晚加入产品有真实新回执时沿后续正常frame重建视图，不加预登记；撤出后不消费其槽，不得扩大已公开集合。核默认A＋同次选择B、B加入／撤出、同名表头不同事实、共同scope增减与行列重排，A默认必答和原数组保持，B文字不串A。容量不足沿原材料缺口与独立项政策，B／repair沿原预算及准确frame／失败槽恢复，无新增握手／调用／强制多轮。 |
+| submit_answer可选presentation | 顶层可选数组presentation，每项{slot, text}或{slot, runs}，text可复用literal_references／text_units，沿原互斥与引用编译；缺省空数组。沿原单节点12000字及展开后256节点额度，文字槽与原段共同计数，不另开额度或必填登记。product节点仍仅选引用；presentation不选产品、不授权，不改scope／unit／value／数组／source／方法／状态，也不替换须保留的原字段名、用户标签、路径和ID。 | terminal_tool_definition真实SDK／固定作者、_terminal_arguments／_prepare_terminal_draft、answer_references.compile_runs／compile_literal_references／expand_reference_tables、PreparedDraft／Service组成。宿主插值引用数值并输出整张表，不要求模型重抄表格、逐行选择或再证明已核值；句中数量沿原绑定。错数量／单位／身份按原边界拒，独立有效产品保留。 |
+| 开放文字、一次审核与必要事实 | 现有content写产品前后说明／解释／条件建议，图标题复用create_chart.title；槽只覆盖这些位置无法承载的表头／图注／scope／方法／限制／状态文字。先编译引用，再将槽作为绑定准确owner的原段交原一次review；数量／来源仍由宿主核。未提交或拒绝的槽保宿主原文字及全部必要事实／限制；明确表达要求未满足时沿既有审核／缺口状态如实交代，不静默签完整。 | live_review实际供料／数量绑定、Service原段决定／义务结算、Renderer相应位置／trace、HYP／REC与缺口消费者。英文表头／必要限制可与正文一致；“未验证”改“已验证”、漏停止条件、表头偷换分母可拒，数据表完整且事实等级不被文字改掉。无新审核、模型重试、强制多轮或配置模式。 |
+| B／repair／准确改写／累计readback | 普通终稿与B各在本次frame一次提交presentation，B不超原恢复预算；repair只补已有具名失败文字段／槽，不能扩大产品或改偏好。准确改写及累计readback沿原正式成员构建位置，无重算。现行source_answers是歧义候选，不冒累计成员选择；沿计划既定readback合同处理累计。失败不让LLM重抄全表作回退。 | turns原卡／终稿恢复／replacements、runtime／continuation_view／answer_source、Service／原段审核／保存。过期slot、跨原答槽拒；有效修补不重复表值／效果，累计不凭候选列表扩范围；取消／审核拒绝／保存失败均不产生语言状态。 |
+| 生效／持久与原风格事务 | 文字在本次正式组成经原一次审核后形成同一AA原文；取消或save失败沿原提交原子性保旧AA，repair／B不增语言偏好。原受众register_rewrite_style在prepare_terminal_draft内、review前save；terminal_state_transaction仅对prepare／持久异常回滚。本轮不将其改成AA后生效，也不重设计审核拒绝／取消政策。 | Service._compose／Renderer.add_product、runtime保存、analysis_state及history CAS／rewind／undo，保87452015三处修复。原呈现提议留submission_trace，产品／限制／状态的最终文字与准确成员、区间留已有body／render_trace，不新增可选正式成员或AA必需字段，维持answer_bindings.v4。保存后刷新／冷热／导出读同AA，不翻译／重渲染／重算。 |
+| create_chart的scatter_mode | 现签名无mode；显式多y以标题选lines+markers，默认两数值列固定markers，其他参数不能表示该选择。原函数原位加scatter_mode: str="markers"，SDK enum=["markers","lines+markers"]。scatter显式x／y、单／多y、color分组及默认两列均用此值；lines+markers按原观测顺序连点，不排序／补值／聚合或制造拟合证明。非scatter只接受缺省／markers（无效果），非默认及未知／空值在读源／写图前报参数错误；line原固有lines+markers不受其控制。 | Registry schema／tool_search、chart_input_arguments／input_fields／declare、chart_contract.validate_chart_request、SDK直接调用／逐次守卫、create_chart全部scatter分支、回执method_parameters、元信息有效scatter_mode与figure.data[*].mode、_save_chart、native.resolve_artifact／chart_binding.presentation／原chart_presentation审核、snapshot／AA／Renderer／get_chart_entries／report嵌入及冷下载。参数与trace不一致不得取得正式图资格，不给scatter伪造_count_chart_matches现有仅比较图的覆盖结算。 |
+| scatter独有验收 | 同一有序x=[2,1,3]、y1=[20,10,30]、y2=[4,2,6]分别省略／显式markers／lines+markers，只改中文／Actual profit／实际拟合标题，不得改数组与模式。保各组真实x／y、缺值、color含缺失类别、单／多y／默认两列、选轴成对要求、result_ref实际／拟合多系列的线点能力与数组SHA。 | 迁原chart_semantics／chart_contract／curve_fitting／M03及图reader独有断言；非法、非scatter非默认、非数值／非有限、错证据／错窗／伪figure／坏SHA仍拒，失败无新增图文件。HTML／PNG／回执／元信息／AA／下载同一有效模式，无纯lines新模式或标题词表替身。 |
+
+**图文件内部文字的最小合同（同包待实施／待验）。** 原P4-03／P4-10／P5-17同时迁以下真实生产位置：create_chart的heatmap分支从correlation_audit生成Pearson／共同有限观测／未知系数／非因果预测说明；其观测末段从observation_audit生成每列有限／缺失／转换失败／非有限数及completion_gap；_aggregation_hover_text生成有效数／聚合方法并赋trace.text／hovertemplate；未知聚合分支生成“未知不是0”及未知组有效数；_save_chart按purpose生成探索／计算绑定证据等级注解，随后同时保存figure元信息、HTML和静态PNG。原数值／数组／scope／实际方法／证据说明及必要限制都必须保留。
+
+现有title仅能表述标题，AA外层presentation不能改先前已保存figure.annotations／trace.text／HTML／PNG；原create_chart在同一次调用原位增加可选chart_text对象（缺省None，正规化为空对象），与scatter_mode一同迁SDK／真实签名。它是模型给本次图的稀疏自然文字，不是语言枚举／偏好或第二图生成器；不接收插值模板、任意figure路径、完整hovertemplate或由模型提供的统计值。必须同包迁Registry／SDK、create_chart／_aggregation_hover_text／_save_chart、回执／元信息figure及SHA、native.resolve_artifact／chart_binding／chart_presentation、Service、get_chart_entries、report._validated_chart_entries／_html_from_markdown、web.blueprints.artifacts.serve_file及HTML／PNG冷下载；公开输出与持久原件保同一事实。
+
+chart_text仅允许当前宿主固定文字的以下稳定key，所有值为非空字符串、沿原文字转义与容量边界；未知key、非字符串或显式空值在实际读取／写图前给具名参数错误，省略的key保原完整说明：valid_observations_label、pairwise_count_label、finite_label、source_rows_label、missing_label、conversion_failure_label、nonfinite_label、aggregation_label、observed_scope_label、pairwise_scope_note、missing_policy_note、incomplete_scope_note、noncausal_note、unknown_coefficient_note、unknown_not_zero_note、unknown_groups_label、known_group_counts_note、exploratory_note、result_bound_note、value_axis_label、normalized_axis_label、index100_axis_label。它们只替换对应标签／说明；每类只在真实分支存在时消费，不为填文字制造新的分析或图。
+
+宿主仍从correlation_audit／observation_audit／aggregation_audit及真实purpose插入全部实际数值、原行列／分组名、Pearson／聚合方法标识、原单位、尺度／基准、scope、completion_gap状态及证据等级。模型不得经chart_text改数值／数组、单位、方法、scope／source、字段身份或publication_level；不能省略未知不等于0、成对样本／排除、非因果／预测限制及探索等级等原必需信息。文字只是开放提议，实际figure中的title／axis／annotations／trace.text／hover文字、原必要说明与对应宿主事实一起交原一次chart_presentation审核；错误数字沿原数量证明拒绝，抬升证据、偷换方法或删限制不得获得正式图资格。未通过时保真实图原件及准确失败／缺口，不能追加一次翻译／审核或把坏文字改成默认后伪称已通过。
+
+create_chart按本次真实chart_text及数据只生成并保存一次原图，_aggregation_hover_text／各注解分支／_save_chart共用已校验文字与宿主值，动态hover变量仍由宿主建立。有效chart_text进入原method_parameters及图元信息，figure／HTML／PNG的实际文字与SHA按同一原件校核，不能只保存metadata而未改图片。核Registry schema／参数正规化／input_fields、直接SDK及逐次守卫、native.resolve_artifact／chart_binding／chart_presentation、Service／AA图引用、get_chart_entries、report._validated_chart_entries／_html_from_markdown、web.blueprints.artifacts.serve_file和冷下载。新文字不在发布后另写／替换同一图，旧AA及旧图原字节保持；本轮只改正文／外层图注不默认重画旧图，用户确实要求新图时沿原正常工具与权限、准确原产品引用生成新产物，不重算已有统计或原地改旧答。
+
+在原图见证中增加chart_text省略、稀疏提供中英文／其他自然表达、错误／空key及越权改事实反例；分别观察相关图、聚合／未知组、观测损失及探索／正式图内注解和hover的真实内容。改文字不得改变独立预存的数组、实际scope／方法／计数、等级或旧字节，错文字不能借外层caption签通过；全部HTML／真实PNG及报告／冷读仍须各自有实际证据。
+
+独有验收回原图程序及同会话浏览器下载：分别核raw／normalize／index100、多系列、heatmap成对缺失、聚合未知／已知组、探索／正式证据等级；预存独立数组、实际scope／方法、有效／排除数和必需限制，观察图内注解／hover、HTML与实际下载PNG，再核报告MD／HTML／PDF中同一正式图及冷读身份／SHA。错figure／SHA、缺必要说明、把未知当0、探索冒正式、静态PNG首次失败、保存失败／迟到各保真实失败或缺口，不只查AA外层caption或把元信息存在记图片通过。chart_text／scatter_mode与AA文字槽均待实施／待验；合同明确不等于职责或行为已闭合，原任务与§5.2出口不减，不增加独立审批门。
+
+**旧AA原件、当前复用资格与版本边界。** read_answer先限定会话analyses目录与.json，再由_parse_accepted_answer核原文件SHA、session_id／answer_id、schema与正文SHA。当前仅一个SCHEMA比较，本轮保v4，不增加额外v4／v5 reader任务；不得补旧字段或再渲染。CanonicalAnswerOrigins.open／answer_source原答成员与runtime选中baseline沿原件及render_trace取准确正式成员；_verify_answer_sources／规则原件／产品proof另核当前复用资格，历史只读不证明新请求可复用过期源或获得旧许可。
+
+全部读取消费者包括session.public_messages._validate_reply_reference／read_accepted_reply／accepted_chart_artifacts／public_messages／assistant_replies、history展开／冷热、renderer.accepted_render_rows／rendered_product_refs、CanonicalAnswerOrigins／answer_source／runtime baseline、report._conversation_source／export_conversation／export_session_history／export_assistant_reply／_publication_appendix、review_context／rule_context的规则原件SHA核验以及workbench／Web／CLI／SSE／下载。正例为现有v4原问／原文／正式成员／原规则SHA在新运行下准确冷读与原格式导出，改写生成新AA且零重算；负例保越界、错会话／身份、坏文件／正文SHA、未知版本、非正式成员、失效源／错规则原件分别拒绝，不以历史只读放行执行。其他独立必需结构以后若确需新AA版本，须先证明现有字段不能承载并迁全writer与上述reader；当前reader按受支持历史数据版本核原身份／SHA，不调用旧运行作者／许可／wrapper，不仅改SCHEMA常量使旧答失效。
+
 ### 3.4 逐项退出、保留与替代（完整用户链）
 
 | 需退出的语义决定／当前符号 | 保留职责 | 替代与必须同时迁移的消费者 | 完成反证与用户链判据 |
@@ -158,6 +211,25 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 | answer_quality.evaluate_fatal、build_judge_context、golden_answer_runner.evaluate_answer／P5-28 | evaluate_fatal的旧相似支持及空证据默认ready退出，旧函数无剩余职责则删；build_judge_context保问题／数据brief，并供当前所需真实成员和证据；不新增模型层 | evaluate_answer／run_golden_manifest、scripts/run_golden_answer_quality.py、golden_quality_results.v2写入／读取／摘要、tests/real_data/test_golden_answer_quality全部直接迁；score_analysis_quality只收独立已核输入，judge_absolute／pairwise保原软维度；删除旧gate输出／旧schema运行reader | checked／failed／not_evaluated有独立原因与出处，无证据不签通过，真验证失败不丢；新报告不能变生产发布许可或原96完成。模型裁判成本与调用不增，旧测量原件保字节不拼当前资格 |
 
 本表所有退出以实际正常入口、直接调用、失败／恢复、持久读者和测试作者都不再用旧意义为准，不能只以grep无符号签完成。相似度当前只发现测量调用，不据此新增生产门禁。§3.5给出受影响程序的具名基线，实施发现的间接／动态消费者必须回填原任务并在同包切换。
+
+### 3.4.2 全链具体退出边界与消费者补充
+
+以下都是原任务内的函数闭包，实施任务／状态只见唯一计划§3.8.2；正常、直接、失败、恢复、持久读取和固定作者不能留旧决定权。
+
+| 需替换的具体路径 | 必须同时迁移的消费者／保留职责 |
+| --- | --- |
+| confirmation.decision._explicit_method_permission→is_method_approval_shaped→represents_business_gap | confirmation.policy.QuestionPolicy.evaluate的非阻塞裁决、runtime.request_confirmation的重复许可预算、service／models／store／actions及interaction原提议／原卡；结构化纯方法类别仍不能制造业务卡，真实成本／窗／分母问题不因“是否使用模型”词样被压掉。 |
+| visualization._title_claims_series_comparison／_title_claims_rate／_metric_names_claim_rate／_looks_like_identifier及_validate_chart_spec／create_chart scatter分支 | chart_contract.validate_chart_request、Registry／input_fields／declare、_save_chart／元信息、result_reference、native图资格、chart_presentation审核、snapshot／AA／renderer／report／workbench；警告、硬拒绝和实际改图分别核，不把warning写成已发生越权。 |
+| column_semantics.is_identifier_name／is_monetary_name／is_measure_name的权威消费者 | chart_contract.infer_semantic_role／validate_chart_request、data_clean.infer_column_type／auto_clean／apply_type_conversion、data_features._classify_column_type、auto_insight、data_understand角色／主题／粒度与readiness、真实方法／native；候选命名提示可保，不能单独禁止显式合法分析或自动确定币种／业务单位。 |
+| numeric_literals._unary_sign／_TOKEN／_FULL／literal_spec／numeric_atoms及字面绑定 | answer_references.build_reference_catalog／compile_literal_references／verify_literal／literal_roles、answer_expressions、live_review数量供料／段绑定、illustrations、renderer、历史AA原件校验与质量独立数值oracle；全词元、符号和单位同步，不能只改一个scanner。 |
+| prompts.detect_user_proficiency／resolve_proficiency／detect_audience及专属词表 | Loop._build_system_prompt、MAIN_AGENT_ROLE／audience／proficiency块、原终稿／rewrite／repair／B、request_requirements表达记录、presentation_scope、原卡／回退／undo／冷热恢复；显式设置仍可用，孤立检测函数迁断言后删除。 |
+| compact._summary_acknowledges_execution／_extract_compact_preview与执行／引用附录 | microcompact／compact、_fallback_originals／_preserved_references、history归档／public_messages／client请求投影、C14历史供料、主／B／审核及冷恢复；预览可有提示，不据词面证明已执行／语义完整，失败调用不写成成功。 |
+| Loop._infer_retrieval_domain／KnowledgeRetrievalService及EvidenceStore._evidence_kind_for_message | knowledge.library／retrieval／evidence／models、history.index_session与只读management、Registry.tool_search／_tool_search_haystack／catalogue／静态材料；检索排序、候选标签和实际规则／修订权分开，零命中不隐藏能力或删除原义务。 |
+| evidence_statistics._bound_dataset_time_scope及_project_computed_statistics | analysis_flow研究注解、原回执／实际method_parameters、Workspace必要读取、evidence_statistics／facts／native、假设与正式证据显示／冷读；缺真实window不以首列／名字补齐，完整观测范围可保为观察。 |
+| review_rules.rule_catalog及受控配置规范化 | ProjectRules默认与真实只读层／prompt_snapshot、主／审核同rule_context、规则引用与单位证明、AA review_context／历史原件与独有正反见证；中文稳定key可属有限格式，不冒开放语义错误。significance_alpha保各层实际值／优先级／出处，不回默认；核心正确性之后安排，不新增门禁。 |
+| quality_judge._SYSTEM／_absolute_user_prompt／_pairwise_user_prompt／_normalize_dimension／_judge | answer_quality原软维度与build_judge_context、golden_answer_runner.evaluate_answer／run_golden_manifest、run_golden_answer_quality／run_multifile_quality_scenarios与全部v2报告／摘要／测试；不以空返回、未知verdict或无效分数制造有效测量。 |
+| request_language剩余极性／标题用途、request_source_view及孤立导入 | C14／answer_source全部历史候选与准确目标固定；request_context同次复用全文SHA／边界，保ref／offset。审查基点的source_lookups→missing_source_clauses断点已由主实施修复，合入保当前真实缺源回执接线，只反查残留；不重列已修待办，不恢复退休parser。 |
+
 
 ### 3.5 全消费者迁移边界
 

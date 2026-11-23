@@ -1,5 +1,7 @@
 # 上下文工程与统一多轮会话设计
 
+> 2026-11-24补充§13，细化本轮认可的全链遗漏与中英文支持；其余前序内容继续受下列权威边界约束。文档已按eb43eb31主树检查点增量合入，当前实现状态只归唯一计划。
+
 > 2026-11-22 权威边界：本文保留为前序设计依据，强制普通计算计划／任务图、逐动作封闭 C14、机械登记与重复供料等已由[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)及[用户链设计](2026-11-16-full-user-chain-repair-design.md)替换；只承接未被当前 PRD／两份设计替换的政策，不据此恢复旧实现／授权／阶段下一步。当前状态与实施出口只归[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)。
 
 
@@ -183,3 +185,20 @@ audit 继续默认原一次，具名具证豁免边界不变。输入分为本�
 | [GLM 推理协议](https://docs.z.ai/guides/capabilities/thinking-mode) | 按当前 Provider 合同保工具间及允许的跨轮 reasoning 原文和顺序 | 统一给所有模型回传私有推理、自动改变端点/档位或绕过预算 |
 
 本设计获认可不证明参考项目消除了所有上下文问题，也不证明本项目偏题都由一个根因造成。最终收益以本项目实际请求、原件和独立用户链结果为准。
+
+## 13. 全链语义边界及中英文上下文补充（2026-11-24认可并合入，待实施验收）
+
+本节承接最新自然历史语言裁决；前序计划阶段／TaskManager／旧分类／旧许可／公开工具及历史下一步不恢复运行。当前合同见[核心设计§3.3.1／§3.3.2／§3.4.2](2026-11-18-n2c-core-delivery-improvement-design.md)、[用户链§6.2](2026-11-16-full-user-chain-repair-design.md)、[唯一计划§3.8.2／§7](../plans/2026-11-04-requirements-convergence-plan.md)。协调会话在当前职责单元检查点核现场后增量合入，原实施会话接续；本文不覆盖主树状态或等96项全验收。
+
+| 现有职责 | 本轮替代与全部消费者 | 独立见证 |
+| --- | --- | --- |
+| 原话／有效历史／实际system | prompts术语／初学者词样不裁水平，孤立detect_audience与专属词表退。模型结合当前原话及有效canonical history理解“请用英文／以后都用中文”，必要压缩保原话／出处；Loop／RequestFrame／普通终稿／改写／累计／B／repair／review同链。 | 无语言字段、硬枚举、偏好投影或生效事务，回退只供有效历史，undo沿原边界；受众／风格仍归register_rewrite_style／presentation_scope原prepare中review前save与异常政策、87452015前像，不重设计。 |
+| 准确历史与候选 | _referenced_prior_requests／_prior_business／_fit_business_rows／_history_projection／_offered_answer_refs／_rewrite_candidates、snapshot／runtime／turns接准确提议；词面只导航。 | 英文空格／短名／下划线、同义远距、负面干扰／准确AA仍可取；超限标未供齐、独立项保留，真多解原卡、不取latest。 |
+| 压缩／归档／冷恢复 | 退数字／工具名命中即摘要完整的判据；保canonical transcript、tool配对／真实状态、原问／修订／反证／准确引用；compact／history／public_messages／client／C14／主／B／review／cold reader共迁。 | 原件先存，含年份漏执行／无数字正确摘要、失败调用、连续压缩／坏归档／容量／停止分别核，不伪完成，无新摘要审核。 |
+| 检索／索引／只读规则 | Loop行业词不排他过滤，KnowledgeRetrievalService／library、Registry检索／静态目录同源；EvidenceStore不从correct／不是创造修订。significance_alpha仅有限受控配置规范化，保各层实际值／优先级／出处。 | 中文稳定key本身非开放语义错误；核心正确性后整理、不回默认／留双协议／建门禁。索引、参考与真实修订分核，不恢复写管理／自动记忆，零命中不等于无能力。 |
+| 数量与真实范围 | numeric_literals／answer_references／answer_expressions／live_review／renderer保完整符号／词元／单位／位置；evidence_statistics实际窗只取真实参数／过滤／结果，各日期观测另保。 | The margin is -5%不受前词影响；百分比／百分点不混、千位量不拆，日期列换序不改窗；原finite／precision／opaque标签／权限不减。 |
+| 自然呈现与旧数据 | 优先content.text／runs／literal_references与产品组成；product节点不能写表头／限制，按核心设计§3.3.2同次最小加presentation槽。槽供全部当前admitted默认／可选产品及共享事实位置，同次新选产品可同时写文字，合并不串位；宿主保全表／真值／状态及必要缺口，原段一次审核。 | 无language／locale投影或仅为语言AA升版，AA现有v4字段存原文／trace／提交原件；准确原成员改写／累计零重算。漏文字不删事实，不强制prepare／握手／多轮。旧AA原字节／身份／SHA／规则核验保持，保存／刷新／冷读／导出同AA，异常可中文。 |
+
+图文件内audit／聚合hover／证据等级与必要限制归原P4-03／P4-10／P5-17同包迁移：原create_chart同次可选chart_text给稳定位置的自然文字，宿主保全部真实值／数组／计数／scope／方法／等级和必要说明，原一次审核核文字与事实一致；参数、全部生产／reader与独有HTML／真实PNG下载见证见核心设计§3.3.2。AA外层槽不冒图内完成，无语言字段／偏好、翻译调用、第三图系统、发布后另写或读取时改旧图；合同已明确但实施／验收仍待证，撤销设计不记通过。
+
+旧草案语言字段／偏好层及相应升版撤销不记通过；保原96全部未完、180／77、EVD／HYP／REC、方法与M／C／H／原七问／相邻例／六样本。消费者／独有oracle同包切换，无第二进度台账。

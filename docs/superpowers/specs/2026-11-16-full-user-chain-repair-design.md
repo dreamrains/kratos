@@ -101,4 +101,29 @@
 | 图标题尺度／P4-03、P5-17；create_chart标题分支及正式图读者 | scale_mode=raw、标题“第一季度订单金额超过100元的分布”；对照真“首日=100”却raw／normalize、index100正确数组、零／缺失基准等原反例 | 正例经真实create_chart不误拒、不改scale／数组。真标题与实际尺度矛盾由原一次审核及真实元信息检查阻止成为一致正式成员，不能因删regex签通过；宿主继续拒已知转换／元信息数值错误。原六源六图、原模式及格式边界保留，AA／刷新／冷读／图下载一致 | test_artifact_publication_contracts原test_normalized_title_cannot_silently_plot_raw_values的业务断言迁到实际正式交付边界；保原index100数组程序，补test_quarter_and_amount_title_does_not_imply_index100及test_actual_chart_scale_and_open_title_are_reviewed_once；HTTP不代实际浏览器图下载 |
 | 质量测量／P5-28；extract_material_claims、_char_bigrams、is_supported_by_evidence、evaluate_fatal、build_judge_context、evaluate_answer及报告写读 | 收入增长20%／下降20%、增长20%／50%词近但事实不同；同义词远且正确；遗漏无词表命中必要结论、真反证、错源／窗、空证据／无判据；保原真实验证失败 | 词近不能产生supported，词远可由实际AA／product／receipt绑定和独立oracle核。golden_quality_results.v2分checked／failed／not_evaluated，不把空证据／未评估变通过；保真实失败及原soft维度和原件，旧gate字段不再作为当前运行报告／生产门禁或整包验收。无新增judge／Provider调用 | tests/real_data/test_golden_answer_quality、原multifile_analysis_quality及multifile_real_data_scenarios、scripts/run_golden_answer_quality.py／run_multifile_quality_scenarios.py；补test_lexical_similarity_cannot_certify_evidence_support及test_quality_report_marks_missing_witness_as_not_evaluated，并迁golden_answer_runner.run_golden_manifest／CLI／摘要全部读写 |
 
-四项同时核旧函数／分支／字段、公开SDK、正常及异常消费者的实际退出；未迁的入口、旧报告reader、仅改名的相似度／极性parser都能推翻完成。三处87452015修复继续沿SEM03／08及原§3.6见证验证：CLI／Web共享完整回退、计算与披露独立、回退恢复被删替代者覆盖前的正确风格；未运行不写通过。实施次序与测试准入只归唯一计划§5，本轮仍只改文档、实施暂停。
+四项同时核旧函数／分支／字段、公开SDK、正常及异常消费者的实际退出；未迁的入口、旧报告reader、仅改名的相似度／极性parser都能推翻完成。三处87452015修复继续沿SEM03／08及原§3.6见证验证：CLI／Web共享完整回退、计算与披露独立、回退恢复被删替代者覆盖前的正确风格；未运行不写通过。实施次序与测试准入只归唯一计划§5，该次文档轮只改文档；当前实施授权与状态以唯一计划§7为准。
+
+### 6.2 全链遗漏及中英文对应见证（并入原SEM01—10，已合入，待实施验收）
+
+本节将本轮认可的职责落实到正常用户链，语言按最新自然历史原则；不增阶段、平台、分母或真实调用。精确合同见核心设计§3.3.1／§3.3.2／§3.4.2，实施／状态只归唯一计划§3.8.2／§7。协调会话在当前职责单元检查点核现场、增量合入七文档后交原实施会话接续，不等原96项全验收。以下为应迁／扩的独立见证，不是已编写、运行或通过。
+
+每例预存原输入、来源／身份、独立数值／方法／权限／表达与AA判据，观察实际主／C14／B／review供料、真实读取／参数／效果／回执、正文／表图／原卡、保存／刷新／独立冷读／下载。固定作者只证合同与编排，不能预注正确关系证明自然理解。
+
+| 原SEM／原行为 | 对应正反输入或故障 | 必须观察的独立结果／消费者 |
+| --- | --- | --- |
+| SEM01／02／03：同义输入与真实禁令 | “计算A合计，不展示明细”／“Compute A's total without displaying individual records”；真禁B、引用禁令、错票／跨会话／越字段／越窗。 | 合计真实相同、披露受限，真禁B零解析；引用不成指令；主／C14／守卫同范围，原单位／method／来源／原卡保留，迁slice3_request_scope／execution_authorization／shared。 |
+| SEM08／10：确认不是问句分类 | “是否使用净收益模型，退款计入还是不计入成本？”及同义英文；纯内部方法问题；skip／cancel、重复resume、旧卡／在途。 | 真口径差异有原卡与选择，纯方法非阻塞，不按词样计错预算或减少M06五问三卡；恢复一次、版本／停止与独立兄弟保持，迁confirmation_decision／runtime。 |
+| SEM06：标题与显式scatter样式 | Actual profit、真实际／拟合却缺系列、Corporate revenue、时间／首日100标题；x=[2,1,3]与多y／color，省略／显式markers／lines+markers，仅换中英标题；默认两列、result_ref、非法或非scatter非默认值。 | 标题不误拒、不改数组／模式；scatter_mode与实际trace.mode、method_parameters／元信息／HTML／PNG／AA／冷下载一致，line样式不受控。坏参数读源／写图前拒；真缺系列／尺度矛盾仍拒，保六图、raw／normalize／index100、1—16输入／数组／坏SHA，迁chart_semantics／chart_contract／curve_fitting／M03及reader。 |
+| SEM05／06／09：名称候选与真实角色 | 中英／无提示列名、grid_x等合法坐标；已核真实标识／单位限制、坏值／非有限、重复组、缺字段、原二元方法证明。 | 名称不独自禁止合法方法或确定单位；真实前提／风险／原卡有效。清洗保原值／坏值规则，profile候选不变事实，迁automatic_column_semantics与原P5-14方法族。 |
+| SEM04／05／09：符号与单位词法 | The margin is -5%、冒号负数、中文负数；percent／%、percentage points／百分点、明确源单位、1,234.56；a-5、v2／模型2／日期／列表／坏指数。 | 完整词元／符号与独立源值同一，百分比／百分点不混，二元运算沿expression结构；opaque标签不冒测量，finite／precision／指数／未知单位负例保持。数量候选→绑定→review→AA→冷读，不靠只输出%回避英文输入。 |
+| SEM01／07／08：语言原话与受众事务 | 英文初学者问p-values与confidence intervals；“请用英文／以后都用中文”及较晚要求、压缩／回退删除／undo、改受众、只要合计不要建议图；普通／准确改写／累计／B／repair／取消／review拒绝／save失败。 | 术语数不升级水平；主／B／review得到有效原话与必要压缩原文，自然理解表达；回退后无孤立语言状态。受众沿原prepare内review前save与异常政策，不改成AA后生效，87452015三处修复／前像保持；无语言字段／硬枚举／新调用，保M05六问／五维判据。 |
+| SEM07／10：准确历史与容量 | 英文空格／短名／下划线旧标题、同义继续、长原问中间条件、准确task_id／answer_ref；负面大候选、同名多解、超限／未发表／坏SHA。 | 准确目标／修订进真实主／C14／review供料，不命中不当不存在；无关超限不取消独立项，缺材料具名、真多解原卡，不取latest。准确改写／单项／累计零重算原正式成员，迁n2_multiturn_context／history_context_repair／completed_business_continuation。 |
+| SEM07／08／10：压缩与原件 | 摘要含2026却漏执行、正确无数字摘要、失败调用、较晚更正／否定／反证、连续压缩／冷恢复／坏归档／容量。 | 数字／工具名不证明完整或成功；原件先存、真实状态／配对／准确引用保留，缺归档／超限不伪完成，无摘要裁判，迁compact_preservation／p08_compaction_fidelity／fixed_compaction_protocol及C07／08。 |
+| SEM01／02／09：检索／索引／受控规则 | 中英跨行业、引用／否定、准确工具名／英文同义检索；助手correct／用户引用“不是”；各层真实alpha／SHA、significance_alpha、英文自由规则、坏值。 | domain不排他隐藏，零命中不等于无能力，索引不造修订。中文稳定key是受控格式，不冒开放语义错误；规范化保默认／全局／对象／会话实际值／优先级／出处，坏值不回默认、不留新双协议。核心正确性后整理，无新前置门禁。 |
+| SEM05／09：实际分析窗 | created_date／paid_date换序／改名、工具明确日期、真实过滤子范围、Python内部范围无明确结果窗。 | 实际窗仅真实参数／过滤／结果可证，不从首列或全表补；观测范围另保、未知具名，其他统计不连带丢弃，核evidence_statistics／研究注解／假设／正式证据及reader。 |
+| SEM01／06／07／08／10：自然呈现与同一AA | 标量／组表／比较／拟合／HYP／REC、scope／method／缺口／共同限制；content／runs与同次presentation；同次新选非默认产品及合并／撤出，错／跨frame槽、漏／拒槽、“未验证”变“已验证”／偷换表头分母；v4旧／新AA、保存失败／迟到／回退／undo。 | 宿主保全表／值／单位／源版／证据／状态与默认必答，模型不抄整表；槽绑定准确事实位置，选产品与文字一次提交、合并不串槽，无额外prepare握手。漏／拒文字保必要事实／限制，表达不足沿原审核／缺口如实记。浏览器／工作台／刷新／独立冷读／MD／HTML／PDF／原数据下载同AA／SHA；旧字节不改／不翻译／重算，语言升版撤销不记通过。 |
+| SEM09／10：软测量与规范引用效率 | P5-28同义中英与方向／数值反例、合法枚举／大小写／缺维度／未知／非整数／越界／截断／不可用；P1-04／P4-13另用长原问／多span／分隔核引用复用。 | 同标准不要求软分机械相等，有效维度保分、坏返回未评估、不补same／3或clamp，独立oracle不变。P1-04不承担软judge；source_ref／offset／全文SHA前后一致，局部与整链效率分列实测，未测不承诺速度，无新SLO／调用／平台。 |
+
+图文件内audit／聚合hover／证据等级与必要限制归原P4-03／P4-10／P5-17同包迁移：原create_chart同次可选chart_text给稳定位置的自然文字，宿主保全部真实值／数组／计数／scope／方法／等级和必要说明，原一次审核核文字与事实一致；参数、全部生产／reader与独有HTML／真实PNG下载见证见核心设计§3.3.2。AA外层槽不冒图内完成，无语言字段／偏好、翻译调用、第三图系统、发布后另写或读取时改旧图；合同已明确但实施／验收仍待证，撤销设计不记通过。
+
+原M／C／H、六保留样本、180／77、全部算法／声明模式／数值／权限／缺原件仍是分母；局部例、结构检查、删符号或单次模型回包不能替代同候选整包验收。按唯一计划§5／§7实施和授权。
