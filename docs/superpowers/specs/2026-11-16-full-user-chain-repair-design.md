@@ -1,8 +1,10 @@
 # 完整用户链与收敛验收设计
 
-更新：2026-11-22（Asia/Shanghai）。本设计规定简化后正常使用、保留产品结果与独立验证；职责、模块／测试取舍及删除见[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)与原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。状态／授权只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
+更新：2026-11-24（Asia/Shanghai）。本设计规定简化后正常使用、保留产品结果与独立验证；职责、模块／测试取舍及删除见[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)与原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。状态／授权只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
 
 用户已认可普通计算不强制完整计划和任务图、C14 改业务范围授权、证据／竞争假设／建议核心保留及项目收敛方向。实施按唯一计划与当前用户授权持续推进，不做兼容。用户已授权外围具体删除按建议执行，确定范围见核心设计 §6／原 77 变更表，新会话无需重复确认同一范围。旧文档前像保留于 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 和既有冻结原件。
+
+2026-11-24用户已批准开放语义裁决职责重构。来源／统计量／比较／图表／历史读回／修订的中文句式不再是许可或完成的前置语法；替代合同及全消费者见核心设计§3.3–3.5，本设计§6将其落实到独立用户链。原96项、M01–M06、C01–C12、180／77和既有外围取舍均保留；本文件不登记实施通过。
 
 ## 1. 贯通规则
 
@@ -64,3 +66,26 @@
 记录首次有用结果、正式完成、交付完整度、误拒／多余确认、重复计算／机械工具轮次、实际调用与 Provider usage。字节、本地估算 token、Provider 统计和时延分开。历史重复上下文是诊断依据，未经同条件实测不宣称提速；不新增未经用户确认的硬 SLO 或百分比门槛。
 
 每种实际观察分别陈述通过、失败、依赖阻断、未到达和未执行；9827 个节点不是 9827 个独立产品需求，局部通过不签整包。本轮运行闭合后的反馈补充由唯一计划维护，不能在测试中漂移候选或修改独立判据迎合输出。
+
+## 6. 开放语义职责重构的逐项用户链验收
+
+下表SEM编号是原96任务的具名见证，不是新增阶段、产品功能或第97项任务。现有测试入口、fixed authors、方法oracle和浏览器脚本承接；目标程序尚须在实施中编写／迁移，本次文档更新不代表程序存在或通过。完整原问、独立预期、真实输入及预期授权／拒绝先固定；不从候选输出回填预期。
+
+| 见证／原任务 | 原用户操作、同义正例及实质反例 | 必须实际观察的结果／消费者 | 现有承接位置与目标程序 |
+| --- | --- | --- | --- |
+| SEM01／P1-01、05、06；P3-18；P5-24 | 无文件咨询→混合知识＋单文件统计；同义中英文／客套开头／换序。反例为虚构已计算、未提供却声称读表 | 同一主循环，无新分类／登记／额外C14；实际SDK完整原文、咨询有用、计算有真实回执、一次既有审核和准确AA | test_shared_contract_normal_chains、test_recommendation_delivery；新增test_semantic_equivalence_keeps_normal_consult_and_calculation_chain |
+| SEM02／P1-04、08、09、12、13；P5-15 | 选A、B备用；“不要把A只作参考”／等价肯定、更正／普通肯定不撤禁、后来的明确否定。文件名含不要／标点／quoted内容。实质反例为真的禁读B／错票／跨会话 | 同义ground-truth许可下实际load／计算范围相同；B零解析／读取／回执；actual source_ref与票据／新别名可核。主模型提议错误不能成为授权，无旧parser按词面重判或缺帧放行 | test_request_business_owner、test_execution_authorization、test_upload_object_binding；新增test_semantic_source_scope_enforces_exact_ticket_without_sentence_grammar |
+| SEM03／P1-09、12；P2-02；P4-02；P5-15 | “算A合计，不展示原始明细”及先限制后计算／英文同义；实质反例为禁止读取、禁止计算、额外明细输出 | 聚合实际执行、披露限制在产品／正文结算生效；禁止明细不变成禁止计算，也不因允许计算放明细。对照正确拒绝到达真正执行／发布边界 | test_execution_authorization、test_request_business_owner、test_shared_contract_normal_chains；新增test_calculation_permission_and_disclosure_scope_are_independent |
+| SEM04／P1-01、10、12；P2-02；P4-02、12；P5-14、20 | amount均值／平均数／均数／average、sum／mean非同义对照；行数与非缺失count不同。新计算及准确旧答读回各一条 | typed结果scope相同就选同一真实统计；读回从准确AA成员取原值／方法，零重算。不存在列、sum冒mean、错误分母、未发布值仍拒；原正常及坏方法oracle保持 | test_native_publication_statistics、test_n2_multiturn_context；新增test_readback_uses_exact_product_without_statistic_phrase_parser |
+| SEM05／P1-10、12；P2-10–13；P4-04；P5-16 | 同一字段／日期范围／n=10的等价表达，先filter再算与合法直接有界方法；反例为n=11、越窗、额外列、错误父源／synthesis回原表 | 实际输入fields／row_scope与许可包含关系、真实filter proof、派发／版本／方法有效；同批／分轮一致、独立合法量不被无关限制吞掉。SQL／Python仍真实受限，无泛化解释器 | test_filter_scope_proof、test_scoped_workspace_dataset_access及现有Python／SQL族；新增test_semantic_scope_is_checked_against_actual_reads_and_lineage |
+| SEM06／P1-04；P2-12；P4-02、03；P5-17 | 原M03六源两日期六图不改；补相同问题换序／日期表达、revenue及中文指标、已知一源／六源／既有1—16输入边界。反例错列／错窗／邻图／缺一图 | 每源真实比较与evidence图从实际参数／result_ref产生，非amount也闭合；原问逐源图不靠comparison_charts句式。保原数值、原六图身份／SHA／方法及未知，冷读与导出仍同AA | 原test_stage3c0b_plan_contracts的现职责程序、test_native_publication_grouped_analysis、test_slice3_publication；新增test_generic_period_comparison_and_charts_have_no_request_template_dependency |
+| SEM07／P1-02、06、09；P4-11–13；P5-20、24 | A→B→远距返回A；单项旧统计→累计多个已交付成员；只改表达／好的继续对照；实质多候选、过期和分支对照 | 当前提议／C14 answer_refs精确绑定AA／成员，同义措辞不影响是否供料；无latest／全旧缺口默认继承、无prepare／再次选答／强制分页；压缩冷读恢复同原件，改写／读回计算计数不增 | test_n2_multiturn_context、test_completed_business_continuation、test_n2c_task_result_references的现职责程序；新增test_history_selection_uses_exact_members_not_cumulative_keywords |
+| SEM08／P1-03、15；P4-05、09、14、15；P5-24 | 换窗／换源／仅撤一项／等价修订、真实范围多解原卡；分析A→继续A→回退／undo→新题；两次session风格后撤第二次 | 具名before revision／原目标、真实卡与前像可核；兄弟不变，失败换源原子保旧，已发生数据副作用不倒放。CLI／Web同一历史事务、确认响应不另成原问；旧风格正确恢复，旧卡／C14不复活；暖冷及并发冲突保原字节 | test_request_business_owner、test_confirmation_session_api、test_canonical_history_compaction、test_shared_contract_normal_chains；扩上次三处评审原程序并新增test_typed_amendment_and_rewind_do_not_reparse_user_directives |
+| SEM09／P3-01–09、10–22；P5-21–23、25 | 原EVD完整分析、H20／30及支持反证两顺序、H12下一步；两类建议不同问题、完整AND和未来窗；反例伪confidence／词面同向／未执行建议 | 基础分析自动原结果／方法／样本／范围留证；完整命题／正反证与必要建议进入正文和工作台，原一次审核核开放关系。研究注解、主模型提议和C14均不变事实证明或自动执行建议 | 原evidence_receipts／hypothesis_delivery_lifecycle／slice3_hypotheses／recommendation_delivery；在原用例迁新许可／结果合同，不另造全accept作者 |
+| SEM10／P1-06、13–16；P3-03、09；P4-01、06–10、15；P5-28 | 错source_ref／SHA／版／请求、伪原文／伪字段、C14 unknown／deny／解析或Provider失败、原卡skip／过期、预算／取消、落盘／CAS故障 | 全部反例先到达目标守卫；无越权读取、额外调用／重试或晚提交，独立事实及准确缺口保留。原件缺失不写成用户缺数据；不存在通过旧字段／旧parser／退休作者恢复的路径 | test_execution_authorization、test_publication_runtime_*、test_confirmation_*及原事务族；新增test_retired_semantic_paths_cannot_restore_permission_or_completion |
+
+同义fixture只改变措辞，业务目标、数据、独立数值／方法oracle和预期许可保持不变；负例必须实质改变来源、范围、方法、效果或证据。宿主离线链可用独立固定的许可／审核响应核结构与消费者，但不得据此宣称主模型／C14自然理解已通过；真实语义观察另按原授权进行，不追加调用次数或新样本门槛。
+
+静态退出需要核原语义生产者、真实C14／主SDK请求、当前许可、正常／直接／失败／恢复、全部持久reader与验证程序；“符号无命中”只作辅助。每行在同一冻结候选先核受影响合同／方法与正反链，再完整相关／离线，最后必要HTTP及实际浏览器。浏览器沿同会话实见正文／表图／原卡、回退编辑／undo／偏好、1440px／键盘／焦点、刷新／冷读及实际MD／HTML／原保留格式下载打开；HTTP和字符串检查不代签这些出口。
+
+本表与原M01–M06、C01–C12、H01–H12、原180行为／77能力及六独立保留样本同时保留。新增语义重构不得删上次回退／披露／风格缺陷的反证，不重写原输入或oracle求绿。每项失败、依赖阻断、未到达、未执行单列；候选漂移或反证推翻当前实施承诺时回原任务修复，旧批不拼资格。响应与成本仅报同候选实测的首次有用／正式完成、重复提议／计算／确认、调用及token；当前没有正则CPU瓶颈结论，不设置删行、删测试比例或新硬SLO。

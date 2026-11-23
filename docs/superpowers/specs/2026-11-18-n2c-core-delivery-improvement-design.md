@@ -1,8 +1,10 @@
 # 核心交付职责收敛与简化设计
 
-更新：2026-11-22（Asia/Shanghai）。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)和原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。本设计负责诊断、目标架构、模块与测试取舍及完整迁移；[用户链设计](2026-11-16-full-user-chain-repair-design.md)负责正常使用与独立见证；当前候选、反馈、授权及下一出口只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
+更新：2026-11-24（Asia/Shanghai）。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)和原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。本设计负责诊断、目标架构、模块与测试取舍及完整迁移；[用户链设计](2026-11-16-full-user-chain-repair-design.md)负责正常使用与独立见证；当前候选、反馈、授权及下一出口只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
 
 用户已认可核心收敛方向、普通计算取消完整计划／任务图强制依赖，以及证据、竞争假设和建议作为核心保留。实施按唯一计划与当前用户授权持续推进；不做兼容。用户进一步明确外围具体删除按本建议执行，§6 已给出确定的删除／保留范围，实施无需再逐项请求同一范围确认。旧设计与实现状态不能覆盖本文；2026-11-22 前的本文件和唯一计划完整前像保留在 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 及既有冻结原件，不复制平行实施台账。
+
+2026-11-24 用户已批准进一步重构开放语义裁决职责：退出以原问句式／词表重新裁决来源、统计量、范围、图表、读回和修订的运行路径。§3.3–3.5为本次具体替代合同、删除闭包和消费者设计；优先于此前“合并重复解释”中可能被理解为继续扩写正则的实现方式。产品范围、原96项、方法／权限／审核政策不变，不做兼容；状态和实施顺序仍只归唯一计划。
 
 ## 1. 诊断、需求依据与取舍
 
@@ -93,6 +95,61 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 
 冷恢复只恢复原件和宿主可验证的有效状态，不默认恢复旧 C14／退休计划的执行权；真实确认的身份与幂等沿原服务。Provider 拒绝、解析失败、不可用及未知在途不产生许可、不自动重试、不换端点。原一次 B、发布一次审核／具证豁免、用量及原时间上限保持。
 
+### 3.3 开放语义退出后的替代合同（2026-11-24已批准）
+
+本次是现有职责链的局部重构，不将整个文件删除，也不把正则换成另一个中文规则引擎。主模型提出实际动作、结果需求或业务变更；原一次C14独立授权业务范围；宿主核封闭身份、范围包含、实际方法／前序和预算；原一次发布审核对照完整原问核开放内容与覆盖。语义提议不是事实、许可或真实确认。C14也不能用所选结果缩小原问分母。
+
+以下合同在现有属主原位直接切换，字段复用现有定义；新增维度仅补当前语义缺口，不新建总schema层、通用intent／relation对象、登记工具、账本或模型调用。新运行协议必须具名升版，所有生产者与消费者同包改用；不得同时接受旧新运行字段。
+
+| 合同与现有属主 | 必须表达、产生及核定 | 宿主可机械核的内容／不得承担的语义 |
+| --- | --- | --- |
+| 规范请求／出处：request_context、history、RequestFrame | 真实request_id、session／project、原文SHA、history revision／digest；source_ref定位同一原消息的唯一连续offset。主／辅助SDK消费同一原文；复用text_in_history等现有供料 | 核角色、出处、字节、偏移、源版与唯一性。字段／日期／引文格式可封闭解析；不能用“肯定分句”词表给业务授权，不能把文件文字当用户指令 |
+| 业务范围许可：authorization_contracts、execution_authorization | 沿原一次submit_authorization，许可直接切request_execution_authorization.v5，替换v4。business_scope保decision、businesses、operations、method_limits、parameter_limits、files；数据许可直接统一为sources（替换旧datasets及全局allow_derived_datasets），每项有source_ref、operations、fields、row_scope、allow_derived；增加answer_refs和output_limits，均指当前有权目录中的对象／范围 | source_ref由宿主绑定票据／数据集和版本／SHA；每个获准来源必须显式填写字段及行范围，null表示明确未限制而非未知，未知不得填null放权。source operations为总operations子集；子对象须有真实父源及范围包含证明。parameter_limits只保真实工具附加限制，不能再复制一套跨工具业务窗口／字段定义。拒绝／未知不得夹带执行范围 |
+| 范围与披露的封闭表示：沿delivery_contracts、真实工具及source_scope | fields引用实际列身份，row_scope复用现有日期／两窗／filters等封闭范围及其正规化；output_limits按来源与结果字段／窗口／明细或聚合粒度表达，生产者提供真实产品元信息。files仍为准确路径／SHA；answer_refs为准确已核AA，可带正式成员子集 | 不新增任意自然语言谓词或通用过滤DSL。当前方法需支持但未接通的范围包含由原方法适配器补齐；未能表示／核定的限制是技术未闭合，不扩大许可、不让用户按固定句式重说。读／算许可与输出披露分别核；允许聚合、禁止明细不等于禁止计算 |
+| 业务必要结果与变更：原请求／request_requirements、analysis_flow | 保全长原问作为始终存在的分母；沿现有可选request_obligations和工具提议表达kind／scope／source_ref。新建／续办／换源／撤回绑定具名owner、before revision、准确目标范围与有效变更；沿真实确认选项补未决业务意义 | 普通计算不强制start／continue、义务清单或重新抄写原文。可结构化结果归现有normalize_delivery；其未选／未解析不能撤销开放义务。业务变更从已核提议／许可／真实卡产生，宿主核目标和事务，不从更正／撤回／保留词表重建意义 |
+| 历史读回／改写／累计：原answer_source、continuation_view、turns | 使用同一C14的answer_refs及现有typed动作／终稿提议定位准确AA和正式成员；确有单项读回时readback统一为answer_ref、product_refs、source_ref，替换旧quantity／metric／source_text统计语法。宿主从原成员取统计量／方法／范围，不要求模型重抄数值 | 唯一目标自动供本轮所需材料；真实多解仍用原卡。累计成员由明确提议与许可核，不因“都／累计／平均值”等词命中决定。成员未发布、过期、跨会话或范围不符不得用；普通表达改写不强制调用读回工具，不新增prepare／分页握手 |
+| 执行证据与正式交付：Registry／Loop、facts／native／products、审核／AA | 不可变派发保本次新许可引用、实际effective参数、全部输入／父源、执行范围和真实回执；生产者声明实际结果／效果和粒度。审核仍一次，核完整原问、有效修订、HYP／REC及实际保留内容 | 宿主负责数值／来源／方法事实、范围／证据定位及段绑定；不让模型再证明已核事实。审核不能补执行许可。最终正文、图表、工作台、保存／刷新／冷读／导出读同一AA；缺原件／未知／失败具名保留 |
+
+授权不要求预知尚未载入文件的schema或全部后继参数。source_ref可先绑定真实票据；未受用户显式字段／窗口限制的分析由C14明确允许本域范围，实际字段及方法在真实schema出现后核定。已有明确限制但物理列／范围尚未可核时保留受限／未决条件，不能以null代未知放权；只执行已明确获准的读入／有界发现，沿原字段映射／真实原卡核必要业务多解，不新增C14重试或强迫用户复述标准语句。新业务意义／权限变化仍按有效修订处理，不冒充技术修正。输出的封闭粒度／字段约束由真实产品核，开放披露表达沿原一次发布审核核完整原问，不用输出词表反过来禁止计算。
+
+许可来源不得由主模型自报checked、文件名提及、词表命中或工具输出反向生成。主模型的提议和C14独立决定沿既有两种职责保留；真实业务歧义沿原确认服务，不增第二语义授权、C14重试、发布审核次数或调用额度。无动作咨询不为生成这些结构制造调用。
+
+### 3.4 逐项退出、保留与替代（完整用户链）
+
+| 需退出的语义决定／当前符号 | 保留职责 | 替代与必须同时迁移的消费者 | 完成反证与用户链判据 |
+| --- | --- | --- | --- |
+| 来源“备用／只用／禁读／更正”句式裁决：_source_operation_forbidden、_analysis_source_excluded、_positive_source_clause及肯定句判断 | 票据／别名准确身份、真实原文出处、显式来源限制执行 | 原一次C14 sources＋有效具名修订；uploads、Registry／Loop、local_analysis_permission、source_archives、业务登记／换源共读，不再逐动作重读中文裁权 | 等价语序／否定／修订不改变同义范围；备用B零读取，错票／跨会话／越界仍拒；输出禁止不扩大为计算禁止 |
+| 以加载／命名固定句式判授权：upload_input_requested、_named_upload_alias_clauses、_positional_alias_binding、_declared_upload_set的授权用途 | 上传顺序、准确upload_id／原文件与新别名绑定、冲突／覆盖／版本防护 | selected source_ref＋实际load/reload参数及原操作回执；纯字面名称／序号定位可留作无权提示，不能决定许可或缺授权时放行 | 同／异名及位置选择正确，文件名含否定／标点仍按真实票据；加载失败保旧；不能凭相同字节换源 |
+| 统计量／限制语法：_measurement_atom、_literal_measurement、_verify_source_measurements、_implicit_order_measurements、_loaded_request_measurements及续办同类解释 | 实际字段类型、统计定义、计数／均值／求和、过滤范围／方法与样本核验 | 原kind／scope结果提议＋C14 sources／工具真实参数；local许可、native、deliveries、snapshots、presentation_scope、业务／确认消费者直接接新合同 | 均数／平均值／average同义提议资格一致，非同义sum／mean仍区分；未知列／错误窗／全表冒充子范围仍失败 |
+| 固定日期句式／amount推断与逐源图专线：original_comparison_windows、_comparison_chart_scope、bound_comparison_charts／preview及金额字段特例 | 原双窗／逐源义务、真实比较结果、图源／参数／SHA与正式图资格 | 现有结果scope及compare_periods实际列／窗口／result_ref；visualization、deliveries、snapshots、图元信息／AA reader共用真实产品，不保M03专用问题语法 | 原六源六图完整；合法revenue或中文列不靠amount识别，等价日期表达不漏图；错窗／邻图／伪原件仍拒 |
+| 词表决定单项／累计读回：literal_measurement_anchor、validate_prior_measurement内原文统计语法、prior_measurement_demand、explicit_cumulative_readback | 准确原业务／AA／成员、当前适用性、已交付与未完成区分 | 新readback与answer_refs，迁continuation_view、answer_source、snapshots、turns／runtime、原答读取／导出 | 远距／累计／单项同一原问读正确成员，纯读回零计算；不因换词丢原数值，不以latest／全部旧缺口补范围 |
+| 撤回／更正／保留句式：withdrawal_directive、_WITHDRAWAL／_PRESERVE及scope_confirmation_control的业务裁决 | 具名部分撤回、before revision、兄弟义务、真实确认、回退及前像 | 原业务typed变更＋C14／原卡有效选择；analysis_flow、execution_authorization、confirmed_scope投影、history、workbench、冷热reader直接核目标／事务 | 仅撤一项不删兄弟；失败换源／回退保正确原范围，旧卡不复活；同义修订不要求“更正：”前缀 |
+| 原问词命中建立必答／呈现：_sole_difference_scope、_uncovered_measurement_spans的语义用途及local统计绑定决定必选 | 原问分母、必要结果／解释／图／H／建议及具体缺口 | typed业务结果保可结构化项，完整原问交原一次审核；presentation_scope、deliveries、requirements、snapshots、Service、B／容量／失败路径共一组成 | 附带输出不加义务，未选不能撤原要求；合法差值／其他统计／解释按原问交付，局部问题不丢独立事实 |
+| 预览／H／研究备注词表禁令：preview_forbidden及execution_authorization._check_action_scope内keyword_group_state | 用户真实限制、预览行数、方法与副作用范围 | C14 operations／method_limits／parameter_limits及sources，沿真实工具合同守卫，不靠术语出现建立许可或禁令 | “不要只做预览”不等于禁预览；真实禁止预览／建模仍拒，简单合计不强建H，证据自动留存不受备注词影响 |
+| 语义侧的“先确认后执行”句式与死接线：confirmation_order／necessary_scope_pending等 | 实质业务歧义原卡、逐依赖暂停、有效选择及一次恢复／预算 | 原提议／有效卡／真实执行依赖归确认属主；核实际调用，未被调用的旧helper同包删除，不因定义存在声称它在线裁决 | 用户不必说标准句；无歧义不强发范围卡，取消／跳过不放权，独立量可先交付 |
+| 检索排序／名字定位被当作业务选择的用途 | 可读目录、精确引用、容量内相关材料排序 | request_language／answer_source／C14历史供料中的匹配只作候选导航；最终target来自主模型提议、原一次许可或真实多解选择 | 词面接近不授旧业务／AA权，不命中不阻断有准确引用的合法目标，预算不足明确未供料而非伪完成 |
+
+旧v4许可只保历史原件，不迁其执行权、不为迁移后台补一次C14或重算；用户的新请求按当前协议办理。AA／快照仅在承载结构实际变化时具名升版，当前全部读者直接切换，历史仍走已有只读数据入口。
+
+旧local_analysis_sources／local_analysis_binding／local_analysis_binding_version、业务续办measurement_binding中由这些语法生成的权威字段、旧readback语法和M03专用binding及所有运行loader／转发在消费者迁完的同包删除。实际执行source_scope、filter proof、原卡scope、来源版本、原回执及方法事实不是退休对象，迁到上表现有属主继续核。历史原件／AA原字节保留为数据，不以旧授权／旧字段恢复新请求执行。
+
+### 3.5 全消费者迁移边界
+
+| 现有消费者组 | 必须实际核的正常／直接／失败／恢复及持久路径 |
+| --- | --- |
+| request_context、request_requirements、request_language、analysis_state | 规范源／出处、可选义务、业务修订／确认投影、request slots、回退前像、冷load；删除开放语义分支及无消费者helper，保机械生命周期 |
+| authorization_contracts、execution_authorization、local_analysis_permission、Registry、Loop、RequestFrame | C14真实SDK schema／原始回包／持久许可、参数正规化、工具发现／主SDK与直接工具、逐次守卫、分轮／技术修正、预算／停止、冷恢复与未知拒绝 |
+| uploads、data_io、Workspace／execution_scope、SQL／sandbox、多源／transform | 上传只stage、选定票据、真实load／reload、全部实际输入／父源、字段／行范围及子对象包含；输入事务／失败保旧、Python真实读取／回放和synthesis只消费证据 |
+| tools.analysis_flow、tools.interaction、confirmation runtime／decision／service／actions／store | start／continue可选；必要范围／measurement mapping／成本公式／具名变更、原卡question／reason／options、真实业务变更、skip／cancel／expire、幂等与冷热恢复 |
+| publication.turns、requirements、deliveries、presentation_scope、snapshots、runtime、service／renderer | 原问→提议／实际产物→资格→全组成→一次审核；普通／B／容量／审核不可用／提交失败共用，不能保旧parser备用作者或从产品倒造义务 |
+| publication.facts、native、products、source_archives、source_units；研究记录／hypotheses／evidence_statistics | 执行前许可／请求／参数／实际读写证明、方法适用、来源档案／单位、H完整命题与正反证据；原件／冷恢复／依赖失效，不让语义提议变事实 |
+| tools.visualization、图输入／元信息、结果引用与报告图读取 | compare实际列／窗／结果与图的来源及正式目的；一般列名、全部保留图模式、准确图／邻图反例、写入／回读失败及冷读 |
+| publication.answer_source、continuation_view、accepted_answers、history／public_messages、workbench／trust_view、report | 精确AA／正式成员、单项／累计／改写、有效旧事实与未决义务；规范历史／压缩／冷读／当前报告及原MD／HTML／PDF／数据导出，旧答不改字节 |
+| Web agent_manager／chat／sessions／commands／artifacts／SSE、RunStates、CLI／REPL | 同一请求／实际结果／原卡／回退与undo／偏好恢复；暖缓存／并发／停止／刷新／分支／真实下载及桌面键盘，父答不自动授分支事实 |
+| 现有测试／fixed authors／真实回放脚本／文档 | 所有导入退休符号／读取旧字段／直接裸调／构造授权与审核的程序直接迁新合同；保独立原问、数值、模式、权限、原件与故障可检出性，不保旧新双helper |
+
+这是当前代码反向引用的迁移基线。新增实际到达的间接／动态消费者直接补到唯一计划对应原行，不延期到另一个包；§3.4每项都须交付生产者、公开合同及本表全部受影响读者的退出证据。实施顺序与原96项具体剩余只见唯一计划§3.8／§5；用户链独立判据见用户链设计§6。
+
 ## 4. 证据、假设与建议的职责落地
 
 ### 4.1 基础证据自动形成，研究注解另层
@@ -122,7 +179,7 @@ Loop 已保存完整 structured result、SHA、detail ref、actual arguments、d
 | 模块／职责 | 取舍及需求依据 | 影响与替代／消费者 |
 | --- | --- | --- |
 | 主 AgentLoop、Registry、当前上下文 | 保留并简化；IC 主模型自主工具选择、CP 连续交付 | 主／辅助 SDK、CLI／HTTP／SSE、确认恢复共用实际请求与结果；删重复上下文副本和机械回填 |
-| request_context／request_requirements、start／continue／replace／withdraw | 合并重复解释；保业务身份与修订，去普通流程强制调用握手 | 原业务唯一时宿主承接；多解由主模型／必要确认。同步上传、确认、C14、发布、历史、换源／撤回及直接工具消费者 |
+| request_context／request_requirements、start／continue／replace／withdraw | 保身份、原文、具名修订、确认与事务；删除开放问句解析的裁决权，见§3.3–3.5 | 业务含义由主模型提议、原一次C14／真实确认核定，宿主按封闭合同执行；普通计算无额外登记，多解不靠词表猜 |
 | execution_authorization／local_analysis_permission | 重构授权对象和消费；保原独立 C14、权限和预算 | 首批动作列表不再封死后继；每次真实派发核范围／参数／来源／方法／副作用；SDK／直接／分轮／恢复一起切换 |
 | analysis_plan_contracts 中交付类型、method 参数、business scope、result fields | 必要定义迁到现有真实属主，合并重复规则；VP 既有方法不变 | Registry／工具、请求、证据／native 及其消费者直接引用同一合同；不建新总 schema 层 |
 | analysis_plan_contracts 中强制 DAG schema、拒环／步骤配额／formal_plan_required | 删除普通计算职责；缺乏常规用户价值 | 实际请求范围＋真实工具输入／前序／回执取代；保真实资源、1—16 多源与安全上限 |
@@ -134,7 +191,7 @@ Loop 已保存完整 structured result、SHA、detail ref、actual arguments、d
 | hypotheses／假设检验与工作台 | 核心保留，移除计划图前置 | HYP 全合同、真实检验／完整命题／双向证据／版本；不以简单算术替代竞争分析 |
 | 分析建议／条件行动导航与展示 | 核心保留、统一资格与依据 | REC 全合同；正文／工作台／历史同一正式内容，无新增推荐层 |
 | publication 全路径 | 收敛重复范围／选证据／资格推断；保实际必要属主 | 正常、B、语义审核、容量／审核失败、提交复核、冷读共一组成；保一次审核和局部拒绝，不并成万能大类 |
-| 精确原答与 continuation_view | 保留并取消普通改写重复握手；CP 改写／续问 | 可唯一定位时直接给本轮必要成员；不重算、不强制 prepare／再次选答／翻页；保准确 AA／SHA／权限 |
+| 精确原答与 continuation_view | 保准确AA／成员／适用性，退出统计量语法和累计词表的决定权；见§3.4 | 同一提议与许可定位原答／成员，原回执证明数值；不重算、不强制prepare／再次选答／翻页，不因均数／均值换词改变资格 |
 | 数据加载自动全量 profile／解释／跨表探索 | 改为按需；保必要解析和基础诊断 | 初次加载保真实身份／schema／必要质量反馈，深入分析由实际问题触发。方法必需质量验证不能后移或省略 |
 | 数据方法／多源／受限 Python／真实图／SQL | 保留成熟算法、所有在范围内声明模式与数值 | 只迁执行绑定和结果消费者；不给全盘／任意网络权限，不把任意 stdout 升级为业务事实 |
 | export_output 的纯 data 转发分支 | 删除重复入口，调用者直接迁 export_data，保实际格式能力 | 统一真实 CSV／Excel／JSON 效果证明及调用者；报告 MD／HTML 仍取准确 AA，不混为数据导出 |
