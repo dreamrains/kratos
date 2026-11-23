@@ -980,6 +980,13 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
                                   "accepted_answer", "当前接受答案与事实引用")
                 save_session(committed,session_id,extra_meta=metadata,merge_protect=False,
                     expected_history_revision=current.revision,expected_history_sha256=current.sha256)
+                saved = _read_canonical_snapshot(sdir)
+                saved_meta = _read_meta_file(sdir)
+                if (encode(saved.messages) != encode(committed)
+                        or saved.revision != current.revision + 1
+                        or saved_meta.get('history_sha256') != saved.sha256
+                        or saved_meta.get('message_count') != len(committed)):
+                    raise OSError('Accepted answer history could not be read back')
                 if interrupt_event.is_set():
                     raise ContractError("cancelled", "本轮已停止。")
         except BaseException:

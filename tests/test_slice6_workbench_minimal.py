@@ -35,11 +35,21 @@ def test_workbench_exposes_only_current_verified_conclusions(engine):
 
 def test_stale_verification_never_projects_a_conclusion(engine):
     import pandas as pd
+    from tests.support.source_units import external_source_write
+    from tests.support.publication_inputs import read_original_frame
     state=_verified_state(engine)
-    engine[0].context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
+    loop,_=engine
+    before=loop.context.workspace._publication_data_identity('orders')
+    external_source_write(loop,'orders',pd.DataFrame({'amount':[99]}))
+    assert read_original_frame(loop,'orders')['amount'].tolist()==[99]
+    assert not loop.context.workspace._receipt_identity_matches('orders',before)
     workbench=build_trust_view(state)["workbench"]
     assert workbench["verified_conclusions"]==[] and workbench["verified_total"]==0
     assert workbench["pending_findings"][0]["status"]=="stale"
+    from contextvars import Context
+    from data_agent.agent.analysis_state import load_analysis_state
+    cold=Context().run(lambda:build_trust_view(load_analysis_state(loop.session_id)))['workbench']
+    assert cold['verified_conclusions']==[] and cold['pending_findings'][0]['status']=='stale'
 
 
 def test_current_panel_has_no_removed_workbench_surfaces_and_keeps_output_export():
@@ -162,13 +172,14 @@ def test_u04_stale_fingerprint_hides_verified_and_upgrades_nowhere(engine):
     import pandas as pd
     state=_hypothesis_state(engine)
     loop,_=engine
-    loop.prepare_for_bound_upload()
     from data_agent.agent.context import use_agent_context
     with use_agent_context(loop.context):
-        loop.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
-        assert loop.context.workspace.get('orders')['amount'].tolist()==[99]
-        assert loop.context.workspace.persist_dataset(loop.session_id,'orders')
-        loop.context.workspace.save_meta(loop.session_id)
+        from tests.support.source_units import external_source_write
+        from tests.support.publication_inputs import read_original_frame
+        before=loop.context.workspace._publication_data_identity('orders')
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[99]}))
+        assert read_original_frame(loop,'orders')['amount'].tolist()==[99]
+        assert not loop.context.workspace._receipt_identity_matches('orders',before)
     workbench=build_trust_view(state)["workbench"]
     assert workbench["verified_conclusions"]==[] and workbench["verified_total"]==0
     assert all(p['status']=='stale' for p in workbench['pending_findings'] if p['claim'] in {'amount changes','orders cause amount changes'})

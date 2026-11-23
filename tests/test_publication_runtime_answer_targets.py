@@ -17,7 +17,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 _answer_targets_out=Path('tmp/s3-answer-targets-20261013-r1')
 
 
-_answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback','cancel_after_save','cancel_after_history','reuse_crlf','identity_collision']
+_answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','after_save','after_replace','readback','history_readback','meta_readback','concurrent_append','cancel_after_save','cancel_after_history','reuse_crlf','identity_collision']
 
 
 
@@ -30,6 +30,7 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.session import history
     from data_agent.utils import atomic_files
+    from threading import Event, Thread
     from tests.test_shared_contract_normal_chains import _answer, _cold_refresh_export, _events, _raw
 
     assert route == 'owner' and registry.get('record_answer_targets') is None
@@ -46,6 +47,9 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     fired, observations = [], []
     active_interrupt = [None]
     existing_originals=[]
+    pending_append=[]
+    attempted, appended = Event(), Event()
+    next_message={'role':'user','request_id':'after-original-commit','content':'独立后继输入，不能被原AA事务覆盖。'}
     save_history = history.save_session
     commit = history.commit_accepted_answer
     save, replace = AnalysisSessionState.save, atomic_files.replace_file
@@ -70,6 +74,17 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         if mode == 'readback' and not fired:
             fired.append(mode)
             atomic_files.write_text_atomic(path, '{"corrupted":true}')
+        if mode == 'concurrent_append' and not fired:
+            fired.append(mode)
+            def append():
+                attempted.set()
+                history.push_messages(sid,[next_message])
+                appended.set()
+            worker=Thread(target=append,daemon=True)
+            pending_append.append(worker)
+            worker.start()
+            assert attempted.wait(5)
+            assert not appended.wait(.05), 'Another history writer crossed the active AA commit.'
         return path
 
     def replace_fault(source_file, destination, **kwargs):
@@ -83,6 +98,13 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         if mode=='cancel_after_history' and not fired:
             fired.append(mode)
             active_interrupt[0].set()
+        if mode in {'history_readback','meta_readback'} and not fired:
+            fired.append(mode)
+            target=root/('conversation.json' if mode=='history_readback' else 'meta.json')
+            value=json.loads(target.read_bytes())
+            if mode=='history_readback':value[-1]['content']+=' changed-after-save'
+            else:value['message_count']=0
+            atomic_files.write_text_atomic(target,json.dumps(value,ensure_ascii=False))
         return result
 
     def observe(session_id, messages, message, state, answer, history_view, metadata, *, interrupt_event):
@@ -107,6 +129,9 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
                 fault.setattr(history, 'save_session', history_fault)
                 return commit(session_id, messages, message, state, answer, history_view, metadata,interrupt_event=interrupt_event)
         finally:
+            for worker in pending_append:
+                worker.join(5)
+                assert not worker.is_alive() and appended.is_set()
             observations.append((before, before_disk, deepcopy(state.to_dict()), disk(), answer))
 
     monkeypatch.setattr(history, 'commit_accepted_answer', observe)
@@ -117,16 +142,21 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
         reviewer.review_originals.add(prompt)
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
                                                       'uploads': list(model.tickets.values())}))
-        if mode in {'ok','reuse_crlf'}:
+        if mode in {'ok','reuse_crlf','concurrent_append'}:
             _, reply, saved = _answer(http, manager, sid, events)
     (before, before_disk, after, after_disk, answer), = observations
     accepted = {part['ref'] for part in answer['render_trace']
                 if part['kind'] == 'claim' and part['disposition'] == 'accepted'}
     assert {c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted} == {15, 180}
     assert before['answer_requirements'] == after['answer_requirements']
-    if mode == 'ok':
-        assert not fired and answer == saved and len(after['accepted_answers']) == len(before['accepted_answers']) + 1
+    if mode in {'ok','reuse_crlf','concurrent_append'}:
+        assert fired == (['concurrent_append'] if mode=='concurrent_append' else [])
+        assert answer == saved and len(after['accepted_answers']) == len(before['accepted_answers']) + 1
         assert all(row['status'] == 'answered' for row in saved['requirement_outcomes'])
+        if mode=='concurrent_append':
+            canonical=history.load_canonical_history(sid).messages
+            published,=[row for row in canonical if row.get('answer_id')==saved['answer_id']]
+            assert published['content']==saved['body'] and canonical[-1]==next_message
         _cold_refresh_export(cfg, sid, reply, saved)
     else:
         assert fired == [mode] and before == after and before_disk == after_disk
