@@ -59,7 +59,7 @@ def load_execution_binding(context, receipt):
 
 
 def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
-    """Original common receipt/plan/path/byte integrity; no currentness waiver."""
+    """Original receipt/dispatch/path/byte integrity; no currentness waiver."""
     context = get_current_context()
     state = getattr(context,"analysis_state",None)
     if context is None or context.session_id != session_id or state is None:

@@ -1,13 +1,8 @@
-"""Codex review hardening (2026-09-21): mutex for plan authority, receipt-bound
-unit enforcement.
+"""Actual dispatch and source metadata determine numerical units.
 
-1. Tool calls in one block execute in a ThreadPoolExecutor (loop.py, up to 3
-   workers), so record_analysis_plan and task_create genuinely interleave. The
-   plan-authority check-then-act must be serialized inside TaskManager, not
-   left to sequential good luck.
-2. The currency guard silently passed "120 块" because scopes carried no
-   ``unit_status`` key at all: missing unit metadata must DEFAULT to unknown
-   (receipt-bound fact pollution is blocking-grade, not a style advisory).
+The original 120 sum and unknown-unit witnesses survive retirement of plan
+authority. A raw column-meaning confirmation cannot establish a currency;
+neither a model flag nor a favourable review supplies missing source units.
 """
 
 from __future__ import annotations
@@ -15,8 +10,6 @@ from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
-
-import threading
 
 import pytest
 
@@ -36,13 +29,13 @@ class TestUnitPollutionIsReceiptBound:
         from data_agent.agent.publication.snapshots import snapshot_for_turn
         from data_agent.llm.client import ToolCall
         from data_agent.tools.data_io import _record_trust_workflow
+        from tests.support.publication_inputs import persist_original_data
         loop,cfg=engine
         self.loop=loop
-        loop.context.workspace.add("orders",pd.DataFrame({"amount":[10]*12}))
-        loop.context.workspace.persist_dataset(loop.session_id,'orders')
-        loop.context.workspace.save_meta(loop.session_id)
+        original=pd.DataFrame({"amount":[10]*12})
+        persist_original_data(loop,'orders',original)
         _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-            df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+            df=original,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
         loop._reset_turn_tracking()
         loop.messages.append({'role':'user','content':'计算金额并解释单位','request_id':'msg_unit_original'})
         frame=kernel_request_frame(loop,['start_analysis','describe_dataset'],'计算金额并解释单位')

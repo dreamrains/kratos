@@ -104,7 +104,7 @@ def _text_list(value: Any) -> list[str]:
 
 
 def business_spec_schema(kind=None):
-    """The plan's business record is also the public declaration and product scope.
+    """The requested business scope is also the public declaration and product scope.
 
     Windows, formulas and multi-source inputs use the existing typed parameters;
     no second single-dataset/all-observations grammar is maintained at admission.
