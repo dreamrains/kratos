@@ -343,6 +343,27 @@ def test_transform_remaining_modes_have_actual_operation_effect_and_original_val
     rid,result=execute(loop,"transform_data",args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
     if expected:assert result["columns"]==expected
     assert effect["object"]["name"]==result["dataset"]
+    actual = read_original_frame(loop, result['dataset'])
+    # Independent original values, in addition to shape/effect identity. The
+    # native adapter's own replay cannot be this method's numerical oracle.
+    if operation == 'select':
+        assert actual['amount'].tolist() == [10.] * 6 + [20.] * 6
+    elif operation == 'rename':
+        assert actual['value'].tolist() == [10.] * 6 + [20.] * 6
+        assert pd.to_datetime(actual['day']).dt.strftime('%Y-%m-%d').tolist() == [
+            f'2026-09-{day:02}' for day in range(1, 13)]
+    elif operation == 'sort':
+        assert actual['amount'].tolist() == [20.] * 6 + [10.] * 6
+    elif operation == 'pivot' and 'pivot_values' in args:
+        assert actual['amount'].tolist() == [1, 2]
+        assert actual.loc[0, 'D1'] == 10 and pd.isna(actual.loc[0, 'D2'])
+        assert pd.isna(actual.loc[1, 'D1']) and actual.loc[1, 'D2'] == 20
+    elif operation == 'pivot':
+        assert actual['variable'].tolist() == ['amount'] * 12
+        assert actual['value'].tolist() == [10.] * 6 + [20.] * 6
+    elif operation == 'resample':
+        assert actual['amount'].tolist() == [60., 120.]
+        assert pd.to_datetime(actual['day']).dt.strftime('%Y-%m-%d').tolist() == ['2026-09-06', '2026-09-13']
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     if operation=="resample":assert sum(r["amount"] for r in result["measurement_records"])==180
     if operation=="pivot":assert any(c["basis_refs"][0]["result_path"]==["measurement_records"] for c in claims)

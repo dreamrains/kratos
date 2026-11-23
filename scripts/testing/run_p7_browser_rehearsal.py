@@ -555,9 +555,7 @@ class ScriptedClient:
                 return str(message.get("content") or "")
         return ""
 
-    def _rewrite_proposal(self, view, *, content, audience, group, original=None):
-        if view.get('rewrite_material'):
-            return self._response(calls=[('submit_answer',{'content':content})])
+    def _rewrite_proposal(self, view, messages, *, content, audience, group, original=None):
         chosen=getattr(self,'_rewrite_sources',{});self._rewrite_sources=chosen
         answer_id=chosen.get(group)
         if answer_id is None:
@@ -572,8 +570,11 @@ class ScriptedClient:
             raise RuntimeError('Previously selected exact rewrite original is not offered')
         self._rewrite_pending_source=answer_id
         self._rewrite_pending_proposal={'answer_id':answer_id,'audience':audience,'scope':'turn'}
-        return self._response(calls=[('rewrite_answer',{'source_answer':slots[0],
-            'audience':audience,'scope':'turn'})])
+        from tests.support.rewrite_author import supplied_material
+        material = supplied_material(view, messages, slots[0])
+        assert material['answer_id'] == answer_id
+        return self._response(calls=[('submit_answer',{'source_answer':slots[0],
+            'audience':audience,'scope':'turn','content':content})])
 
 
     def _draft(self, messages, system, text="", *, invalid_ref=False, gap_guidance=None):
@@ -592,7 +593,7 @@ class ScriptedClient:
                       'B05-PLAIN':'plain','B05-TECH':'technical','INTENT-05-FOLLOW':'plain','CONS-04':'business'}[case]
             original=('计算当前记录数' if case=='CONS-04' else
                       '【INTENT-05-CHANGE】'+P4_REQUESTS['INTENT-05-CHANGE'][0] if case=='INTENT-05-FOLLOW' else None)
-            return self._rewrite_proposal(view,content=content,audience=audience,
+            return self._rewrite_proposal(view,messages,content=content,audience=audience,
                 group='B05' if case.startswith('B05-') else case,original=original)
         products=[]
         if self._last_user(messages).startswith(('【INTENT-05】','【INTENT-05-CHANGE】')):
@@ -1046,7 +1047,7 @@ class ScriptedClient:
         if scenario=='M05' and number>1 or scenario=='M03' and number==2 or scenario=='M06' and number==4:
             audience={2:'business',3:'analyst',4:'manager',5:'plain',6:'technical'}.get(number,'technical')
             original=self._s2_inputs()[scenario]['prompts'][2 if scenario=='M06' else 0]
-            return self._rewrite_proposal(view,content=content,audience=audience,
+            return self._rewrite_proposal(view,messages,content=content,audience=audience,
                 group='S2-'+scenario,original=original)
         return self._response(calls=[('submit_answer',{'content':content,'products':[]})])
 

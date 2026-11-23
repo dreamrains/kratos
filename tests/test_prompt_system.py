@@ -7,7 +7,7 @@ from data_agent.agent.analysis_state import AnalysisSessionState, analysis_state
 
 @pytest.mark.parametrize('text',['你好','请计算记录数','给我解释方法','完整报告','筛选并导出'])
 def test_no_lexical_router_or_placeholder_strategy(text):
-    prompt=build_system_prompt(tool_list='record_analysis_plan, tool_search, submit_answer',user_input=text)
+    prompt=build_system_prompt(tool_list='describe_dataset, tool_search, submit_answer',user_input=text)
     assert prompt.startswith(MAIN_AGENT_ROLE) and prompt.count(MAIN_AGENT_ROLE)==1
     assert '<accepted_turn>' not in prompt
     for old in ('等待用户选择后再进行分析','必须调用推荐的检验工具','task_update(status=',
