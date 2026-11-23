@@ -118,6 +118,7 @@ class PublicationService:
         # Expand only authored ranges before freezing audit slots and coverage.
         expanded=sum(len(p.get('text_units',[None])) if isinstance(p,dict) else 1
                      for sec in draft['sections'] for p in sec['parts'])
+        expanded += sum(len(row.get('text_units',[None])) for row in draft.get('presentation', ()))
         if expanded>256:
             raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
         for si,section in enumerate(draft['sections']):
@@ -428,6 +429,31 @@ class PublicationService:
             owners = [rid for rid, r in active.items() if r.get('business_context', {}).get('owner_id') == candidate['business_requirement_id']]
             if owners:
                 hypothesis_parts.append(dict(deepcopy(candidate), requirement_ids=owners))
+        presentation_rows, presentation_parts = [], []
+        hypothesis_owners = {part['part_id']:part['requirement_ids'] for part in hypothesis_parts}
+        for row in draft.get('presentation', ()):
+            owner = row['owner']
+            if 'requirement_id' in owner:
+                owners = [owner['requirement_id']] if owner['requirement_id'] in active else []
+            elif owner.get('kind')=='hypothesis':
+                owners = hypothesis_owners.get(owner['ref'], ())
+            else:
+                owners = product_owners.get((owner['kind'],owner['ref']), ())
+            if not owners:
+                continue
+            row = dict(deepcopy(row), requirement_ids=list(owners))
+            presentation_rows.append(row)
+            spans = (text_unit_spans(row['text'],row['text_units']) if 'text_units' in row else
+                     [{'start':0,'end':len(row['text'])}])
+            for number,span in enumerate(spans):
+                presentation_parts.append({'part_id':'presentation:'+row['slot']+':'+str(number),
+                    'kind':'constraint','purpose':'product_presentation',
+                    'text':row['text'][span['start']:span['end']], 'requirement_ids':list(owners),
+                    'claim_refs':list(row['claim_refs']),
+                    'support_refs':[owner['ref']] if 'ref' in owner else list(owners),
+                    'presentation_position':{key:deepcopy(row[key]) for key in
+                        ('slot','owner','path','role','original_text')},
+                    'presentation_source':dict(span,sha256=digest(row['text']))})
         for part in request_parts:
             part['support_refs'].extend(p['part_id'] for p in hypothesis_parts if set(p['requirement_ids']).intersection(part['requirement_ids']))
         from .continuation_view import remaining_request_ranges
@@ -485,7 +511,7 @@ class PublicationService:
                     'claim_refs':[ref for ref in duty.get('products',()) if ref in claims],
                     'support_refs':list(duty.get('products',())),
                     'business_obligation':{'kind':delivery['kind'],'scope':scope}})
-        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts
+        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts + presentation_parts
         from .deliveries import catalogue
         hypothesis_catalogue = catalogue(list(claims.values())) if hypothesis_parts and not self.model_view_issue else []
         if not audit_parts:
@@ -513,6 +539,8 @@ class PublicationService:
                     list(claims.values()), requirements=list(active.values())).items()
                     if row['kind'] in {'identifier','date','version'}}
                 candidate = deepcopy(renderer)
+                candidate.bind_presentation(presentation_rows)
+                candidate.bind_products(claim for cid,claim in claims.items() if ('claim',cid) in product_owners)
                 candidate_products = {kind: set() for kind in available_products}
                 selected = [node for node in nodes if 'error' not in node and selected_nodes.get(node['part_id'], True)]
                 for node in selected:
@@ -531,6 +559,7 @@ class PublicationService:
                                for reference in {p['execution_context_ref'] for p in hypothesis_parts
                                                  if p.get('execution_context_ref') is not None}},
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
+                           "_presentation_proposals":{row['slot']:row['text'] for row in presentation_rows},
                            "claim_source_labels":{cid: sorted(source_version_labels(claim)) for cid,claim in claims.items()},
                            "reference_labels":labels,
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners
@@ -591,6 +620,28 @@ class PublicationService:
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
         chart_verdicts={part['part_id'][len('chart:'):]:decisions[part['part_id']] for part in chart_parts}
+        accepted_presentation = []
+        for row in presentation_rows:
+            parts = [part for part in presentation_parts if part['presentation_position']['slot']==row['slot']]
+            accepted = all(decisions[part['part_id']]['disposition']=='accept' for part in parts)
+            if accepted:
+                accepted_presentation.append(row)
+            for part in parts:
+                decision = decisions[part['part_id']]
+                renderer.add(None, part_id=part['part_id'], kind='constraint',
+                    requirement_ids=part['requirement_ids'], purpose='product_presentation',
+                    claim_refs=part['claim_refs'],
+                    disposition='accepted' if accepted else decision['disposition'] if decision['disposition']!='accept' else 'not_retained',
+                    reason=decision['reason'], semantic_reviewed=not bool(decision.get('issue')))
+                renderer.trace[-1].update(presentation_position=deepcopy(part['presentation_position']),
+                    presentation_source=deepcopy(part['presentation_source']), proposed_text=part['text'])
+                if part is parts[0]:
+                    renderer.trace[-1]['presentation_text'] = row['text']
+            if not accepted:
+                for rid in row['requirement_ids']:
+                    coverage_gaps[rid].append('本次呈现文字未核定，保留宿主原文字及全部事实和限制。')
+        renderer.bind_presentation(accepted_presentation)
+        renderer.bind_products(claim for cid,claim in claims.items() if ('claim',cid) in product_owners)
         for part in chart_parts:
             decision=decisions[part['part_id']]
             if decision['disposition']!='accept':
@@ -760,7 +811,6 @@ class PublicationService:
                     mechanical_sources=deepcopy(reviewed.get('mechanical_sources',{})))
                 if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
                     parent_trace['segment_sources_only'] = True
-        from .renderer import hypothesis_text
         from .deliveries import hypothesis_delivery_members
         formal_parts = [part for part in hypothesis_parts
                         if decisions[part['part_id']]['disposition']=='accept']
@@ -780,9 +830,7 @@ class PublicationService:
         for part in hypothesis_parts:
             decision = decisions[part['part_id']]
             accepted = decision['disposition'] == 'accept'
-            renderer.add(hypothesis_text(part, decision), part_id=part['part_id'], kind='hypothesis',
-                ref=part['hypothesis_id'], requirement_ids=part['requirement_ids'],
-                disposition='accepted' if accepted else decision['disposition'], reason=decision['reason'])
+            renderer.add_hypothesis(part,decision)
             renderer.trace[-1].update(semantic_reviewed=accepted,
                 relation=decision.get('relation') if accepted else 'unassessed',
                 evidence_refs=list(decision.get('evidence_refs', [])),
@@ -922,7 +970,7 @@ class PublicationService:
             content_ready = not authored or any(trace['kind']=='text' and trace['disposition']=='accepted'
                 and rid in trace['requirement_ids'] and trace.get('rendered_text') for trace in renderer.trace)
             accepted=(decision['disposition']=='accept' and bool(renderer.body) and not req['gap']
-                and sources_ready and content_ready)
+                and sources_ready and content_ready and not coverage_gaps[rid])
             reason='' if accepted else req['gap']['reason'] if req['gap'] else decision['reason'] if decision['disposition']!='accept' else '原答案或完整改写尚未满足，风格要求未兑现。'
             outcomes.append({'requirement_id':rid,'source_turn':req['source_turn'],
                 'status':'answered' if accepted else 'failed','reason':reason})
@@ -934,9 +982,20 @@ class PublicationService:
                 public_gaps.append((req,'failed',set(),[],reason))
         renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
                                      issue_code=(self.model_view_issue or {}).get('code'))
+        final_body = renderer.body
+        for trace in renderer.trace:
+            if trace.get('purpose') != 'product_presentation' or trace['disposition'] != 'accepted':
+                continue
+            owner = trace['presentation_position']['owner']
+            trace['owner_ranges'] = [{key:part[key] for key in ('part_id','start','end')}
+                for part in renderer.trace if part.get('rendered_text') and not part.get('inline')
+                and part['disposition']=='accepted' and (
+                    part['kind']==owner.get('kind') and (part.get('ref')==owner.get('ref')
+                        or part['kind']=='hypothesis' and part['part_id']==owner.get('ref'))
+                    or 'requirement_id' in owner and part['kind']=='gap' and part.get('ref')==owner['requirement_id'])]
         payload = {"schema":SCHEMA,"session_id":host["session_id"],"turn_id":host["turn_id"],
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,
-                   "body":renderer.body,"content_sha256":digest(renderer.body),"render_trace":renderer.trace,
+                   "body":final_body,"content_sha256":digest(final_body),"render_trace":renderer.trace,
                    "requirement_outcomes":outcomes,"audit_status":audit_status,"issues":issues,
                    "artifact_refs":[artifacts[aid] for aid in sorted(published['artifact'])],
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}

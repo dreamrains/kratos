@@ -5,17 +5,16 @@ from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.prompts import (
     build_system_prompt,
-    detect_audience,
-    detect_user_proficiency,
     resolve_proficiency,
 )
 
 
-def _prompt(user_input: str, proficiency: str = "intermediate", audience: str | None = None) -> str:
-    effective_audience = audience if audience is not None else detect_audience(user_input)
+def _prompt(user_input: str, proficiency: str = "auto", audience: str | None = None) -> str:
+    effective_audience = audience if audience is not None else "general"
     return build_system_prompt(
         tool_list="list_data",
         user_input=user_input,
+        user_requirements=user_input,
         proficiency=proficiency,
         audience=effective_audience,
     )
@@ -67,55 +66,77 @@ def test_explicit_expression_modes_keep_original_scope_through_sdk_review_and_co
     assert read_answer(loop.session_id, restored.accepted_answers[-1]) == answer
 
 
-class TestAudienceDetection:
+@pytest.mark.parametrize('audience,heading,markers', [
+    ('business','业务人员',('业务含义',)),
+    ('analyst','数据分析师',('口径','方法')),
+    ('manager','管理者',('优先级','停止条件')),
+    ('general','通用',('核心发现',)),
+])
+def test_explicit_audience_keeps_shared_facts_and_original_request(audience,heading,markers):
+    original='给管理层汇报，同时保留分析师口径'
+    prompt=_prompt(original,audience=audience)
+    assert '受众适配（'+heading+'）' in prompt
+    assert all(value in prompt for value in ('数值','范围','限制',*markers))
+    assert original in prompt
 
-    def test_a01_business_self_identification(self):
-        assert detect_audience("我是业务人员，解释这些结果") == "business"
-        prompt = _prompt("我是业务人员，解释这些结果")
-        assert "受众适配（业务人员）" in prompt
-        assert "业务含义" in prompt or "业务含义" in prompt
 
-    def test_a02_analyst_self_identification(self):
-        assert detect_audience("我是数据分析师，给方法细节") == "analyst"
-        prompt = _prompt("我是数据分析师，给方法细节")
-        assert "受众适配（数据分析师）" in prompt
-        assert "口径" in prompt and "方法" in prompt
+@pytest.mark.parametrize('originals', [
+    ('我是业务人员，解释这些结果',),
+    ('我是数据分析师，给方法细节',),
+    ('给管理层汇报这些结论',),
+    ('我是业务人员，解释这些结果','换成数据分析师视角，给出方法和误差'),
+    ('用大白话解释这个结果','给出 p 值、置信区间与效应量'),
+    ('分析经理带来的数据',),
+    ('什么是回归分析',),
+    ('给管理层汇报，同时保留分析师口径',),
+    ('用大白话','再看p值和置信区间'),
+    ('帮我看下这个数据，我不太懂',),
+    ('简单说一下啥意思',),
+    ('看一眼这个数据',),
+    ('能不能通俗一点说',),
+    ('做个时间序列的ARIMA分析，看看季节性分解',),
+    ('检查一下这个回归模型的p值和置信区间',),
+    ('用A/B测试验证这个假设，检查显著性',),
+    ('分析一下销售数据的趋势',),
+    ('对比一下各渠道的转化率',),
+    ('做一个相关性分析',),
+    ('做个回归分析看看p值','再检查一下置信区间','继续分析'),
+    ('帮我看看这个数据有什么问题',),
+    ('用 Mann-Whitney U 检验对比两组的转化率差异，看 p 值和 effect size',),
+    ('什么是 p 值？','怎么理解置信区间？','帮我分析'),
+    ('帮我看下数据',),('我不太懂这个',),('能不能通俗一点解释',),
+    ('做个回归分析看看R²和显著性水平',),
+    ('时间序列ARIMA模型，检查一下季节性和自相关',),
+    ('对比各渠道的转化率',),('做个聚类分析看看k-means效果',),
+    ('I am a beginner: explain p-values and confidence intervals in plain English.',),
+])
+def test_original_audience_and_proficiency_wording_reaches_sdk_without_host_classification(engine,originals):
+    """Original parser inputs now witness actual supply, not natural-model quality."""
+    from tests.support.publication_runtime import _NativeProductModel, declare_review_original
+    from tests.test_n2_multiturn_context import fixed_client
+    loop,_=engine; requests=[]
+    for original in originals:
+        author=_NativeProductModel('尚未执行数据计算；此处只保留本轮说明要求。',None,None,None,[])
+        for declared in originals: declare_review_original(author,original=declared)
+        declare_review_original(loop,original=original)
+        loop.client=loop.auxiliary_llm_client=fixed_client(author,requests)
+        list(loop.stream_turn(original))
+        current=[row for row in requests if row['purpose']=='main' and
+            any(message.get('role')=='user' and message.get('content')==original for message in row['messages'])]
+        assert current, original
+        frame=current[-1]
+        system='\n'.join(message.get('content','') for message in frame['messages']
+            if message.get('role')=='system' and isinstance(message.get('content'),str))
+        assert '你是数据分析助手' in system
+        assert not any('用户水平适配（'+level+'）' in system for level in ('初学者','中等','高级'))
+        assert loop.context.user_proficiency=='auto' and not hasattr(loop.context,'detected_proficiency')
+    for original in originals:
+        assert any(any(message.get('role')=='user' and message.get('content')==original
+            for message in request['messages']) for request in requests if request['purpose']=='main')
+        assert any(message.get('role')=='user' and message.get('content')==original for message in frame['messages'])
 
-    def test_a03_manager_report_request(self):
-        assert detect_audience("给管理层汇报这些结论") == "manager"
-        prompt = _prompt("给管理层汇报这些结论")
-        assert "受众适配（管理者）" in prompt
-        assert "优先级" in prompt and "停止条件" in prompt
 
-    def test_a04_shared_baseline_present_for_every_audience(self):
-        audiences = ("business", "analyst", "manager", "general")
-        prompts = {a: _prompt("分析收入趋势", audience=a) for a in audiences}
-        baseline_markers = ("数值", "范围", "限制")
-        for audience, prompt in prompts.items():
-            assert "受众适配" in prompt, audience
-            assert all(marker in prompt for marker in baseline_markers), audience
-
-    def test_a05_current_turn_request_wins_over_previous(self):
-        assert detect_audience("我是业务人员，解释这些结果") == "business"
-        assert detect_audience("换成数据分析师视角，给出方法和误差") == "analyst"
-
-    def test_a06_plain_language_switches_proficiency_per_turn(self):
-        assert resolve_proficiency("auto", "用大白话解释这个结果", []) == "beginner"
-        assert resolve_proficiency("auto", "给出 p 值、置信区间与效应量", []) == "advanced"
-
-    def test_a07_no_identity_inferred_from_data_or_questions(self):
-        assert detect_audience("分析经理带来的数据") == "general"
-        assert detect_audience("什么是回归分析") == "general"
-
-    def test_a08_mixed_request_keeps_per_turn_audience_and_shared_facts(self):
-        audience = detect_audience("给管理层汇报，同时保留分析师口径")
-        assert audience == "manager"
-        prompt = _prompt("给管理层汇报，同时保留分析师口径")
-        assert "受众适配（管理者）" in prompt
-        # 共用底线保证同一事实集：分析口径信息在底线中保留
-        assert "限制" in prompt
-
-    def test_auto_proficiency_is_not_overwritten_by_detection(self):
-        # D07: auto 检测值不得写回，后续轮次仍可重新检测
-        assert detect_user_proficiency("用大白话", None) == "beginner"
-        assert detect_user_proficiency("再看p值和置信区间", None) == "advanced"
+def test_explicit_proficiency_is_preserved_and_auto_has_no_inferred_level():
+    for level in ('beginner','intermediate','advanced','auto'):
+        assert resolve_proficiency(level)==level
+    assert '用户水平适配' not in _prompt('I am a beginner asking about regression and p-values.')

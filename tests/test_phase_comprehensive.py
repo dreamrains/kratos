@@ -464,26 +464,13 @@ class TestPhase4MultiDataset:
 class TestPhase4Proficiency:
     """Phase 4.4: User proficiency detection and adaptive output."""
 
-    @pytest.mark.parametrize("input_text,expected", [
-        ("帮我看下数据", "beginner"),
-        ("我不太懂这个", "beginner"),
-        ("能不能通俗一点解释", "beginner"),
-        ("做个回归分析看看R²和显著性水平", "advanced"),
-        ("时间序列ARIMA模型，检查一下季节性和自相关", "advanced"),
-        ("对比各渠道的转化率", "intermediate"),
-    ])
-    def test_proficiency_detection_cases(self, input_text, expected):
-        from data_agent.agent.prompts import detect_user_proficiency
-        result = detect_user_proficiency(input_text)
-        assert result == expected, f"'{input_text}' → {result}, expected {expected}"
 
-    def test_proficiency_auto_detect_in_context(self):
+    def test_proficiency_explicit_setting_in_context(self):
         from data_agent.agent.context import AgentContext
         ctx = AgentContext(session_id="test_prof")
         assert ctx.user_proficiency == "auto"
 
-        from data_agent.agent.prompts import detect_user_proficiency
-        ctx.user_proficiency = detect_user_proficiency("做个聚类分析看看k-means效果")
+        ctx.user_proficiency = "advanced"
         assert ctx.user_proficiency == "advanced"
 
     def test_beginner_prompt_has_simple_language_rules(self):
@@ -964,7 +951,7 @@ def test_real_load_insight_prompt_without_retired_classifier():
     """Original real load → auto_insight → prompt; current routing is qualified separately."""
     from data_agent.session.workspace import Workspace
     from data_agent.tools.auto_insight import auto_insight_scan, format_auto_insight
-    from data_agent.agent.prompts import build_system_prompt, detect_user_proficiency
+    from data_agent.agent.prompts import build_system_prompt
 
     # Load real data
     df = _load_excel("游戏A内购数据.xlsx")
@@ -978,7 +965,7 @@ def test_real_load_insight_prompt_without_retired_classifier():
     ctx = "- iap: 248 rows x 13 cols"
 
     # Build prompt with proficiency
-    prof = detect_user_proficiency("分析一下付费率的变化趋势")
+    prof = "auto"
     prompt = build_system_prompt(
         tool_list="analyze_time_series, compare_periods",
         user_input="分析一下付费率的变化趋势",

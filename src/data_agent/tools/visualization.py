@@ -17,12 +17,19 @@ from data_agent.config import get_config
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df
 from data_agent.tools.chart_contract import (
+    CHART_TEXT_DEFAULTS,
     chart_parameter_error,
     is_chart_count_aggregation,
+    normalize_chart_text,
     validate_chart_request,
     validate_figure_renderability,
 )
 from data_agent.tools.registry import registry, ToolResult, field_uses
+
+
+def _chart_text(metadata, key):
+    from html import escape
+    return escape((metadata or {}).get('chart_text', {}).get(key, CHART_TEXT_DEFAULTS[key]))
 
 
 def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = None):
@@ -36,7 +43,7 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
     if metadata is not None:
         exploratory = metadata.get("purpose") == "exploratory"
         metadata["publication_level"] = "exploratory" if exploratory else "result_bound"
-        fig.add_annotation(text="探索图：未绑定正式证据" if exploratory else "计算绑定图：结论验证状态见工作台",
+        fig.add_annotation(text=_chart_text(metadata, 'exploratory_note' if exploratory else 'result_bound_note'),
                            xref="paper", yref="paper", x=0, y=1.12, showarrow=False,
                            font={"size": 11, "color": "#92400e"})
         # Fixed pixel spacing above the plotting area survives responsive height
@@ -89,7 +96,8 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
             if not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("Renderer did not return a PNG image")
             write_bytes_atomic(png_path, png_bytes)
-            static_image.update(status="completed", filename=png_path.name, bytes=len(png_bytes))
+            static_image.update(status="completed", filename=png_path.name, bytes=len(png_bytes),
+                sha256='sha256:' + hashlib.sha256(png_bytes).hexdigest())
         except Exception as exc:
             if png_path.exists():
                 unlink_with_rollback(png_path)
@@ -98,7 +106,8 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
         meta["static_image"] = static_image
         write_text_atomic(meta_path, json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False))
         artifact_path = f"sessions/{session_id}/charts/{chart_id}.html"
-        register_artifact(session_id, artifact_path, "chart", title)
+        register_artifact(session_id, artifact_path, "chart", title,
+            chart_files=('.json', '.png') if static_image['status']=='completed' else ('.json',))
         warning = "\nWarning: 静态图不可用，首次失败已记录；HTML 可用。" if static_image["status"] == "failed" else ""
         summary = f"Chart saved: {artifact_path}{warning}"
         summary += '\n证据等级：' + meta.get('publication_level', 'unverified')
@@ -425,14 +434,6 @@ def _chart_error(
     }, ensure_ascii=False)
 
 
-def _looks_like_identifier(col: str, series: pd.Series) -> bool:
-    name = col.lower()
-    if any(token in name for token in ("id", "user", "uid", "account")):
-        unique_ratio = series.nunique(dropna=True) / max(len(series), 1)
-        return unique_ratio > 0.7
-    return False
-
-
 def _is_date_like(series: pd.Series) -> bool:
     if pd.api.types.is_datetime64_any_dtype(series):
         return True
@@ -447,22 +448,6 @@ def _is_numeric_column(df: pd.DataFrame, col: str) -> bool:
         return False
     numeric = pd.to_numeric(df[col], errors="coerce")
     return numeric.notna().sum() > 0
-
-
-def _title_claims_rate(title: str) -> bool:
-    title_l = (title or "").lower()
-    return any(term in title_l for term in ("ctr", "rate", "ratio", "percent", "%", "率", "转化", "点击率"))
-
-
-def _metric_names_claim_rate(y_cols: list[str]) -> bool:
-    return any(_title_claims_rate(col) for col in y_cols)
-
-
-def _title_claims_series_comparison(title: str) -> bool:
-    title_l = (title or "").lower()
-    has_observed = any(term in title_l for term in ("actual", "observed", "实际", "观测"))
-    has_fitted = any(term in title_l for term in ("fit", "fitted", "predicted", "拟合", "预测"))
-    return has_observed and has_fitted
 
 
 def _chart_observation_audit(source, columns, plotted_rows):
@@ -544,7 +529,7 @@ def _aggregation_hover_text(metadata, indices, column):
     audit = (metadata or {}).get("aggregation_audit")
     if not audit:
         return None
-    return [f"有效观测数={audit['groups'][int(i)]['valid_counts'][column]}；聚合={audit['method']}"
+    return [f"{_chart_text(metadata, 'valid_observations_label')}={audit['groups'][int(i)]['valid_counts'][column]}；{_chart_text(metadata, 'aggregation_label')}={audit['method']}"
             for i in indices]
 
 
@@ -648,20 +633,6 @@ def _validate_chart_spec(
     if color_col and color_col not in df.columns:
         return None, _chart_error(f"color_col '{color_col}' not found", [f"missing color_col: {color_col}"])
 
-    declared_series = len(y_cols)
-    if color_col and color_col in df.columns:
-        declared_series *= int(df[color_col].nunique(dropna=True))
-    if _title_claims_series_comparison(title) and declared_series < 2:
-        return None, _chart_error(
-            "comparison chart requires at least two plotted series",
-            ["title claims a comparison but only one series was provided"],
-            error_code="comparison_requires_multiple_series",
-            recovery_options=[{
-                "chart_type": "line",
-                "description": "Provide separate observed and fitted columns in y_col, separated by a comma.",
-            }],
-        )
-
     if chart_type == "scatter" and x_col and y_cols:
         bad_axes = [col for col in [x_col, y_cols[0]] if not _is_numeric_column(df, col)]
         if bad_axes:
@@ -678,17 +649,6 @@ def _validate_chart_spec(
                 [f"non-numeric histogram column: {hist_col}"],
             )
 
-    title_l = title.lower()
-    time_terms = ("trend", "time", "daily", "weekly", "monthly", "趋势", "月度", "每日", "按月", "时间")
-    if chart_type == "line" and x_col and any(term in title_l for term in time_terms):
-        if not _is_date_like(df[x_col]) and _looks_like_identifier(x_col, df[x_col]):
-            return None, _chart_error(
-                "time trend chart cannot use an identifier-like x axis",
-                [f"identifier-like x axis: {x_col}"],
-            )
-        if not _is_date_like(df[x_col]) and df[x_col].nunique(dropna=True) > 24:
-            warnings.append(f"x axis '{x_col}' is not date-like or pre-aggregated")
-
     if x_col and df[x_col].nunique(dropna=True) > 50 and chart_type in {"bar", "line"}:
         warnings.append(f"x axis '{x_col}' has too many categories; aggregate or use Top N")
 
@@ -699,9 +659,6 @@ def _validate_chart_spec(
             warnings.append(f"missing metric values by x group: {', '.join(missing_cols)}")
         if chart_type == "bar" and scale_mode == "normalize" and _bar_chart_needs_normalization(df, y_cols):
             warnings.append("multi-metric bar chart normalized divergent scales to avoid misleading overlaid axes")
-
-    if y_cols and _title_claims_rate(title) and not _metric_names_claim_rate(y_cols):
-        warnings.append("title mentions rate/CTR but y_col appears to be a count metric; verify numerator and denominator")
 
     if chart_type == "pie":
         pie_col = y_cols[0] if y_cols else x_col
@@ -733,6 +690,13 @@ def _default_chart_dataset(datasets):
 
 def chart_input_arguments(context,arguments):
     resolved=dict(arguments)
+    error = chart_parameter_error(resolved.get('chart_type'), resolved.get('x_col', '') or resolved.get('label_columns', ''),
+        [c.strip() for c in resolved.get('y_col', '').split(',') if c.strip()],
+        resolved.get('color_col', ''), resolved.get('aggregation', ''),
+        resolved.get('scatter_mode', 'markers'), resolved.get('chart_text'))
+    if error:
+        from data_agent.agent.publication.contracts import ContractError
+        raise ContractError(error[1], error[0], fault_scope='call', recoverability='correct_proposal')
     if (resolved.get('data','')=='' and not resolved.get('result_ref') and not resolved.get('data_json')):
         from data_agent.agent.request_requirements import selected_business_owners, business_input_current
         owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
@@ -799,7 +763,8 @@ def _admit_chart_input(frame, arguments, data_name):
             fault_scope='call', recoverability='correct_proposal')
     contract = validate_chart_request(prepared, arguments['chart_type'], x,
         [column.strip() for column in arguments.get('y_col', '').split(',') if column.strip()],
-        arguments.get('color_col', ''), arguments.get('aggregation', ''), arguments.get('scale_mode', ''))
+        arguments.get('color_col', ''), arguments.get('aggregation', ''), arguments.get('scale_mode', ''),
+        arguments.get('scatter_mode', 'markers'), arguments.get('chart_text'))
     if not contract.valid:
         from data_agent.agent.publication.contracts import ContractError
         raise ContractError(contract.error_code, contract.error,
@@ -902,6 +867,8 @@ def chart_input_fields(context, arguments):
         "data_json": {"description": "独立JSON探索数据；不得与data/result_ref并用，不绑定注册数据表事实。funnel也可直接使用注册表。"},
         "aggregation": {"description": "重复分组的聚合方式；pie显式sum/mean/median须单列y指标，缺指标写图前拒绝；仅x分类频数及等价count保留。scatter/box/histogram/heatmap/funnel不支持，显式指定会拒绝；sum全缺失组未知，count统计原指定列非缺失条数（非去重人数）；未知组饼图拒绝", "enum": ["", "sum", "mean", "median", "count"]},
         "scale_mode": {"description": "raw=原值；normalize=每序列绝对值最大值为100(折线/柱图)；index100=每序列首个观测值为100(仅折线，首值不可为0/缺失)。", "enum": ["", "raw", "normalize", "index100"]},
+        "scatter_mode": {"description": "Scatter trace mode, independent of the title; lines+markers connects observations in their original order. Non-scatter charts accept only the default markers.", "enum": ["markers", "lines+markers"]},
+        "chart_text": {"description": "Sparse natural text for the chart's existing labels and notes. Host values, methods, scope and evidence level remain authoritative; no templates or figure paths.", "type": ["object", "null"], "properties": {key: {"type": "string", "minLength": 1, "maxLength": 12000} for key in CHART_TEXT_DEFAULTS}, "additionalProperties": False},
         "purpose": {"description": "默认exploratory仅供探索查看，不能作为正式答案产品或补足正式图义务。正式图显式用evidence/insight，沿原合同绑定当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
         "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。未提供ID时，仅唯一当前完整比较、两期各一条且与原始图点逐值一致、无额外聚合的raw图可由宿主绑定；其他情况仍需明确ID。普通图表无需另登记研究备注。"},
         "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
@@ -921,7 +888,14 @@ def create_chart(
     scale_mode: str = "",
     result_ref: str = "",
     label_columns: str = "",
+    scatter_mode: str = "markers",
+    chart_text: dict | None = None,
 ) -> str | ToolResult:
+    parameter_error = chart_parameter_error(chart_type, x_col or label_columns,
+        [c.strip() for c in y_col.split(',') if c.strip()], color_col, aggregation, scatter_mode, chart_text)
+    if parameter_error:
+        return _chart_error(parameter_error[0], [], error_code=parameter_error[1])
+    chart_text = normalize_chart_text(chart_text)
     if data_json and (data or result_ref):
         return _chart_error("data_json cannot be combined with data or result_ref", [],
                             error_code="chart_source_conflict")
@@ -985,6 +959,8 @@ def create_chart(
         if validation_error:
             return validation_error
         if metadata is not None:
+            metadata['scatter_mode'] = scatter_mode
+            metadata['chart_text'] = chart_text
             if labels:
                 metadata["label_columns"] = labels
             allowed_purposes = {"exploratory", "evidence", "insight"}
@@ -1061,6 +1037,8 @@ def create_chart(
             color_col,
             aggregation,
             scale_mode,
+            scatter_mode,
+            chart_text,
         )
         if not contract.valid:
             return _chart_error(
@@ -1199,7 +1177,7 @@ def create_chart(
                 if len(y_cols) > 1 or color_col:
                     fig.update_layout(barmode="group")
                 if len(y_cols) > 1:
-                    fig.update_layout(yaxis_title="Normalized value (max=100)" if scale_mode == "normalize" else "Value")
+                    fig.update_layout(yaxis_title=_chart_text(metadata, 'normalized_axis_label') + ' (max absolute=100)' if scale_mode == "normalize" else _chart_text(metadata, 'value_axis_label'))
             else:
                 numeric_cols = y_cols_for_plot or _default_chart_numeric_columns(df, 'bar')
                 plotted_numeric_columns = list(numeric_cols)
@@ -1219,7 +1197,7 @@ def create_chart(
             if x_col and y_col:
                 y_cols = [c.strip() for c in y_col.split(",") if c.strip()]
                 plotted_numeric_columns = [x_col, *y_cols]
-                mode = "lines+markers" if len(y_cols) > 1 and _title_claims_series_comparison(title) else "markers"
+                mode = scatter_mode
                 for col in y_cols:
                     if color_col:
                         for cat, group_df in df.groupby(color_col, sort=False, dropna=False):
@@ -1238,7 +1216,10 @@ def create_chart(
                 numeric_cols = _default_chart_numeric_columns(df, 'scatter')
                 if len(numeric_cols) >= 2:
                     plotted_numeric_columns = list(numeric_cols[:2])
-                    fig.add_trace(go.Scatter(x=df[numeric_cols[0]], y=df[numeric_cols[1]], mode="markers"))
+                    groups = df.groupby(color_col, sort=False, dropna=False) if color_col else [(None, df)]
+                    for cat, group_df in groups:
+                        fig.add_trace(go.Scatter(x=group_df[numeric_cols[0]], y=group_df[numeric_cols[1]],
+                            mode=scatter_mode, **({'name': str(cat)} if color_col else {})))
 
         elif chart_type == "box":
             if x_col and y_col:
@@ -1295,17 +1276,17 @@ def create_chart(
                     metadata["validation_warnings"].append(metadata["completion_gap"]["reason"])
             counts_array = [[pair_counts[row][col] for col in corr.columns] for row in corr.index]
             fig.add_trace(go.Heatmap(z=corr.values, x=list(corr.columns), y=list(corr.columns),
-                customdata=counts_array, hovertemplate="%{y} / %{x}<br>Pearson=%{z}<br>有效成对观测数=%{customdata}<extra></extra>",
+                customdata=counts_array, hovertemplate="%{y} / %{x}<br>Pearson=%{z}<br>" + _chart_text(metadata, 'pairwise_count_label') + "=%{customdata}<extra></extra>",
                 colorscale="RdBu_r", zmin=-1, zmax=1))
             from html import escape
             unknown = [f"{escape(str(row))}/{escape(str(col))}(n={pair_counts[row][col]})"
                        for i, row in enumerate(corr.index) for col in list(corr.columns)[i:]
                        if pd.isna(corr.loc[row, col])]
-            note = "整体Pearson关联；每对仅用共同有限观测，不证明因果或预测。"
+            note = 'Pearson; ' + _chart_text(metadata, 'pairwise_scope_note') + '; ' + _chart_text(metadata, 'noncausal_note')
             if unknown:
-                note += "<br>未知系数（不是0）：" + "；".join(unknown)
+                note += '<br>' + _chart_text(metadata, 'unknown_coefficient_note') + '; ' + _chart_text(metadata, 'unknown_not_zero_note') + ': ' + '；'.join(unknown)
             if metadata is not None and metadata.get("completion_gap"):
-                note += "<br>" + metadata["completion_gap"]["reason"]
+                note += '<br>' + _chart_text(metadata, 'incomplete_scope_note') + ' ' + _chart_text(metadata, 'conversion_failure_label') + '/' + _chart_text(metadata, 'nonfinite_label') + '=' + str(losses)
             fig.add_annotation(text=note, xref="paper", yref="paper", x=0, y=1.06, showarrow=False)
 
         elif chart_type == "funnel":
@@ -1374,15 +1355,15 @@ def create_chart(
         if metadata is not None and observation is not None:
             metadata["observation_audit"] = observation
             from html import escape
-            details = "；".join(f"{escape(str(name))}：有限{item['finite_count']}/{item['source_rows']}，原缺失{item['missing_count']}，转换失败{item['non_numeric_count']}，非有限{item['nonfinite_count']}"
+            details = "；".join(f"{escape(str(name))}: {_chart_text(metadata, 'finite_label')}={item['finite_count']}; {_chart_text(metadata, 'source_rows_label')}={item['source_rows']}; {_chart_text(metadata, 'missing_label')}={item['missing_count']}; {_chart_text(metadata, 'conversion_failure_label')}={item['non_numeric_count']}; {_chart_text(metadata, 'nonfinite_label')}={item['nonfinite_count']}"
                                 for name, item in observation["columns"].items())
-            note = "实际数值范围：" + details + "。缺失值沿该图种原规则处理，不推断其业务含义。"
+            note = _chart_text(metadata, 'observed_scope_label') + ': ' + details + '; ' + _chart_text(metadata, 'missing_policy_note')
             if observation["joint_unusable_numeric_rows"]:
                 reason = f"所选数值字段有{observation['joint_unusable_numeric_rows']}条源记录包含无法转换或非有限值；已保留按原规则计算的图和未知缺口，原请求范围未完整覆盖。"
                 metadata["completion_gap"] = {"status": "evidence_insufficient", "reason": reason}
                 metadata["validation_status"] = "warning"
                 metadata.setdefault("validation_warnings", []).append(reason)
-                note += "<br>" + reason
+                note += '<br>' + _chart_text(metadata, 'incomplete_scope_note') + ' ' + _chart_text(metadata, 'conversion_failure_label') + '/' + _chart_text(metadata, 'nonfinite_label') + '=' + str(observation['joint_unusable_numeric_rows'])
             fig.add_annotation(text=note, xref="paper", yref="paper", x=0, y=1.18, showarrow=False)
 
         audit = (metadata or {}).get("aggregation_audit")
@@ -1414,18 +1395,18 @@ def create_chart(
                 unknown_groups = [g for g in audit["groups"] if any(v is None for v in g["values"].values())]
                 unknown_counts = "；".join(
                     escape(json.dumps(g["group"], ensure_ascii=False)) + "：" +
-                    "，".join(f"{escape(col)}有效观测数={count}" for col, count in g["valid_counts"].items())
+                    "，".join(f"{escape(col)} {_chart_text(metadata, 'valid_observations_label')}={count}" for col, count in g["valid_counts"].items())
                     for g in unknown_groups
                 )
-                fig.add_annotation(text="存在未知聚合值；未知不是0。<br>未知组：" + unknown_counts +
-                                   "<br>已知组有效观测数见悬浮信息。",
+                fig.add_annotation(text=_chart_text(metadata, 'unknown_not_zero_note') + '<br>' + _chart_text(metadata, 'unknown_groups_label') + ': ' + unknown_counts +
+                                   '<br>' + _chart_text(metadata, 'known_group_counts_note'),
                                    xref="paper", yref="paper", x=0, y=1.06, showarrow=False)
 
         if labels and x_col in df.columns:
             _apply_combined_label_axis(fig, df[x_col], metadata)
         fig.update_layout(title=title, template="plotly_white")
         if scale_mode in {"normalize", "index100"}:
-            fig.update_yaxes(title_text="Index (first observation=100)" if scale_mode == "index100" else "Normalized value (max absolute=100)")
+            fig.update_yaxes(title_text=_chart_text(metadata, 'index100_axis_label') + ' (first observation=100)' if scale_mode == "index100" else _chart_text(metadata, 'normalized_axis_label') + ' (max absolute=100)')
         if "identifier_to_category" in contract.transformations:
             fig.update_xaxes(type="category")
         path = _save_chart(fig, title, metadata)
@@ -1437,42 +1418,8 @@ def create_chart(
 
 def get_chart_embed_html(session_id: str, chart_filename: str = "") -> str:
     """读取 session charts 目录中的 Plotly HTML 文件，提取可嵌入报告的 HTML 片段。"""
-    import re
-    from data_agent.session.history import session_charts_dir
-
-    charts_dir = session_charts_dir(session_id)
-
-    if chart_filename:
-        files = [charts_dir / chart_filename]
-    else:
-        files = sorted(charts_dir.glob("*.html"))
-
-    embeds = []
-    for f in files:
-        if not f.exists():
-            continue
-        raw = f.read_text(encoding="utf-8")
-
-        # Extract the plotly-graph-div and its Plotly.newPlot script
-        # Skip PlotlyConfig and CDN scripts (will be in report <head>)
-        div_match = re.search(
-            r'(<div[^>]*class="plotly-graph-div"[^>]*>.*?</div>)\s*(<script>.*?Plotly\.newPlot\(.*?</script>)',
-            raw, re.DOTALL,
-        )
-        if div_match:
-            chart_div = div_match.group(1)
-            chart_script = div_match.group(2)
-            # Derive a readable title from filename
-            stem = f.stem
-            title_part = stem.rsplit("_", 1)[0] if "_" in stem else stem
-            embeds.append(
-                f'<div class="chart-container">'
-                f'<h4>{title_part}</h4>\n'
-                f'{chart_div}\n{chart_script}\n'
-                f'</div>'
-            )
-
-    return "\n".join(embeds)
+    return '\n'.join(entry['html'] for entry in get_chart_entries(session_id)
+                     if not chart_filename or entry['filename'] == chart_filename)
 
 
 def get_chart_entries(session_id: str) -> list[dict]:
@@ -1484,11 +1431,17 @@ def get_chart_entries(session_id: str) -> list[dict]:
     - html: 可嵌入的 HTML 片段
     """
     import re
-    from data_agent.session.history import session_charts_dir
+    from data_agent.session.history import session_charts_dir, list_artifacts
+    from data_agent.agent.publication.facts import artifact_identity_matches
 
     charts_dir = session_charts_dir(session_id)
+    manifest = list_artifacts(session_id)
     entries = []
     for f in sorted(charts_dir.glob("*.html")):
+        reference = f'sessions/{session_id}/charts/{f.name}'
+        matches = [row for row in manifest if row.get('path') == reference and row.get('type') == 'chart']
+        if len(matches) != 1 or not artifact_identity_matches(session_id, dict(matches[0], session_id=session_id)):
+            continue
         raw = f.read_text(encoding="utf-8")
         div_match = re.search(
             r'(<div[^>]*class="plotly-graph-div"[^>]*>.*?</div>)\s*(<script>.*?Plotly\.newPlot\(.*?</script>)',
@@ -1533,7 +1486,7 @@ def _count_chart_matches(frame,arguments,metadata):
     try:
         checked=validate_chart_request(frame,typ,x,ys,color,'count',arguments.get('scale_mode',''))
         if not checked.valid:return False
-        rebuilt={};df=_prepare_chart_dataframe(checked.dataframe,typ,x,ys,color,rebuilt,'count')
+        rebuilt={'chart_text':normalize_chart_text(arguments.get('chart_text'))};df=_prepare_chart_dataframe(checked.dataframe,typ,x,ys,color,rebuilt,'count')
         audit=rebuilt.get('aggregation_audit')
         if not audit or audit!=metadata.get('aggregation_audit'):return False
         def numbers(value):

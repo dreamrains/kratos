@@ -148,9 +148,15 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             members = complete_groups.get(ref) if kind == 'claim' else None
             if members and set(members) <= eligible['claim']:
                 context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
+    from data_agent.agent.publication.renderer import presentation_slots
+    context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest)
     context['model_view_instruction'] += ('带members的产品槽是原生产者的完整组，选择该槽即选择组内真实产品；'
         '完整比较或拟合分析优先选择完整组，再用行内引用解释重点，无需逐叶拼表或复述全部数值。'
         '范围明确只要求部分时仍只选相应产品；不得全选无关候选。')
+    context['model_view_instruction'] += (
+        'presentation_slots同时提供全部可选产品的准确文字位置；可在本次终稿选择产品并给其presentation文字，'
+        '无需prepare或第二次提交。宿主保完整表、真实值／单位／范围／方法／状态，文字只表达该位置原义。'
+        '不改原字段名、用户标签、路径或ID。省略或拒绝的文字保原事实和限制，presentation不选产品或授权限。')
     # Read handles project the same receipt originals; they grant no new
     # filesystem authority and never replace the immutable publication proof.
     receipts={r['id']:r for r in loop.context.analysis_state.tool_receipts}
@@ -166,6 +172,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['product_details']=list(detail_handles.values())
     from data_agent.agent.publication.answer_references import build_reference_catalog, compact_reference_roles, compact_reference_tables, expand_reference_tables, reference_slots, terminal_reference_catalog
     reference_claim_ids = set(context['answer_request']['claim_refs'])
+    reference_claim_ids.update(eligible['claim'])
     reference_claim_ids.intersection_update(row[0] for row in context['claims'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
         product_slots=context['product_slots'], requirements=[owner],
@@ -249,6 +256,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         context['claims']=[]
         context['product_slots']=full_product_slots
         context['answer_references']={}
+        context['presentation_slots']=[]
         context.pop('answer_reference_tables', None)
         context.pop('reference_roles', None)
         context.pop('catalog_context',None)

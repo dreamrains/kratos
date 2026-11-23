@@ -1,4 +1,5 @@
 import json
+import pytest
 from data_agent.agent.context import use_agent_context
 
 import pandas as pd
@@ -380,21 +381,51 @@ def test_scatter_rejects_non_numeric_axes(tmp_path,engine):
     assert "numeric" in result["error"].lower()
 
 
-def test_observed_vs_fitted_title_rejects_single_series(tmp_path,engine):
+def test_observed_vs_fitted_title_rejects_single_series_at_publication(tmp_path,engine,monkeypatch):
+    from plotly.graph_objects import Figure
+    from tests.support.component_drafts import component_snapshot, compose_component
+    from tests.support.audit_return import bind, document
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.request_context import current_request_root
     loop,cfg=engine;ctx=loop.context
-
+    def unavailable(*args, **kwargs): raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure, 'to_image', unavailable)
+    persist_original_data(loop, 'series', pd.DataFrame({'day':[1,2], 'actual':[0.20,0.12]}))
+    native_operation_request(loop, '绘制实际留存 vs 幂律拟合，实际和拟合必须分别真实存在。',
+        ['describe_dataset','create_chart'])
+    measured,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'series'})
+    receipt=next(row for row in ctx.analysis_state.tool_receipts if row['id']==measured)
+    claims,_=read_products(ctx.analysis_state,receipt)
+    evidence=claims[0]['id']
     with use_agent_context(ctx):
-        result = json.loads(native_method_call(loop,"create_chart",
-            "line",
-            data_json='[{"day":1,"actual":0.20},{"day":2,"actual":0.12}]',
-            x_col="day",
-            y_col="actual",
-            title="实际留存 vs 幂律拟合",
-        ))
-
-    assert result["error_type"] == "chart_validation"
-    assert result["error_code"] == "comparison_requires_multiple_series"
-    assert not (cfg.sessions_resolved / loop.session_id / "charts").exists()
+        result=native_method_result(loop,'create_chart',{'chart_type':'line','data':'series',
+            'x_col':'day','y_col':'actual','title':'实际留存 vs 幂律拟合',
+            'purpose':'evidence','evidence_ids':evidence})
+    assert not result.is_error and result.artifacts
+    snapshot=component_snapshot(loop)
+    artifact=next(row for row in snapshot.as_dict()['artifacts'] if row['target']['tool']=='create_chart')
+    presentation=artifact['target']['chart_binding']['presentation']
+    assert [row['name'] for row in presentation['series']]==['actual']
+    assert presentation['scale_series'][0]['raw']==[0.20,0.12]
+    observed=[]
+    def review(request):
+        observed.append(request)
+        chart=next(part for part in request['parts'] if part.get('purpose')=='chart_presentation')
+        assert chart['chart_presentation']==presentation
+        return bind(request,document(request,[{'part_id':part['part_id'],
+            'disposition':'gap' if part.get('purpose')=='chart_presentation' else 'accept',
+            'reason':'缺少独立真实拟合系列' if part.get('purpose')=='chart_presentation' else '保独立结果'}
+            for part in request['parts']]))
+    rid=current_request_root(ctx.analysis_state,loop.messages)['id']; aid=artifact['id']
+    answer=compose_component(PublicationService(snapshot,auditor=review),
+        sections=[{'requirement_ids':[rid],'parts':[{'kind':'artifact','ref':aid},{'kind':'claim','ref':evidence}]}],
+        selected={('artifact',aid):[rid],('claim',evidence):[rid]}).as_dict()
+    assert len(observed)==1
+    assert not any(row['kind']=='artifact' and row.get('ref')==aid and row['disposition']=='accepted' for row in answer['render_trace'])
+    assert any(row['kind']=='claim' and row.get('ref')==evidence and row['disposition']=='accepted' for row in answer['render_trace'])
+    assert next(row for row in answer['requirement_outcomes'] if row['requirement_id']==rid)['status']!='answered'
 
 
 def test_scatter_observed_vs_fitted_supports_multiple_y_series(tmp_path,engine):
@@ -410,6 +441,7 @@ def test_scatter_observed_vs_fitted_supports_multiple_y_series(tmp_path,engine):
             x_col="day",
             y_col="actual,power_fit",
             title="Actual retention vs fitted curve",
+            scatter_mode="lines+markers",
         )
 
     assert "Chart saved:" in str(result)
@@ -505,3 +537,111 @@ def test_chart_session_comes_from_each_real_call_context(engine):
             _save_chart(go.Figure(go.Bar(x=['C'],y=[3])),'Ownerless chart')
     assert before=={str(p):p.read_bytes() for p in cfg.sessions_resolved.rglob('*') if p.is_file()}
     assert not (cfg.workspace_resolved/'charts').exists()
+
+
+@pytest.mark.parametrize('mode',[None,'markers','lines+markers'])
+@pytest.mark.parametrize('title',['实际拟合关系','Actual profit'])
+@pytest.mark.parametrize('axes',['default','multi','grouped'])
+def test_scatter_mode_is_explicit_and_keeps_original_order(engine,monkeypatch,mode,title,axes):
+    from plotly.graph_objects import Figure
+    import data_agent.tools.visualization as charts
+    from data_agent.tools.chart_contract import validate_chart_metadata
+    from data_agent.agent.publication.contracts import ContractError
+    from copy import deepcopy
+    loop,cfg=engine; figures=[]
+    original_save=charts._save_chart
+    def save(fig,*args,**kwargs):
+        figures.append(fig)
+        return original_save(fig,*args,**kwargs)
+    def unavailable(*args,**kwargs): raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(charts,'_save_chart',save)
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    rows=[{'x':2,'y':20,'other':4,'group':'A'},
+          {'x':1,'y':10,'other':2,'group':'A'},
+          {'x':3,'y':30,'other':6,'group':None}]
+    arguments={'chart_type':'scatter','title':title,'data_json':json.dumps(rows)}
+    if mode is not None: arguments['scatter_mode']=mode
+    if axes=='multi': arguments.update(x_col='x',y_col='y,other')
+    if axes=='grouped': arguments['color_col']='group'
+    result=native_method_result(loop,'create_chart',arguments)
+    assert not result.is_error and len(figures)==1
+    traces=figures[0].data
+    expected_mode=mode or 'markers'
+    assert [trace.mode for trace in traces]==[expected_mode]*len(traces)
+    if axes=='grouped':
+        assert [(list(t.x),list(t.y)) for t in traces]==[([2,1],[20,10]),([3],[30])]
+    else:
+        assert list(traces[0].x)==[2,1,3] and list(traces[0].y)==[20,10,30]
+        assert len(traces)==(2 if axes=='multi' else 1)
+        if axes=='multi': assert list(traces[1].y)==[4,2,6]
+    meta=json.loads((cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']).read_text(encoding='utf-8'))
+    assert meta['scatter_mode']==expected_mode
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart')
+    assert receipt['method_parameters']['scatter_mode']==expected_mode
+    changed=deepcopy(meta); changed['figure']['data'][0]['mode']='lines+markers' if expected_mode=='markers' else 'markers'
+    with pytest.raises(ContractError,match='实际散点图模式'):
+        validate_chart_metadata(changed,receipt['method_parameters'])
+
+
+@pytest.mark.parametrize('chart_type,extra,code',[
+    ('scatter',{'scatter_mode':''},'invalid_scatter_mode'),
+    ('scatter',{'scatter_mode':'lines'},'invalid_scatter_mode'),
+    ('line',{'scatter_mode':'lines+markers'},'invalid_scatter_mode'),
+    ('bar',{'chart_text':{'unknown':'Wrong slot'}},'invalid_chart_text'),
+    ('bar',{'chart_text':{'finite_label':''}},'invalid_chart_text'),
+    ('bar',{'chart_text':{'finite_label':None}},'invalid_chart_text'),
+    ('bar',{'chart_text':{'finite_label':'%{y}'}},'invalid_chart_text'),
+])
+def test_chart_presentation_parameters_reject_before_source_access(engine,monkeypatch,chart_type,extra,code):
+    import data_agent.tools.visualization as charts
+    loop,cfg=engine
+    def forbidden(*args,**kwargs): raise AssertionError('Invalid parameters must not read a source or save a chart')
+    monkeypatch.setattr(charts.workspace,'get',forbidden)
+    monkeypatch.setattr(charts,'_save_chart',forbidden)
+    result=json.loads(registry.get('create_chart').func(chart_type=chart_type,data='unread',**extra))
+    assert result['error_code']==code
+    # The normal SDK may reject schema errors even earlier, with their public path.
+    actual=native_method_result(loop,'create_chart',{'chart_type':chart_type,'data':'unread',**extra})
+    assert actual.is_error
+    assert actual.data['code'] in {code,'invalid_tool_arguments'}
+    assert not (cfg.sessions_resolved/loop.session_id/'charts').exists()
+
+
+@pytest.mark.parametrize('chart_type',['bar','heatmap'])
+def test_chart_text_changes_real_annotations_and_hover_without_changing_audits(engine,monkeypatch,chart_type):
+    from plotly.graph_objects import Figure
+    loop,cfg=engine
+    def unavailable(*args,**kwargs): raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    words={'valid_observations_label':'Valid n','pairwise_count_label':'Pair n',
+        'finite_label':'Finite','source_rows_label':'Source rows','missing_label':'Missing',
+        'conversion_failure_label':'Conversion failures','nonfinite_label':'Nonfinite',
+        'aggregation_label':'Method','observed_scope_label':'Observed scope',
+        'pairwise_scope_note':'Shared finite pairs only.','missing_policy_note':'Original missing-value policy.',
+        'noncausal_note':'No causal or predictive proof.','unknown_coefficient_note':'Unknown coefficient',
+        'unknown_not_zero_note':'Unknown is not zero.','unknown_groups_label':'Unknown groups',
+        'known_group_counts_note':'Known counts are in hover.','exploratory_note':'Exploratory; no formal evidence.'}
+    arguments={'chart_type':chart_type,'title':'Actual profit','chart_text':words}
+    if chart_type=='bar':
+        arguments.update(data_json='[{"group":"A","value":10},{"group":"A","value":20},{"group":"A","value":null},{"group":"B","value":null}]',
+            x_col='group',y_col='value',aggregation='sum')
+    else:
+        arguments.update(data_json='[{"a":1,"b":2},{"a":2,"b":null},{"a":3,"b":6}]',x_col='a',y_col='b')
+    result=native_method_result(loop,'create_chart',arguments)
+    assert not result.is_error and result.artifacts
+    meta=json.loads((cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']).read_text(encoding='utf-8'))
+    html=(cfg.sessions_resolved/loop.session_id/'charts'/meta['filename']).read_text(encoding='utf-8')
+    notes=' '.join(row['text'] for row in meta['figure']['layout']['annotations']).replace('<br>','')
+    assert 'Exploratory; no formal evidence.' in notes and 'Observed scope' in notes
+    assert 'Exploratory; no formal evidence.' in html
+    assert meta['chart_text']==words and meta['publication_level']=='exploratory'
+    if chart_type=='bar':
+        groups=meta['aggregation_audit']['groups']
+        assert [g['values']['value'] for g in groups]==[30,None]
+        assert [g['valid_counts']['value'] for g in groups]==[2,0]
+        assert list(meta['figure']['data'][0]['text'])==['Valid n=2；Method=sum','Valid n=0；Method=sum']
+        assert 'Unknown is not zero.' in notes and 'Unknown groups' in notes
+    else:
+        assert meta['correlation_audit']['pairwise_counts']=={'a':{'a':3,'b':2},'b':{'a':2,'b':2}}
+        assert 'Pair n=%{customdata}' in meta['figure']['data'][0]['hovertemplate']
+        assert 'Pearson' in notes and 'No causal or predictive proof.' in notes

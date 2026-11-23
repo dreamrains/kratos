@@ -44,29 +44,6 @@ HOST_VERIFIED_DEFAULT_ORIGINS = frozenset({
     "exploration_scope",
 })
 
-# Method-approval wording: a permission question about a method/model, not a
-# business value. "是否按 30 天窗口对比" must NOT match - the object there is
-# a business window, not a method.
-_METHOD_QUESTION_PATTERN = None  # compiled lazily in is_method_approval_shaped
-# 仅匹配"许可式"方法措辞：动词＋方法/模型/算法名词；"分析方法"“换个方法分析”
-# 这类业务表述不得命中。
-_METHOD_PERMISSION_MARKERS = (
-    "是否使用", "是否采用", "是否按此", "要不要用", "要不要换",
-    "use this method", "proceed with this method", "use the method",
-    "confirm the method", "该方法继续", "此方法继续", "这个方法继续",
-)
-
-
-
-def _explicit_method_permission(text: str) -> bool:
-    return (
-        any(marker in text for marker in _METHOD_PERMISSION_MARKERS)
-        and any(word in text for word in ("方法", "模型", "算法", "method", "model"))
-    )
-
-
-
-
 def normalized_business_scope(value: Any) -> str:
     """Whitespace/case normalization that keeps numbers and negations.
 
@@ -118,22 +95,13 @@ def decision_context_from_candidate(candidate: Any) -> dict[str, Any]:
 
 
 def is_method_approval_shaped(candidate: Any) -> bool:
-    """True when a candidate only asks for permission to use a method.
-
-    Covers the retired producer sources and method-shaped wording in the
-    question itself (Q09: model-initiated "是否使用留存方法继续" asks).
-    """
+    """Recognize structured method-only decisions; wording grants no authority."""
     params: Mapping[str, Any] = getattr(candidate, "resolution_params", {}) or {}
-    confirmation_type = str(params.get("confirmation_type") or "").strip()
-    if confirmation_type in METHOD_DECISION_KINDS:
-        return True
-    source = str(getattr(candidate, "source", "") or "").strip()
-    if source in {"method_playbook"}:
-        return True
-    question = normalized_business_scope(params.get("question"))
-    if not question:
+    context = decision_context_from_candidate(candidate)
+    if context['decision_kind'] and context['missing_value'] and context['affected_operations']:
         return False
-    return _explicit_method_permission(question)
+    return any(str(params.get(key) or '').strip() in METHOD_DECISION_KINDS
+               for key in ('confirmation_type', 'decision_kind'))
 
 
 def default_is_host_verified(candidate: Any) -> bool:

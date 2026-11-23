@@ -125,29 +125,8 @@ class TestMultiDatasetSupport:
 class TestUserProficiency:
     """Test user proficiency detection from input text."""
 
-    def test_beginner_detection(self):
-        from data_agent.agent.prompts import detect_user_proficiency
 
-        assert detect_user_proficiency("帮我看下这个数据，我不太懂") == "beginner"
-        assert detect_user_proficiency("简单说一下啥意思") == "beginner"
-        assert detect_user_proficiency("看一眼这个数据") == "beginner"
-        assert detect_user_proficiency("能不能通俗一点说") == "beginner"
 
-    def test_advanced_detection(self):
-        from data_agent.agent.prompts import detect_user_proficiency
-
-        assert detect_user_proficiency("做个时间序列的ARIMA分析，看看季节性分解") == "advanced"
-        assert detect_user_proficiency("检查一下这个回归模型的p值和置信区间") == "advanced"
-        assert detect_user_proficiency("用A/B测试验证这个假设，检查显著性") == "advanced"
-
-    def test_intermediate_detection(self):
-        from data_agent.agent.prompts import detect_user_proficiency
-
-        # No technical terms, no beginner indicators
-        assert detect_user_proficiency("分析一下销售数据的趋势") == "intermediate"
-        assert detect_user_proficiency("对比一下各渠道的转化率") == "intermediate"
-        # Single technical term → intermediate
-        assert detect_user_proficiency("做一个相关性分析") == "intermediate"
 
     def test_proficiency_instruction_content(self):
         from data_agent.agent.prompts import _get_proficiency_instruction
@@ -166,17 +145,6 @@ class TestUserProficiency:
         unknown = _get_proficiency_instruction("unknown")
         assert unknown == ""
 
-    def test_proficiency_from_history(self):
-        from data_agent.agent.prompts import detect_user_proficiency
-
-        # History with advanced terms should boost to advanced
-        history = [
-            {"role": "user", "content": "做个回归分析看看p值"},
-            {"role": "assistant", "content": "好的"},
-            {"role": "user", "content": "再检查一下置信区间"},
-        ]
-        # Current input is neutral, but history has advanced terms
-        assert detect_user_proficiency("继续分析", history) == "advanced"
 
     def test_context_user_proficiency_field(self):
         from data_agent.agent.context import AgentContext

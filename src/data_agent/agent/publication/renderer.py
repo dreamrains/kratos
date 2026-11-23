@@ -3,24 +3,126 @@ from decimal import Decimal
 from html import escape
 import json
 from urllib.parse import quote
+from contextvars import ContextVar
+from contextlib import contextmanager
 
 from .contracts import ContractError, digest, encode
 
 STATUS_LABELS = {"partial":"部分完成", "not_computed":"未计算", "evidence_insufficient":"证据不足",
                  "needs_confirmation":"需要业务口径确认", "failed":"未完成"}
 
+_presentation = ContextVar('answer_presentation_text', default=None)
 
-def verified_limit_text(item):
+
+def _presentation_key(owner, path, role):
+    return encode([owner, list(path), role])
+
+
+@contextmanager
+def _presenting(owner, *, labels=None, collect=None, identity=''):
+    token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'identity':identity})
+    try:
+        yield
+    finally:
+        _presentation.reset(token)
+
+
+def _present(path, original, role='caption'):
+    """One host-owned text position. Values and source field names bypass it."""
+    current = _presentation.get()
+    if current is None:
+        return original
+    path = path.split('.') if isinstance(path, str) else list(path)
+    key = _presentation_key(current['owner'], path, role)
+    if current['collect'] is not None:
+        slot = 'ps_' + digest(encode([current['identity'], key])).removeprefix('sha256:')[:24]
+        row = {'slot':slot, 'owner':current['owner'], 'path':path,
+               'original_text':original, 'role':role}
+        previous = current['collect'].setdefault(slot, row)
+        if previous != row:
+            raise ContractError('presentation_position', '同一事实文字位置的原文字不一致。')
+    return current['labels'].get(key, original)
+
+
+def _heading(path, original):
+    return _present(path, original, 'column_label')
+
+
+def presentation_slots(host, products, *, identity):
+    """Offer positions for every admitted product, before optional selection."""
+    slots = {}
+    available = {kind:{row['id']:row for row in host.get(name, ())}
+        for kind,name in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
+    for selection in products.values():
+        kind,ref = selection['kind'],selection['ref']
+        product = available[kind][ref]
+        with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity):
+            if kind == 'claim':
+                claim_text(product, context=host['claims'])
+                if product.get('target', {}).get('tool') == 'compare_periods':
+                    _present(['scope','rows'], '记录数：')
+                    _present(['scope','time_scope'], '共同比较窗口（适用于：', 'heading')
+                    _present(['value','change_pct'], '变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。', 'limitation')
+                if product.get('limitations') or product['unit'] is None and product['scope'].get('dataset'):
+                    _present(['limitations'], '共同限制（适用于：', 'heading')
+                if product['scope'].get('dataset') and (product['unit'] is None
+                        or product.get('target',{}).get('tool') in {'compare_periods','preview_data','curve_fitting'}):
+                    _present(['unit'], '未声明的单位保持未知。', 'limitation')
+                if product.get('target',{}).get('source_scale_declaration'):
+                    _present(['target','source_scale_declaration'], '按原问声明尺度呈现，保留原值；源单位未独立核定。', 'limitation')
+                    _present(['value'], '原值 ')
+                if (product.get('target',{}).get('tool') in {'describe_dataset','compare_periods','curve_fitting'}
+                        and type(product['value']) in (int,float,type(None))):
+                    _present(['label'], '指标', 'column_label')
+                    _present(['value'], '已核值与单位', 'column_label')
+                for index,note in enumerate(product.get('limitations', ())):
+                    _present(['limitations',index], note, 'limitation')
+            elif kind == 'artifact':
+                artifact_text(product)
+            else:
+                effect_text(product)
+    for requirement in host.get('requirements', ()):
+        if requirement.get('withdrawn'):
+            continue
+        with _presenting({'requirement_id':requirement['id']}, collect=slots, identity=identity):
+            for status,label in STATUS_LABELS.items():
+                _present(['status',status], label, 'status_text')
+            _public_gap_details(requirement, 'partial', {'knowledge','interpretation','limitation','conditional_action'}, ['unassessed'])
+            _present(['gap'], '该需求仍有未完成或未核的交付', 'limitation')
+            _present(['source_request'], '原请求')
+            _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')
+            _present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
+    active_businesses = {row.get('business_context',{}).get('owner_id') for row in host.get('requirements', ()) if not row.get('withdrawn')}
+    for candidate in host.get('hypotheses', ()):
+        if candidate['business_requirement_id'] not in active_businesses:
+            continue
+        with _presenting({'kind':'hypothesis','ref':candidate['part_id']},collect=slots,identity=identity):
+            for relation in ('supported','refuted','contested','unresolved','unassessed'):
+                hypothesis_text(candidate, {'disposition':'accept','relation':relation})
+    return list(slots.values())
+
+
+def _limitations(claim):
+    positions = claim.get('_limitation_positions', range(len(claim['limitations'])))
+    return [_present(['limitations',index], note, 'limitation')
+            for index,note in zip(positions,claim['limitations'])]
+
+
+def _unit_unknown():
+    return _present(['unit'], '单位未知', 'status_text')
+
+
+def verified_limit_text(item, *, path=('verified_limits',)):
     """One typed, host-verified limitation in products and final answers."""
     if item['kind'] == 'dataset_absence':
-        return '所查询数据集 '+_cell(item['dataset'])+' 当前不存在；未产生计算结果'
+        return _cell(_present([*path,'dataset'], '所查询数据集 '))+_cell(item['dataset'])+_cell(_present([*path,'kind'], ' 当前不存在；未产生计算结果', 'limitation'))
     if item['kind'] == 'dataset_presence':
-        return '所查询数据集 '+_cell(item['dataset'])+' 当前存在；存在性不代表已取得本次分析结果'
+        return _cell(_present([*path,'dataset'], '所查询数据集 '))+_cell(item['dataset'])+_cell(_present([*path,'kind'], ' 当前存在；存在性不代表已取得本次分析结果', 'limitation'))
     if item["kind"] == "source_unit":
         label={"unit_mixed":"混合源单位，未执行换汇，金额不可相加比较","unit_missing":"有效度量观测存在缺失或非文本源单位","unit_unverified":"原源单位范围尚未核定"}[item["code"]]
-        return _cell(item["dataset"])+" / "+_cell(item["metric"])+"："+label+("（"+", ".join(_cell(u) for u in item["units"])+"）" if item["units"] else "")
-    return (("候选解释："+_cell(item["claim"]) if item["claim"] else "假设 "+_cell(item["hypothesis_id"]))
-            +"；未决；缺少可核当前原测量关系。")
+        return _cell(item['dataset'])+' / '+_cell(item['metric'])+'：'+_cell(_present([*path,'code'], label, 'limitation'))+('（'+', '.join(_cell(u) for u in item['units'])+'）' if item['units'] else '')
+    return ((_cell(_present([*path,'claim'],'候选解释：','heading'))+_cell(item['claim']) if item['claim'] else _cell(_present([*path,'hypothesis_id'],'假设 ','heading'))+_cell(item['hypothesis_id']))
+            +_cell(_present([*path,'kind'],'；未决；缺少可核当前原测量关系。','limitation')))
 
 
 def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
@@ -32,43 +134,48 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     details=[]
     context=requirement.get("gap_context",{})
     if context.get("code") == "historical_reference_unresolved":
-        details.append("历史业务义务尚无本轮已核交付")
+        details.append(_cell(_present(['gap_context','code'], '历史业务义务尚无本轮已核交付', 'limitation')))
     elif context:
         labels={"source_version_changed":"来源版本已变化：","dataset_missing":"当前会话缺少数据集：","source_replacement_pending":"新版来源尚未成功加载核验：","execution_failed":"本次执行未完成，诊断保留在审核记录：","source_trust_unavailable":"存在来源尚不能核验的产物："}
-        details.append(labels[context["code"]]+", ".join(_cell(n) for n in context["datasets"]))
+        details.append(_cell(_present(['gap_context','code'], labels[context['code']], 'limitation'))+', '.join(_cell(n) for n in context['datasets']))
         if context.get('next_step') == 'upload_dataset':
-            details.append('下一步：请上传 ' + _cell(context['datasets'][0]))
-    details.extend(verified_limit_text(item) for item in requirement.get("verified_limits",[]))
+            details.append(_cell(_present(['gap_context','next_step'], '下一步：请上传 ')) + _cell(context['datasets'][0]))
+    details.extend(verified_limit_text(item,path=('verified_limits',index)) for index,item in enumerate(requirement.get('verified_limits',[])))
     for claim in requirement.get('undelivered_claims', ()):
         target = claim.get('target', {})
         scope = target.get('business_product', {})
         quantity = quantities.get(scope.get('quantity'))
         label = ' / '.join([*scope.get('metrics', []), quantity]) if quantity else claim['label']
-        details.append('尚未展示的已核结果：' + _cell(label))
-    details.extend("尚未交付的原问片段「"+_cell(span)+"」"
+        details.append(_cell(_present(['claim_ids'], '尚未展示的已核结果：')) + _cell(label))
+    _present(['claim_ids'], '尚未展示的已核结果：')
+    details.extend(_cell(_present(['uncovered_request_spans'], '尚未交付的原问片段「'))+_cell(span)+'」'
                    for span in dict.fromkeys(requirement.get('reviewed_missing_spans', [])) if len(span) <= 512)
+    _present(['uncovered_request_spans'], '尚未交付的原问片段「')
     for d in requirement.get("pending_deliveries",[]):
-        scope=" / ".join([*d["datasets"],*d["metrics"],*d["hypothesis_ids"], *([quantities.get(d["quantity"],d["quantity"])] if d["quantity"] else [])])
+        path = ['pending_deliveries',d['id']]
+        quantity = (_present([*path,'quantity'], quantities[d['quantity']], 'heading') if d['quantity'] in quantities else d['quantity'])
+        scope=' / '.join([*d['datasets'],*d['metrics'],*d['hypothesis_ids'], *([quantity] if quantity else [])])
         if d.get('measurement_unverified'):
-            scope += ' / 测量描述待核'
+            scope += ' / '+_present([*path,'measurement_unverified'],'测量描述待核','status_text')
         if d.get('day'):
-            scope += ' / 仅 ' + d['day']
+            scope += ' / '+_present([*path,'day'],'仅 ') + d['day']
         elif d.get('restriction_unverified'):
-            scope += ' / 原问限定范围待核'
+            scope += ' / '+_present([*path,'restriction_unverified'],'原问限定范围待核','status_text')
             if restriction := d.get('restriction_text'):
                 scope += '「' + restriction[:512] + '」'
-        details.append(kinds.get(d["kind"],"必要交付")+("（"+_cell(scope)+"）" if scope else "")+"："+STATUS_LABELS[d["status"]])
+        details.append(_cell(_present([*path,'kind'], kinds.get(d['kind'],'必要交付'), 'heading'))+('（'+_cell(scope)+'）' if scope else '')+'：'+_cell(_present(['status',d['status']], STATUS_LABELS[d['status']], 'status_text')))
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}
-    details.extend(purposes[p] for p in sorted(missing_purposes))
-    if coverage_gaps and not missing_purposes:details.append("原请求仍有未完成或未核的交付")
-    if not details:details.append("该需求仍有未完成或未核的交付")
+    details.extend(_cell(_present(['open_purposes',p], purposes[p], 'limitation')) for p in sorted(missing_purposes))
+    if coverage_gaps and not missing_purposes:details.append(_cell(_present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')))
+    _present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')
+    if not details:details.append(_cell(_present(['gap'], '该需求仍有未完成或未核的交付', 'limitation')))
     return details
 
 
 def _cell(value):
     """Escape a canonical value for Markdown without changing its precision."""
-    text = "未知" if value is None else value if isinstance(value, str) else encode(value)
+    text = _present(['value','unknown'], '未知', 'status_text') if value is None else value if isinstance(value, str) else encode(value)
     text = escape(text, quote=True).replace("\\", "\\\\")
     for char in "|`*_[]":
         text = text.replace(char, "\\" + char)
@@ -109,14 +216,15 @@ def _period_heading(claim, context, *, dates_only=False):
         return None
     parts = []
     for key, label in (("period_a", "前期"), ("period_b", "后期")):
+        label = _cell(_present(['scope','time_scope',key], label, 'heading'))
         dates = scope.get(key) if isinstance(scope, dict) else None
-        period = "—".join(_cell(v) for v in dates) if isinstance(dates, list) and len(dates) == 2 else "日期未知"
+        period = "—".join(_cell(v) for v in dates) if isinstance(dates, list) and len(dates) == 2 else _cell(_present(['scope','time_scope',key], '日期未知', 'status_text'))
         if dates_only:
             parts.append(label + "：" + period)
             continue
         days = _context_value(claim, context, [key, "day_count"])
         rows = _context_value(claim, context, [key, "rows"])
-        parts.append(label + "：" + period + "（" + _cell(days) + "天；" + _cell(rows) + "条）")
+        parts.append(label + "：" + period + "（" + _cell(days) + _cell(_present(['scope','time_scope',key,'day_count'], '天')) + "；" + _cell(rows) + _cell(_present(['scope','time_scope',key,'rows'], '条')) + "）")
     return "；".join(parts)
 
 
@@ -133,29 +241,29 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
             columns = list(params["topn_columns"])
             for row in value:
                 columns.extend(k for k in row if k not in columns)
-            heading = "按 " + _cell(params["topn_sort_by"]) + (" 升序" if params["topn_ascending"] else " 降序") + "；请求前 " + _cell(params["topn_n"]) + " 条记录"
+            heading = _cell(_present(['target','business_product','parameters','topn_sort_by'], '按 ')) + _cell(params["topn_sort_by"]) + _cell(_present(['target','business_product','parameters','topn_ascending'], " 升序" if params["topn_ascending"] else " 降序")) + _cell(_present(['target','business_product','parameters','topn_n'], '；请求前 ')) + _cell(params["topn_n"]) + _cell(_present(['value'], ' 条记录'))
             shown = heading + "\n\n" + _table(columns, [[row.get(k) for k in columns] for row in value])
             if not value:
-                shown += "\n\n当前排行范围无返回记录。"
+                shown += '\n\n' + _cell(_present(['value'], '当前排行范围无返回记录。', 'status_text'))
             return shown
         if output == "observation" and isinstance(value, dict):
-            return _table(["源表记录数", "实际返回记录数"], [[value.get("source_rows"), value.get("returned_rows")]])
+            return _table([_heading(['value','source_rows'], '源表记录数'), _heading(['value','returned_rows'], '实际返回记录数')], [[value.get("source_rows"), value.get("returned_rows")]])
     if target["tool"] == "distribution_analysis" and isinstance(value, dict):
         # The native distribution table is a verified per-column result.
         # Keep its existing numbers, unknowns and inference boundaries intact.
         observation = value["observation"]
         quantiles = value["quantiles"]
         normality = value["normality_test"]
-        conclusion = {"not_rejected": "未拒绝正态性", "rejected": "拒绝正态性"}.get(normality["conclusion"], "未知")
+        conclusion = _present(['value','normality_test','conclusion'], {"not_rejected": "未拒绝正态性", "rejected": "拒绝正态性"}.get(normality["conclusion"], "未知"), 'status_text')
         parts = [_cell(claim["label"]),
-                 _table(["有效观测数", "均值", "总体标准差", "偏度", "峰度"],
+                 _table([_heading(['value',key], label) for key,label in [('count','有效观测数'),('mean','均值'),('std','总体标准差'),('skewness','偏度'),('kurtosis','峰度')]],
                         [[value[k] for k in ("count", "mean", "std", "skewness", "kurtosis")]]),
-                 _table(["最小值", "25%分位数", "中位数", "75%分位数", "最大值"],
+                 _table([_heading(['value','quantiles','min'], '最小值'), '25%'+_heading(['value','quantiles','25%'], '分位数'), _heading(['value','quantiles','50%'], '中位数'), '75%'+_heading(['value','quantiles','75%'], '分位数'), _heading(['value','quantiles','max'], '最大值')],
                         [[quantiles[k] for k in ("min", "25%", "50%", "75%", "max")]]),
-                 "分位数：线性插值。",
-                 _table(["原始记录数", "有效观测数", "缺失数", "非有限值排除数"],
+                 _present(['value','quantiles','method'], '分位数：线性插值。', 'limitation'),
+                 _table([_heading(['value','observation',key], label) for key,label in [('source_rows','原始记录数'),('count','有效观测数'),('missing_count','缺失数'),('excluded_nonfinite','非有限值排除数')]],
                         [[observation[k] for k in ("source_rows", "count", "missing_count", "excluded_nonfinite")]]),
-                 _table(["正态检验", "p值", "判断", "不可计算原因"],
+                 _table([_heading(['value','normality_test',key], label) for key,label in [('method','正态检验'),('p_value','p值'),('conclusion','判断'),('reason','不可计算原因')]],
                         [["Shapiro–Wilk", normality["p_value"], conclusion, normality["reason"] or "—"]])]
         return "\n\n".join(parts)
     if target["tool"] != "compare_periods":
@@ -167,37 +275,39 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
                   "date_excluded_rows":"日期排除记录数", "missing_date":"日期缺失记录数",
                   "invalid_date":"坏日期记录数", "outside_windows_rows":"两期之外记录数",
                   "period_a_rows":"前期记录数", "period_b_rows":"后期记录数"}
-        return heading + "\n\n" + _table(["日期范围审计", "记录数"], [[labels.get(k, k), v] for k, v in value.items()])
+        return heading + '\n\n' + _table([_heading(['value'], '日期范围审计'), _heading(['value','rows'], '记录数')], [[_present(['value',k], labels[k], 'heading') if k in labels else k, v] for k,v in value.items()])
     if output != "comparison":
         return None
     from .source_units import comparison_leaf_unit
     dimensions = params["comparison_dimensions"]
     grouped = isinstance(value, list)
     entries = value if grouped else [{"dimension_values":{}, **value}]
-    parts = (["记录数：前期" + _cell(_context_value(claim, context, ['period_a','rows']))
-              + "条；后期" + _cell(_context_value(claim, context, ['period_b','rows'])) + "条"]
+    parts = ([_cell(_present(['scope','rows'], '记录数：')) + _cell(_present(['scope','time_scope','period_a'], '前期', 'heading')) + _cell(_context_value(claim, context, ['period_a','rows']))
+              + _cell(_present(['scope','time_scope','period_a','rows'], '条')) + '；' + _cell(_present(['scope','time_scope','period_b'], '后期', 'heading')) + _cell(_context_value(claim, context, ['period_b','rows'])) + _cell(_present(['scope','time_scope','period_b','rows'], '条'))]
              if shared_comparison_scope else
-             [heading, "变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。"])
+              [heading, _cell(_present(['value','change_pct'], '变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。', 'limitation'))])
     for metric in product["metrics"]:
-        items = [(row.get("dimension_values", {}), row[metric]) for row in entries if metric in row]
+        items = [(index,row.get('dimension_values',{}),row[metric]) for index,row in enumerate(entries) if metric in row]
         if not items:
             continue
         a, b = ("a", "b") if grouped else ("period_a", "period_b")
-        is_sum = all(item["aggregation"]["operator"] == "sum" for _, item in items)
-        columns = list(dimensions) + (["前期合计", "后期合计"] if is_sum else ["前期值", "后期值"]) + ["差值", "变化率", "前期有效数", "后期有效数"]
-        daily = any("daily_avg_a" in item for _, item in items)
+        is_sum = all(item['aggregation']['operator']=='sum' for _,_,item in items)
+        columns = list(dimensions) + [_heading(['value',metric,key], label) for key,label in
+            [(a,'前期合计' if is_sum else '前期值'),(b,'后期合计' if is_sum else '后期值'),
+             ('diff','差值'),('change_pct','变化率'),('effective_rows_a','前期有效数'),('effective_rows_b','后期有效数')]]
+        daily = any('daily_avg_a' in item for _,_,item in items)
         if daily:
-            columns += ["前期日均", "后期日均", "日均差值", "日均变化率"]
+            columns += [_heading(['value',metric,key], label) for key,label in [('daily_avg_a','前期日均'),('daily_avg_b','后期日均'),('daily_avg_diff','日均差值'),('daily_avg_change_pct','日均变化率')]]
         fold_daily = daily and all(_context_value(claim, context, [key,'day_count']) == 1
                                     for key in ('period_a','period_b'))
         if fold_daily: columns = columns[:-4]
         rows, audit_rows, operand_rows, notes, daily_rows = [], [], [], [], []
-        for groups, item in items:
+        for original_index,groups,item in items:
             group = [groups.get(d) for d in dimensions]
             exact = item["exact_aggregates"]
             def percentage(field):
                 value = item.get(field)
-                return ("未知" if value is None else
+                return (_present(['value',metric,field], '未知', 'status_text') if value is None else
                         str(value) + ("%" if comparison_leaf_unit(claim, [metric, field]) == "percent" else ""))
             observation = item["observation"]
             row = group + [exact.get(a), exact.get(b), exact.get("diff"), percentage("change_pct"), observation[a].get("effective_rows"), observation[b].get("effective_rows")]
@@ -207,26 +317,29 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
                 else: row += daily_values
             rows.append(row)
             for key, label in ((a, "前期"), (b, "后期")):
+                label = _present(['value',metric,'observation',key], label, 'heading')
                 audit = observation[key]
-                audits = [("指标", audit)] if "operands" not in audit else [("共同有效范围", audit)] + [(name, sub) for name, sub in audit["operands"].items()]
+                audits = [(_present(['value',metric,'observation',key], '指标'), audit)] if "operands" not in audit else [(_present(['value',metric,'observation',key], '共同有效范围'), audit)] + [(name, sub) for name, sub in audit["operands"].items()]
                 for name, sub in audits:
                     audit_rows.append(group + [label, name] + [sub.get(k) for k in ("source_rows", "effective_rows", "excluded_rows", "missing_value", "nonfinite_value")])
                 sums = item["aggregation"].get("operand_sums", {}).get(key)
                 if sums is not None:
                     operand_rows.append(group + [label, sums.get("numerator"), sums.get("denominator")])
-            notes.extend(item.get("completion_gaps", []))
+            original_path = ['value',original_index,metric] if grouped else ['value',metric]
+            notes.extend(([*original_path,'completion_gaps',index],note) for index,note in enumerate(item.get('completion_gaps', ())))
             if item.get("percentage_limitation"):
-                notes.append(item["percentage_limitation"])
-        parts += [_cell(metric) + ("（求和）" if is_sum else "（窗口比率）"), _table(columns, rows)]
-        detail = [_table(list(dimensions) + ["时段", "观测范围", "原始数", "有效数", "排除数", "缺失数", "非有限数"], audit_rows)]
+                notes.append(([*original_path,'percentage_limitation'],item['percentage_limitation']))
+        parts += [_cell(metric) + _cell(_present(['value',metric,'aggregation'], '（求和）' if is_sum else '（窗口比率）')), _table(columns, rows)]
+        detail = [_table(list(dimensions) + [_heading(['value',metric,'observation',key], label) for key,label in [('period','时段'),('scope','观测范围'),('source_rows','原始数'),('effective_rows','有效数'),('excluded_rows','排除数'),('missing_value','缺失数'),('nonfinite_value','非有限数')]], audit_rows)]
         if daily_rows:
-            detail.append(_table(list(dimensions) + ["前期日均", "后期日均", "日均差值", "日均变化率"], daily_rows))
-        parts.append('<details><summary>观测与日均详情</summary>\n\n' + '\n\n'.join(detail) + '\n\n</details>')
+            detail.append(_table(list(dimensions) + [_heading(['value',metric,key], label) for key,label in [('daily_avg_a','前期日均'),('daily_avg_b','后期日均'),('daily_avg_diff','日均差值'),('daily_avg_change_pct','日均变化率')]], daily_rows))
+        parts.append('<details><summary>' + escape(_present(['value',metric,'observation'], '观测与日均详情')) + '</summary>\n\n' + '\n\n'.join(detail) + '\n\n</details>')
         if operand_rows:
             formula = params["comparison_formulas"][metric]
-            parts += ["窗口比率：" + _cell(formula["numerator"]) + " 合计 ÷ " + _cell(formula["denominator"]) + " 合计；不累计逐行比率。",
-                      _table(list(dimensions) + ["时段", "分子合计", "分母合计"], operand_rows)]
-        parts.extend(_cell(note) for note in dict.fromkeys(notes))
+            path=['target','business_product','parameters','comparison_formulas',metric]
+            parts += [_cell(_present(path,'窗口比率：'))+_cell(formula['numerator'])+_cell(_present([*path,'numerator'],' 合计 '))+'÷ '+_cell(formula['denominator'])+_cell(_present([*path,'denominator'],' 合计；不累计逐行比率。','limitation')),
+                      _table(list(dimensions)+[_heading(['value',metric,'aggregation',key],label) for key,label in [('period','时段'),('numerator','分子合计'),('denominator','分母合计')]],operand_rows)]
+        parts.extend(dict.fromkeys(_cell(_present(path,note,'limitation')) for path,note in notes))
     return "\n\n".join(parts)
 
 
@@ -244,7 +357,7 @@ def _curve_display_scale(claim):
 
 def _curve_declared_note(claim):
     if claim.get('target', {}).get('source_scale_declaration'):
-        return ('按原问声明尺度呈现，保留原值；源单位未独立核定。'
+        return (_cell(_present(['target','source_scale_declaration'], '按原问声明尺度呈现，保留原值；源单位未独立核定。', 'limitation'))
             if claim['target'].get('_reviewed_source_scale') else '')
     display=claim.get('target',{}).get('curve_display',{})
     if (_curve_display_scale(claim) is not None or display.get('source_unit_verified') is not False
@@ -254,7 +367,7 @@ def _curve_declared_note(claim):
     path=claim['basis_refs'][0]['result_path'];value=claim['value']
     values=[row['y'] for row in value] if path==['points'] and isinstance(value,list) else (
         [value] if len(path)==3 and path[0]=='points' and path[-1]=='y' else [])
-    return ('按参数假设的呈现示例（非观测源单位，原值和单位未知保持）：'+
+    return (_cell(_present(['target','curve_display'], '按参数假设的呈现示例（非观测源单位，原值和单位未知保持）：', 'limitation'))+
         '；'.join(_declared_curve_number(v,scale) for v in values)) if values else ''
 
 
@@ -262,7 +375,7 @@ def _declared_curve_number(value, scale):
     multiplier=100 if scale=="fraction" else 1
     shown=format(Decimal(str(value))*multiplier,"f")
     if "." in shown:shown=shown.rstrip("0").rstrip(".")
-    return shown+"%（原值 "+str(value)+"）"
+    return shown+'%（'+_present(['value'], '原值 ', 'caption')+str(value)+'）'
 
 
 def _shown_claim_value(claim, *, for_table=False):
@@ -271,7 +384,7 @@ def _shown_claim_value(claim, *, for_table=False):
     label = (lambda value: str(value)) if for_table else _cell
     value, unit = claim["value"], claim["unit"]
     if value is None:
-        shown = "未知"
+        shown = label(_present(['value'], '未知', 'status_text'))
     elif literal_unit:
         shown = label(value)
     elif type(value) in {int,float} and unit == "proportion":
@@ -280,7 +393,7 @@ def _shown_claim_value(claim, *, for_table=False):
             shown = shown.rstrip("0").rstrip(".")
         shown += "%"
     elif unit == "hypothesis_status":
-        shown = {"supported":"受当前结构化测量支持","refuted":"被当前结构化测量反驳","contested":"支持与反证冲突未决"}[value]
+        shown = _present(['value'], {"supported":"受当前结构化测量支持","refuted":"被当前结构化测量反驳","contested":"支持与反证冲突未决"}[value], 'status_text')
     elif unit == "percent":
         shown = str(value) + "%" if value is not None else "未知"
     elif isinstance(value,str):
@@ -289,15 +402,15 @@ def _shown_claim_value(claim, *, for_table=False):
         shown = encode(value)
     catalog=claim.get("target",{}).get("tool")=="list_data" and claim["scope"]["dataset"] is None
     if catalog and not value:
-        shown="该授权可见范围内为空（0个对象）" if isinstance(value,dict) else "该授权可见范围内无变换记录（0条）"
+        shown=(_present(['value'],'该授权可见范围内为空','status_text')+'（0'+_present(['value','count'],'个对象')+'）' if isinstance(value,dict) else _present(['value'],'该授权可见范围内无变换记录','status_text')+'（0'+_present(['value','count'],'条')+'）')
     file=claim.get("target",{}).get("tool") in {"read_file","list_files"} and claim["scope"]["dataset"] is None
-    if file and not value:shown="该页文件原文为空（0字符）" if isinstance(value,str) else "该次授权文件枚举为空（0条）；不代表不可见范围为空"
+    if file and not value:shown=(_present(['value'],'该页文件原文为空','status_text')+'（0'+_present(['value','count'],'字符')+'）' if isinstance(value,str) else _present(['value'],'该次授权文件枚举为空','status_text')+'（0'+_present(['value','count'],'条')+'）'+_present(['scope'],'；不代表不可见范围为空','limitation'))
     skills=claim.get("target",{}).get("tool")=="list_skills" and claim["scope"]["dataset"] is None
-    if skills and not value:shown="当前宿主Skills目录为空（0项）；加载状态仅属于本会话"
+    if skills and not value:shown=_present(['value'],'当前宿主Skills目录为空','status_text')+'（0'+_present(['value','count'],'项')+'）'+_present(['scope'],'；加载状态仅属于本会话','limitation')
     if unit is None and source_unit:
-        shown += "（核定源单位：" + label(source_unit["units"][0]) + "）"
+        shown += '（'+_present(['target','source_unit_proof'],'核定源单位：')+label(source_unit['units'][0])+'）'
     elif unit is None and not (catalog or file or skills):
-        shown += "（单位未知）"
+        shown += '（'+label(_unit_unknown())+'）'
     elif unit is not None and (literal_unit or unit not in {"proportion", "percent", "hypothesis_status"}):
         shown += " " + (label(unit) if literal_unit else unit)
     return shown
@@ -314,44 +427,45 @@ _CURVE_LABELS = {
 }
 
 
-def _structured_tables(value, *, labels=None, fit_vectors=False):
+def _structured_tables(value, *, labels=None, fit_vectors=False, path=('value',)):
     """Render every field of an already verified curve product; no row cap."""
     labels = labels or {}
     if isinstance(value, dict):
         if value and all(isinstance(row, dict) and row for row in value.values()):
             columns = list(next(iter(value.values())))
             if all(set(row) == set(columns) and all(not isinstance(cell, (dict, list)) for cell in row.values()) for row in value.values()):
-                return _table(["条目"] + columns, [[key] + [row[column] for column in columns] for key, row in value.items()])
+                return _table([_heading([*path,'item'], '条目')] + columns, [[key] + [row[column] for column in columns] for key, row in value.items()])
         scalars = [(k, v) for k, v in value.items() if not isinstance(v, (dict, list))]
-        parts = [_table(["字段", "原值"], [[labels.get(k, k), v] for k, v in scalars])] if scalars else []
+        parts = [_table([_heading([*path,'field'], '字段'), _heading([*path,'raw'], '原值')],
+            [[_present([*path,k], labels[k], 'heading') if k in labels else k, v] for k, v in scalars])] if scalars else []
         for key, item in value.items():
             if isinstance(item, (dict, list)):
-                parts += [_cell(labels.get(key, key)), _structured_tables(item, labels=labels, fit_vectors=fit_vectors)]
-        return "\n\n".join(parts) or "该结果为空。"
+                parts += [_cell(_present([*path,key], labels[key], 'heading') if key in labels else key), _structured_tables(item, labels=labels, fit_vectors=fit_vectors, path=(*path,key))]
+        return "\n\n".join(parts) or _present([*path,'empty'], '该结果为空。', 'status_text')
     if not isinstance(value, list):
         return _cell(value)
     if not value:
-        return "该结果为空（0项）。"
+        return _present([*path,'empty_list'], '该结果为空', 'status_text') + '（0' + _present([*path,'item_unit'], '项') + '）。'
     if all(isinstance(row, dict) for row in value):
         keys = list(dict.fromkeys(k for row in value for k in row))
         columns = [k for k in keys if all(not isinstance(row.get(k), (dict, list)) for row in value)]
-        parts = [_table([labels.get(k, k) for k in columns], [[row[k] if k in row else "未提供" for k in columns] for row in value])] if columns else []
+        parts = [_table([_heading([*path,k], labels[k]) if k in labels else k for k in columns], [[row[k] if k in row else _present([*path,k],'未提供','status_text') for k in columns] for row in value])] if columns else []
         for number, row in enumerate(value, 1):
             nested = {k: v for k, v in row.items() if k not in columns}
             if not nested:
                 continue
-            parts.append("第 " + str(number) + " 项" + ("（" + _cell(row["family"]) + "）" if "family" in row else ""))
+            parts.append(_cell(_present([*path,number-1],'第 '))+str(number)+_cell(_present([*path,number-1],' 项','heading'))+('（'+_cell(row['family'])+'）' if 'family' in row else ''))
             paired = {k: nested.pop(k) for k in ("predicted", "residuals") if isinstance(nested.get(k), list)} if fit_vectors else {}
             if paired:
                 keys = list(paired)
-                parts.append(_table(["点序"] + [{"predicted": "拟合值", "residuals": "残差"}[k] for k in keys],
-                                    [[i + 1] + [paired[k][i] if i < len(paired[k]) else "未提供" for k in keys] for i in range(max(map(len, paired.values()), default=0))]))
+                parts.append(_table([_heading([*path,number-1,'point_index'], '点序')] + [_heading([*path,number-1,k], {"predicted": "拟合值", "residuals": "残差"}[k]) for k in keys],
+                                    [[i + 1] + [paired[k][i] if i < len(paired[k]) else _present([*path,number-1,k],'未提供','status_text') for k in keys] for i in range(max(map(len, paired.values()), default=0))]))
             for key, item in nested.items():
-                parts += [_cell(labels.get(key, key)), _structured_tables(item, labels=labels, fit_vectors=fit_vectors)]
+                parts += [_cell(_present([*path,number-1,key], labels[key], 'heading') if key in labels else key), _structured_tables(item, labels=labels, fit_vectors=fit_vectors, path=(*path,number-1,key))]
         return "\n\n".join(parts)
     if all(not isinstance(item, (dict, list)) for item in value):
-        return _table(["序号", "原值"], [[i, v] for i, v in enumerate(value, 1)])
-    return "\n\n".join("第 " + str(i) + " 项\n\n" + _structured_tables(item, labels=labels, fit_vectors=fit_vectors) for i, item in enumerate(value, 1))
+        return _table([_heading([*path,'index'], '序号'), _heading([*path,'raw'], '原值')], [[i, v] for i, v in enumerate(value, 1)])
+    return '\n\n'.join(_cell(_present([*path,i-1],'第 '))+str(i)+_cell(_present([*path,i-1],' 项','heading'))+'\n\n'+_structured_tables(item,labels=labels,fit_vectors=fit_vectors,path=(*path,i-1)) for i,item in enumerate(value,1))
 
 
 def _observed_date_caption(scope):
@@ -361,7 +475,7 @@ def _observed_date_caption(scope):
             or not isinstance(scope["columns"], dict)):
         return None
     parts = []
-    shown = lambda value: "未知" if value is None else str(value)
+    shown = lambda value: _present(['scope','time_scope'],'未知','status_text') if value is None else str(value)
     for name, row in scope["columns"].items():
         if (not isinstance(name, str) or not isinstance(row, dict)
                 or set(row) != {"min", "max", "non_null_rows", "distinct_values"}
@@ -369,10 +483,11 @@ def _observed_date_caption(scope):
                 or any(row[k] is not None and (type(row[k]) is not int or row[k] < 0)
                        for k in ("non_null_rows", "distinct_values"))):
             return None
-        parts.append("观测日期列 " + name + "：" + shown(row["min"]) + " 至 " + shown(row["max"])
-                     + "；有效日期记录：" + shown(row["non_null_rows"])
-                     + "；不重复日期数：" + shown(row["distinct_values"]))
-    return "；".join((parts or ["日期列观测范围：未提供"]) + ["采集截止：未知"])
+        path=['scope','time_scope','columns',name]
+        parts.append(_present(path,'观测日期列 ') + name + '：' + shown(row['min']) + _present([*path,'max'],' 至 ') + shown(row['max'])
+                     + _present([*path,'non_null_rows'],'；有效日期记录：') + shown(row['non_null_rows'])
+                     + _present([*path,'distinct_values'],'；不重复日期数：') + shown(row['distinct_values']))
+    return '；'.join((parts or [_present(['scope','time_scope','columns'],'日期列观测范围：未提供','status_text')]) + [_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')])
 
 
 def _scope_caption(claim, context, *, include_time=True):
@@ -382,8 +497,9 @@ def _scope_caption(claim, context, *, include_time=True):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
             details.append(label)
     time_scope = scope["time_scope"]
+    formatted_time = None
     if claim.get("target", {}).get("tool") == "compare_periods":
-        time_scope = _period_heading(claim, context, dates_only=True) or time_scope
+        formatted_time = _period_heading(claim, context, dates_only=True)
     else:
         try:
             structured = json.loads(time_scope)
@@ -394,17 +510,20 @@ def _scope_caption(claim, context, *, include_time=True):
             time_scope, parameters = observed, ""
         elif isinstance(structured, dict) and structured:
             time_scope = ""
-            details.append("计算范围与参数见下表")
+            details.append(_present(['scope','time_scope'], '计算范围与参数见下表'))
             parameters = _structured_tables(structured["parameters"], labels={**(_CURVE_LABELS if claim.get("target", {}).get("tool") == "curve_fitting" else {}),
-                "group_by": "分组字段", "agg": "聚合方法", "agg_col": "聚合字段", "agg_func": "聚合方法", "condition": "筛选条件"}) if "parameters" in structured else ""
+                "group_by": "分组字段", "agg": "聚合方法", "agg_col": "聚合字段", "agg_func": "聚合方法", "condition": "筛选条件"}, path=('scope','time_scope','parameters')) if "parameters" in structured else ""
             other = {key: value for key, value in structured.items() if key != "parameters"}
             if other:
-                parameters += "\n\n" + _structured_tables(other)
+                parameters += '\n\n' + _structured_tables(other, path=('scope','time_scope'))
         else:
             parameters = ""
     if claim.get("target", {}).get("tool") == "compare_periods":
         parameters = ""
-    return "来源与口径：" + "；".join(_cell(v) for v in details + ([time_scope] if include_time else []) if v) + ("\n\n" + parameters if parameters else "")
+    shown = [_cell(v) for v in details if v]
+    if include_time and (formatted_time or time_scope):
+        shown.append(formatted_time or _cell(time_scope))
+    return _cell(_present(['scope'], '来源与口径')) + '：' + '；'.join(shown) + ('\n\n' + parameters if parameters else '')
 
 
 def _curve_product_table(claim, context, *, include_context=True):
@@ -415,14 +534,15 @@ def _curve_product_table(claim, context, *, include_context=True):
         return None
     value = claim["value"]
     title = {"points": "实际观测", "fits": "拟合模型与误差", "scenarios": "未验证参数情景（未来真实值未知）"}[path[0]]
+    title = _cell(_present(['value'], title, 'heading'))
     display = claim.get("target", {}).get("curve_display", {})
     scale = _curve_display_scale(claim)
     if path == ["points"] and scale in {"fraction", "percentage_points"}:
         value = [{**row, "y": _declared_curve_number(row["y"], scale)} for row in value]
-    unit = "单位未知" if claim["unit"] is None else _cell(claim["unit"])
+    unit = _cell(_unit_unknown()) if claim["unit"] is None else _cell(claim["unit"])
     pieces=[title, _structured_tables(value, labels=_CURVE_LABELS, fit_vectors=path == ["fits"])]
     if _curve_declared_note(claim):pieces.append(_curve_declared_note(claim))
-    if include_context:pieces += [_scope_caption(claim, context),unit,"；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))]
+    if include_context:pieces += [_scope_caption(claim, context),unit,'；'.join(_cell(v) for v in dict.fromkeys(_limitations(claim)))]
     elif claim['unit'] is not None: pieces.append(unit)
     return "\n\n".join(pieces)
 
@@ -449,36 +569,37 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     path=claim["basis_refs"][0]["result_path"]
     if target.get("tool")=="curve_fitting" and path==["sensitivity"]:
         value=claim["value"]
-        return _table(["日龄","普通均值（原值）","人数加权均值（原值）","绝对差（原值）"],[[p[k] for k in ("x","ordinary_mean","weighted_mean","absolute_difference")] for p in value["points"]])+"\n\n最大绝对口径敏感性差："+_cell(value["max_absolute_difference"])+"；对应日龄："+_cell(value["max_difference_x"])+"。"+("\n\n"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
+        return (_table([_heading(['value','points',key],label) for key,label in [('x','日龄'),('ordinary_mean','普通均值（原值）'),('weighted_mean','人数加权均值（原值）'),('absolute_difference','绝对差（原值）')]],[[p[k] for k in ('x','ordinary_mean','weighted_mean','absolute_difference')] for p in value['points']])
+            +'\n\n'+_cell(_present(['value','max_absolute_difference'],'最大绝对口径敏感性差：'))+_cell(value['max_absolute_difference'])+_cell(_present(['value','max_difference_x'],'；对应日龄：'))+_cell(value['max_difference_x'])+'。'+('\n\n'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else ''))
     if target.get("tool")=="curve_fitting" and _curve_declared_note(claim):
-        return _cell(claim["label"])+"："+_shown_claim_value(claim)+"；单位未知。\n\n"+_curve_declared_note(claim)+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
+        return _cell(claim['label'])+'：'+_shown_claim_value(claim)+'；'+_cell(_unit_unknown())+'。\n\n'+_curve_declared_note(claim)+('；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
     if target.get("tool")=="curve_fitting" and len(path)==3 and path[0]=="points" and path[-1]=="y" and scale in {"fraction","percentage_points"}:
-        return _cell(claim["label"])+"："+_cell(_declared_curve_number(claim["value"],scale))+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
+        return _cell(claim['label'])+'：'+_cell(_declared_curve_number(claim['value'],scale))+('；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
     table = _business_table(claim, context, shared_comparison_scope=shared_comparison_scope)
     if table is not None:
         details = [_scope_caption(claim, context, include_time=not shared_comparison_scope),
-                   ("" if shared_unknown_unit else "单位未知") if claim["unit"] is None else claim["unit"]] + claim["limitations"]
+                   _cell(('' if shared_unknown_unit else _unit_unknown()) if claim['unit'] is None else claim['unit'])] + [_cell(v) for v in _limitations(claim)]
         common_count = len(details)
-        if source_unit:details.append("核定源单位："+source_unit["units"][0])
+        if source_unit:details.append(_cell(_present(['target','source_unit_proof'], '核定源单位：'))+_cell(source_unit['units'][0]))
         multiple=target.get("source_unit_proofs")
         if multiple:
             metrics=target["business_product"]["metrics"]
-            details.append("逐指标源单位："+"；".join(metric+"→"+multiple[metric]["units"][0] if metric in multiple else metric+"→未知（未声明）" for metric in metrics))
+            details.append(_cell(_present(['target','source_unit_proofs'],'逐指标源单位：'))+'；'.join(_cell(metric)+'→'+(_cell(multiple[metric]['units'][0]) if metric in multiple else _cell(_present(['target','source_unit_proofs',metric],'未知（未声明）','status_text'))) for metric in metrics))
         if not include_context:
-            details = ([] if claim['unit'] is None else [claim['unit']]) + details[common_count:]
-        return table + ("\n\n" + "；".join(_cell(v) for v in details if v) if details else "")
+            details = ([] if claim['unit'] is None else [_cell(claim['unit'])]) + details[common_count:]
+        return table + ('\n\n' + '；'.join(v for v in details if v) if details else '')
     if (target.get("tool") == "list_data" and claim["scope"]["dataset"] is None
             and isinstance(claim["value"], (dict,list)) and claim["value"]):
         return "\n\n".join([_cell(claim["label"]),_structured_tables(claim["value"]),
-            "；".join(_cell(v) for v in [claim["scope"]["population"],claim["scope"]["time_scope"]]+claim["limitations"])])
+            '；'.join(_cell(v) for v in [claim['scope']['population'],claim['scope']['time_scope']]+_limitations(claim))])
     if claim["scope"]["dataset"] is not None and isinstance(claim["value"], (dict, list)):
-        unit = ("核定源单位：" + _cell(source_unit["units"][0]) if source_unit else "单位未知" if claim["unit"] is None else _cell(claim["unit"]))
+        unit = (_cell(_present(['target','source_unit_proof'], '核定源单位：')) + _cell(source_unit['units'][0]) if source_unit else _cell(_unit_unknown()) if claim['unit'] is None else _cell(claim['unit']))
         if not include_context:
             return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"])]
                 + ([unit] if source_unit or claim['unit'] is not None else []))
         return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"]),
                                 _scope_caption(claim, context), unit,
-                                "；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))])
+                                '；'.join(_cell(v) for v in dict.fromkeys(_limitations(claim)))])
     shown = _shown_claim_value(claim)
     if not include_context:
         return _cell(claim["label"]) + "：" + shown
@@ -490,14 +611,14 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     except (ValueError, TypeError):
         structured = None
     if isinstance(structured, dict):
-        return claim["label"] + "：" + shown + "\n\n" + _scope_caption(claim, context) + "\n\n" + "；".join(claim["limitations"])
+        return _cell(claim['label']) + '：' + shown + '\n\n' + _scope_caption(claim, context) + '\n\n' + '；'.join(_cell(v) for v in _limitations(claim))
     if time_scope and claim.get("target", {}).get("tool") == "compare_periods":
         # Render the existing verified host window, never parse answer prose or
         # rewrite an AcceptedAnswer that was already stored.
         time_scope = _period_heading(claim, context, dates_only=True) or time_scope
     details = ([scope["dataset"]] if scope["dataset"] is not None else ["文件范围" if file else "目录元数据"]) + [str(v) for v in (scope["population"], time_scope, scope["grain"]) if v]
     if claim["limitations"]:
-        details.extend(claim["limitations"])
+        details.extend(_limitations(claim))
     return claim["label"] + "：" + shown + "；" + "；".join(details)
 
 
@@ -516,7 +637,7 @@ def artifact_text(artifact):
             and isinstance(dataset, str) and dataset and isinstance(identities, dict)
             and set(identities) == {dataset} and isinstance(identity, dict)
             and isinstance(identity.get("version_id"), str) and identity["version_id"].strip()):
-        return "图表数据来源：" + _cell(dataset) + "；数据版本：" + _cell(identity["version_id"]) + "。\n\n" + link
+        return _cell(_present(['target','dataset'], '图表数据来源')) + '：' + _cell(dataset) + '；' + _cell(_present(['target','data_identities','version_id'], '数据版本')) + '：' + _cell(identity["version_id"]) + "。\n\n" + link
     return link
 
 
@@ -524,9 +645,9 @@ def hypothesis_text(part, decision):
     labels = {'supported': '支持', 'refuted': '反证', 'contested': '支持与反证冲突',
               'unresolved': '未决', 'unassessed': '关系待审核'}
     relation = decision.get('relation', 'unassessed') if decision['disposition'] == 'accept' else 'unassessed'
-    text = '候选解释：' + _cell(part['text']) + '；' + labels[relation]
+    text = _cell(_present(['text'],'候选解释：','heading')) + _cell(part['text']) + '；' + _cell(_present(['relation',relation],labels[relation],'status_text'))
     if relation != 'unassessed':
-        text += '（原一次语义审核结论）'
+        text += _cell(_present(['relation'],'（原一次语义审核结论）','limitation'))
     limits = decision.get('limitations', []) if decision['disposition'] == 'accept' else []
     if limits: text += '；' + '；'.join(_cell(v) for v in limits)
     return text + '。'
@@ -536,32 +657,32 @@ def effect_text(effect):
     if effect['action'] in {'record_data_requirement','record_analysis_spec','record_evidence_record'}:
         label={'record_data_requirement':'数据需求记录','record_analysis_spec':'分析说明记录',
                'record_evidence_record':'研究备注记录'}[effect['action']]
-        return '已保存'+label+'；'+effect['details']['boundary']
+        return _cell(_present(['action'],'已保存'+label,'status_text'))+'；'+_cell(_present(['details','boundary'],effect['details']['boundary'],'limitation'))
     if effect['object']['kind']=='program_output':
-        return ('Python程序输出：'+encode(effect['details']['outputs'])+'；'+effect['details']['boundary']
-            +' 输入副本：'+encode(effect['details']['input_views']))
+        return (_cell(_present(['details','outputs'],'Python程序输出：'))+_cell(encode(effect['details']['outputs']))+'；'+_cell(_present(['details','boundary'],effect['details']['boundary'],'limitation'))
+            +_cell(_present(['details','input_views'],' 输入副本：'))+_cell(encode(effect['details']['input_views'])))
     if effect['object']['kind']=='business_task':
         action=effect['action'];args=effect['arguments']
-        if action=='start_analysis':return '已登记本次原请求的独立业务；实际完成以交付结果为准。'
-        if action=='continue_analysis':return '已继续原业务分析；保留其未完成义务，实际完成以交付结果为准。'
-        if action=='withdraw_current_analysis':return '已撤回所选原业务范围；历史结果及失败原件保持可查。'
-        if action=='replace_current_analysis_source':return '当前分析已由 '+args['data']+' 改用 '+args['replacement']+'；原对象及其他分析保持。'
-        if action=='propose_hypotheses':return '实际竞争候选已登记：'+ '；'.join(c['statement']+'（待核）' for c in effect['details']['candidates'])+'；登记不表示验证成立，未决不视为反证。'
+        if action=='start_analysis':return _cell(_present(['action'],'已登记本次原请求的独立业务；实际完成以交付结果为准。','status_text'))
+        if action=='continue_analysis':return _cell(_present(['action'],'已继续原业务分析；保留其未完成义务，实际完成以交付结果为准。','status_text'))
+        if action=='withdraw_current_analysis':return _cell(_present(['action'],'已撤回所选原业务范围；历史结果及失败原件保持可查。','status_text'))
+        if action=='replace_current_analysis_source':return _cell(_present(['arguments','data'],'当前分析已由 '))+_cell(args['data'])+_cell(_present(['arguments','replacement'],' 改用 '))+_cell(args['replacement'])+_cell(_present(['action'],'；原对象及其他分析保持。','limitation'))
+        if action=='propose_hypotheses':return _cell(_present(['details','candidates'],'实际竞争候选已登记：'))+'；'.join(_cell(c['statement'])+'（'+_cell(_present(['details','candidates',index,'status'],'待核','status_text'))+'）' for index,c in enumerate(effect['details']['candidates']))+_cell(_present(['action'],'；登记不表示验证成立，未决不视为反证。','limitation'))
     obj=effect["object"];identity=obj["identity"]
     if effect["action"]=="export_conversation":
         if effect["arguments"].get("reply_target")=="current_answer":
-            artifact={"description":"下载"+effect["details"]["format"].upper()+"当前报告","path":obj["name"],"session_id":effect["session_id"]}
-            return "当前报告已导出："+artifact_text(artifact)+"；精确原回复 "+effect["details"]["source_reply"]["reply_id"]+"；原正文及保存时交付状态未改写。"
-        label="下载"+effect["details"]["format"].upper()+"会话文件"
+            artifact={'description':_present(['object','name'],'下载')+effect['details']['format'].upper()+_present(['details','format'],'当前报告'),'path':obj['name'],'session_id':effect['session_id']}
+            return _cell(_present(['action'],'当前报告已导出：','status_text'))+artifact_text(artifact)+_cell(_present(['details','source_reply'],'；精确原回复 '))+_cell(effect['details']['source_reply']['reply_id'])+_cell(_present(['permission_scope'],'；原正文及保存时交付状态未改写。','limitation'))
+        label=_present(['object','name'],'下载')+effect['details']['format'].upper()+_present(['details','format'],'会话文件')
         artifact={"description":label,"path":obj["name"],"session_id":effect["session_id"]}
-        result=("会话导出部分完成：" if effect.get("completion_gap") else "会话已导出：")+artifact_text(artifact)
-        if effect.get("completion_gap"):result+="；"+effect["completion_gap"]["reason"]
-        return result+"；范围为调用前已保存的公开会话快照；导出不验证正文中的数据结论。"
+        result=_cell(_present(['action'],'会话导出部分完成：' if effect.get('completion_gap') else '会话已导出：','status_text'))+artifact_text(artifact)
+        if effect.get('completion_gap'):result+='；'+_cell(_present(['completion_gap','reason'],effect['completion_gap']['reason'],'limitation'))
+        return result+_cell(_present(['permission_scope'],'；范围为调用前已保存的公开会话快照；导出不验证正文中的数据结论。','limitation'))
     shown=identity.get("version_id") if obj["kind"]=="dataset" else identity.get("sha256")
     gap=effect.get("completion_gap")
-    result=("操作部分完成：" if gap else "操作完成：")+effect["action"]+"；对象 "+obj["name"]+"；已核身份 "+str(shown)+"；参数 "+encode(effect["arguments"])+"；权限范围 "+effect["permission_scope"]
-    if effect.get("details"):result+="；实际处理 "+encode(effect["details"])
-    if gap:result+="；"+gap["reason"]
+    result=_cell(_present(['action'],'操作部分完成：' if gap else '操作完成：','status_text'))+_cell(effect['action'])+_cell(_present(['object','name'],'；对象 '))+_cell(obj['name'])+_cell(_present(['object','identity'],'；已核身份 '))+_cell(str(shown))+_cell(_present(['arguments'],'；参数 '))+_cell(encode(effect['arguments']))+_cell(_present(['permission_scope'],'；权限范围 '))+_cell(effect['permission_scope'])
+    if effect.get('details'):result+=_cell(_present(['details'],'；实际处理 '))+_cell(encode(effect['details']))
+    if gap:result+='；'+_cell(_present(['completion_gap','reason'],gap['reason'],'limitation'))
     return result
 
 
@@ -587,10 +708,38 @@ class Renderer:
         self._presentation_claims = {}
         self._common_limits = []
         self._limits_added = False
-        self._unknown_unit_shared = False
+        self._unknown_unit_shared = set()
         self._comparison_scopes = {}
         self._comparison_headers = {}
         self._shown_comparison_scopes = set()
+        self._labels = {}
+        self._label_rows = []
+
+    def bind_presentation(self, rows):
+        """Bind only the current composition's accepted, exact text positions."""
+        self._label_rows = list(rows)
+        self._labels = {_presentation_key(row['owner'], row['path'], row['role']):row['text'] for row in rows}
+
+    def _presentation_signature(self, claim):
+        rows = [{key:row[key] for key in ('path','role','text')} for row in self._label_rows
+                if row['owner'] == {'kind':'claim','ref':claim['id']}]
+        return encode(sorted(rows, key=encode))
+
+    def _claim_text(self, claim, *, context=(), **options):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+            return claim_text(claim, context=context, **options)
+
+    def _claim_label(self, claim, path, original, role='caption'):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+            return _present(path, original, role)
+
+    def _claim_scope(self, claim, context, **options):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+            return _scope_caption(claim, context, **options)
+
+    def _claim_limits(self, claim):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+            return _limitations(claim)
 
     @staticmethod
     def _curve_identity(claim):
@@ -618,42 +767,59 @@ class Renderer:
         """
         from copy import deepcopy
         claims = list(claims)
+        self._receipt_bundles = {}
+        self._receipt_spans = {}
+        self._common_limits = []
+        self._comparison_scopes = {}
+        self._comparison_headers = {}
+        self._shown_comparison_scopes = set()
+        self._unknown_unit_shared = set()
         methods = {}
         for claim in claims:
-            methods.setdefault(claim.get('target', {}).get('tool'), []).append(claim)
+            methods.setdefault((claim.get('target', {}).get('tool'), self._presentation_signature(claim)), []).append(claim)
         shared = {}
-        unknown = [c for c in claims if c.get('unit') is None and c['scope'].get('dataset')]
-        if len({c['scope']['dataset'] for c in unknown})>1:
-            self._unknown_unit_shared = True
-            self._common_limits.append({'text':'未声明的单位保持未知。',
-                'scopes':[c['scope'] for c in unknown],'claims':[c['id'] for c in unknown]})
+        unknown = {}
+        for claim in claims:
+            if claim.get('unit') is None and claim['scope'].get('dataset'):
+                unknown.setdefault(self._presentation_signature(claim), []).append(claim)
+        for members in unknown.values():
+            if len({c['scope']['dataset'] for c in members})>1:
+                self._unknown_unit_shared.update(c['id'] for c in members)
+                self._common_limits.append({'text':self._claim_label(members[0], ['unit'], '未声明的单位保持未知。', 'limitation'),
+                    'scopes':[c['scope'] for c in members],'claims':[c['id'] for c in members]})
         for method, members in methods.items():
             scopes = list(dict.fromkeys(encode(c['scope']) for c in members))
-            if method is None or len(scopes)<2:
+            if method[0] is None or len(scopes)<2:
                 continue
             common = set(members[0]['limitations']).intersection(*(set(c['limitations']) for c in members[1:]))
             shared[method] = common
             for note in members[0]['limitations']:
                 if note in common:
-                    self._common_limits.append({'text':note,'scopes':[json.loads(s) for s in scopes],
+                    index = members[0]['limitations'].index(note)
+                    self._common_limits.append({'text':self._claim_label(members[0], ['limitations',index], note, 'limitation'),'scopes':[json.loads(s) for s in scopes],
                         'claims':[c['id'] for c in members]})
         # Exact producer notes shared by every selected object of this method
         # become one scoped disclosure. Source-specific notes stay attached.
-        self._presentation_claims = {c['id']:dict(deepcopy(c), limitations=[note for note in c['limitations']
-            if note not in shared.get(c.get('target',{}).get('tool'),set())]) for c in claims}
+        self._presentation_claims = {}
+        for claim in claims:
+            keep = [(index,note) for index,note in enumerate(claim['limitations'])
+                if note not in shared.get((claim.get('target',{}).get('tool'),self._presentation_signature(claim)),set())]
+            self._presentation_claims[claim['id']] = dict(deepcopy(claim),
+                limitations=[note for _,note in keep], _limitation_positions=[index for index,_ in keep])
         claims = list(self._presentation_claims.values())
         windows = {}
         for claim in claims:
             if claim.get('target', {}).get('tool') != 'compare_periods': continue
             heading = _period_heading(claim, (), dates_only=True)
             if heading is not None:
-                windows.setdefault(claim['scope']['time_scope'], []).append(claim)
+                windows.setdefault((claim['scope']['time_scope'], self._presentation_signature(claim)), []).append(claim)
         for key, members in windows.items():
             sources = list(dict.fromkeys(c['scope']['dataset'] for c in members))
             if len(sources) < 2: continue
-            self._comparison_headers[key] = ('共同比较窗口（适用于：' + '、'.join(_cell(n) for n in sources)
-                + '）：' + _period_heading(members[0], (), dates_only=True)
-                + '\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。')
+            with _presenting({'kind':'claim','ref':members[0]['id']}, labels=self._labels):
+                self._comparison_headers[key] = (_cell(_present(['scope','time_scope'], '共同比较窗口（适用于：', 'heading')) + '、'.join(_cell(n) for n in sources)
+                    + '）：' + _period_heading(members[0], (), dates_only=True)
+                    + '\n\n' + _cell(_present(['value','change_pct'], '变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。', 'limitation')))
             self._comparison_scopes.update((c['id'], key) for c in members)
         groups = {}
         for claim in claims:
@@ -666,7 +832,7 @@ class Renderer:
                 continue
             identity = self._curve_identity(claim) if tool == 'curve_fitting' else None
             key = encode([tool, proofs, claim['scope'], identity,
-                          claim['limitations'] if tool == 'preview_data' else []])
+                          claim['limitations'] if tool == 'preview_data' else [], self._presentation_signature(claim)])
             groups.setdefault(key, []).append(claim)
         # A curve table's exact leaf may omit its table's time caption. This
         # exception does not merge arbitrary windows or mismatched values.
@@ -676,6 +842,8 @@ class Renderer:
             matches = []
             for other_key, other in groups.items():
                 if other_key == key:
+                    continue
+                if self._presentation_signature(group[0]) != self._presentation_signature(other[0]):
                     continue
                 if all(self._curve_cell_covered(c, other) for c in group):
                     matches.append(other_key)
@@ -743,24 +911,26 @@ class Renderer:
                 if self._comparison_cell_covered(item, group) or self._curve_cell_covered(item, group):
                     continue
                 if type(item['value']) in (int, float, type(None)):
-                    scalars.append([item['label'], _shown_claim_value(item, for_table=True)])
+                    with _presenting({'kind':'claim','ref':item['id']}, labels=self._labels):
+                        scalars.append([item['label'], _shown_claim_value(item, for_table=True)])
                 else:
-                    pieces.append(claim_text(item, context=context, include_context=False,
+                    pieces.append(self._claim_text(item, context=context, include_context=False,
                         shared_comparison_scope=item['id'] in self._comparison_scopes))
             if scalars:
-                pieces.append(_table(['指标','已核值与单位'], scalars))
+                pieces.append(_table([self._claim_label(group[0], ['label'], '指标', 'column_label'),
+                    self._claim_label(group[0], ['value'], '已核值与单位', 'column_label')], scalars))
             first = group[0]
-            limits = [note for note in dict.fromkeys(first['limitations'])
-                      if all(note in item['limitations'] for item in group)]
+            limits = [note for note in dict.fromkeys(self._claim_limits(first))
+                      if all(note in self._claim_limits(item) for item in group)]
             # Only common boundaries belong to the shared footer. Keep each
             # differing prerequisite attached to its actual product, including
             # an exact leaf whose value is already visible in a whole table.
-            specific = list(dict.fromkeys(note for item in group for note in item['limitations'] if note not in limits))
+            specific = list(dict.fromkeys(note for item in group for note in self._claim_limits(item) if note not in limits))
             applicability = {}
             for note in specific:
                 owners = []
                 for item in group:
-                    if note not in item['limitations']:
+                    if note not in self._claim_limits(item):
                         continue
                     path = item['basis_refs'][0]['result_path']
                     label = ({'points':'实际观测','fits':'拟合模型与误差',
@@ -771,7 +941,7 @@ class Renderer:
             for owners, notes in applicability.items():
                 content = _cell(notes[0]) if len(notes)==1 else '\n'+'\n'.join('- '+_cell(note) for note in notes)
                 pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
-            pieces += [_scope_caption(first, context, include_time=first['id'] not in self._comparison_scopes), '' if self._unknown_unit_shared else '未声明的单位保持未知。',
+            pieces += [self._claim_scope(first, context, include_time=first['id'] not in self._comparison_scopes), '' if first['id'] in self._unknown_unit_shared else _cell(self._claim_label(first, ['unit'], '未声明的单位保持未知。', 'limitation')),
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)
             self._receipt_spans[key] = (*self._append_block(value), value)
@@ -842,13 +1012,14 @@ class Renderer:
             self._flush_claims()
             self.add(self._comparison_headers[scope],part_id='host:window:'+claim['id'],
                      kind='limitation',requirement_ids=requirement_ids)
+            self.trace[-1]['scope_claims'] = [ref for ref,key in self._comparison_scopes.items() if key==scope]
             self._shown_comparison_scopes.add(scope)
         if claim['id'] in self._receipt_bundles:
             self._add_receipt_product(claim,context,part_id,ref,requirement_ids)
             return
         key = _scalar_group_key(claim, requirement_ids)
         if key is None:
-            self.add(claim_text(claim, context=context, shared_unknown_unit=self._unknown_unit_shared,
+            self.add(self._claim_text(claim, context=context, shared_unknown_unit=claim['id'] in self._unknown_unit_shared,
                                 shared_comparison_scope=scope is not None),
                      part_id=part_id, kind="claim", ref=ref, requirement_ids=requirement_ids)
             return
@@ -859,19 +1030,29 @@ class Renderer:
         groups={}
         for req,status,missing,coverage,reason in gaps:
             key=(req['source_turn'],req['source_request']) if req.get('source_request') else ('requirement',req['id'])
+            signature = encode(sorted([{key:row[key] for key in ('path','role','text')}
+                for row in self._label_rows if row['owner']=={'requirement_id':req['id']}], key=encode))
+            key += (signature,)
             groups.setdefault(key,[]).append((req,status,missing,coverage,reason))
         for number,group in enumerate(groups.values(),1):
             first=group[0][0]
-            details=list(dict.fromkeys(detail for req,status,missing,coverage,_ in group
-                for detail in _public_gap_details(req,status,missing,coverage)))
+            details=[]
+            labels=[]
+            for req,status,missing,coverage,_ in group:
+                with _presenting({'requirement_id':req['id']},labels=self._labels):
+                    details.extend(_public_gap_details(req,status,missing,coverage))
+                    labels.append(_present(['status',status],STATUS_LABELS[status],'status_text'))
+            details=list(dict.fromkeys(details))
             if audit_status == 'unavailable':
-                details.append('提交前部分产物失效，相关结果与解释未完成'
-                    if issue_code == 'publication_product_invalidated' else
-                    '本轮发布前语义审核不可用，待审开放文字未发布')
-            labels='、'.join(dict.fromkeys(STATUS_LABELS[status] for _,status,*_ in group))
+                with _presenting({'requirement_id':first['id']},labels=self._labels):
+                    details.append(_cell(_present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
+                        if issue_code == 'publication_product_invalidated' else
+                        _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')))
+            labels='、'.join(_cell(label) for label in dict.fromkeys(labels))
             # Canonical input is preserved in the answer's source snapshot,
             # not copied as unaudited protocol/instruction text into its body.
-            label=('原请求'+('（'+str(number)+'）' if len(groups)>1 else '')) if first.get('request_root') else first.get('source_request',first['text'])
+            with _presenting({'requirement_id':first['id']},labels=self._labels):
+                label=(_cell(_present(['source_request'],'原请求'))+('（'+str(number)+'）' if len(groups)>1 else '')) if first.get('request_root') else _cell(first.get('source_request',first['text']))
             value=label+'：'+labels+'；'+'；'.join(details)+'。'
             span=None
             for req,_,_,_,reason in group:
@@ -887,31 +1068,37 @@ class Renderer:
         self._pending_claims = []
         groups = {}
         for entry in pending:
-            groups.setdefault(_scalar_group_key(entry[0], entry[4]), []).append(entry)
+            groups.setdefault((_scalar_group_key(entry[0], entry[4]), self._presentation_signature(entry[0])), []).append(entry)
         for group in groups.values():
             self._flush_claim_group(group)
 
     def _flush_claim_group(self, pending):
         if len(pending) == 1:
             claim, context, pid, ref, rids = pending[0]
-            self.add(claim_text(claim, context=context), part_id=pid, kind="claim", ref=ref, requirement_ids=rids)
+            self.add(self._claim_text(claim, context=context), part_id=pid, kind="claim", ref=ref, requirement_ids=rids)
             return
         first, context = pending[0][:2]
         rows = []
         for claim, _, _, _, _ in pending:
             scale = _curve_display_scale(claim)
             path = claim["basis_refs"][0]["result_path"]
-            shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
-                     claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
-                     else _shown_claim_value(claim, for_table=True))
+            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+                shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
+                         claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
+                          else _shown_claim_value(claim, for_table=True))
             rows.append([claim["label"], shown])
-        table = _table(["指标", "已核值与单位"], rows)
-        notes=list(dict.fromkeys(_curve_declared_note(c) for c,*_ in pending if _curve_declared_note(c)))
+        table = _table([self._claim_label(first, ['label'], '指标', 'column_label'),
+                        self._claim_label(first, ['value'], '已核值与单位', 'column_label')], rows)
+        notes=[]
+        for claim,*_ in pending:
+            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+                note = _curve_declared_note(claim)
+            if note and note not in notes: notes.append(note)
         if notes:table+="\n\n"+"\n\n".join(notes)
-        limits = list(dict.fromkeys(first["limitations"]))
-        pieces = ([table, _scope_caption(first, context), "\n".join("- " + _cell(v) for v in limits)]
+        limits = list(dict.fromkeys(self._claim_limits(first)))
+        pieces = ([table, self._claim_scope(first, context), "\n".join("- " + _cell(v) for v in limits)]
                   if first.get("target", {}).get("tool") == "describe_dataset" else
-                  [_scope_caption(first, context), table, "；".join(_cell(v) for v in limits)])
+                  [self._claim_scope(first, context), table, "；".join(_cell(v) for v in limits)])
         value = "\n\n".join(pieces)
         self._append_claim_group(value,pending)
 
@@ -920,8 +1107,16 @@ class Renderer:
         if kind == 'claim':
             self.add_claim(product, context=context, part_id=part_id, ref=ref, requirement_ids=requirement_ids)
         else:
-            value = artifact_text(product) if kind == 'artifact' else effect_text(product)
+            with _presenting({'kind':kind,'ref':ref}, labels=self._labels):
+                value = artifact_text(product) if kind == 'artifact' else effect_text(product)
             self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
+
+    def add_hypothesis(self, part, decision):
+        with _presenting({'kind':'hypothesis','ref':part['part_id']},labels=self._labels):
+            value=hypothesis_text(part,decision)
+        self.add(value,part_id=part['part_id'],kind='hypothesis',ref=part['hypothesis_id'],
+            requirement_ids=part['requirement_ids'],
+            disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],reason=decision['reason'])
 
     def _append_claim_group(self,value,pending):
         start, end = self._append_block(value)
@@ -946,7 +1141,8 @@ class Renderer:
                 owners = list(dict.fromkeys(rid for t in self.trace if t.get('ref') in note['claims']
                     and t['disposition']=='accepted' for rid in t['requirement_ids']))
                 scope_key = encode(sorted(set(encode(s) for s in note['scopes'])))
-                prefix = ('共同限制（适用于：'+'、'.join(_cell(s) for s in scopes)+'）：'
+                first = self._presentation_claims[note['claims'][0]]
+                prefix = (_cell(self._claim_label(first, ['limitations'], '共同限制（适用于：', 'heading'))+'、'.join(_cell(s) for s in scopes)+'）：'
                           if scope_key not in shown_scopes else '- ')
                 shown_scopes.add(scope_key)
                 self.add(prefix+_cell(note['text']),

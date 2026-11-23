@@ -196,8 +196,8 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
         return {}
     sha = result.get('chart_metadata_sha256')
     metadata, full = read_chart_metadata(session_id, ref, sha)
-    from data_agent.tools.chart_contract import validate_chart_scale_metadata
-    validate_chart_scale_metadata(metadata,receipt.get('method_parameters',{}))
+    from data_agent.tools.chart_contract import validate_chart_metadata
+    validate_chart_metadata(metadata,receipt.get('method_parameters',{}))
     if any(metadata.get(key) != result.get(key) for key in ("correlation_audit", "observation_audit", "aggregation_audit", "completion_gap")):
         raise ContractError("chart_metadata", "图表范围与原回执不一致。")
     if result.get("artifact_path") != f"sessions/{session_id}/charts/{full.stem}.html":
@@ -256,6 +256,14 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
             "chart_binding": {"metadata_ref": ref, "metadata_sha256": sha, "result_sha256": binding["result_sha256"],
                               "publication_level": level, "output_scope":output_scope,
                               "presentation":{'title':metadata.get('title',receipt.get('method_parameters',{}).get('title','Chart')),
+                                  'scatter_mode':metadata.get('scatter_mode', 'markers'),
+                                  'chart_text':deepcopy(metadata.get('chart_text', {})),
+                                  'series':[{key:deepcopy(trace[key]) for key in ('type','name','mode','meta','text','hovertemplate') if key in trace}
+                                      for trace in metadata.get('figure', {}).get('data', [])],
+                                  'axes':{key:deepcopy(value.get('title', {})) for key,value in metadata.get('figure', {}).get('layout', {}).items()
+                                      if key.startswith(('xaxis', 'yaxis')) and isinstance(value, dict)},
+                                  'annotations':deepcopy(metadata.get('figure', {}).get('layout', {}).get('annotations', [])),
+                                  'audits':{key:deepcopy(metadata[key]) for key in ('correlation_audit','observation_audit','aggregation_audit','completion_gap') if key in metadata},
                                   'scale_mode':metadata.get('scale_mode') or 'raw',
                                   'scale_series':deepcopy(metadata.get('scale_series',[]))}}}
 

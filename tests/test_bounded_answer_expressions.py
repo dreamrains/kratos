@@ -65,6 +65,49 @@ def test_original_unicode_sse_is_one_atom_and_binary_minus_is_not_a_negative_ope
     assert numeric_atoms('x=−2; y=2*-3; z=2+3')[1]['literal'] == '2'
 
 
+@pytest.mark.parametrize('text,literal,value,unit',[
+    ('The margin is -5%','-5%',-5,'percent'),
+    ('The margin is: -5%','-5%',-5,'percent'),
+    ('利润率为-5%','-5%',-5,'percent'),
+    ('The margin is -5 percent','-5 percent',-5,'percent'),
+    ('The change is -5 percentage points','-5 percentage points',-5,'percentage_points'),
+    ('The change is −5 percentage point','−5 percentage point',-5,'percentage_points'),
+    ('变化为-5个百分点','-5个百分点',-5,'percentage_points'),
+    ('Total: 1,234.56','1,234.56',1234.56,'raw'),
+    ('Total: -1,234.56','-1,234.56',-1234.56,'raw'),
+])
+def test_full_signed_unit_lexemes_bind_exact_original_values(text,literal,value,unit):
+    from data_agent.agent.publication.answer_references import compile_literal_references
+    atom,=numeric_atoms(text)
+    assert atom['literal']==literal and atom['unit']==unit
+    start=text.index(literal); end=start+len(literal)
+    assert atom['source']=={'start':start,'end':end}
+    assert literal_spec(literal)['value']==Decimal(str(value))
+    claim={'id':'original','label':'Original measurement','value':value,
+        'unit':None if unit=='raw' else unit,'scope':{'dataset':'original'},
+        'limitations':[],'target':{'tool':'describe_dataset'}}
+    catalog=build_reference_catalog([claim]); key=next(k for k,row in catalog.items() if row['kind']=='quantity')
+    compiled=compile_literal_references(text,[{'start':start,'end':end,'value':{'ref':key}}],catalog)
+    assert compiled['text']==text and compiled['host_bindings'][0]['literal']==literal
+    wrong=dict(claim,value=-value)
+    changed=build_reference_catalog([wrong]); changed_key=next(k for k,row in changed.items() if row['kind']=='quantity')
+    with pytest.raises(ContractError):
+        compile_literal_references(text,[{'start':start,'end':end,'value':{'ref':changed_key}}],changed)
+    if unit!='raw':
+        wrong_unit=dict(claim,unit='percentage_points' if unit=='percent' else 'percent')
+        changed=build_reference_catalog([wrong_unit]); changed_key=next(k for k,row in changed.items() if row['kind']=='quantity')
+        with pytest.raises(ContractError):
+            compile_literal_references(text,[{'start':start,'end':end,'value':{'ref':changed_key}}],changed)
+
+
+@pytest.mark.parametrize('literal',['1,23','12,34.56','0,123','1.234,56','5 percentage','5 percentage_points','5 percentile'])
+def test_ambiguous_or_unknown_quantity_spelling_is_one_unassessed_token(literal):
+    atom,=numeric_atoms('Value: '+literal)
+    assert atom['literal']==literal
+    assert atom['number'] is None and atom['parse_error']=='answer_reference_literal'
+    with pytest.raises(ContractError): literal_spec(literal)
+
+
 @pytest.mark.parametrize('literal', ['NaN', 'Infinity', '8.51e−', '1e1001', '1e' + '9' * 100, '1' * 257])
 def test_malformed_or_unbounded_literal_is_not_normalized_into_a_valid_quantity(literal):
     with pytest.raises(ContractError):

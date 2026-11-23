@@ -620,10 +620,21 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                         raise ContractError('chart_output_scope','图表披露元信息无效。')
                 if 'presentation' in proof:
                     presentation=proof['presentation']
-                    fields(presentation,{'title','scale_mode','scale_series'})
+                    fields(presentation,{'title','scale_mode','scale_series'},
+                        {'scatter_mode','chart_text','series','axes','annotations','audits'})
                     if (not isinstance(presentation['title'],str) or presentation['scale_mode'] not in {'raw','normalize','index100'}
                             or not isinstance(presentation['scale_series'],list)):
                         raise ContractError('artifact_target','图标题必须关联真实尺度及数组元信息。')
+                    if presentation.get('scatter_mode', 'markers') not in ('markers', 'lines+markers'):
+                        raise ContractError('artifact_target', '图样式无效。')
+                    from data_agent.tools.chart_contract import normalize_chart_text
+                    try:
+                        normalize_chart_text(presentation.get('chart_text'))
+                    except ValueError as exc:
+                        raise ContractError('artifact_target', str(exc)) from exc
+                    if any(key in presentation and not isinstance(presentation[key], typ)
+                           for key,typ in (('series',list),('axes',dict),('annotations',list),('audits',dict))):
+                        raise ContractError('artifact_target', '图内文字与真实系列／范围审计元信息无效。')
                 if proof.get('publication_level', 'exploratory') not in {'exploratory', 'result_bound'}:
                     raise ContractError('artifact_target', '未知图表证据等级。')
             if not isinstance(artifact["target"]["parameters"], dict):
@@ -1400,7 +1411,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                         if direct and ref not in direct:continue
                         roles=admissions.get(('claim',ref),{}).get(req['id'],set())
                         if {'candidate','selected','declared'}<=roles:
-                            roles.update({'default','automatic'})
+                            roles.add('default')
             for declaration in receipt.get('execution_deliveries',()):
                 action=declaration['scope'].get('operation',{}).get('action')
                 from data_agent.agent.delivery_contracts import is_catalog_scope,is_file_scope
@@ -1420,7 +1431,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                         for ref in row.get(kind+'_ids',()):
                             roles=admissions.get((kind,ref),{}).get(req['id'],set())
                             if {'candidate','selected','declared'}<=roles and 'default' not in roles:
-                                roles.update({'default','automatic'})
+                                roles.add('default')
     if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     loop._publication_runtime = _PublicationRead(

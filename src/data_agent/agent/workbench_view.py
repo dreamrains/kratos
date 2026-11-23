@@ -2,16 +2,25 @@
 from data_agent.agent.publication.accepted_answers import read_answer, _claim_current_identities
 from data_agent.agent.publication.contracts import METADATA_RECEIPT_BINDINGS
 from data_agent.agent.publication.renderer import accepted_render_rows
-from data_agent.agent.publication.renderer import claim_text, STATUS_LABELS
+from data_agent.agent.publication.renderer import STATUS_LABELS
 
 
-def _basis_text(claim):
-    """Project the original accepted result without exposing its JSON payload."""
-    value = claim["value"]
-    if value is None or isinstance(value, (int, float, bool)) or claim.get("unit") == "hypothesis_status":
-        return claim_text(claim)
-    dataset = claim["scope"]["dataset"]
-    return claim["label"] + ("（来源：" + dataset + "；完整结果见原回答）" if dataset else "（完整结果见原回答）")
+def _basis_text(answer, traces, claim_id):
+    """Read saved product text and its saved shared boundaries without authoring."""
+    text = [trace['rendered_text'] for trace in traces]
+    text.extend(trace['rendered_text'] for trace in accepted_render_rows(answer, {'limitation'}, visible=True)
+        if claim_id in trace.get('limitation_scope',{}).get('claims',()) or claim_id in trace.get('scope_claims',()))
+    return '\n\n'.join(dict.fromkeys(text))
+
+
+def _saved_status_label(answer, requirement_id, status):
+    for trace in accepted_render_rows(answer, {'constraint'}):
+        position=trace.get('presentation_position',{})
+        if (position.get('owner')=={'requirement_id':requirement_id}
+                and position.get('path')==['status',status] and trace.get('owner_ranges')
+                and isinstance(trace.get('presentation_text'),str)):
+            return trace['presentation_text']
+    return STATUS_LABELS.get(status,status)
 
 
 def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current):
@@ -241,15 +250,15 @@ def build_workbench_view(state, *, current_request=None):
                     current=current and filter_scopes[key]
                 if not current:
                     metadata_unknown = unknown_metadata(claim["basis_refs"])
-                    pending.append({"id": claim["id"], "claim": claim["label"], "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(claim), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
+                    pending.append({"id": claim["id"], "claim": claim["label"], "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(answer,accepted[cid],cid), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
                     continue
                 trace = current_product_trace(claim, accepted[cid], original_requirements)
                 if trace is None:
                     pending.append({'id':claim['id'],'claim':claim['label'],'status':'stale',
-                        'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(claim),
+                        'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(answer,accepted[cid],cid),
                         'gap':'原业务义务已换源、撤回或等待新源派生重建；原结果保留审计，不作为当前业务结论。','next_step':''})
                     continue
-                bases[claim["id"]] = _basis_text(claim)
+                bases[claim['id']] = _basis_text(answer,[trace],cid)
                 conclusions.append({"id": claim["id"], "claim": claim["label"],
                     "summary": trace['rendered_text'], "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
@@ -270,14 +279,16 @@ def build_workbench_view(state, *, current_request=None):
                     # Only this requirement's accepted deliveries and explicitly
                     # cited, reviewed evidence belong in its visible basis.
                     basis_ids = list(dict.fromkeys(req.get("claim_ids", []) + [cid for g in guidance for cid in g["claim_refs"]]))
-                    basis = "；".join(bases[cid] for cid in basis_ids if cid in accepted and cid in bases)
+                    basis = '；'.join(dict.fromkeys(bases[cid] for cid in basis_ids if cid in accepted and cid in bases))
                     if not basis:
                         basis = "该需求尚无已核且已接受的结果；具体证据缺口见下方。"
                     explanations = [g["text"] for g in guidance if g["purpose"] == "limitation"]
                     actions = [g["text"] for g in guidance if g["purpose"] == "conditional_action"]
+                    saved_gap='\n\n'.join(dict.fromkeys(trace['rendered_text'] for trace in accepted_render_rows(answer,{'gap'},visible=True)
+                        if rid in trace['requirement_ids']))
                     pending.append({"id": rid, "claim": req["text"], "status": outcome["status"],
-                        "status_label": STATUS_LABELS.get(outcome["status"],outcome["status"]), "basis": basis,
-                        "gap": outcome["reason"], "gap_explanation": "\n".join(explanations),
+                        "status_label": _saved_status_label(answer,rid,outcome['status']), "basis": basis,
+                        "gap": saved_gap or outcome['reason'], "gap_explanation": '\n'.join(explanations),
                         "next_step": "\n".join(actions) if actions else "该原接受答案没有可核的同需求已审分析或条件性行动建议。",
                         "next_step_status": "reviewed" if actions else "unassessed", "guidance_refs": guidance})
         except (ValueError, OSError, KeyError, TypeError):

@@ -184,7 +184,7 @@ def formal_product_owners(admissions, *, selected=None, retained=None):
     selected = selected or {}
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
-                             if 'default' in roles and (not selected or 'automatic' not in roles)
+                             if 'default' in roles
                              or ('selected' in roles and rid in selected.get(key, ()))])}
 
 

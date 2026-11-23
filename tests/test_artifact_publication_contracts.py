@@ -212,6 +212,50 @@ def test_quarter_and_amount_title_does_not_imply_index100(engine,monkeypatch):
     assert list(captured[0].data[0].y)==[1142.,571.,2284.]
 
 
+def test_generated_chart_family_pins_metadata_and_png_for_cold_readers(engine,monkeypatch):
+    """Byte-integrity witness; the controlled PNG is not a visual-rendering pass."""
+    import hashlib
+    from plotly.graph_objects import Figure
+    from data_agent.session.history import list_artifacts
+    from data_agent.tools.report import _validated_chart_entries
+    from data_agent.tools.visualization import get_chart_entries
+    from data_agent.web.app import create_app
+    from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
+    loop,cfg=engine
+    monkeypatch.setattr(Figure,'to_image',lambda *a,**kw:_S3_WRITE_PNG)
+    result=native_method_result(loop,'create_chart',{'chart_type':'scatter',
+        'data_json':'[{"x":2,"y":20},{"x":1,"y":10},{"x":3,"y":30}]',
+        'scatter_mode':'lines+markers','title':'Actual profit',
+        'chart_text':{'exploratory_note':'Exploratory; not verified.'}})
+    assert not result.is_error and result.artifacts
+    root=cfg.sessions_resolved/loop.session_id
+    meta_path=root/result.data['chart_metadata_ref']
+    meta=json.loads(meta_path.read_text(encoding='utf-8'))
+    png=meta_path.with_suffix('.png'); html=meta_path.with_suffix('.html')
+    original_meta=meta_path.read_bytes(); original_html=html.read_bytes(); original_png=png.read_bytes()
+    records=[row for row in list_artifacts(loop.session_id) if row['type']=='chart']
+    assert len(records)==1
+    assert records[0]['chart_files']=={'.json':'sha256:'+hashlib.sha256(original_meta).hexdigest(),
+        '.png':'sha256:'+hashlib.sha256(original_png).hexdigest()}
+    assert meta['static_image']['sha256']==records[0]['chart_files']['.png']
+    assert get_chart_entries(loop.session_id)
+    client=create_app().test_client()
+    assert client.get('/api/files/'+records[0]['path']).data==original_html
+    assert client.get('/api/files/'+records[0]['path'].removesuffix('.html')+'.png').data==original_png
+    before=_validated_chart_entries(loop.session_id)
+    assert len(before)==1 and 'Exploratory; not verified.' in before[0]['html']
+    png.write_bytes(original_png+b'changed')
+    assert client.get('/api/files/'+records[0]['path'].removesuffix('.html')+'.png').status_code==409
+    degraded=_validated_chart_entries(loop.session_id)
+    assert len(degraded)==1 and 'data:image/png' not in degraded[0]['markdown']
+    assert client.get('/api/files/'+records[0]['path']).data==original_html
+    changed=json.loads(original_meta); changed['figure']['layout']['title']['text']='Forged chart'
+    meta_path.write_text(json.dumps(changed),encoding='utf-8')
+    assert _validated_chart_entries(loop.session_id)==[]
+    assert client.get('/api/files/'+records[0]['path'].removesuffix('.html')+'.json').status_code==409
+    assert html.read_bytes()==original_html
+
+
 
 def test_index100_line_scales_arrays_and_preserves_source(engine, monkeypatch):
     from data_agent.tools.visualization import _save_chart

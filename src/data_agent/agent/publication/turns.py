@@ -74,7 +74,26 @@ def _validate_baseline_metadata_origin(loop, frame, *, native_read):
 TERMINAL_CHANNEL = 'submit_answer'
 
 
-def _replacement_schema(content_item, parts=None):
+def _presentation_schema(content_item):
+    item = {'type':'object','additionalProperties':False,'required':['slot'],
+        'properties':{'slot':{'type':'string','pattern':r'^ps_[0-9a-f]{24}$'}}}
+    item['properties'].update({key:deepcopy(content_item['properties'][key])
+        for key in ('text','runs','literal_references','text_units')})
+    item['oneOf'] = [{'required':['text'],'not':{'required':['runs']}},
+                     {'required':['runs'],'not':{'required':['text']}}]
+    item['dependencies'] = {'literal_references':['text']}
+    return item
+
+
+def _replacement_schema(content_item, parts=None, presentation_item=None):
+    choices = []
+    if presentation_item is not None and parts is not None:
+        for prefix,item in (('content:',content_item),('presentation:',presentation_item)):
+            ids = [part for part in parts if part.startswith(prefix)]
+            if ids:
+                choices.append({'type':'object','additionalProperties':False,'required':['part_id','content'],
+                    'properties':{'part_id':{'enum':ids},'content':item}})
+        return {'type':'array','minItems':1,'maxItems':len(parts),'items':{'oneOf':choices}}
     return {'type': 'array', 'minItems': 1, 'maxItems': len(parts) if parts is not None else 256,
         'items': {'type': 'object', 'additionalProperties': False,
             'required': ['part_id', 'content'], 'properties': {
@@ -127,10 +146,13 @@ def terminal_tool_definition(loop=None):
     properties['products'] = {'type':'array','uniqueItems':True,'maxItems':2048,
         'items':{'type':'string','pattern':r'^product_[0-9]+$'},
         'description':'选择本次product_slots实际需要的真实产品身份；宿主从回执绑定值、类型、指标、窗口、单位与来源。included_by_default=true的产品已按有效原问及回执纳入，不需再次选择。选择不能缩小原问分母或改变方法、权限。'}
+    presentation_item = _presentation_schema(content_item)
+    properties['presentation'] = {'type':'array','maxItems':256,'items':presentation_item,
+        'description':'可选：同次给presentation_slots中的准确文字位置提供text或runs；不选择产品、不改事实／字段名／数值／单位／方法／状态。与content共用原节点及字数额度。'}
     repair = getattr(loop, '_terminal_repair', None)
     if repair is not None:
         properties = {'repair_of': {'const': repair['token']},
-            'replacements': _replacement_schema(content_item, repair['parts'])}
+            'replacements': _replacement_schema(content_item, repair['parts'], presentation_item)}
         required = ['repair_of', 'replacements']
     parameters = {'type':'object','additionalProperties':False,'required':required,'properties':properties}
     if repair is None:
@@ -138,7 +160,7 @@ def terminal_tool_definition(loop=None):
             {'not': {'anyOf': [{'required':[key]} for key in ('source_answer','source_answers','scope','audience')]}},
             {'required':['source_answer','scope','audience'],'not':{'required':['source_answers']}},
             {'required':['source_answers','scope','audience'],'not':{'required':['source_answer']},
-             'properties':{'content':{'maxItems':0},'products':{'maxItems':0}}}]
+             'properties':{'content':{'maxItems':0},'products':{'maxItems':0},'presentation':{'maxItems':0}}}]
     return {'name': TERMINAL_CHANNEL,
             'description':'提交解释、限制和条件建议。宿主按已核义务纳入必答产品，products可附加需要展示的产品。终稿独立提交，开放内容沿原一次审核。',
             'parameters':parameters}
@@ -204,13 +226,25 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     from .answer_references import expand_reference_tables
     if not issues or getattr(loop, '_turn_finalization_recovery_used', False):
         return
+    offered_positions = {row['slot'] for row in __import__('json').loads(frame.view_json).get('presentation_slots', ())}
+    repairable = []
+    for issue in issues:
+        field,index = issue['part_id'].split(':')
+        if field == 'presentation':
+            item = raw[field][int(index)]
+            if (not isinstance(item,dict) or not isinstance(item.get('slot'),str)
+                    or item['slot'] not in offered_positions or issue['code']=='presentation_slot_conflict'):
+                continue  # Repair cannot choose another fact position or create a new slot.
+        repairable.append(issue)
+    if not repairable:
+        return
     turn = getattr(loop.context, 'turn_state', None)
     limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
     if limit is not None and turn.elapsed_seconds >= limit:
         return  # Existing publisher retains facts with no new author allowance.
     _validate_terminal_origin(loop, frame)
     from data_agent.agent.publication.contracts import digest
-    parts = list(dict.fromkeys(issue['part_id'] for issue in issues))
+    parts = list(dict.fromkeys(issue['part_id'] for issue in repairable))
     frozen = {key: getattr(frame, key) for key in
         ('session_id', 'turn_id', 'request_id', 'sources_json', 'goals_json',
          'bindings_json', 'products_json', 'rules_json', 'method_json')}
@@ -226,11 +260,12 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
                         fault_scope='call', recoverability='correct_proposal')
     exc.feedback = {'repair_of': token, 'parts': [
-        {'part_id': part_id, 'submitted_part': deepcopy(raw['content'][int(part_id.split(':')[1])]),
+        {'part_id': part_id, 'submitted_part': deepcopy(raw[part_id.split(':')[0]][int(part_id.split(':')[1])]),
          'errors': [{key: issue[key] for key in ('code', 'reason', 'path')}
                     for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
         'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。',
         'available_products': list(__import__('json').loads(frame.view_json).get('product_slots', {})),
+        'available_presentation_slots': [row['slot'] for row in __import__('json').loads(frame.view_json).get('presentation_slots', ())],
         'available_references': list(expand_reference_tables(__import__('json').loads(frame.view_json)))}
     raise exc
 
@@ -244,7 +279,11 @@ def _assemble_part_repair(repair, raw):
         raise ContractError('terminal_repair_parts', '须且仅须替换全部具名坏部件，不能改变有效部件。')
     merged = deepcopy(repair['arguments'])
     for row in replacements:
-        merged['content'][int(row['part_id'].split(':')[1])] = row['content']
+        field,index = row['part_id'].split(':')
+        index = int(index)
+        if field == 'presentation' and row['content'].get('slot') != merged[field][index].get('slot'):
+            raise ContractError('terminal_repair_parts', '文字修复不能改到其他事实位置。')
+        merged[field][index] = row['content']
     return merged, repair['channel']
 
 
@@ -913,6 +952,7 @@ def _prepare_terminal_draft(loop, response):
             parameters['properties']['content']['items'])}}
         errors.extend(Draft7Validator(schema).iter_errors(raw))
     local_errors = {}
+    presentation_errors = {}
     local_diagnostics = []
     envelope_diagnostics = []
     for error in errors:
@@ -922,16 +962,17 @@ def _prepare_terminal_draft(loop, response):
             paths = [path + [key] for key in error.instance if key not in error.schema.get('properties', {})]
         elif error.validator == 'required' and isinstance(error.instance, dict):
             paths = [path + [key] for key in error.validator_value if key not in error.instance]
-        if len(path) >= 2 and path[0] == 'content' and isinstance(path[1], int):
+        if len(path) >= 2 and path[0] in {'content','presentation'} and isinstance(path[1], int):
             # jsonschema.message embeds repr(instance), including arbitrary
             # model text and tool tracebacks. Keep originals in submitted_part,
             # not in the bounded, actionable diagnostic channel.
             expected = ('，需要'+str(error.validator_value) if error.validator == 'type' else '')
-            local_errors.setdefault(path[1], ContractError('typed_terminal_schema',
+            target_errors = local_errors if path[0] == 'content' else presentation_errors
+            target_errors.setdefault(path[1], ContractError('typed_terminal_schema',
                 '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。', path=path))
             local_diagnostics.extend({'code': 'typed_terminal_schema',
                 'reason': '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。',
-                'path': actual_path, 'part_id': f'content:{path[1]}'} for actual_path in paths)
+                'path': actual_path, 'part_id': f'{path[0]}:{path[1]}'} for actual_path in paths)
         else:
             envelope_diagnostics.extend({'code':'typed_terminal_schema',
                 'reason':'终稿字段不符合'+str(error.validator)+'结构合同。', 'path':actual_path}
@@ -1156,12 +1197,74 @@ def _prepare_terminal_draft(loop, response):
             'host_bindings':numeric_part['host_bindings'],
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
-    if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])>256:
+    presentation = []
+    positions = {row['slot']:row for row in view.get('presentation_slots', ())}
+    duplicates = {row.get('slot') for row in raw.get('presentation', ()) if isinstance(row,dict) and isinstance(row.get('slot'),str)
+        and sum(isinstance(other,dict) and other.get('slot')==row.get('slot') for other in raw.get('presentation', ()))>1}
+    for index,item in enumerate(raw.get('presentation', ())):
+        try:
+            if index in presentation_errors:
+                raise presentation_errors[index]
+            position = positions.get(item['slot'])
+            if position is None:
+                raise ContractError('presentation_slot', '文字位置未在本次实际请求提供。')
+            owner = position['owner']
+            product = (owner.get('kind'), owner.get('ref'))
+            if 'requirement_id' in owner:
+                rids = [owner['requirement_id']] if owner['requirement_id'] in by_id else []
+                refs = list(supported)
+            elif owner.get('kind')=='hypothesis':
+                candidate = next((row for row in snapshot.get('hypotheses', ()) if row['part_id']==owner['ref']), None)
+                rids = ([req['id'] for req in requirements if req.get('business_context',{}).get('owner_id')==candidate['business_requirement_id']] if candidate else [])
+                refs = list(candidate['claim_refs']) if candidate else []
+            else:
+                rids = list(owners.get(product, ()))
+                if not rids:
+                    continue  # Text cannot select or resurrect an omitted product.
+                refs = [owner['ref']] if owner['kind']=='claim' else []
+            if not rids:
+                continue
+            if item['slot'] in duplicates:
+                raise ContractError('presentation_slot_conflict', '同一文字位置不能重复提交。')
+            if 'runs' in item:
+                compiled = compile_runs([resolve_run_slots(run, offered_slots) for run in item['runs']], reference_catalog)
+            elif item.get('literal_references'):
+                compiled = compile_literal_references(item['text'],
+                    [{**row,'value':resolve_run_slots(row['value'],offered_slots)} for row in item['literal_references']], reference_catalog)
+            else:
+                compiled = {'text':item['text'],'host_bindings':[],'claim_refs':[]}
+            if len(compiled['text'])>12000:
+                raise ContractError('typed_terminal_schema', '引用展开后的文字位置超过原长度上限。')
+            if not set(compiled['claim_refs']).issubset(refs):
+                raise ContractError('presentation_source', '文字位置的数量引用不属于其准确事实属主。')
+            if 'text_units' in item:
+                from data_agent.agent.publication.contracts import text_unit_spans
+                from data_agent.agent.publication.answer_references import slice_host_bindings
+                for span in text_unit_spans(compiled['text'],item['text_units']):
+                    slice_host_bindings(compiled['text'],compiled['host_bindings'],span['start'],span['end'])
+            if numeric_context is None:
+                numeric_context = quantity_binding_context(snapshot, requirements=requirements,
+                    rule_context=loop._publication_rule_context)
+            part = {'part_id':f'presentation:{index}','kind':'text','purpose':'limitation',
+                'text':compiled['text'],'requirement_ids':rids,'claim_refs':refs,
+                'host_bindings':compiled['host_bindings']}
+            evidence = analyze_literals(numeric_context,part)
+            if evidence[2]:
+                raise ContractError('unbound_text_quantity', '呈现文字的数量须绑定本位置实际事实，不能改写或自报。')
+            presentation.append({**deepcopy(position),'text':compiled['text'],
+                'host_bindings':compiled['host_bindings'],'claim_refs':refs,'requirement_ids':rids,
+                **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})})
+        except ContractError as exc:
+            path = exc.path if exc.path[:1]==['presentation'] else ['presentation',index,*exc.path]
+            issues.append({'code':exc.code,'reason':str(exc),'path':path,
+                'part_id':f'presentation:{index}','requirement_ids':ids,'submitted_part':deepcopy(item)})
+    if (sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])
+            +sum(len(row['text_units']) if isinstance(row.get('text_units'),list) else 1 for row in raw.get('presentation', ()) if isinstance(row,dict)))>256:
         raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
     from data_agent.agent.publication.contracts import PreparedDraft
     diagnostics = local_diagnostics + [issue for issue in issues
         if issue['part_id'] not in {row['part_id'] for row in local_diagnostics}]
-    prepared = PreparedDraft(encode({'schema': SCHEMA, 'sections': sections, 'issues': issues,
+    prepared = PreparedDraft(encode({'schema': SCHEMA, 'sections': sections, 'issues': issues, 'presentation':presentation,
         'submission_trace': {'raw_arguments': original if isinstance(original,str) else encode(call.arguments),
                              **({'initial_raw_arguments': repair['raw_arguments'],
                                  'initial_issues': repair['issues'], 'recovery_failure': repair_failure}

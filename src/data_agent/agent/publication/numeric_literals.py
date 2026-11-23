@@ -12,11 +12,14 @@ from .contracts import ContractError
 MAX_LITERAL_CHARS = 256
 MAX_EXPONENT = 1000
 MAX_MANTISSA_DIGITS = 128
-_UNSIGNED = r'(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+\-−]?\d+)?'
-_SUFFIX = r'(?:[%％]|[ \t]*个?百分点)?'
-_TOKEN = re.compile(r'(?<![\d.])' + _UNSIGNED + _SUFFIX)
-_FULL = re.compile(r'(?P<sign>[+\-−]?)(?P<mantissa>\d+(?:\.\d+)?|\.\d+)'
-                   r'(?P<exponent>[eE][+\-−]?\d+)?(?P<suffix>[%％]|[ \t]*个?百分点)?\Z')
+_MANTISSA = r'(?:(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)'
+_SUFFIX = r'(?:[%％]|[ \t]*(?:个?百分点|percentage[ \t]+points?(?![A-Za-z_-])|percent(?![A-Za-z_-])))'
+# Scan ambiguous numeric separators as one candidate too. Strict parsing below
+# records them as unassessed instead of proving a valid-looking prefix.
+_TOKEN = re.compile(r'(?<![\d.,])(?:\d(?:[\d.,]*\d)?|\.\d(?:[\d.,]*\d)?)'
+    r'(?:[eE][+\-−]?\d+)?' + '(?:' + _SUFFIX + r'|[ \t]*percent[A-Za-z_-]*(?:[ \t]+points?[A-Za-z_-]*)?)?', re.I)
+_FULL = re.compile(r'(?P<sign>[+\-−]?)(?P<mantissa>' + _MANTISSA + ')'
+                   r'(?P<exponent>[eE][+\-−]?\d+)?(?P<suffix>' + _SUFFIX + r')?\Z', re.I)
 
 
 def _fail(reason):
@@ -30,7 +33,7 @@ def literal_spec(literal):
     match = _FULL.fullmatch(literal)
     if match is None:
         _fail('数量须为完整有限数字及原单位后缀。')
-    mantissa = match['mantissa']
+    mantissa = match['mantissa'].replace(',', '')
     digits = mantissa.replace('.', '')
     if len(digits) > MAX_MANTISSA_DIGITS:
         _fail('数量有效数字超过有界范围。')
@@ -48,9 +51,9 @@ def literal_spec(literal):
         _fail('数量字面不是有限数字。')
     if not value.is_finite():
         _fail('数量字面不是有限数字。')
-    suffix = match['suffix'] or ''
-    unit = ('percentage_points' if suffix.endswith('百分点') else
-            'percent' if suffix in {'%', '％'} else 'raw')
+    suffix = ' '.join((match['suffix'] or '').split()).casefold()
+    unit = ('percentage_points' if suffix.endswith('百分点') or suffix in {'percentage point','percentage points'} else
+            'percent' if suffix in {'%', '％','percent'} else 'raw')
     return {'literal': literal, 'number': number, 'value': value, 'unit': unit,
             'notation': 'scientific' if exponent_text else 'fixed',
             'fraction_digits': fraction_digits, 'exponent': exponent,
@@ -96,13 +99,11 @@ def _unary_sign(text, start):
         return start
     sign = start - 1
     before = sign - 1
-    while before >= 0 and text[before] in ' \t':
-        before -= 1
     if before < 0:
         return sign
     previous = text[before]
-    # ASCII names, numeric operands and closing delimiters end expressions.
-    # Chinese surrounding prose is not an algebraic variable identifier.
+    # Only an adjacent operand can supply a binary operator boundary. Do not
+    # cross prose whitespace and reinterpret the preceding English word.
     if previous.isascii() and (previous.isalnum() or previous in '_.') or previous in ')]}）':
         return start
     return sign

@@ -274,7 +274,7 @@ def _display_interval(evaluated, interval, unit):
         with localcontext() as context:
             context.prec = WORK_PRECISIONS[-1] + 8
             return low * 100, high * 100
-    if output == 'raw' and unit == 'percent' and evaluated.get('source_unit') == 'percent':
+    if output == 'raw' and unit in {'percent', 'percentage_points'} and evaluated.get('source_unit') == unit:
         return low, high
     _fail('unit', '原文字面单位不等于该表达式获准的单位。')
 

@@ -15,92 +15,17 @@ get_analysis_summary只导航已有记录。多数据集按各自来源与粒度
 计算后单独调用 submit_answer。content 只写用户所需的解释、额外限制和有条件建议；每项选一个 purpose，同一项的字段只写一次。完整触发和停止条件放在同一项。已核产品附带的事实、日期和方法说明无需复制。没有开放内容时提交 content=[]，宿主照常交付已核结果。
 """
 
-_ADVANCED_TERMS = {
-    "p值", "p-value", "显著性", "显著性检验", "假设检验", "hypothesis",
-    "置信区间", "confidence interval", "效应量", "effect size",
-    "回归", "regression", "相关系数", "correlation", "pearson", "spearman",
-    "标准差", "std", "方差", "variance", "偏度", "skewness", "峰度", "kurtosis",
-    "时间序列", "time series", "arima", "季节性", "seasonality", "趋势分解",
-    "聚类", "clustering", "k-means", "kmeans", "主成分", "pca",
-    "归因", "attribution", "漏斗分析", "funnel", "留存", "retention", "cohort",
-    "异常检测", "anomaly", "iqr", "离群值", "outlier",
-    "r²", "r-squared", "mae", "rmse", "mape", "auc", "roc",
-    "多重共线性", "multicollinearity", "异方差", "heteroscedasticity",
-    "自相关", "autocorrelation", "平稳性", "stationarity",
-    "自由度", "degrees of freedom", "卡方", "chi-square",
-    "贝叶斯", "bayesian", "蒙特卡洛", "monte carlo",
-    "因果推断", "causal inference", "did", "difference in differences",
-    "a/b测试", "ab测试", "a/b test", "随机对照", "rct",
-    "特征工程", "feature engineering", "交叉验证", "cross-validation",
-    "过拟合", "overfitting", "正则化", "regularization",
-}
-
-_BEGINNER_INDICATORS = {
-    "什么意思", "看不懂", "简单说", "用大白话", "能不能通俗", "我不太懂",
-    "帮我看看", "看一眼", "帮我看", "简单分析", "随便看看", "看下",
-    "怎么说", "啥意思", "为啥", "咋回事",
-}
 
 
-def detect_user_proficiency(user_input: str, history_messages: list | None = None) -> str:
-    """Detect user proficiency from input text and optional conversation history.
-
-    Returns: "beginner" | "intermediate" | "advanced"
-    """
-    text = (user_input or "").lower()
-
-    # Check for advanced terms
-    advanced_count = sum(1 for term in _ADVANCED_TERMS if term in text)
-
-    # Check for beginner indicators
-    beginner_count = sum(1 for ind in _BEGINNER_INDICATORS if ind in text)
-
-    # Also check recent history if available (up to 5 recent user messages)
-    if history_messages:
-        for msg in history_messages[-10:]:
-            if msg.get("role") == "user":
-                content = (msg.get("content") or "").lower()
-                if isinstance(content, str):
-                    advanced_count += sum(1 for term in _ADVANCED_TERMS if term in content)
-                    beginner_count += sum(1 for ind in _BEGINNER_INDICATORS if ind in content)
-
-    if advanced_count >= 2:
-        return "advanced"
-    if beginner_count >= 1 and advanced_count == 0:
-        return "beginner"
-    if advanced_count == 1:
-        return "intermediate"
-    return "intermediate"
 
 
-def resolve_proficiency(current: str, user_input: str, history_messages: list | None = None) -> str:
-    """Effective proficiency without mutating the stored preference.
 
-    An explicit setting always wins; "auto" re-detects on every turn so a
-    later "用大白话" request is honored instead of being locked to the first
-    detection (D07).
-    """
+def resolve_proficiency(current: str) -> str:
+    """Use only an explicit setting; automatic adaptation belongs to the model."""
     level = (current or "").strip().lower()
-    if level in {"beginner", "intermediate", "advanced"}:
-        return level
-    return detect_user_proficiency(user_input, history_messages)
+    return level if level in {"beginner", "intermediate", "advanced"} else "auto"
 
 
-_AUDIENCE_KEYWORDS = (
-    ("business", (
-        "我是业务", "业务人员", "业务方", "作为业务", "面向业务",
-        "非技术背景", "business stakeholder", "i am business",
-    )),
-    ("analyst", (
-        "数据分析师", "我是分析师", "作为分析师", "分析师视角",
-        "分析同行", "data analyst",
-    )),
-    ("manager", (
-        "给管理层", "向管理层", "管理层汇报", "汇报给领导", "向领导汇报",
-        "管理视角", "管理者视角", "给高管", "向高管", "给老板汇报",
-        "for management", "for the leadership",
-    )),
-)
 
 # 受众只改变呈现重点与表达；事实、口径、范围、限制与证据等级对所有受众一致。
 _AUDIENCE_BASELINE = (
@@ -131,17 +56,6 @@ _AUDIENCE_INSTRUCTIONS = {
 }
 
 
-def detect_audience(user_input: str) -> str:
-    """Per-turn audience from explicit self-identification in the request.
-
-    Identity is never inferred from data content (a 经理 column does not make
-    the user a manager). Unspecified requests stay general.
-    """
-    text = (user_input or "").lower()
-    for audience, markers in _AUDIENCE_KEYWORDS:
-        if any(marker in text for marker in markers):
-            return audience
-    return "general"
 
 
 def _audience_block(audience: str) -> str:
@@ -180,7 +94,7 @@ def _get_proficiency_instruction(proficiency: str) -> str:
 def build_system_prompt(
     tool_list: str, project_rules: str = "", domain_knowledge: str = "",
     experience_log: str = "", session_context: str = "",
-    user_input: str = "", proficiency: str = "intermediate",
+    user_input: str = "", proficiency: str = "auto",
     user_requirements: str = "", audience: str = "general",
 ) -> str:
     parts = [MAIN_AGENT_ROLE]

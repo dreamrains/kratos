@@ -400,7 +400,6 @@ class AgentContext:
     requirement_revision: int = 0
     user_proficiency: str = "auto"  # "auto" | "beginner" | "intermediate" | "advanced"
     audience: str = "general"  # "general" | "business" | "analyst" | "manager" (per-turn)
-    detected_proficiency: str = ""  # cached auto-detection; user_proficiency stays "auto"
     user_quality_requirements: str = ""  # Extracted user quality/format requirements
 
     def reset_turn_state(self) -> None:
@@ -447,7 +446,6 @@ def _create_agent_context_type(
         requirement_revision: int = 0,
         user_proficiency: str = "auto",
         audience: str = "general",
-        detected_proficiency: str = "",
         user_quality_requirements: str = "",
     ) -> None:
         identity_operation(self, "initialize", session_id, project_name)
@@ -460,7 +458,6 @@ def _create_agent_context_type(
         object.__setattr__(self, "requirement_revision", int(requirement_revision or 0))
         object.__setattr__(self, "user_proficiency", user_proficiency)
         object.__setattr__(self, "audience", audience)
-        object.__setattr__(self, "detected_proficiency", detected_proficiency)
         object.__setattr__(self, "user_quality_requirements", user_quality_requirements)
         bind_scope(self)
         scope_operation(self, "mark_identity_ready")

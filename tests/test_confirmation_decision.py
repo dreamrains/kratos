@@ -69,6 +69,19 @@ class TestDecisionContract:
         assert result.disposition is RequestDisposition.CONFIRMATION
         assert result.request is not None
 
+    @pytest.mark.parametrize('question',[
+        '是否使用净收益模型，退款计入还是不计入成本？',
+        'Use this model for net revenue: should refunds be included in or excluded from costs?',
+    ])
+    def test_method_wording_does_not_cancel_a_typed_real_cost_decision(self,question):
+        candidate=_candidate(dict(COST_SCOPE_ASK,question=question))
+        assert not is_method_approval_shaped(candidate)
+        assert represents_business_gap(candidate)
+        result=QuestionPolicy().evaluate(candidate)
+        assert result.disposition is RequestDisposition.CONFIRMATION
+        assert result.request.question==question
+        assert [option.value for option in result.request.options]==['include_coupon','exclude_coupon']
+
     def test_retired_method_approval_is_rejected_before_card_construction(self):
         with pytest.raises(ConfirmationContractError):_candidate(METHOD_ASK)
 

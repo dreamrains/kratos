@@ -1028,33 +1028,6 @@ class TestDataFeaturesAndDomain:
 # 十、用户专业度检测
 # ============================================================
 
-class TestUserProficiency:
-    """测试用户专业度推断。"""
-
-    def test_detect_beginner(self):
-        """初学者输入。"""
-        from data_agent.agent.prompts import detect_user_proficiency
-        level = detect_user_proficiency("帮我看看这个数据有什么问题", [])
-        assert level in ("beginner", "standard")
-
-    def test_detect_expert(self):
-        """专家输入。"""
-        from data_agent.agent.prompts import detect_user_proficiency
-        level = detect_user_proficiency(
-            "用 Mann-Whitney U 检验对比两组的转化率差异，看 p 值和 effect size",
-            []
-        )
-        assert level in ("advanced", "intermediate")
-
-    def test_detect_from_history(self):
-        """从历史对话推断。"""
-        from data_agent.agent.prompts import detect_user_proficiency
-        history = [
-            {"role": "user", "content": "什么是 p 值？"},
-            {"role": "user", "content": "怎么理解置信区间？"},
-        ]
-        level = detect_user_proficiency("帮我分析", history)
-        assert level in ("beginner", "intermediate")
 
 
 # ============================================================

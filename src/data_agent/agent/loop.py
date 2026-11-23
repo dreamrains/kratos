@@ -707,13 +707,9 @@ class AgentLoop:
         source_message = current_request_message(sid, self.messages)
         user_input = source_message.get('content', '')
 
-        # Proficiency: "auto" re-detects every turn without being written
-        # back, so a later plain-language request is honored (P6/D07).
-        proficiency = resolve_proficiency(
-            self.context.user_proficiency, user_input, self.messages,
-        )
-        if self.context.user_proficiency == "auto":
-            self.context.detected_proficiency = proficiency
+        # Explicit settings remain effective. Current wording and valid history
+        # reach the model without a terminology-based proficiency verdict.
+        proficiency = resolve_proficiency(self.context.user_proficiency)
         # Audience reads the actual registered presentation preference.
         from data_agent.agent.publication.presentation_scope import current_presentation_style
         request_id=source_message.get("request_id")

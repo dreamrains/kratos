@@ -78,6 +78,45 @@ def infer_semantic_role(column: str, series: pd.Series) -> str:
 MAX_BAR_CATEGORIES = 40
 MAX_NUMERIC_CATEGORY_CODES = 12
 
+CHART_TEXT_DEFAULTS = {
+    'valid_observations_label': '有效观测数',
+    'pairwise_count_label': '有效成对观测数',
+    'finite_label': '有限',
+    'source_rows_label': '源记录数',
+    'missing_label': '原缺失',
+    'conversion_failure_label': '转换失败',
+    'nonfinite_label': '非有限',
+    'aggregation_label': '聚合',
+    'observed_scope_label': '实际数值范围',
+    'pairwise_scope_note': '每对仅用共同有限观测',
+    'missing_policy_note': '缺失值沿该图种原规则处理，不推断其业务含义。',
+    'incomplete_scope_note': '原请求范围未完整覆盖。',
+    'noncausal_note': '不证明因果或预测。',
+    'unknown_coefficient_note': '未知系数',
+    'unknown_not_zero_note': '未知不是0。',
+    'unknown_groups_label': '未知组',
+    'known_group_counts_note': '已知组有效观测数见悬浮信息。',
+    'exploratory_note': '探索图：未绑定正式证据',
+    'result_bound_note': '计算绑定图：结论验证状态见工作台',
+    'value_axis_label': 'Value',
+    'normalized_axis_label': 'Normalized value',
+    'index100_axis_label': 'Index',
+}
+
+
+def normalize_chart_text(value):
+    """Validate sparse labels on the original chart call, without interpreting them."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError('chart_text must be an object of supported text labels')
+    for key, text in value.items():
+        if key not in CHART_TEXT_DEFAULTS:
+            raise ValueError(f'Unsupported chart_text key: {key}')
+        if not isinstance(text, str) or not text.strip() or len(text) > 12000 or '%{' in text:
+            raise ValueError(f'chart_text.{key} must be nonempty text, at most 12000 characters, without hover templates')
+    return dict(value)
+
 
 def is_chart_count_aggregation(df, chart_type, x_col, aggregation):
     """Use the original count-capable plot modes without coercing counted values."""
@@ -87,8 +126,14 @@ def is_chart_count_aggregation(df, chart_type, x_col, aggregation):
     )
 
 
-def chart_parameter_error(chart_type, x_col, y_cols, color_col="", aggregation=""):
+def chart_parameter_error(chart_type, x_col, y_cols, color_col="", aggregation="", scatter_mode="markers", chart_text=None):
     """Validate explicit mode/selector identity before any dataframe projection."""
+    if scatter_mode not in ('markers', 'lines+markers') or chart_type != 'scatter' and scatter_mode != 'markers':
+        return 'scatter_mode must be markers or lines+markers; non-scatter charts accept only markers.', 'invalid_scatter_mode'
+    try:
+        normalize_chart_text(chart_text)
+    except ValueError as exc:
+        return str(exc), 'invalid_chart_text'
     if chart_type in {"box", "histogram", "pie", "funnel"} and color_col:
         return "This chart type does not support color_col; use its original category/overall plot or select a supported chart type.", "unsupported_chart_color"
     if chart_type in {"scatter", "box", "histogram", "funnel"} and aggregation:
@@ -124,6 +169,8 @@ def validate_chart_request(
     color_col: str = "",
     aggregation: str = "",
     scale_mode: str = "",
+    scatter_mode: str = "markers",
+    chart_text: dict | None = None,
 ) -> ChartContractResult:
     """Validate semantic chart inputs and apply safe, recorded transforms."""
 
@@ -137,7 +184,7 @@ def validate_chart_request(
         result.error = "Unsupported chart/scale combination; normalize=max(abs)=100, index100=first observation=100 (line only)."
         result.error_code = "unsupported_scale_mode"
         return result
-    parameter_error = chart_parameter_error(chart_type, x_col, y_cols, color_col, aggregation)
+    parameter_error = chart_parameter_error(chart_type, x_col, y_cols, color_col, aggregation, scatter_mode, chart_text)
     if parameter_error:
         result.error, result.error_code = parameter_error
         return result
@@ -475,9 +522,30 @@ def validate_figure_renderability(fig) -> str:
     return "Figure contains no finite plottable values."
 
 
-def validate_chart_scale_metadata(metadata, arguments):
-    """Check actual array transformations; titles carry no numeric authority."""
+def validate_chart_metadata(metadata, arguments):
+    """Check sealed parameters, actual scatter mode and array transformations."""
     from data_agent.agent.publication.contracts import ContractError
+    try:
+        chart_text = normalize_chart_text(arguments.get('chart_text'))
+    except ValueError as exc:
+        raise ContractError('chart_text_binding', str(exc)) from exc
+    scatter_mode = arguments.get('scatter_mode', 'markers')
+    figure = metadata.get('figure')
+    layout = figure.get('layout') if isinstance(figure, dict) else None
+    title = layout.get('title') if isinstance(layout, dict) else None
+    if (metadata.get('chart_text', {}) != chart_text
+            or metadata.get('scatter_mode', 'markers') != scatter_mode
+            or metadata.get('chart_type') != arguments.get('chart_type')
+            or metadata.get('title') != arguments.get('title', 'Chart')
+            or not isinstance(title, dict) or title.get('text') != metadata.get('title')):
+        raise ContractError('chart_presentation_binding', '图的文字／样式元信息与实际调用或figure不一致。')
+    if arguments.get('chart_type') == 'scatter':
+        traces = figure.get('data')
+        if (scatter_mode not in ('markers', 'lines+markers') or not isinstance(traces, list) or not traces
+                or any(not isinstance(trace, dict) or trace.get('type') != 'scatter' or trace.get('mode') != scatter_mode for trace in traces)):
+            raise ContractError('chart_scatter_binding', '实际散点图模式与封存参数不一致。')
+    elif scatter_mode != 'markers':
+        raise ContractError('chart_scatter_binding', '非散点图不能使用非默认scatter_mode。')
     mode=arguments.get('scale_mode') or 'raw'
     if arguments.get('chart_type') not in {'line','bar'}:return
     def reject():
@@ -522,5 +590,5 @@ __all__ = [
     "infer_semantic_role",
     "validate_chart_request",
     "validate_figure_renderability",
-    "validate_chart_scale_metadata",
+    "validate_chart_metadata",
 ]

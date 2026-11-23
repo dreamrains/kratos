@@ -252,7 +252,7 @@ def _export_pdf_from_html(session_id: str, html_artifact_path: str, title: str) 
 
 def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = None, *, render_instances: bool = False) -> list[dict[str, Any]]:
     from data_agent.session.history import list_artifacts, session_charts_dir
-    from data_agent.agent.publication.facts import artifact_identity_matches
+    from data_agent.agent.publication.facts import artifact_identity_matches, read_chart_metadata
 
     charts_dir = session_charts_dir(session_id)
     registered = list_artifacts(session_id)
@@ -263,19 +263,24 @@ def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = No
             continue
         # A figure in metadata cannot resurrect a changed or unregistered HTML
         # original, including as a supplemental chart after commit recovery.
-        if not any(row.get('type') == 'chart' and row.get('path') == own_path
+        records = [row for row in registered if row.get('type') == 'chart' and row.get('path') == own_path
                    and artifact_identity_matches(session_id, dict(row, session_id=session_id))
-                   for row in registered):
+                  ]
+        if len(records) != 1:
             continue
         if not meta_path.resolve().is_relative_to(charts_dir.resolve()):
             continue
         try:
-            metadata = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            pin = records[0].get('chart_files', {}).get('.json')
+            # An old chart remains exact HTML data. Unsealed metadata cannot
+            # replace its figure, provenance or evidence status during export.
+            metadata = read_chart_metadata(session_id, 'charts/' + meta_path.name, pin)[0] if pin else {
+                'title': records[0].get('description') or meta_path.stem}
+        except (ValueError, OSError):
             continue
-        if metadata.get("validation_status") not in {"valid", "warning"}:
+        if pin and metadata.get("validation_status") not in {"valid", "warning"}:
             continue
-        if metadata.get("purpose") not in {"evidence", "insight", "exploratory"}:
+        if pin and metadata.get("purpose") not in {"evidence", "insight", "exploratory"}:
             continue
         html_path = meta_path.with_suffix(".html")
         if not html_path.exists() or not html_path.resolve().is_relative_to(charts_dir.resolve()):
@@ -304,20 +309,21 @@ def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = No
             if isinstance(identities, dict) and identities.get(key)
         ) or "数据版本未声明"
         provenance += "；绑定证据数：" + str(len(metadata.get("evidence_ids") or []))
-        if metadata.get("purpose") == "exploratory":
-            level = "探索图：未绑定正式证据，不能作为已验证结论。"
+        if not pin:
+            level = "历史图原件：此处未重新核定证据等级。"
         else:
-            from data_agent.agent.analysis_state import load_analysis_state
-            from data_agent.agent.workbench_view import build_workbench_view
-            state = load_analysis_state(session_id)
-            verified = {item["id"] for item in build_workbench_view(state)["verified_conclusions"]}
-            evidence_ids = set(metadata.get("evidence_ids") or [])
-            level = "证据图：已绑定当前验证结论。" if evidence_ids and evidence_ids <= verified else "计算绑定图：结论尚未通过当前验证。"
+            from data_agent.tools.chart_contract import CHART_TEXT_DEFAULTS
+            key = 'exploratory_note' if metadata.get('purpose') == 'exploratory' else 'result_bound_note'
+            level = metadata.get('chart_text', {}).get(key, CHART_TEXT_DEFAULTS[key])
         png = meta_path.with_suffix(".png")
         markdown = f"\n\n### {title}\n\n**{level}**\n\n证据与数据版本：{provenance}\n\n"
         static_image = metadata.get("static_image") or {}
-        if static_image.get("status", "completed") == "completed" and png.exists() and png.resolve().is_relative_to(charts_dir.resolve()):
-            encoded = base64.b64encode(png.read_bytes()).decode("ascii")
+        png_bytes = png.read_bytes() if png.is_file() and png.resolve().parent == charts_dir.resolve() else b''
+        png_sha = 'sha256:' + hashlib.sha256(png_bytes).hexdigest()
+        if (static_image.get("status") == "completed" and png_bytes.startswith(b'\x89PNG\r\n\x1a\n')
+                and static_image.get('sha256') == png_sha == records[0].get('chart_files', {}).get('.png')
+                and static_image.get('bytes') == len(png_bytes)):
+            encoded = base64.b64encode(png_bytes).decode("ascii")
             markdown += f"![图表](data:image/png;base64,{encoded})\n"
         else:
             markdown += "静态图不可用；请使用 HTML 导出查看图表。\n"

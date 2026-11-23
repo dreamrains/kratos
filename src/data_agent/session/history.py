@@ -621,17 +621,17 @@ def list_branches(session_id: str) -> list[dict]:
 # ── Artifact 清单 ─────────────────────────────────────────
 
 def register_artifact(session_id: str, path: str, artifact_type: str, description: str = "",
-                      *, _return_registered_entry: bool = False) -> str | dict | None:
+                      *, _return_registered_entry: bool = False, chart_files: tuple[str, ...] = ()) -> str | dict | None:
     """将输出物注册到会话的 artifact 清单。"""
     with _artifact_manifest_lock:
         if _return_registered_entry:
             return _register_artifact_locked(session_id, path, artifact_type, description,
-                                             _return_registered_entry=True)
-        return _register_artifact_locked(session_id, path, artifact_type, description)
+                                             _return_registered_entry=True, chart_files=chart_files)
+        return _register_artifact_locked(session_id, path, artifact_type, description, chart_files=chart_files)
 
 
 def _register_artifact_locked(session_id: str, path: str, artifact_type: str, description: str,
-                              *, _return_registered_entry: bool = False) -> str | dict | None:
+                              *, _return_registered_entry: bool = False, chart_files: tuple[str, ...] = ()) -> str | dict | None:
     sdir = _session_dir(session_id)
     manifest_path = sdir / "artifacts.json"
 
@@ -654,8 +654,21 @@ def _register_artifact_locked(session_id: str, path: str, artifact_type: str, de
         "description": description,
         "registered_at": _now_str(),
     }
+    if chart_files:
+        if (artifact_type != 'chart' or full.parent != (sdir / 'charts').resolve()
+                or full.suffix != '.html' or len(set(chart_files)) != len(chart_files)
+                or any(suffix not in {'.json', '.png'} for suffix in chart_files)):
+            raise ValueError('Chart file identities must name this chart metadata or static image')
+        identities = {}
+        for suffix in chart_files:
+            companion = full.with_suffix(suffix)
+            if not companion.is_file() or companion.is_symlink():
+                raise ValueError('Chart companion is not an owned file')
+            identities[suffix] = 'sha256:' + hashlib.sha256(companion.read_bytes()).hexdigest()
+        entry['chart_files'] = identities
     if any(item.get("path") == path and item.get("type") == artifact_type
-           and item.get("description") == description and item.get("sha256") == identity for item in manifest):
+           and item.get("description") == description and item.get("sha256") == identity
+           and item.get('chart_files', {}) == entry.get('chart_files', {}) for item in manifest):
         if _return_registered_entry:
             return None
         return path

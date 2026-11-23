@@ -289,3 +289,148 @@ def test_terminal_prose_placement_preserves_products_source_and_original_obligat
     assert loop.context.analysis_state.answer_requirements==before
     assert len([p for p in parts if p['kind']=='claim'])==len(chosen)
     assert {p['ref'] for p in parts if p['kind']=='claim'}=={slots[s]['ref'] for s in chosen}
+
+
+def _presentation_products(loop):
+    """Original M05 input, actual source and independent declared count/total."""
+    from data_agent.llm.client import ToolCall
+    _original_business(loop)
+    calls=[('start_analysis',{'datasets':['M01-sales'],'obligations':[
+        {'kind':'measurement','scope':{'datasets':['M01-sales'],'quantity':'rows'}},
+        {'kind':'measurement','scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}]}),
+        ('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}),
+        ('top_n',{'name':'M01-sales','sort_by':'amount','n':3})]
+    frames=[]
+    for index,(name,arguments) in enumerate(calls):
+        frame=_actual_frame(loop)
+        events=loop._invoke_tool(ToolCall('presentation_'+str(index),name,arguments),index+1,frame)
+        assert not [event for event in events if event['type']=='error'],events
+        frames.append(frame)
+    return _actual_frame(loop),frames[-1]
+
+
+@pytest.mark.parametrize('selection,reject',[('omitted',False),('selected',False),('selected',True)])
+def test_same_terminal_presentation_keeps_default_facts_and_optional_product_owner(engine,selection,reject):
+    """Component review plus actual terminal/receipt and durable AA boundaries."""
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.renderer import rendered_product_refs
+    from tests.support.audit_return import bind,document
+    from tests.support.component_drafts import persist_component_answer
+    from data_agent.agent.publication.runtime import _record_candidate
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_canonical_history,load_session
+    loop,_=engine
+    frame,_=_presentation_products(loop)
+    view=json.loads(frame.view_json)
+    a={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+       and row['included_by_default'] and row['target'].get('statistic') in {'rows','sum'}}
+    assert len(a)==2
+    bslot,b=next((slot,row) for slot,row in view['product_slots'].items()
+        if row['kind']=='claim' and row['target'].get('tool')=='top_n'
+        and row['target'].get('business_product',{}).get('parameters',{}).get('topn_output')=='records')
+    assert not b['included_by_default']
+    alabel=next(row for row in view['presentation_slots'] if row['owner'].get('ref') in a
+        and row['path']==['unit'] and row['role']=='status_text')
+    blabel=next(row for row in view['presentation_slots'] if row['owner']=={'kind':'claim','ref':b['ref']}
+        and row['path']==['value'] and row['role']=='caption')
+    payload={'content':[],'products':[bslot] if selection=='selected' else [],'presentation':[
+        {'slot':alabel['slot'],'text':'Unit unknown'}, {'slot':blabel['slot'],'text':' records'}]}
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    prepared=prepare_terminal_draft(loop,_submission(frame,payload))
+    rows=prepared.as_dict()['presentation']
+    assert [row['slot'] for row in rows]==[alabel['slot']]+([blabel['slot']] if selection=='selected' else [])
+    reviews=[]
+    def review(request):
+        reviews.append(deepcopy(request))
+        authored=[]
+        for part in request['parts']:
+            denied=reject and part.get('presentation_position',{}).get('slot')==blabel['slot']
+            authored.append({'part_id':part['part_id'],'disposition':'gap' if denied else 'accept',
+                'reason':'原TopN记录标签不得改其范围。' if denied else '保原记录数、合计、范围及限制。'})
+        return bind(request,document(request,authored))
+    service=PublicationService(prepared.snapshot,auditor=review)
+    accepted=service.publish(prepared)
+    answer=accepted.as_dict()
+    assert answer['schema']==CURRENT_ANSWER_SCHEMA and 'Unit unknown' in answer['body']
+    assert len(reviews)==1 and a<=set(rendered_product_refs(answer)['claim'])
+    published=set(rendered_product_refs(answer)['claim'])
+    assert (b['ref'] in published)==(selection=='selected')
+    facts={claim['target'].get('statistic'):claim['value'] for claim in answer['source_snapshot']['claims']
+        if claim['id'] in a}
+    assert facts=={'rows':12,'sum':120}
+    if selection=='selected':
+        trace=next(row for row in answer['render_trace'] if row['kind']=='claim' and row.get('ref')==b['ref'])
+        assert (' records' in trace['rendered_text'])==(not reject)
+        original=next(claim for claim in answer['source_snapshot']['claims'] if claim['id']==b['ref'])
+        assert len(original['value'])==3 and [row['amount'] for row in original['value']]==[10,10,10]
+    assert loop.context.analysis_state.tool_receipts==before
+    loop._component_history=load_canonical_history(loop.session_id)
+    body,error=_record_candidate(loop,prepared,accepted)
+    assert error is None
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
+    ref=load_session(loop.session_id)['messages'][-1]['answer_ref']
+    cold=read_answer(loop.session_id,ref)
+    assert cold['body']==answer['body'] and cold['content_sha256']==answer['content_sha256']
+    assert cold['render_trace']==answer['render_trace'] and loop.context.analysis_state.tool_receipts==before
+    from data_agent.agent.workbench_view import build_workbench_view
+    workbench=build_workbench_view(loop.context.analysis_state)
+    visible=[row for row in workbench['verified_conclusions'] if row['id'] in a]
+    assert len(visible)==2 and any('Unit unknown' in row['summary'] for row in visible)
+
+
+@pytest.mark.parametrize('fault',['unknown','stale','duplicate','quantity','shape'])
+def test_bad_presentation_cannot_change_default_products_or_numeric_source(engine,fault):
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    loop,_=engine
+    frame,previous_frame=_presentation_products(loop)
+    view=json.loads(frame.view_json)
+    defaults={row['ref'] for row in view['product_slots'].values() if row['included_by_default']}
+    slot=next(row['slot'] for row in view['presentation_slots'] if row['role']=='column_label' and row['owner'].get('ref') in defaults)
+    item={'slot':slot,'text':'Metric'}
+    if fault=='unknown':item['slot']='ps_'+'0'*24
+    elif fault=='stale':
+        item['slot']=next(row['slot'] for row in json.loads(previous_frame.view_json)['presentation_slots']
+            if row['role']=='column_label' and row['owner'].get('ref') in defaults)
+        assert item['slot'] not in {row['slot'] for row in view['presentation_slots']}
+    elif fault=='quantity':item['text']='Amount 999999'
+    elif fault=='shape':item['text']={'value':'Metric'}
+    presentation=[item,item.copy()] if fault=='duplicate' else [item]
+    loop._turn_finalization_recovery_used=True
+    before=deepcopy(loop.context.analysis_state.to_dict())
+    prepared=prepare_terminal_draft(loop,_submission(frame,{'content':[],'presentation':presentation})).as_dict()
+    assert prepared['issues'] and not prepared['presentation']
+    selected={part['ref'] for section in prepared['sections'] for part in section['parts'] if 'ref' in part}
+    assert defaults<=selected and loop.context.analysis_state.to_dict()==before
+
+
+@pytest.mark.parametrize('move_slot',[False,True])
+def test_presentation_repair_can_only_replace_its_named_original_position(engine,move_slot):
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from data_agent.agent.publication.contracts import ContractError
+    loop,_=engine
+    frame,_=_presentation_products(loop)
+    view=json.loads(frame.view_json)
+    defaults={row['ref'] for row in view['product_slots'].values() if row['included_by_default']}
+    positions=[row for row in view['presentation_slots'] if row['role']=='column_label' and row['owner'].get('ref') in defaults]
+    slot=positions[0]['slot']
+    payload={'content':[],'presentation':[{'slot':slot,'text':'Amount 999999'}]}
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    with pytest.raises(ContractError) as error:
+        prepare_terminal_draft(loop,_submission(frame,payload))
+    assert error.value.code=='terminal_parts_repair'
+    assert [row['part_id'] for row in error.value.feedback['parts']]==['presentation:0']
+    repair_frame=_actual_frame(loop)
+    offered=next(tool for tool in json.loads(repair_frame.tools_json) if tool['name']=='submit_answer')
+    assert set(offered['parameters']['properties'])=={'repair_of','replacements'}
+    loop._turn_finalization_recovery_used=True
+    replacement={'repair_of':error.value.feedback['repair_of'],'replacements':[{
+        'part_id':'presentation:0','content':{'slot':positions[1]['slot'] if move_slot else slot,'text':'Verified value'}}]}
+    prepared=prepare_terminal_draft(loop,_submission(repair_frame,replacement)).as_dict()
+    assert bool(prepared['presentation'])==(not move_slot)
+    if move_slot:
+        assert prepared['submission_trace']['recovery_failure']['code']=='terminal_repair_parts'
+    else:
+        assert prepared['presentation'][0]['slot']==slot and not prepared['issues']
+    assert defaults<={part['ref'] for section in prepared['sections'] for part in section['parts'] if 'ref' in part}
+    assert loop.context.analysis_state.tool_receipts==before
