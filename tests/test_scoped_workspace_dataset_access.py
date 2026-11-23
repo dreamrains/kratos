@@ -34,19 +34,11 @@ def test_scoped_proxy_hides_unbound_dataset_and_returns_read_copies(tmp_path, mo
         assert workspace.get("bound").loc[0, "value"] == 1
 
 
-@pytest.mark.parametrize(
-    ("mode", "status", "write_error"),
-    [
-        ("single", "pending", "Error: error_cannot_mutate_raw_data"),
-    ],
-)
-def test_public_context_workspace_cannot_bypass_synthesis_or_error_scope(
+def test_public_context_workspace_cannot_bypass_error_scope(
     tmp_path,
     monkeypatch,
-    mode,
-    status,
-    write_error,
 ):
+    write_error="Error: error_cannot_mutate_raw_data"
     store = Workspace()
     store.add("secret", pd.DataFrame({"secret_column": [9876]}))
     store.set_metadata("secret", "context", "private context")
@@ -65,40 +57,26 @@ def test_public_context_workspace_cannot_bypass_synthesis_or_error_scope(
     assert store.get_metadata("secret", "context") == "private context"
 
 
-def test_receipt_identity_check_survives_narrower_task_scope_without_exposing_data():
-    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
-
+def test_receipt_identity_check_survives_narrower_read_scope_without_exposing_data():
     store = Workspace()
     store.add("prior", pd.DataFrame({"value": [1]}))
     store.add("current", pd.DataFrame({"value": [2]}))
     current_identity = store.get_data_identity("current")
-    execution = WorkspaceScopeSnapshot(
-        phase="execution", allowed_datasets=frozenset({"prior"}),
-    )
-    with use_agent_context(AgentContext(session_id="receipt_scope", workspace=store)) as ctx:
-        with ctx.bind_workspace_scope(execution):
-            assert workspace.get("current") is None
-            assert workspace.get_data_identity("current") == {}
-            assert workspace._receipt_identity_matches("current", current_identity)
-            assert not workspace._receipt_identity_matches(
-                "current", {**current_identity, "version_id": "stale"},
-            )
-            assert not workspace._receipt_identity_matches("current", {})
+    with scoped_context(AgentContext(session_id="receipt_scope", workspace=store),datasets=('prior',)):
+        assert workspace.get("current") is None
+        assert workspace.get_data_identity("current") == {}
+        assert workspace._receipt_identity_matches("current", current_identity)
+        assert not workspace._receipt_identity_matches(
+            "current", {**current_identity, "version_id": "stale"},
+        )
+        assert not workspace._receipt_identity_matches("current", {})
 
 
-@pytest.mark.parametrize(
-    ("mode", "status", "write_error"),
-    [
-        ("single", "pending", "Error: error_cannot_mutate_raw_data"),
-    ],
-)
 def test_opaque_workspace_capability_operations_still_enforce_scope(
     tmp_path,
     monkeypatch,
-    mode,
-    status,
-    write_error,
 ):
+    write_error="Error: error_cannot_mutate_raw_data"
     import data_agent.session.workspace as workspace_module
 
     store = Workspace()
@@ -296,7 +274,6 @@ def test_execution_save_meta_serializes_only_scope_approved_dataset_details(
     monkeypatch,
 ):
     import data_agent.session.history as history
-    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
 
     monkeypatch.setattr(history, "_session_dir", lambda session_id: tmp_path)
     store = Workspace()
@@ -304,14 +281,8 @@ def test_execution_save_meta_serializes_only_scope_approved_dataset_details(
     store.add("secret", pd.DataFrame({"secret_column": [9876]}))
     store.set_metadata("secret", "_source_path", "secret/source.csv")
     store.set_metadata("secret", "context", "private context")
-    snapshot = WorkspaceScopeSnapshot(
-        phase="execution",
-        allowed_datasets=frozenset({"bound"}),
-    )
-
-    with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        with ctx.bind_workspace_scope(snapshot):
-            workspace.save_meta("s1")
+    with scoped_context(AgentContext(session_id="s1", workspace=store)):
+        workspace.save_meta("s1")
 
     payload = json.loads((tmp_path / "workspace_meta.json").read_text(encoding="utf-8"))
     from data_agent.session.workspace_metadata import workspace_metadata_datasets
@@ -324,10 +295,11 @@ def test_execution_save_meta_serializes_only_scope_approved_dataset_details(
 
 
 def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
+    from tests.support.publication_inputs import persist_original_data
     loop = AgentLoop(client=object(), session_id="s1")
     monkeypatch.setattr(loop, "_build_retrieval_query", lambda messages: "")
-    loop.context.workspace.add("bound", pd.DataFrame({"visible": [1]}))
-    loop.context.workspace.add("secret", pd.DataFrame({"hidden_column": [9876]}))
+    persist_original_data(loop,"bound", pd.DataFrame({"visible": [1]}))
+    persist_original_data(loop,"secret", pd.DataFrame({"hidden_column": [9876]}))
 
     from tests.support.publication_runtime import kernel_request_frame
     from tests.support.execution_authorization import FixedAuthorizationClient
@@ -355,9 +327,13 @@ def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundar
     from tests.support.execution_authorization import FixedAuthorizationClient
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
     from data_agent.tools.data_io import _record_trust_workflow
+    from tests.support.publication_inputs import external_source_write,read_original_frame
     store=Workspace()
     for name in ['left','right','secret']:store.add(name,pd.DataFrame({'key':[1],'value':[1]}))
     store.derive_multi(['left','secret'],'foreign',pd.DataFrame({'value':[9876]}),expression='foreign join')
+    for name in store.list_datasets():store.persist_dataset('s1',name)
+    store.save_meta('s1')
+    right_identity=store.get_data_identity('right')
     loop=AgentLoop(client=object(),session_id='s1');loop.context.workspace=store
     with use_agent_context(loop.context):
         kernel_request_frame(loop,['transform_data','derive_field'])
@@ -382,9 +358,12 @@ def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundar
         workspace.set_metadata('joined_value','quality',{'checked':True})
         assert workspace.get_metadata('joined_value','quality')=={'checked':True}
         assert len(author.requests)==1
-    store.add('right',pd.DataFrame({'key':[1],'value':[99]}))
+    external_source_write(loop,'right',pd.DataFrame({'key':[1],'value':[99]}))
+    assert read_original_frame(loop,'right')['value'].tolist()==[99]
+    assert not loop.context.workspace._receipt_identity_matches('right',right_identity)
     with use_agent_context(loop.context):
-        with pytest.raises(ContractError):require_tool_permission(loop,'describe_dataset',{'name':'joined_value'})
+        with pytest.raises(ContractError) as rejected:require_tool_permission(loop,'describe_dataset',{'name':'joined_value'})
+        assert rejected.value.code in {'execution_not_authorized','stale_request_source'}
 
 
 @pytest.mark.parametrize("surface", ["public", "opaque"])

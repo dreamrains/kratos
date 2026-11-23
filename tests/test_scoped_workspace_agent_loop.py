@@ -489,9 +489,10 @@ def test_real_unclassified_tool_cannot_replace_active_workspace_under_allowed_na
 
 def test_error_scope_prompt_exposes_control_error_without_workspace_details(tmp_path,monkeypatch):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    from tests.support.publication_inputs import persist_original_data
     loop=AgentLoop(client=object(),session_id='s1')
-    loop.context.workspace.add('bound',pd.DataFrame({'value':[1]}))
-    loop.context.workspace.add('secret_dataset',pd.DataFrame({'secret_column':[9876]}))
+    persist_original_data(loop,'bound',pd.DataFrame({'value':[1]}))
+    persist_original_data(loop,'secret_dataset',pd.DataFrame({'secret_column':[9876]}))
     authorize_scope(loop)
     loop._AgentLoop__context_operation('bind_dispatch',WorkspaceScopeSnapshot(
         phase='error',session_id='s1',error_type='workspace_scope_guard_error',message='Workspace scope guard failed.'))

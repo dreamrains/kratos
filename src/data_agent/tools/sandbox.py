@@ -327,15 +327,9 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
                 datasets[name] = PermissionError(str(exc))
         from data_agent.agent.publication.turns import current_turn_owner
 
-        execution = (code, timeout, datasets)
-        try:
-            loop, _ = current_turn_owner()
-        except ContractError as exc:
-            if exc.code != 'request_frame':
-                raise
-        else:
-            execution += (loop._interrupt_event.is_set,)
-        stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(*execution)
+        loop, _ = current_turn_owner()
+        stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(
+            code, timeout, datasets, loop._interrupt_event.is_set)
         # Correctable output errors require the same post-execution source
         # freshness fence as a successful return, before any repair decision.
         if any(name in identities and workspace.get_data_identity(name) != identities[name]

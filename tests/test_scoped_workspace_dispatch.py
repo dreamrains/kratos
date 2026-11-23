@@ -42,7 +42,8 @@ def test_current_context_facades_ignore_module_helper_shadows(shadow_api, monkey
         allowed_datasets=frozenset({"bound"}),
     )
 
-    with use_agent_context(active):
+    from tests.support.scoped_context import scoped_context
+    with scoped_context(active):
         with active.bind_workspace_scope(execution):
             if shadow_api == "setattr":
                 monkeypatch.setattr(context_module, "_get_current_context", lambda: donor)

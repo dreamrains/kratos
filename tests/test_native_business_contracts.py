@@ -151,7 +151,15 @@ def register_current_hypotheses(loop, candidates):
 
 
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
-@pytest.mark.parametrize('code',["open('forbidden.txt').read()",'import os'])
+@pytest.mark.parametrize('code',[
+    "open('forbidden.txt').read()",'import os',
+    "pd.read_csv('forbidden.txt')",
+    "reader=pd.read_csv; reader('forbidden.txt')",
+    "reader=pd.read_csv; reader('https://example.invalid/forbidden.csv')",
+    "from pandas import read_csv as reader; reader('forbidden.txt')",
+    "from numpy import load as reader; reader('forbidden.npy')",
+    "reader=np.fromfile; reader('forbidden.bin')",
+])
 def test_program_proposal_rejection_preserves_original_owner_and_correction_budget(engine,route,code):
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
     loop,_=engine;seed(loop)

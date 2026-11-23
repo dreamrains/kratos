@@ -136,6 +136,7 @@ _SANDBOX_IO_ATTRS = frozenset({
     "ExcelFile", "HDFStore", "to_clipboard", "to_csv", "to_excel",
     "to_feather", "to_gbq", "to_hdf", "to_json", "to_orc", "to_parquet",
     "to_pickle", "to_sql", "load", "save", "savez", "savez_compressed",
+    "fromfile", "tofile", "memmap", "DataSource", "genfromtxt", "loadtxt", "savetxt",
 })
 
 
@@ -160,6 +161,8 @@ def validate_python_code(code: str) -> str | None:
             module = node.module.split('.')[0] if node.module else ''
             if node.level or module in _DANGEROUS_IMPORTS or module not in _SANDBOX_SAFE_IMPORTS:
                 return f"不允许导入: {node.module or 'relative import'}；可用模块: {', '.join(sorted(_SANDBOX_SAFE_IMPORTS))}"
+            if any(alias.name in _SANDBOX_IO_ATTRS for alias in node.names):
+                return "不允许导入文件或网络 I/O 方法"
 
         # 检查函数调用
         if isinstance(node, ast.Call):
@@ -169,8 +172,10 @@ def validate_python_code(code: str) -> str | None:
             if isinstance(node.func, ast.Attribute):
                 if node.func.attr in _DANGEROUS_CALLS or node.func.attr in _DANGEROUS_ATTRS:
                     return f"不允许调用: .{node.func.attr}()"
-                if node.func.attr in _SANDBOX_IO_ATTRS:
-                    return f"不允许文件或网络 I/O: .{node.func.attr}()"
+        # Referencing an I/O method also admits assignment/aliasing before a
+        # later plain-name call. Reject the access, not only its direct call.
+        if isinstance(node, ast.Attribute) and node.attr in _SANDBOX_IO_ATTRS:
+            return f"不允许文件或网络 I/O: .{node.attr}"
 
         # 检查 dunder 属性访问
         if isinstance(node, ast.Attribute) and node.attr.startswith('__') and node.attr.endswith('__'):
