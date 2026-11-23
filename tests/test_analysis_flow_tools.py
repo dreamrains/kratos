@@ -276,3 +276,43 @@ class TestCompetingHypothesesSchema:
         state = engine[0].context.analysis_state
         assert state.evidence_records[-1]['competing_hypotheses'] == proposal
         assert not state.hypothesis_sets and not state.accepted_answers
+
+
+@pytest.mark.parametrize('operation',['group_aggregate','resample','pivot'])
+def test_aggregate_output_rows_do_not_become_statistical_sample_size(engine,route,operation):
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop,_=engine
+    persist_original_data(loop,'main',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),
+        'group':['all']*12,'slot':[f'p{i}' for i in range(12)],'amount':[10]*12}))
+    original=('按group合计main.amount' if operation=='group_aggregate' else
+        '按day以ME月末重采样合计main.amount' if operation=='resample' else '按group和slot将main.amount透视为宽表')
+    native_operation_request(loop,original+'；保原12条观测与完整结果，记录备注时不把输出1行当统计样本1。',
+        ['transform_data','record_evidence_record'])
+    parameters=({'group_by':['group'],'aggregations':[{'column':'amount','functions':['sum']}]}
+        if operation=='group_aggregate' else {'date_col':'day','freq':'ME','resample_agg':{'amount':'sum'}}
+        if operation=='resample' else {'pivot_index':'group','pivot_columns':'slot','pivot_values':'amount'})
+    rid,actual=native_tool_receipt(loop,route,'transform_data',{'name':'main','operation':operation,
+        'save_as':'grouped',**parameters})
+    assert rid and actual['rows']==1 and len(actual['measurement_records'])==1
+    values=[v for k,v in actual['measurement_records'][0].items() if k not in {'group','day'}]
+    assert sum(values)==120
+    if operation=='pivot':assert len(values)==12 and all(v==10 for v in values)
+    else:assert values==[120]
+    payload=_evidence(claim='仅记录实际表形与原结果，不猜统计样本量',dataset='main',method=operation,
+        tool_calls=['transform_data'],result_summary='12条原记录形成1行输出，完整数值保原件',sample_size=999)
+    result=_save(loop,route,'record_evidence_record','record_json',payload)
+    assert result['type']=='evidence_record'
+    saved=loop.context.analysis_state.evidence_records[-1]
+    assert saved['reported_statistical_details']['sample_size']==999 and 'sample_size' not in saved
+    assert saved['metrics']['transform_data']['rows']==1 and saved['tool_receipt_ids']==[rid]
+    _,receipt,original,_=load_receipt_result(session_id=loop.session_id,receipt_id=rid)
+    assert original==actual
+    if operation=='group_aggregate':
+        assert original['source_observation']['rows']==12
+        assert original['aggregate_measurements']==[{'metric':'amount','quantity':'sum','value':120,
+            'population':'all_source_rows','source_rows':12}]
+    elif operation=='resample':
+        assert original['resample_audit']=={'source_rows':12,'effective_rows':12,'excluded_rows':0,
+            'missing_date_rows':0,'invalid_date_rows':0}
+    assert saved['computed_statistics_sources'][0]['receipt_id']==receipt['id']
+    assert not loop.context.analysis_state.accepted_answers

@@ -152,7 +152,11 @@ def _project_computed_statistics(payload, results, receipts):
                 payload["sample_size"] = result["effective_n"]
             elif tool == "analyze_time_series" and isinstance(result.get("data_points"), int):
                 payload["sample_size"] = result["data_points"]
-            elif "sample_size" not in payload:
+            elif ("sample_size" not in payload and not (
+                    tool == "transform_data" and arguments.get("operation") in {"group_aggregate", "resample", "pivot"})):
+                # Group/bin/pivot rows are product shape, not an effective
+                # observation count. Per-result source/count originals remain
+                # available through this receipt; no universal n is inferred.
                 count = result.get("aligned_rows", result.get("combined", {}).get("row_count"))
                 if count is None and tool == "cohort_analysis":
                     count = sum(row["size"] for row in result.get("cohorts", []) if "size" in row)
