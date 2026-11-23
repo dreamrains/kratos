@@ -1190,7 +1190,7 @@ _UNNAMED_ATTACHMENT_END = (r'(?!\s*(?:的\s*(?:'+_QUOTED_FILE_HEAD+'|'+_FILE_TOK
 
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 
-_REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:先\s*)?(?:单独\s*)?'
+_REQUEST = r'(?:更正\s*[:：]\s*)?(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:先\s*)?(?:单独\s*)?'
 
 _REPORT = r'(?:[仅只]\s*)?报告'
 
@@ -2191,15 +2191,19 @@ def _declared_upload_set(original, uploads):
 
 def _source_operation_forbidden(original, operand, *, input_only, whole=False):
     """Check complete coordinated source prohibitions for this consumer."""
-    from data_agent.agent.request_language import affirmative_operation,operation_segments
+    from data_agent.agent.request_language import affirmative_directive,affirmative_operation,operation_segments
 
     action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析)'
     operation = r'(?P<actions>' + action + r'(?:\s*(?:或|和|及|与)\s*' + action + r')*)\s*' + operand
     pattern = re.compile((r'(?P<prefix>.*?)' if whole else '') + operation, re.IGNORECASE)
     applicable = r'读取|读|使用|用|' + (r'加载|载入|导入' if input_only else r'计算|统计|分析')
     bare = re.compile((_REQUEST if whole else '') + r'(?:不要|不得|禁止|别|不)\s*' + operand, re.IGNORECASE)
+    groups = {'读取':'read','读':'read','使用':'use','用':'use',
+              '加载':'load','载入':'load','导入':'load','计算':'calculate','统计':'calculate','分析':'analyze'}
+    blocked = set()
     for part in _DIRECTIVE_CLAUSES.finditer(original):
         clause = part[0].strip()
+        correction = bool(re.match(r'更正\s*[:：]', clause) and affirmative_directive(clause))
         # Unknown explicit filename qualifiers are lexical identities too; a
         # connector inside one cannot turn its prefix into a generic source.
         protected=r'(?:'+operand+'|'+_ATTACHMENT_PREFIX+r'\s*的\s*'+_FILE_TOKEN+')'
@@ -2207,7 +2211,7 @@ def _source_operation_forbidden(original, operand, *, input_only, whole=False):
         for start,end in segments:
             current=clause[start:end]
             if (bare.fullmatch(current) if whole else bare.search(current)):
-                return True
+                blocked.update(groups.values())
             if whole:
                 match = pattern.fullmatch(current)
                 matches = [match] if match else []
@@ -2215,9 +2219,15 @@ def _source_operation_forbidden(original, operand, *, input_only, whole=False):
                 matches = pattern.finditer(current)
             for match in matches:
                 prefix = match['prefix'] if whole else clause[:start+match.start()]
-                if re.search(applicable, match['actions']) and not affirmative_operation(prefix, match['actions']):
-                    return True
-    return False
+                actions = {groups[m[0]] for m in re.finditer(applicable, match['actions'])}
+                if not affirmative_operation(prefix, match['actions']):
+                    blocked.update(actions)
+                elif correction:
+                    # Only a complete explicit correction of this same literal
+                    # operand and operation supersedes its prior prohibition.
+                    # Other sources/actions and the immutable quotes stay intact.
+                    blocked.difference_update(actions)
+    return bool(blocked)
 
 
 def _upload_set_operation_forbidden(original, uploads, *, input_only=False):
@@ -2354,15 +2364,10 @@ def upload_input_requested(root, name, action, target=None, *, require_positive=
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action in {'load_data','read_file'}:
-        from data_agent.agent.request_language import affirmative_operation
-        input_action = r'(?:读取|加载|载入|导入)'
         input_operand = (r'(?:' + _attachment_operand(_source_operand(filename),implicit=True)
                          + r'|(?:任何|所有|全部)?\s*(?:附件|文件)'+_UNNAMED_ATTACHMENT_END+r'|'
                          + _source_operand(target or name) + r'|(?:文件|附件)\s*' + _source_operand(filename) + ')')
-        denied = re.compile(input_action + r'(?:\s*(?:或|和|及|与)\s*' + input_action + r')*\s*' + input_operand)
-        if any(not affirmative_operation(clause[0][:action.start()], action[0])
-               for clause in _DIRECTIVE_CLAUSES.finditer(original)
-               for action in denied.finditer(clause[0])):
+        if _source_operation_forbidden(original, input_operand, input_only=True):
             return False
         if not require_positive:
             bound=_positional_alias_binding(original,uploads)

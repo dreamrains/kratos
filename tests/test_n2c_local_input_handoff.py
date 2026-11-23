@@ -15,10 +15,13 @@ from tests.test_trusted_publication_semantics import engine  # noqa: F401
 @pytest.mark.parametrize('fault',['current','ascii','named_file','wrong_alias','multiple','duplicate_filename',
                                 'wrong_file','occupied_alias','deny_source','deny_alias','deny_load','deny_statistics',
                                 'only_deny_statistics','generic_standby','longer_alias','quoted_longer_alias','possessive',
-                                'standby','negative'])
+                                'standby','negative','corrected_read','corrected_then_denied'])
 def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohibitions(fault):
     from data_agent.agent.request_requirements import upload_input_requested,original_analysis_clauses
     original='分析上传文件，将其命名为原始金额；计算amount均值。'
+    if fault in {'corrected_read','corrected_then_denied'}:
+        original='不要读取amount.csv。更正：读取amount.csv。'+original
+    if fault=='corrected_then_denied':original+='不要读取amount.csv。'
     uploads={'amount':{'filename':'amount.csv'}};target='原始金额'
     if fault=='ascii':original=original.replace('原始金额','original_amount');target='original_amount'
     if fault=='named_file':original=original.replace('上传文件','amount.csv')
@@ -39,18 +42,22 @@ def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohi
     if fault=='standby':original=original.replace('分析上传文件','上传文件仅供备用')
     if fault=='negative':original='不要'+original
     root={'original_text':original,'request_upload_sources':uploads}
-    current=fault in {'current','ascii','named_file','longer_alias','quoted_longer_alias'}
+    current=fault in {'current','ascii','named_file','longer_alias','quoted_longer_alias','corrected_read'}
     assert upload_input_requested(root,'amount','load_data',target) is (current or fault in {'deny_statistics','only_deny_statistics'})
     assert bool(original_analysis_clauses(root,target)) is (current or fault=='deny_load')
 
 
 @pytest.mark.parametrize('fault',['current','wrong_alias','multiple','deny_alias','deny_statistics','only_deny_statistics',
-                                'generic_standby','longer_alias','quoted_longer_alias','possessive'])
+                                'generic_standby','longer_alias','quoted_longer_alias','possessive',
+                                'corrected_read','corrected_then_denied'])
 def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(engine,fault):
     from data_agent.agent.context import use_agent_context
     main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
     app,manager=_app(main,review);sid='alias_'+fault
     original='分析上传文件，将其命名为原始金额；计算amount均值。'
+    if fault in {'corrected_read','corrected_then_denied'}:
+        original='不要读取amount.csv。更正：读取amount.csv。'+original
+    if fault=='corrected_then_denied':original+='不要读取amount.csv。'
     if fault=='deny_alias':original+='不要读取原始金额。'
     if fault=='deny_statistics':original+='不要统计原始金额。'
     if fault=='only_deny_statistics':original=original.replace('计算amount均值。','不要统计原始金额。')
@@ -72,7 +79,7 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':original}))
     loop=manager.get(sid)
     loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
-    if fault in {'current','deny_statistics','only_deny_statistics','longer_alias','quoted_longer_alias'}:
+    if fault in {'current','deny_statistics','only_deny_statistics','longer_alias','quoted_longer_alias','corrected_read'}:
         assert len(loads)==1,events
         assert loads[0]['arguments']=={'source':'upload:'+tickets[0]['upload_id'],'name':target}
         assert loads[0]['operation_binding']['input_file']['sha256']==tickets[0]['sha256']

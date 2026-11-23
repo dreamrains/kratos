@@ -1467,6 +1467,63 @@ def test_open_source_quote_cannot_strip_its_complete_prohibition(engine,original
     assert not root.get('local_analysis_sources') and not root.get('business_request')
 
 
+@pytest.mark.parametrize('edit,allowed', [
+    ('更正：读取 orders。', True),
+    ('读取 orders。', False),
+    ('更正：读取 backup。', False),
+    ('更正：分析 orders。', False),
+    ('更正：读取 orders。不要读取 orders。', False),
+])
+def test_explicit_source_correction_only_replaces_its_own_operation(engine, edit, allowed):
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data, read_original_frame
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
+    from data_agent.agent.publication.contracts import ContractError
+    loop, _ = engine
+    persist_original_data(loop, 'backup', pd.DataFrame({'amount':[999]}))
+    original = '不要读取 orders。' + edit + '计算 orders 的真实记录数。不要读取 backup。'
+    root = {'original_text':original, 'request_upload_sources':{}}
+    proposal = {'datasets':['orders'], 'obligations':[{
+        'dataset':'orders', 'source_text':'计算 orders 的真实记录数。'}]}
+    if allowed:
+        sources, _, _ = bind_proposed_analysis_obligations(loop, root, proposal)
+        assert set(sources) == {'orders'}
+    else:
+        with pytest.raises(ContractError) as rejected:
+            bind_proposed_analysis_obligations(loop, root, proposal)
+        assert rejected.value.code == 'business_obligation_origin'
+    with pytest.raises(ContractError) as rejected:
+        bind_proposed_analysis_obligations(loop, root, {'datasets':['backup'], 'obligations':[{
+            'dataset':'backup', 'source_text':'读取 backup'}]})
+    assert rejected.value.code == 'business_obligation_origin'
+    assert root['original_text'] == original and not loop.context.analysis_state.tool_receipts
+    assert read_original_frame(loop, 'backup').amount.tolist() == [999]
+
+
+@pytest.mark.parametrize('route', ['sync', 'stream'])
+def test_explicit_source_correction_keeps_same_original_through_publish_and_cold_read(engine, route):
+    from contextvars import Context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import AppClient
+    loop, _ = engine
+    original = '不要读取 orders。更正：读取 orders。计算 orders 的真实记录数。不要读取 backup。'
+    author = AppClient(loop, 'describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
+    loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop, original=original)
+    result = loop.run_turn_structured(original) if route == 'sync' else list(loop.stream_turn(original))
+    state = load_analysis_state(loop.session_id)
+    assert len(author.native.authorization_requests) == len(author.native.audit_requests) == 1, result
+    receipt, = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert receipt['method_parameters']['name'] == 'orders'
+    ref, = state.accepted_answers
+    answer = Context().run(read_answer, loop.session_id, ref)
+    req, = answer['source_snapshot']['requirements']
+    assert req['source_request'] == original
+    assert any(c['value'] == 12 for c in answer['source_snapshot']['claims'])
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+
+
 @pytest.mark.parametrize('registered,closed',[ (False,False),(True,False),(False,True) ])
 def test_source_binding_correction_grows_only_before_business_and_once_permission(engine,registered,closed):
     import pandas as pd
