@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """App publication of funnels, cohorts, segmentation, and ranked results."""
 
 import json
@@ -116,9 +117,12 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="funnel_analysis")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
-    assert receipt["arguments"]==dict(name="experiment",**args) and receipt["plan_sha256"]
+    assert receipt["arguments"]==dict(name="experiment",**args)
     assert any(origin.get("file_sha256")==ticket["sha256"] for origin in receipt["data_identities"]["experiment"].get("source_origins",[]))
     assert all(c["basis_refs"][0]["receipt_id"]==receipt["id"] and c["basis_refs"][0]["data_identities"]==receipt["data_identities"] for c in claims)
     assert values["steps"][0]["step"]=="A" and values["steps"][1]["step"]=="B"
@@ -224,9 +228,12 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="cohort_analysis")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
-    assert receipt["arguments"]==args and receipt["plan_sha256"]
+    assert receipt["arguments"]==args
     assert any(origin.get("file_sha256")==ticket["sha256"] for origin in receipt["data_identities"]["experiment"].get("source_origins",[]))
     assert all(c["basis_refs"][0]["receipt_id"]==receipt["id"] and c["basis_refs"][0]["data_identities"]==receipt["data_identities"] for c in claims)
     assert matrix_claim["target"]["business_product"]["parameters"]==dict(params,cohort_output="cohorts")
@@ -342,9 +349,12 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="segmentation_analysis")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
-    assert receipt["arguments"]==args and receipt["plan_sha256"]
+    assert receipt["arguments"]==args
     assert any(origin.get("file_sha256")==ticket["sha256"] for origin in receipt["data_identities"]["experiment"].get("source_origins",[]))
     assert all(c["basis_refs"][0]["receipt_id"]==receipt["id"] and c["basis_refs"][0]["data_identities"]==receipt["data_identities"] for c in claims)
     assert cluster_claim["target"]["business_product"]["parameters"]==dict(params,segmentation_output="clusters")
@@ -446,7 +456,10 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     writes=[r for r in top_receipts if r["arguments"].get("save_as")]
     reads=[r for r in top_receipts if not r["arguments"].get("save_as")]
     assert len(writes)==(1 if case in {"save","operation_only"} else 0) and len(reads)==(0 if case=="operation_only" else 1)
-    assert all(r["plan_sha256"] and r["step_id"] and any(origin.get("file_sha256")==ticket["sha256"] for origin in r["data_identities"]["experiment"].get("source_origins",[])) for r in top_receipts)
+    top_dispatches = {r['id']: verified_dispatch_original(loop, r)[0] for r in top_receipts}
+    assert all(d['execution_authorization_ref'] for d in top_dispatches.values())
+    assert all(all(k not in r for k in ('plan_id','plan_sha256','step_id','task_id')) for r in top_receipts)
+    assert all(any(origin.get("file_sha256")==ticket["sha256"] for origin in r["data_identities"]["experiment"].get("source_origins",[])) for r in top_receipts)
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]=="answered",answer
     req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
@@ -491,7 +504,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
                 assert actual_product["scope"]["dataset"]==claim["scope"]["dataset"]=="experiment" and actual_product["target"]["business_product"]["metrics"]==selected
                 assert {k:v for k,v in actual_owner["arguments"].items() if k!="save_as"}=={k:v for k,v in args.items() if k!="save_as"}
                 assert actual_owner["data_identities"]["experiment"]==req["business_context"]["source_data_identities"]["experiment"]
-                assert actual_owner["plan_sha256"] and actual_owner["step_id"]
+                assert top_dispatches[actual_owner["id"]]["input_data_identities"]["experiment"]==actual_owner["input_data_identities"]["experiment"]
                 assert any(d["id"] in actual_owner["required_delivery_ids"] and d["requirement_id"]==req["id"] and d["scope"].get("parameters",{}).get("topn_output")==output for d in actual_owner["execution_deliveries"])
                 if actual_owner["arguments"].get("save_as"):assert actual_owner["id"]==writes[0]["id"] and actual_owner["arguments"]["save_as"]=="ranked"
                 else:assert actual_owner["id"]==reads[0]["id"]
@@ -597,7 +610,10 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="top_n")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
     published_claim_owners=[{"claim_id":c["id"],"path":c["basis_refs"][0]["result_path"],"receipt_id":c["basis_refs"][0]["receipt_id"]} for c in claims]
     _s3_distribution_id_save("normal_topn_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,top_receipts=top_receipts,published_claim_owners=published_claim_owners,owner_product_observations=owner_product_observations,execution_calls=execution_calls,execution_threads=execution_threads,request_threads=request_threads,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))

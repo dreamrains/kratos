@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """Publication of time windows, forecasts, and exact period comparisons."""
 
 import pytest
@@ -59,7 +60,10 @@ def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refre
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="analyze_time_series")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
 
 @pytest.mark.parametrize("case",["hourly","single","missing","duplicates","short","irregular"])
@@ -109,7 +113,10 @@ def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refres
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="forecast")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
 
 @pytest.mark.parametrize("case",["regular","missing","nonfinite","unknown","zero","invalid_date","new_group","ratio","ratio_missing"])
@@ -160,4 +167,7 @@ def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_e
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="compare_periods")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]

@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import verified_dispatch_original
 """Publication of statistical effects, distributions, and inference limits through the app."""
 
 import json
@@ -48,7 +49,10 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engi
     assert [name for name in script.calls if name!="tool_search"]==["start_analysis",'causal_analysis']
     assert any(m.get('answer_ref')==saved['answer_ref'] for m in refreshed['messages'])
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='causal_analysis')
-    assert receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
 
 @pytest.mark.parametrize("case",["auto","ttest","mannwhitneyu","chi2","paired","one_pair","degenerate"])
@@ -101,7 +105,10 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
         assert effect["value"]==(1 if status=="partial" else 3)
     assert [name for name in script.calls if name!="tool_search"]==["start_analysis","ab_test"]
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="ab_test")
-    assert receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert exported["status"]=="exported"
@@ -188,7 +195,10 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="distribution_analysis")
-    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['execution_authorization_ref']
+    assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
     assert html_export["status"]=="exported" and html_export["format"]=="html"
     html_file=cfg.sessions_resolved.parent/html_export["artifact_path"]

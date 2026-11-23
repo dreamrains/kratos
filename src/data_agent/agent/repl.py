@@ -326,8 +326,14 @@ def _check_esc_key() -> bool:
     return False
 
 
-def _print_resumed_conversation(messages: list[dict]) -> None:
+def _print_resumed_conversation(messages: list[dict], session_id: str) -> None:
     """恢复会话后展示完整对话历史内容，不截断。"""
+    from data_agent.session.public_messages import public_messages
+    try:
+        messages = public_messages(messages, session_id)
+    except (ValueError, KeyError, TypeError):
+        console.print('[red]正式答复的正文或身份暂不可核，未展示该会话。[/red]')
+        return
     if not messages:
         return
 
@@ -451,7 +457,7 @@ def run_repl() -> None:
                     loop._restore_workspace()
                     obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
                     console.print(f"[green]已恢复会话: {session_id} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
-                    _print_resumed_conversation(data["messages"])
+                    _print_resumed_conversation(data["messages"], data['session_id'])
                     first_input = None  # 已处理，不作为首次输入
                 else:
                     console.print(f"[red]无法加载会话: {session_id}，创建新会话[/red]")
@@ -654,7 +660,7 @@ def run_repl() -> None:
             loop._restore_workspace()
             obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
             console.print(f"[green]Session resumed: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
-            _print_resumed_conversation(data["messages"])
+            _print_resumed_conversation(data["messages"], data['session_id'])
             return None
 
         sessions = list_sessions()
@@ -709,7 +715,7 @@ def run_repl() -> None:
         loop._restore_workspace()
         obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
         console.print(f"[green]Session resumed: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
-        _print_resumed_conversation(data["messages"])
+        _print_resumed_conversation(data["messages"], data['session_id'])
         return None
 
     def cmd_history(args: str):

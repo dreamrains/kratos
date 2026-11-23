@@ -73,47 +73,10 @@ def _normalize_active_scope(value: Any) -> dict[str, Any]:
     return scope
 
 
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return " ".join(value.split())
-    if isinstance(value, (int, float, bool)):
-        return str(value)
-    return ""
-
-
-
-
-def _text_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    result: list[str] = []
-    for item in value:
-        if isinstance(item, dict):
-            text = _text(item.get("file_id") or item.get("id") or item.get("filename") or item.get("name"))
-        else:
-            text = _text(item)
-        if text:
-            result.append(text)
-    return result
-
-
 def _dict_list_or_empty(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         return []
     return [dict(item) for item in value]
-
-
-def _dedupe(values: list[str]) -> list[str]:
-    seen = set()
-    result = []
-    for value in values:
-        if value in seen:
-            continue
-        seen.add(value)
-        result.append(value)
-    return result
 
 
 def _state_path(session_id: str) -> Path:

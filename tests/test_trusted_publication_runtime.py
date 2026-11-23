@@ -902,6 +902,31 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     wrong_body = dict(message,content=body+' foreign body')
     wrong_id = dict(message,answer_id='foreign-answer')
     wrong_body_sha = dict(message,answer_sha256='sha256:'+'0'*64)
+    # Canonical prose is checked against the precise saved AA reference even
+    # without charts. The normal projection still loads no full AA files.
+    for invalid in (wrong_body, wrong_id, wrong_body_sha):
+        for with_charts in (False, True):
+            with pytest.raises(ValueError, match='Accepted answer body or identity mismatch'):
+                Context().run(public_messages, [invalid], sid, include_accepted_artifacts=with_charts)
+        with pytest.raises(ValueError, match='Accepted answer body or identity mismatch'):
+            Context().run(assistant_replies, [invalid], sid)
+        # Both cold HTTP display and exact-reply export consume that same
+        # canonical projection; neither may expose the altered prose.
+        import data_agent.session.history as history_owner
+        import data_agent.web.blueprints.sessions as session_api
+        invalid_saved = deepcopy(saved)
+        invalid_saved['messages'][-1] = invalid
+        def altered_history(owner_sid):
+            return deepcopy(invalid_saved) if owner_sid == sid else load_session(owner_sid)
+        with monkeypatch.context() as local:
+            local.setattr(history_owner, 'load_session', altered_history)
+            local.setattr(session_api, 'load_session', altered_history)
+            with app.test_client() as http:
+                refused = http.get('/api/sessions/' + sid)
+                assert refused.status_code == 409 and 'messages' not in refused.get_json()
+            refused_export = Context().run(export_assistant_reply, sid, reply_id=message['reply_id'])
+            assert refused_export['error_type'] == 'unbound_reply' and 'artifact_path' not in refused_export
+    assert 'accepted_artifacts' not in public_messages([injected], sid)[0]
     assert Context().run(accepted_chart_artifacts,wrong_body,sid)==[]
     assert Context().run(accepted_chart_artifacts,wrong_id,sid)==[]
     assert Context().run(accepted_chart_artifacts,wrong_body_sha,sid)==[]

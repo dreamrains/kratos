@@ -107,10 +107,24 @@ def _expanded_public_history(messages: list[dict], session_id: str, *, strict=Fa
     return expanded
 
 
+def _validate_reply_reference(message: dict) -> None:
+    """Match canonical prose to its saved AA identity without loading all AAs."""
+    from data_agent.agent.publication.contracts import digest
+    reference = message.get('answer_ref')
+    body = message.get('content')
+    if (not isinstance(reference, dict) or not isinstance(body, str)
+            or not isinstance(reference.get('answer_id'), str) or not reference['answer_id']
+            or digest(body) != reference.get('content_sha256')
+            or message.get('answer_id', reference['answer_id']) != reference['answer_id']
+            or message.get('answer_sha256', reference['content_sha256']) != reference['content_sha256']):
+        raise ValueError('Accepted answer body or identity mismatch')
+
+
 def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
     """Verify the canonical reply and its exact persisted accepted answer."""
     from data_agent.agent.publication.accepted_answers import read_answer
 
+    _validate_reply_reference(message)
     if answer is None:
         answer = read_answer(session_id, message['answer_ref'])
     if (answer["body"] != message.get("content")
@@ -176,10 +190,13 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
     accepted_replies = set()
     for index, message in enumerate(messages):
         item = dict(message)
-        if include_accepted_artifacts:
-            item.pop("accepted_artifacts", None)
+        item.pop("accepted_artifacts", None)
         if item.get("publication_rejected") is True or item.get("execution_internal") is True:
             continue
+        if item.get('role') == 'assistant' and item.get('answer_ref'):
+            _validate_reply_reference(item)
+            item['answer_id'] = item['answer_ref']['answer_id']
+            item['answer_sha256'] = item['answer_ref']['content_sha256']
         item.pop("execution_error", None)
         if item.get('role') == 'tool' and item.get('tool_issue'):
             item['content'] = item.get('public_summary') or '本次工具调用未完成；相关未完成项不代表有效结论。'

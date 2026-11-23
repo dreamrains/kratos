@@ -508,7 +508,11 @@ def export_assistant_reply(session_id: str, content: str = "", format: str = "ma
     if format not in {"html", "md", "markdown"} or (not reply_id and (not isinstance(content, str) or not content.strip())):
         return {"error": "Expected a non-empty persisted reply and html/markdown format"}
     data = load_session(session_id) or {}
-    matches = [reply for reply in assistant_replies(data.get("messages", []), session_id)
+    try:
+        replies = assistant_replies(data.get("messages", []), session_id)
+    except (ValueError, KeyError, TypeError):
+        return {"error": "Accepted answer source cannot be verified", "error_type": "unbound_reply"}
+    matches = [reply for reply in replies
                if (reply["reply_id"] == reply_id if reply_id else (reply["content"] == content or (not reply.get("answer_ref") and reply["content"] == content.strip())))]
     if not matches:
         return {"error": "Reply is not persisted in this session", "error_type": "unbound_reply"}

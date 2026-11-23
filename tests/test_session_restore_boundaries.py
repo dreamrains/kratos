@@ -82,3 +82,33 @@ def test_cli_resume_replaces_the_loop_context_and_never_changes_the_old_owner(en
     assert not resumed.context.analysis_state.tool_receipts
     with use_agent_context(first.context):assert current_session_id()==first.session_id
     with use_agent_context(resumed.context):assert current_session_id()==loop.session_id
+
+
+def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identity(engine, monkeypatch):
+    from io import StringIO
+    from rich.console import Console
+    import data_agent.agent.repl as repl
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import AppClient, declare_review_original
+    loop, _ = engine
+    question = '报告 orders 的真实记录数。'
+    author = AppClient(loop, 'describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
+    loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop, original=question)
+    loop.run_turn_structured(question)
+    saved = load_session(loop.session_id)
+    message = next(m for m in saved['messages'] if m.get('answer_ref'))
+    answer = read_answer(loop.session_id, message['answer_ref'])
+    output = StringIO()
+    monkeypatch.setattr(repl, 'console', Console(file=output, width=240, force_terminal=False))
+    repl._print_resumed_conversation(saved['messages'], loop.session_id)
+    assert '12' in output.getvalue() and '暂不可核' not in output.getvalue()
+    for patch in ({'content':'foreign value 999'}, {'answer_id':'foreign-answer'}, {'answer_sha256':'sha256:'+'0'*64}):
+        output.seek(0);output.truncate(0)
+        invalid = deepcopy(saved['messages'])
+        invalid[next(i for i,m in enumerate(invalid) if m.get('answer_ref'))].update(patch)
+        repl._print_resumed_conversation(invalid, loop.session_id)
+        assert '暂不可核' in output.getvalue() and 'foreign value 999' not in output.getvalue()
+    assert load_session(loop.session_id) == saved
+    assert read_answer(loop.session_id, message['answer_ref']) == answer

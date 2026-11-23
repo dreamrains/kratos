@@ -29,7 +29,7 @@ from data_agent.agent.publication.turns import dispatch_guard_identity as _frame
 
 from data_agent.tools.registry import registry
 from data_agent.utils.logging import get_logger
-from data_agent.agent.compact import CompactState, persist_large_output, micro_compact, estimate_tokens
+from data_agent.agent.compact import CompactState, persist_large_output, micro_compact
 
 from data_agent.tools._utils import persist_detail
 
@@ -225,10 +225,6 @@ def set_interaction_mode(mode: str):
 
 def get_interaction_mode() -> str:
     return _interaction_mode
-
-
-def _estimate_tokens(messages: list[dict]) -> int:
-    return estimate_tokens(messages)
 
 
 def _microcompact(session_id: str, messages: list[dict], *, provided=()) -> None:

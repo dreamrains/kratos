@@ -1,5 +1,4 @@
 from __future__ import annotations
-from typing import Any
 from data_agent.session.history import CanonicalHistorySnapshot
 
 import hashlib
@@ -79,22 +78,6 @@ def _normalize_declared_delivery(delivery):
 
 
 
-
-
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return " ".join(value.split())
-    if isinstance(value, (int, float, bool)):
-        return str(value)
-    return ""
-
-
-def _text_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [_text(item) for item in value if _text(item)]
 
 
 

@@ -78,7 +78,10 @@ def get_session(session_id: str):
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     data["run_state"] = runs.snapshot(session_id) if runs is not None else {}
     from data_agent.session.public_messages import public_messages
-    data["messages"] = public_messages(data.get("messages", []), session_id, include_accepted_artifacts=True)
+    try:
+        data["messages"] = public_messages(data.get("messages", []), session_id, include_accepted_artifacts=True)
+    except (ValueError, KeyError, TypeError):
+        return jsonify({"error": "正式答复的正文或身份暂不可核，未展示该会话。"}), 409
 
     return jsonify(data)
 
