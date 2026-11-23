@@ -168,19 +168,39 @@ def test_source_change_hides_dependent_guidance_without_rewriting_the_accepted_o
     assert read_answer(loop.session_id,ref)==answer and path.read_bytes()==raw
 
 
-def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_guidance(engine):
+@pytest.mark.parametrize('mixed', [False, True])
+def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_guidance(engine, mixed):
     from tests.support.publication_runtime import native_http_turn
+    from tests.test_n2_multiturn_context import fixed_client
     loop,_=engine
     original='如何评估一个新渠道是否带来净收益提升？请给步骤、所需字段、粒度、窗口、方法前提与限制；我尚未给数据，请先交付方案。'
+    if mixed:
+        from tests.test_native_business_contracts import seed
+        seed(loop)
+        original += '另外，请实际计算当前orders表的记录数，不用该记录数推断渠道收益。'
     explanation='先约定净收益口径并核收入、退款、成本和税费，再对齐渠道进入前后的可比窗口，检查缺失与订单去重；描述差异只能用于定位，不能直接解释为渠道带来的因果收益。'
     guidance='下一步准备按订单和日期粒度的渠道、收入、退款、获客成本与税费，并保留渠道上线时间、可比对照组及重复历史窗口；先分组对账，再检验上线前走势。具备可信对照且前提成立时才考虑差中差；有随机分配时优先评估随机试验。当前待补数，尚未运行，不保证收益。'
-    author=_NativeProductModel(explanation,None,None,None,[],review_original=original,
+    author=_NativeProductModel(explanation,'orders' if mixed else None,
+        'describe_dataset' if mixed else None, {'name':'orders','record_count':True,'sum_columns':[]} if mixed else None,
+        [],review_original=original,
         terminal_content=[{'purpose':'knowledge','text':explanation},{'purpose':'conditional_action','text':guidance}],
-        expected_result_available=True,authorization_permissions='none')
-    result=native_http_turn(author,loop.session_id+'_consultation',original)
+        product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}] if mixed else [],
+        expected_result_available=True,authorization_permissions=('describe_dataset',) if mixed else 'none')
+    sdk=[]
+    result=native_http_turn(fixed_client(author,sdk),loop.session_id if mixed else loop.session_id+'_consultation',original)
     answer=result['answer'];active=result['loop']
     assert answer and explanation in answer['body'] and guidance in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert not author.calls and not author.authorization_requests and len(author.audit_requests)==1
-    assert not active.context.analysis_state.tool_receipts
+    assert len(author.authorization_requests)==int(mixed) and len(author.audit_requests)==1
+    assert [call['purpose'] for call in sdk].count('execution_authorization')==int(mixed)
+    assert [call['purpose'] for call in sdk].count('publication_review')==1
+    assert not any(name in author.calls for name in ('start_analysis','propose_hypotheses','ask_user_question'))
+    assert [receipt['tool_name'] for receipt in active.context.analysis_state.tool_receipts]==(['describe_dataset'] if mixed else [])
+    if mixed:
+        from tests.support.publication_runtime import published_refs
+        rows=[claim for claim in answer['source_snapshot']['claims'] if claim['id'] in published_refs(answer,'claim')]
+        assert len(rows)==1 and rows[0]['value']==12 and rows[0]['target']['statistic']=='rows'
+    else:
+        assert not author.calls and not answer['source_snapshot']['data_identities']
+        assert [call['purpose'] for call in sdk]==['main','publication_review']
     _same_original(active,answer,[guidance])

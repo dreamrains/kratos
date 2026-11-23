@@ -318,7 +318,7 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         answer=read_answer(sid,saved['answer_ref'])
         assert text in answer['body'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert answer['source_snapshot']['claims']==[] and answer['artifact_refs']==[]
-        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
+        assert not reviewer.authorization_requests and len(reviewer.audit_requests)==1
         context=requests[0]['rule_context']
         assert context['prompt'] in main.actual_system
         assert answer['review_context']['rule_context']==context
