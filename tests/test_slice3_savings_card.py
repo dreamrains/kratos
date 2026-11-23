@@ -128,24 +128,62 @@ def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_int
 def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload(engine,tmp_path,route,change):
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.confirmation.models import UserConfirmationRequired
-    from data_agent.tools.interaction import ask_user_question
-    loop,_=engine;cards,payments=_f1_frames();persist_original_data(loop,'f1_cards',cards);persist_original_data(loop,'f1_payments',payments)
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import kernel_request_frame, native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    import hashlib
+    loop,cfg=engine;cards,payments=_f1_frames();persist_original_data(loop,'f1_cards',cards);persist_original_data(loop,'f1_payments',payments)
     specs=_f1_specs()
     for item in specs:item['scope']['parameters'].pop('filters',None)
-    request(loop,'复购分母尚未定义，30天窗口为9月1日至30日；请选择全部购卡用户或窗口付费用户。',specs)
+    original=request(loop,'复购分母尚未定义，30天窗口为9月1日至30日；请选择全部购卡用户或窗口付费用户。',specs)
+    # This component explicitly tests a retained business decision. Establish
+    # that owner through its real producer, not a fixture-assigned task ID.
+    registered,business=native_tool_receipt(loop,route,'start_analysis',{'datasets':['f1_cards','f1_payments']})
+    assert registered and business['business_requirement_id']==original['id'],business
     payload={'question':'复购分母采用全部购卡用户还是窗口付费用户？','confirmation_type':'metric_scope','blocking_reason':'两种真实分母分别为3与4，会改变结果。','options':[{'label':'全部购卡用户','value':'buyers'},{'label':'窗口付费用户','value':'payers'}]}
     def invoke():
-        if route=='automatic':return confirmation_runtime.suspend_required_question(loop, payload,source='native_input_fields',operation='metric_scope')
-        try:ask_user_question(**payload) if route=='direct' else registry.execute('ask_user_question',payload)
-        except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
+        if route=='automatic':
+            # The host input-field producer consumes the same current C14;
+            # it is not a bare model-tool call or a locally granted scope.
+            kernel_request_frame(loop,['ask_user_question'],proposed=[ToolCall('f1_question','ask_user_question',payload)])
+            return confirmation_runtime.suspend_required_question(loop,payload,source='native_input_fields',operation='metric_scope')
+        try:native_tool_receipt(loop,route,'ask_user_question',payload)
+        except UserConfirmationRequired as signal:
+            return confirmation_runtime.suspend_confirmation(loop,signal,turn_id=loop._publication_turn_id,
+                                                            frame=loop._active_request_frame)
         raise AssertionError('actual question signal missing')
     first=invoke();assert isinstance(first,SuspendedForConfirmation);service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(loop.session_id)
     resolved=service.respond(loop.session_id,active.confirmation_id,'buyers',active.version,'f1_denominator_once');before=resolved.to_dict()
     assert resolved.resolution_params['host_binding']['status']=='host_bound'
+    assert confirmation_runtime.confirmation_binding_is_current(resolved,context=loop.context,scope=loop.context.workspace_scope)
     if change=='unrelated':persist_original_data(loop,'unrelated',pd.DataFrame({'id':[999]}))
-    elif change=='related':persist_original_data(loop,'f1_payments',payments.iloc[:-1].copy())
+    elif change=='related':
+        source=tmp_path/'f1_payments_v2.csv';payments.iloc[:-1].to_csv(source,index=False)
+        raw=source.read_bytes()
+        native_operation_request(loop,
+            '载入 f1_payments_v2.csv 为 f1_payments_v2，仅在原复购业务中用它替换 f1_payments；'
+            '继续原9月1日至30日的30天复购问题，分母选择需按新来源重核，不改变目标和窗口。',
+            ['load_data','replace_current_analysis_source','continue_analysis','ask_user_question'])
+        author=authorize_existing_request(loop,
+            permitted=('load_data','replace_current_analysis_source','continue_analysis','ask_user_question'),
+            files=[{'path':str(source.resolve()),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+        loaded,load_result=native_tool_receipt(loop,route,'load_data',{'source':str(source),'name':'f1_payments_v2'})
+        assert loaded and 'error' not in load_result,load_result
+        replaced,replacement=native_tool_receipt(loop,route,'replace_current_analysis_source',
+            {'data':'f1_payments','replacement':'f1_payments_v2'})
+        assert replaced and replacement['status']=='source_replaced',replacement
+        continued,continuation=native_tool_receipt(loop,route,'continue_analysis',{'task_id':original['id']})
+        assert continued and continuation['business_requirement_id']==original['id'],continuation
+        owner=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==original['id'])
+        assert loop.context.analysis_state.active_business_requirement_id==original['id']
+        assert owner['source_message_ref']==original['source_message_ref']
+        assert set(owner['source_data_identities'])=={'f1_cards','f1_payments_v2'}
+        assert owner['source_data_identities']['f1_cards']==before['resolution_params']['host_binding']['objects']['f1_cards']
+        assert owner['source_data_identities']['f1_payments_v2']!=before['resolution_params']['host_binding']['objects']['f1_payments']
+        assert not confirmation_runtime.confirmation_binding_is_current(resolved,context=loop.context,scope=loop.context.workspace_scope)
+        assert source.read_bytes()==raw and len(author.requests)==1
     elif change in {'renewal','window7'}:request(loop,'改为到期续购，新分母尚未定义。' if change=='renewal' else '改为7天窗口，复购分母仍待选择。',_f1_specs('renewal' if change=='renewal' else 'buyers',7 if change=='window7' else 30))
-    loop._publication_turn_id='f1_next_request';result=invoke()
+    result=invoke()
     records=service._store(loop.session_id).load_records()
     (tmp_path/'f1-reuse.json').write_text(json.dumps({'route':route,'change':change,'original':before,'records':{k:r.to_dict() for k,r in records.items()},'result':vars(result) if hasattr(result,'__dict__') else result,'Provider':0},ensure_ascii=False,indent=2,default=str),encoding='utf-8')
     assert service.get(loop.session_id,active.confirmation_id).to_dict()==before
