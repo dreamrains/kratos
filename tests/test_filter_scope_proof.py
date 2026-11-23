@@ -72,19 +72,20 @@ def test_literal_grammar_uses_original_structured_parameter_precedence():
 
 
 def _storage_filter(engine, frame, condition=CONDITION):
-    """Producer/storage layer: real native query/derive/persistence, no model grant."""
-    from data_agent.tools.data_transform import transform_data
-    loop, cfg = engine
-    ws = loop.context.workspace
-    ws.add('original', frame)
-    ws.persist_dataset(loop.session_id, 'original')
-    ws.save_meta(loop.session_id)
-    arguments = {'name': 'original', 'operation': 'filter', 'condition': condition, 'save_as': 'actual_child'}
-    result = json.loads(transform_data(**arguments))
-    assert result.get('dataset') == 'actual_child', result
-    source = ws._publication_data_identity('original')
-    child = ws._publication_data_identity('actual_child')
-    return ws, arguments, source, child
+    """Actual producer/storage originals, without granting a forged window proof."""
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,cfg=engine
+    persist_original_data(loop,'original',frame)
+    native_operation_request(loop,'对 original 实际执行过滤并核结果；条件：'+condition,
+        ['transform_data','describe_dataset'])
+    arguments={'name':'original','operation':'filter','condition':condition,'save_as':'actual_child'}
+    receipt,result=native_tool_receipt(loop,'registry','transform_data',arguments)
+    assert receipt and result.get('dataset')=='actual_child',result
+    ws=loop.context.workspace
+    source=ws._publication_data_identity('original')
+    child=ws._publication_data_identity('actual_child')
+    return ws,arguments,source,child
 
 
 @pytest.mark.parametrize('fault', [None, 'duplicate_row', 'substituted_value', 'index', 'column_order', 'dtype'])
@@ -145,13 +146,14 @@ def test_other_date_semantics_keep_real_query_without_certifying_a_calendar_wind
 
 @pytest.mark.parametrize('empty', [False, True], ids=['observed_zero', 'empty_unknown'])
 def test_real_filter_and_describe_preserve_zero_versus_empty_unknown(engine, empty):
-    from data_agent.tools.data_understand import describe_dataset
     frame = _frame()
     frame['amount'] = 0
     condition = "day >= '2027-09-07' and day <= '2027-09-12'" if empty else CONDITION
     ws, args, source, child = _storage_filter(engine, frame, condition)
     assert ws._publication_filter_scope('original', 'actual_child', args, source, child) is not None
-    detail = json.loads(describe_dataset(name='actual_child', record_count=True, sum_columns=['amount']))
+    from tests.support.publication_runtime import native_tool_receipt
+    receipt,detail=native_tool_receipt(engine[0],'registry','describe_dataset',{'name':'actual_child','record_count':True,'sum_columns':['amount']})
+    assert receipt,detail
     amount, = [field for field in detail['field_statistics'] if field['name'] == 'amount']
     assert detail['shape']['rows'] == (0 if empty else 6)
     assert amount['stats']['mean'] == (None if empty else 0)

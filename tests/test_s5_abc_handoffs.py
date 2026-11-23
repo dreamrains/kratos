@@ -157,12 +157,13 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
 
 def _measured_candidate(loop, tmp_path):
     from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
-    from data_agent.tools.data_io import reload_data
-    # Use the real input producer to establish the source contract required
-    # by original independent-plan admission; do not fake metadata or permissions.
+    from tests.support.publication_inputs import load_original_input, read_original_frame
+    from tests.support.publication_runtime import native_operation_request
+    # Preserve the real source through the current input transaction.
     source = tmp_path / 'orders-original.csv'
-    loop.context.workspace.get('orders').to_csv(source, index=False)
-    loaded = json.loads(reload_data(str(source), 'orders'))
+    read_original_frame(loop, 'orders').to_csv(source, index=False)
+    load_receipt, loaded = load_original_input(loop, source, 'orders', action='reload_data')
+    assert load_receipt, loaded
     assert loaded.get('status') == 'loaded' and 'error' not in loaded
     from data_agent.llm.client import ToolCall
     candidates = [
@@ -170,8 +171,8 @@ def _measured_candidate(loop, tmp_path):
         {'statement': 'orders的amount合计为0。', 'claim_type': 'descriptive', 'target_metrics': ['amount']}]
     proposals = [ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
         ToolCall('candidates', 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})]
-    kernel_request_frame(loop, [p.name for p in proposals],
-        '基于orders记录两个竞争解释并报告amount合计，保持描述性边界。', proposed=proposals)
+    native_operation_request(loop, '基于orders记录两个竞争解释并报告amount合计及真实记录数，保持描述性边界。',
+        [p.name for p in proposals], proposed=proposals)
     _, described = native_tool_receipt(loop, 'automatic', 'describe_dataset', {
         'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     assert 'error' not in described, described

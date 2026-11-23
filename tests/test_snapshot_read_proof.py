@@ -15,12 +15,13 @@ from tests.support.publication_runtime import request
 
 
 def _source(engine):
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_inputs import load_original_input
     loop, cfg = engine
     path = cfg.workspace_resolved / 'inbox' / 'read-proof.csv'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b'amount,currency\n10,CNY\n20,CNY\n')
-    loaded = json.loads(load_data(str(path), 'proof_input'))
+    receipt, loaded = load_original_input(loop, path, 'proof_input')
+    assert receipt, loaded
     assert loaded.get('status') == 'loaded' and loaded['dataset'] == 'proof_input', loaded
     state = loop.context.analysis_state
     record = next(item for item in state.cleaning_logs if item['dataset'] == 'proof_input')

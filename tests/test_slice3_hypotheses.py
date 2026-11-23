@@ -341,10 +341,9 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,review_propo
 
 
 def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持当前描述谓词'):
-    from data_agent.tools.analysis_flow import record_evidence_record
+    from tests.support.publication_runtime import native_tool_receipt
     payload={'claim':phrase,'dataset':'sales','method':tool,'tool_calls':[tool],'result_summary':'Actual current original tool receipt','limitations':['No causal or external validation'],'confidence':'high','measurements':[{'metric':'amount','delta':delta}], 'competing_hypotheses':[{'hypothesis_id':hid,'relation':'refutes' if delta==0 else 'supports','metric':'amount','observed':'flat' if delta==0 else 'increased' if delta>0 else 'decreased'}]}
-    result=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary
-    parsed=json.loads(result);assert parsed.get('evidence_id'),parsed
+    _,parsed=native_tool_receipt(loop,route,'record_evidence_record',{'record_json':payload});assert parsed.get('evidence_id'),parsed
     from data_agent.agent.publication.source_archives import hydrate_refs
     return next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v['id']==parsed['evidence_id'])
 
@@ -521,11 +520,10 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
 
 
 def _h_scope_record(loop,route,dataset,claim,hids,rid,delta):
-    from data_agent.tools.analysis_flow import record_evidence_record
+    from tests.support.publication_runtime import native_tool_receipt
     from data_agent.agent.publication.source_archives import hydrate_refs
     payload={'claim':claim,'dataset':dataset,'method':'analyze_time_series','tool_calls':['analyze_time_series'],'tool_receipt_ids':[rid],'result_summary':'Real current original trend','limitations':['Descriptive only;no causal validation'],'confidence':'medium','measurements':[{'metric':'amount','delta':delta}],'competing_hypotheses':[{'hypothesis_id':hid,'relation':'supports','metric':'amount','observed':'increased'} for hid in hids]}
-    result=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary
-    parsed=json.loads(result)
+    _,parsed=native_tool_receipt(loop,route,'record_evidence_record',{'record_json':payload})
     return parsed,next((v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v.get('id')==parsed.get('evidence_id')),None)
 
 

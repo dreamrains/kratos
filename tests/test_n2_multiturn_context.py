@@ -1583,12 +1583,13 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     state = loop.context.analysis_state
     originals = {}
     if distinct_sources:
-        from data_agent.tools.data_io import load_data
+        from tests.support.publication_inputs import load_original_input
         for index in range(1, 6):
             dataset = f'orders_{index}'
             path = tmp_path / f'{dataset}.csv'
             path.write_text(f'amount\n{index * 10}\n', encoding='utf-8')
-            assert json.loads(load_data(str(path), dataset))['status'] == 'loaded'
+            receipt, loaded = load_original_input(loop, path, dataset)
+            assert receipt and loaded['status'] == 'loaded', loaded
     for index, name in enumerate('甲乙丙丁戊', 1):
         dataset = f'orders_{index}' if distinct_sources else 'orders'
         title = f'独立业务{name}方案' if distinct_sources else f'独立业务{name}'

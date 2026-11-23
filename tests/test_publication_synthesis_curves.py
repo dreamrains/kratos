@@ -1,5 +1,7 @@
 """Verified retention curve claims, original unit evidence, and bound chart rendering."""
 from data_agent.tools.registry import registry
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_tool_receipt
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
@@ -18,7 +20,7 @@ from tests.test_trusted_publication_semantics import engine, execute as _v2_exec
 def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
     import pandas as pd
     loop,cfg=engine
-    loop.context.workspace.add("three",pd.DataFrame({"x":[1,2,3],"value":[10,20,20]}))
+    persist_original_data(loop,"three",pd.DataFrame({"x":[1,2,3],"value":[10,20,20]}))
     _v2_request(loop,"观察当前三点",{'kind': 'series', 'scope': {'datasets': ['three']}})
     rid,result=_v2_execute(loop,"curve_fitting",{"name":"three","x_col":"x","y_col":"value"})
     assert result["fits"]==[] and result["reason_code"]=="insufficient_points" and result["effective_n"]==3
@@ -49,7 +51,8 @@ def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
 
     from pathlib import Path
     import os
-    evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    evidence=Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE',str(cfg.sessions_resolved.parent/'curve_evidence')))
+    evidence.mkdir(parents=True,exist_ok=True)
     (evidence/'curve_three_points_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,receipt=receipt,result=result,host=host.as_dict(),answer=answer,body=body,raw_sha256=hashlib.sha256(raw).hexdigest(),scope='original snapshot/publish component only; no added commit/read or HTTP'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
@@ -70,11 +73,11 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     monkeypatch.setattr(go.Figure,'to_image',no_png)
     loop,cfg,rid,result=_curve_actual(engine)
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
-    from data_agent.tools.analysis_flow import record_evidence_record
     from tests.test_evidence_receipts import _payload
     evidence=_payload(tool_calls=['curve_fitting'])
     evidence.update(id='ev_current_curve',dataset='渠道 A',claim='当前七个观测点的描述性拟合',result_summary='D7原值.2296，未来真实值未知',sample_size=7,time_scope='D1-D7')
-    recorded=json.loads(record_evidence_record(evidence))
+    note_receipt,recorded=native_tool_receipt(loop,"registry","record_evidence_record",{"record_json":evidence})
+    assert note_receipt,recorded
     assert recorded.get('evidence_id')=='ev_current_curve',recorded
     _v2_request(loop,'打开 D1-D7 curve',{'kind': 'chart', 'scope': {'datasets': ['渠道 A']}})
     _,chart=_v2_execute(loop,'create_chart',{'chart_type':'line','data':'渠道 A','x_col':'x','y_col':'actual','purpose':'evidence','evidence_ids':'ev_current_curve','result_ref':receipt['detail_ref']['path'],'title':'D1-D7 curve'})
@@ -153,7 +156,10 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     assert refused.value.code=='stale_terminal_products'
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     receipt['arguments']['analysis_unit']='ratio'  # a self-reported argument is no durable confirmation
-    assert all(c['unit'] is None for c in component_snapshot(loop).as_dict()['claims'])
+    changed=component_snapshot(loop).as_dict()
+    assert all(c['unit'] is None for c in host.as_dict()['claims'])
+    assert not any(p['receipt_id']==rid for c in changed['claims'] for p in c['basis_refs'])
+    assert any(r.get('gap') is not None for r in changed['requirements'])
 
 
 def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(engine):

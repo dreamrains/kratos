@@ -379,41 +379,46 @@ def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unasse
 
 
 def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_source(engine,tmp_path):
-    from data_agent.tools.data_io import load_data
-    from data_agent.tools.data_io import export_data
+    from tests.support.publication_inputs import load_original_input
     from data_agent.agent.publication.native import resolve_native_products
-    from data_agent.session.history import load_canonical_history
     from tests.support.source_units import unit_request as request
     loop,cfg=engine
     source=tmp_path/'original.csv'
-    source.write_text('amount\n10\n20\n',encoding='utf-8')
-    assert 'Error:' not in load_data(str(source),name='uploaded')
-    original=loop.context.workspace.get_data_identity('uploaded')
-    assert 'Error' not in export_data('uploaded','output/copy.csv')
-    loaded=load_data('output/copy.csv',name='copy')
-    copied=loop.context.workspace.get_data_identity('copy')
+    source.write_bytes(b'amount\n10\n20\n')
+    input_receipt,loaded=load_original_input(loop,source,'uploaded')
+    assert input_receipt and loaded['status']=='loaded',loaded
+    original=loop.context.workspace._publication_data_identity('uploaded')
+    native_operation_request(loop,'将 uploaded 原表无改值导出为本会话 copy.csv。',['export_data'])
+    export_receipt,exported=native_tool_receipt(loop,'registry','export_data',{'name':'uploaded','path':'output/copy.csv'})
+    assert export_receipt and 'error' not in exported,exported
+    from data_agent.session.artifact_paths import resolve_reference
+    copy_path=resolve_reference('output/copy.csv',project=cfg.project_resolved,sessions=cfg.sessions_resolved,session_id=loop.session_id)
+    copy_receipt,loaded=load_original_input(loop,copy_path,'copy')
+    assert copy_receipt and loaded['status']=='loaded',loaded
+    copied=loop.context.workspace._publication_data_identity('copy')
     assert original['fingerprint']==copied['fingerprint']
     assert original['version_id']!=copied['version_id']
     assert copied['source_origins'][0]['kind']=='session_generated'
     assert original['version_id'] not in copied['ancestor_version_ids']
-    assert '探索' in loaded
-    request(loop,'合计原上传金额',{'kind': 'measurement', 'scope': {'datasets': ['uploaded'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    state=loop.context.analysis_state
-    before=encode(state.answer_requirements);revision=state.requirement_revision
-    assert encode(state.answer_requirements)==before and state.requirement_revision==revision
-    loop.prepare_for_bound_upload()  # Isolated receipt proof only; no business adoption or tool read grant.
-    rid,_=execute(loop,'describe_dataset',{'name':'copy'})
+    assert '探索' in loaded['message']
+    original_goal=request(loop,'合计原上传金额',{'kind':'measurement','scope':{
+        'datasets':['uploaded'],'metrics':['amount'],'quantity':'sum'}})
+    goal=deepcopy(original_goal)
+    # A genuine independent calculation of the generated file still cannot
+    # satisfy the exact original uploaded-source obligation.
+    request(loop,'单独核对会话生成 copy 的 amount 合计，不采用为原上传证明。',{
+        'kind':'measurement','scope':{'datasets':['copy'],'metrics':['amount'],'quantity':'sum'}})
+    rid,_=execute(loop,'describe_dataset',{'name':'copy','record_count':False,'sum_columns':['amount']})
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     total=next(c for c in claims if c.get('target',{}).get('statistic')=='sum')
     assert total['value']==30 and any('会话生成文件' in limit for limit in total['limitations'])
-    from data_agent.agent.publication.deliveries import catalogue, matches
+    from data_agent.agent.publication.deliveries import catalogue,matches
     row=next(r for r in catalogue(claims) if r['id']==total['id'])
-    requirement=state.answer_requirements[-1]
-    assert not matches(requirement['necessary_deliveries'][0],row,requirement['source_data_identities'],explicit=True)
+    assert not matches(goal['necessary_deliveries'][0],row,goal['source_data_identities'],explicit=True)
     assert total['basis_refs'][0]['data_identities']['copy']['source_origins']==copied['source_origins']
-    loop.context.workspace.save_meta(loop.session_id)
+    assert original_goal==goal
     from data_agent.session.workspace_metadata import workspace_metadata_datasets
-    metadata=workspace_metadata_datasets(json.loads((cfg.sessions_resolved/loop.session_id/'workspace_meta.json').read_text(encoding='utf-8')))
+    metadata=workspace_metadata_datasets(json.loads((cfg.sessions_resolved/loop.session_id/'workspace_meta.json').read_bytes()))
     assert metadata['copy']['data_identity']==copied
 
 

@@ -1517,7 +1517,9 @@ def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_p
     loop,cfg=engine
     if case=='old_file_alias':
         path=tmp_path/'unrelated.csv';path.write_bytes(b'amount\n999\n')
-        assert 'Error' not in str(load_data(str(path),'old_alias'))
+        from tests.support.publication_inputs import load_original_input
+        input_receipt,loaded=load_original_input(loop,path,'old_alias')
+        assert input_receipt and loaded['status']=='loaded',loaded
     with create_app().test_client() as http:
         references=[http.post('/api/upload',data={'file':(io.BytesIO(f'amount\n{n}\n'.encode()),filename)},
             content_type='multipart/form-data').get_json() for filename,n in [('source.csv',10),('other.csv',20)]]
@@ -1719,7 +1721,7 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
     import io
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_inputs import load_original_input
     from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
     from tests.support.publication_runtime import native_operation_request
     loop,_=engine
@@ -1727,12 +1729,13 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
         references=[http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),filename)},
             content_type='multipart/form-data').get_json() for filename in ['A.csv','B.csv']]
     tickets=bind_uploads_to_session(loop.session_id,references)
-    stage_bound_uploads(loop,tickets)
     # Real older workspace objects, from the same actual immutable upload;
     # no identity metadata or receipt is fabricated to create the aliases.
-    for alias in ['A.csv','shadow']:
-        loaded=load_data(str(tickets[0].path),name=alias)
-        assert 'Error' not in str(loaded),loaded
+    for alias in ['A','A.csv','shadow']:
+        input_receipt,loaded=load_original_input(loop,tickets[0].path,alias)
+        assert input_receipt and loaded['status']=='loaded',loaded
+    # Attach these exact tickets to the actual new question after old aliases exist.
+    stage_bound_uploads(loop,tickets)
     identities=loop.context.workspace._publication_source_identities()
     for alias in ['A.csv','shadow']:
         assert identities[alias]['source_origins']==identities['A']['source_origins']

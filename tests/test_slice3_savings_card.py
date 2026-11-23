@@ -408,8 +408,9 @@ def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_
     loop,cfg=engine;content,names,frames,code,specs=_f1_card_case(cfg,cost)
     for name,frame in zip(names,frames):
         frame.to_csv(cfg.workspace_resolved/'inbox'/(name+'.csv'),index=False)
-        from data_agent.tools.data_io import load_data
-        loaded=json.loads(load_data(str(cfg.workspace_resolved/'inbox'/(name+'.csv')),name))
+        from tests.support.publication_inputs import load_original_input
+        input_receipt,loaded=load_original_input(loop,cfg.workspace_resolved/'inbox'/(name+'.csv'),name)
+        assert input_receipt,loaded
         assert loaded['status']=='loaded',loaded
     request(loop,content,specs);args={'code':code,'inputs':list(names),
         'outputs':_declared_program_outputs(specs,omit={'付费ARPU'}|({'最终收益'} if cost=='missing' else set())),
@@ -437,8 +438,9 @@ def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,t
     loop,cfg=engine;_,names,frames,code,specs=_f1_card_case(cfg,"coupon")
     for name,frame in zip(names,frames):
         frame.to_csv(cfg.workspace_resolved/"inbox"/(name+".csv"),index=False)
-        from data_agent.tools.data_io import load_data
-        assert json.loads(load_data(str(cfg.workspace_resolved/"inbox"/(name+".csv")),name))["status"]=="loaded"
+        from tests.support.publication_inputs import load_original_input
+        input_receipt,loaded=load_original_input(loop,cfg.workspace_resolved/"inbox"/(name+".csv"),name)
+        assert input_receipt and loaded["status"]=="loaded",loaded
     content="不要分析留存，只分析省钱卡的收益构成；支付金额加购卡收入减coupon_cost，不推断因果。"
     specs=[d for d in specs if d["scope"]["metrics"] in [["最终收益"],["成本核查"]]]
     for d in specs:d["scope"].pop("parameters",None)

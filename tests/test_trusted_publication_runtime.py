@@ -765,7 +765,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     from data_agent.session.public_messages import public_messages, assistant_replies, accepted_chart_artifacts
     import data_agent.session.public_messages as projection
     from data_agent.tools.visualization import _save_chart
-    from data_agent.tools.report import export_assistant_reply, export_conversation, _conversation_source
+    from data_agent.tools.report import export_assistant_reply, export_session_history, _conversation_source
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.blueprints.chat import _feed_events
@@ -874,7 +874,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
             reply = exported_text(Context().run(export_assistant_reply, sid, format=format, reply_id=message['reply_id']))
             assert helper_calls == [(sid, message['answer_ref'], body)]
             helper_calls.clear()
-            with use_agent_context(loop.context):whole = exported_text(json.loads(export_conversation(format=format)))
+            whole = exported_text(Context().run(export_session_history, sid, format=format))
             assert helper_calls == []
         if format=='html':
             reply_graphs=Graphs();reply_graphs.feed(reply)

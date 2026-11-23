@@ -2,6 +2,7 @@
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 
 import json
+from tests.support.publication_inputs import persist_original_data
 
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
 
@@ -38,7 +39,7 @@ def _python_result(engine,data,*,content='解释原计算范围',code=None,datas
         return 'df['+repr(key)+'].iloc[0]'
     expression=source_expression(data) if nested else None
     frame=pd.DataFrame(cells) if nested else pd.DataFrame({key:[value] for key,value in data.items()})
-    loop.context.workspace.add(dataset,frame)
+    persist_original_data(loop,dataset,frame)
     purpose='original business output'
     _v2_request(loop,content,{'kind': 'table', 'scope': {'datasets': [dataset]}})
     original_code=code or (f"df=get_dataset({dataset!r}); result="+expression if nested else f"df=get_dataset({dataset!r}); result=df.to_dict('records')[0]")
@@ -95,7 +96,7 @@ def _curve_actual(engine,*,name='渠道 A',days=7,scenarios=True):
     import pandas as pd
     loop,cfg=engine
     values=[round(.5*day**(-.4),4) for day in range(1,days+1)]
-    loop.context.workspace.add(name,pd.DataFrame({'day':range(1,days+1),'retention':values}))
+    persist_original_data(loop,name,pd.DataFrame({'day':range(1,days+1),'retention':values}))
     _v2_request(loop,'解释 '+name+' D1 至 D'+str(days)+' 的原观测及 D30 边界',[{'kind':k,'scope':{'datasets':[name],**({'quantity':'value'} if k=='measurement' else {})}} for k in ['series','fit','measurement']+(['scenario'] if scenarios else [])],purposes=['interpretation'])
     args={'name':name,'x_col':'day','y_col':'retention'}
     if scenarios:args['scenario_points']=[30]
@@ -107,7 +108,7 @@ def _curve_actual(engine,*,name='渠道 A',days=7,scenarios=True):
 def _calendar_comparison(engine,dates):
     import pandas as pd
     loop,cfg=engine;a0,a1,b0,b1=dates
-    loop.context.workspace.add('calendar',pd.DataFrame({'day':pd.to_datetime([a0,b0]),'revenue':[10,11]}))
+    persist_original_data(loop,'calendar',pd.DataFrame({'day':pd.to_datetime([a0,b0]),'revenue':[10,11]}))
     _v2_request(loop,'解释两期范围及10%变化',comparison_goal_deliveries('calendar',['revenue'],a0+'~'+a1,b0+'~'+b1),kind="result",purposes=["interpretation"])
     _v2_execute(loop,'compare_periods',{'name':'calendar','date_col':'day','metrics':'revenue','period_a':a0+'~'+a1,'period_b':b0+'~'+b1})
     return loop,cfg
