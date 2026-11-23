@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import persist_original_data, read_original_frame
+from tests.support.publication_runtime import native_operation_request, native_tool_receipt, native_method_result
 
 
 @pytest.fixture
@@ -59,14 +61,16 @@ def test_untyped_stdout_stays_unverified_with_actionable_detail():
     assert payload['statistical_projection_gaps'][0]['reason']=='untyped_sandbox_output'
 
 
-def test_evidence_paths_are_immutable_and_registration_is_atomic(context, monkeypatch):
+def test_evidence_paths_are_immutable_and_registration_is_atomic(context):
     from data_agent.tools.analysis_flow import _write_analysis_artifact
     from data_agent.session.history import list_artifacts
     from data_agent.tools.file_ops import _safe_path
-    monkeypatch.setattr("data_agent.tools.analysis_flow._session_id", lambda: context.session_id)
+    from contextvars import copy_context
     payloads = [{"id": f"ev-{i}", "claim": f"claim {i}"} for i in range(12)]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda p: _write_analysis_artifact("evidence_record", p), payloads))
+        pending = [pool.submit(copy_context().run, _write_analysis_artifact, 'evidence_record', p)
+                   for p in payloads]
+        results = [future.result() for future in pending]
     assert len({r["saved"] for r in results}) == 12
     for result, payload in zip(results, payloads):
         assert json.loads(_safe_path(result["saved"]).read_text(encoding="utf8")) == payload
@@ -79,41 +83,54 @@ def test_evidence_paths_are_immutable_and_registration_is_atomic(context, monkey
     assert json.loads(_safe_path(repeated["saved"]).read_text(encoding="utf8")) == payloads[0]
 
 
-def test_read_file_pages_survive_agent_compaction_without_recursive_refs(context):
-    from data_agent.agent.loop import AgentLoop
-    from data_agent.tools.file_ops import _safe_path, read_file
+def test_read_file_pages_survive_agent_compaction_without_recursive_refs(engine):
     from data_agent.tools.registry import ToolResult
-    path = _safe_path("tool_outputs/long_detail.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = json.dumps({"output": "long-data-" * 2500}, ensure_ascii=False)
-    path.write_text(original, encoding="utf8")
-    loop = AgentLoop(client=object(), session_id=context.session_id)
-    offset, parts = 0, []
+    loop, cfg = engine
+    native_operation_request(loop, '运行封闭的长文本构造并完整分页读取其本会话工具原件，不读取数据表。',
+                             ['run_python', 'read_file'])
+    receipt, result = native_tool_receipt(loop, 'registry', 'run_python',
+        {'code': "result={'payload': {'output': 'long-data-' * 2500}}", 'inputs': [],
+         'outputs': [{'key': 'payload', 'kind': 'table'}]})
+    assert receipt and result['result_data']['payload']['output'] == 'long-data-' * 2500
+    saved = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt)
+    reference = saved['detail_ref']['path']
+    raw = (cfg.sessions_resolved / loop.session_id / reference).read_bytes()
+    original = raw.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    offset, parts, expected_sha = 0, [], ''
     while True:
-        page = read_file("tool_outputs/long_detail.json", offset=offset, max_chars=2000)
-        delivered = loop._compact_tool_output(ToolResult.from_str(page), SimpleNamespace(id=f"read{offset}", name="read_file"))
+        read, page = native_tool_receipt(loop, 'registry', 'read_file',
+            {'path': reference, 'offset': offset, 'max_chars': 2000, 'expected_sha256': expected_sha})
+        assert read, page
+        delivered = loop._compact_tool_output(ToolResult(summary=json.dumps(page), data=page),
+                                              SimpleNamespace(id=f'read{offset}', name='read_file'))
         parsed = json.loads(delivered)
-        parts.append(parsed["content"])
-        assert parsed["path"] == "tool_outputs/long_detail.json"
-        if parsed["next_offset"] is None:
+        parts.append(parsed['content'])
+        assert parsed['path'] == reference and parsed['returned_chars'] <= 2000
+        expected_sha = parsed['sha256']
+        if parsed['next_offset'] is None:
             break
-        assert parsed["next_offset"] > offset
-        offset = parsed["next_offset"]
-    assert "".join(parts) == original
+        assert parsed['next_offset'] > offset
+        offset = parsed['next_offset']
+    assert ''.join(parts) == original
+    assert (cfg.sessions_resolved / loop.session_id / reference).read_bytes() == raw
 
 
-def test_generated_output_loads_through_same_isolated_reference(context):
+def test_generated_output_loads_through_same_isolated_reference(engine):
     from data_agent.tools.file_ops import _safe_path
-    from data_agent.tools.data_io import export_data
-    import pandas as pd
     from data_agent.tools.data_io import _resolve_source
-    context.workspace.add("cohort",pd.DataFrame({"cohort":["2026-02"],"users":[45]}))
-    assert "Error" not in export_data("cohort","output/cohort_paid_active.csv")
-    short = "output/cohort_paid_active.csv"
+    loop, _ = engine
+    original = pd.DataFrame({'cohort': ['2026-02'], 'users': [45]})
+    persist_original_data(loop, 'cohort', original)
+    native_operation_request(loop, '将 cohort 原值导出为 output/cohort_paid_active.csv。', ['export_data'])
+    receipt, exported = native_tool_receipt(loop, 'registry', 'export_data',
+        {'name': 'cohort', 'path': 'output/cohort_paid_active.csv'})
+    assert receipt and 'error' not in exported, exported
+    short = 'output/cohort_paid_active.csv'
     assert _resolve_source(short) == _safe_path(short)
-    assert _resolve_source(f"sessions/{context.session_id}/{short}") == _safe_path(short)
+    assert _resolve_source(f'sessions/{loop.session_id}/{short}') == _safe_path(short)
+    pd.testing.assert_frame_equal(pd.read_csv(_resolve_source(short)), original)
     with pytest.raises(ValueError):
-        _resolve_source("sessions/another-session/output/cohort_paid_active.csv")
+        _resolve_source('sessions/another-session/output/cohort_paid_active.csv')
 
 
 def test_reply_identity_uses_persisted_text_and_rejects_cross_session(context):
@@ -131,79 +148,100 @@ def test_reply_identity_uses_persisted_text_and_rejects_cross_session(context):
     assert export_assistant_reply("other", "", reply_id=reply["reply_id"])["error_type"] == "unbound_reply"
 
 
-def test_normalized_title_cannot_silently_plot_raw_values(context, monkeypatch):
-    from data_agent.tools.visualization import create_chart
-    context.workspace.add("series", pd.DataFrame({"date": pd.date_range("2021-03-01", periods=3),
-        "purchase": [1142., 571., 2284.], "banner": [424.77, 200., 500.], "video": [312.93, 400., 300.]}))
-    monkeypatch.setattr("data_agent.tools.visualization._save_chart", lambda *args, **kwargs: "saved")
-    result = create_chart("line", "series", title="三项收入（首日=100）", x_col="date",
-                          y_col="purchase,banner,video", scale_mode="normalize")
-    assert json.loads(result)["error_code"] == "scale_label_mismatch"
+def test_normalized_title_cannot_silently_plot_raw_values(engine):
+    loop, _ = engine
+    persist_original_data(loop, 'series', pd.DataFrame({'date': pd.date_range('2021-03-01', periods=3),
+        'purchase': [1142., 571., 2284.], 'banner': [424.77, 200., 500.], 'video': [312.93, 400., 300.]}))
+    native_operation_request(loop, '绘制 series 三项收入首日=100的折线图，标题和比例声明须一致。', ['create_chart'])
+    result = native_method_result(loop, 'create_chart', {'chart_type': 'line', 'data': 'series',
+        'title': '三项收入（首日=100）', 'x_col': 'date', 'y_col': 'purchase,banner,video',
+        'scale_mode': 'normalize'})
+    assert result.data['error_code'] == 'scale_label_mismatch'
 
 
-def test_index100_line_scales_arrays_and_preserves_source(context, monkeypatch):
-    from data_agent.tools.visualization import create_chart
-    source = pd.DataFrame({"day": [1, 2, 3], "a": [1142., 571., 2284.], "b": [424.77, 849.54, 212.385]})
-    context.workspace.add("series", source.copy())
+def test_index100_line_scales_arrays_and_preserves_source(engine, monkeypatch):
+    from data_agent.tools.visualization import _save_chart
+    from plotly.graph_objects import Figure
+    loop, _ = engine
+    source = pd.DataFrame({'day': [1, 2, 3], 'a': [1142., 571., 2284.], 'b': [424.77, 849.54, 212.385]})
+    persist_original_data(loop, 'series', source)
     captured = []
-    monkeypatch.setattr("data_agent.tools.visualization._save_chart", lambda fig, *args, **kwargs: captured.append(fig) or "saved")
-    assert create_chart("line", "series", x_col="day", y_col="a,b", scale_mode="index100") == "saved"
+    def save(fig, *args, **kwargs):
+        captured.append(fig)
+        return _save_chart(fig, *args, **kwargs)
+    def unavailable(*args, **kwargs):
+        raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr('data_agent.tools.visualization._save_chart', save)
+    monkeypatch.setattr(Figure, 'to_image', unavailable)
+    native_operation_request(loop, '绘制 series 的 a/b 按首日=100归一化折线图，保原值。', ['create_chart'])
+    result = native_method_result(loop, 'create_chart', {'chart_type': 'line', 'data': 'series',
+        'x_col': 'day', 'y_col': 'a,b', 'scale_mode': 'index100'})
+    assert not result.is_error and result.artifacts
     assert list(captured[0].data[0].y) == pytest.approx([100, 50, 200])
     assert list(captured[0].data[1].y) == pytest.approx([100, 200, 50])
-    pd.testing.assert_frame_equal(context.workspace.get("series"), source)
+    pd.testing.assert_frame_equal(read_original_frame(loop, 'series'), source)
 
 
-def test_top_n_schema_and_argument_validation_agree(context):
-    from data_agent.tools.eda import top_n
+def test_top_n_schema_and_argument_validation_agree(engine):
     from data_agent.tools.registry import registry
-    context.workspace.add("values", pd.DataFrame({"amount": [5, 1, 8]}))
-    schema = registry.get("top_n").parameters["properties"]
-    assert schema["n"]["type"] == "integer"
-    assert schema["ascending"]["type"] == "boolean"
-    for args in ({"n": "2"}, {"ascending": "false"}, {"n": True}):
-        result = registry.execute("top_n", {"name": "values", "sort_by": "amount", **args})
-        assert result.data["error_type"] == "invalid_tool_arguments"
-    result = registry.execute("top_n", {"name": "values", "sort_by": "amount", "n": 2, "ascending": False})
-    assert [row["amount"] for row in result.data["records"]] == [8, 5]
+    loop, _ = engine
+    persist_original_data(loop, 'values', pd.DataFrame({'amount': [5, 1, 8]}))
+    native_operation_request(loop, '按 values.amount 降序取前2项；参数类型错误须在派发前拒绝。', ['top_n'])
+    schema = registry.get('top_n').parameters['properties']
+    assert schema['n']['type'] == 'integer' and schema['ascending']['type'] == 'boolean'
+    for args in ({'n': '2'}, {'ascending': 'false'}, {'n': True}):
+        receipt, result = native_tool_receipt(loop, 'automatic', 'top_n',
+            {'name': 'values', 'sort_by': 'amount', **args})
+        assert not receipt and result['error_type'] == 'invalid_tool_arguments'
+    receipt, result = native_tool_receipt(loop, 'registry', 'top_n',
+        {'name': 'values', 'sort_by': 'amount', 'n': 2, 'ascending': False})
+    assert receipt and [row['amount'] for row in result['records']] == [8, 5]
 
 
 def test_autosave_and_reconstruction_preserve_derived_values_and_identity(context):
     from data_agent.agent.context import use_agent_context
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     from data_agent.agent.loop import AgentLoop
     from data_agent.config import get_config
-    from data_agent.session.workspace import Workspace
+    from data_agent.session.workspace import Workspace, _read_persisted_snapshot
+    # Explicit storage-owner input for autosave, not a model execution witness.
+    store = Workspace()
+    store.add('source', pd.DataFrame({'x': [1, 2, 3]}))
+    frame = pd.DataFrame({'x': [4, 6]}, index=[1, 2])
+    store.derive('source', 'derived', frame, expression='filtered double')
+    expected_identity = store.get_data_identity('derived')
+    for name in ('source', 'derived'):
+        store.persist_dataset(context.session_id, name)
+    store.save_meta(context.session_id)
     loop = AgentLoop(client=object(), session_id=context.session_id)
+    loop.context.workspace = store
+    loop._AgentLoop__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
+        phase='execution', session_id=loop.session_id, allowed_datasets=frozenset({'source', 'derived'})))
     with use_agent_context(loop.context):
-        loop.context.workspace.add("source", pd.DataFrame({"x": [1, 2, 3]}))
-        frame = pd.DataFrame({"x": [4, 6]}, index=[1, 2])
-        loop.context.workspace.derive("source", "derived", frame, expression="filtered double")
-        expected_identity = loop.context.workspace.get_data_identity("derived")
-        loop.messages = [{"role": "user", "content": "derive"}, {"role": "assistant", "content": "computed"}]
+        loop.messages = [{'role': 'user', 'content': 'derive'}, {'role': 'assistant', 'content': 'computed'}]
         loop._auto_save()
-    meta = get_config().sessions_resolved / context.session_id / "workspace_meta.json"
+    meta = get_config().sessions_resolved / context.session_id / 'workspace_meta.json'
     from data_agent.session.workspace_metadata import workspace_metadata_datasets
-    assert "derived" in workspace_metadata_datasets(json.loads(meta.read_text(encoding="utf8")))
+    assert 'derived' in workspace_metadata_datasets(json.loads(meta.read_text(encoding='utf8')))
     restored = AgentLoop(client=object(), session_id=context.session_id)
     restored._restore_workspace()
+    pd.testing.assert_frame_equal(_read_persisted_snapshot(context.session_id, 'derived')[1], frame)
     with use_agent_context(restored.context):
-        pd.testing.assert_frame_equal(restored.context.workspace.get("derived"), frame)
-        assert restored.context.workspace.get_data_identity("derived") == expected_identity
+        assert restored.context.workspace._publication_data_identity('derived') == expected_identity
+        assert restored.context.workspace_scope.phase == 'idle' and not restored.context.workspace.list_datasets()
 
 
 def test_autosave_without_workspace_scope_still_persists_session(context):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
     from data_agent.session.history import load_session
-
     loop = AgentLoop(client=object(), session_id=context.session_id)
-    loop.messages = [{"role": "user", "content": "compact"}]
+    loop.messages = [{'role': 'user', 'content': 'compact'}]
     with use_agent_context(loop.context):
-        assert loop.context.workspace_scope is None
+        assert loop.context.workspace_scope.phase == 'idle'
         loop._auto_save()
-
     saved = load_session(context.session_id)
-    assert saved is not None
-    assert saved["messages"] == loop.messages
+    assert saved is not None and saved['messages'] == loop.messages
 
 
 def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine):
@@ -211,7 +249,7 @@ def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.agent.publication.service import PublicationService
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"retention":[.4,.3,.25,.2,.15,.12,.1]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":range(1,8),"retention":[.4,.3,.25,.2,.15,.12,.1]}))
     request(loop,"拟合当前观测",{'kind': 'series', 'scope': {'datasets': ['orders']}})
     execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"retention"})
     snapshot=component_snapshot(loop)
@@ -229,14 +267,16 @@ def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine
     assert answer["requirement_outcomes"][0]["status"]=="answered"
 
 
-def test_paired_test_sign_matches_reported_difference(context):
-    from data_agent.tools.statistics import ab_test
-    context.workspace.add("paired", pd.DataFrame({"user_id": [1, 2, 3, 1, 2, 3],
-        "group": [1, 1, 1, 2, 2, 2], "amount": [10, 20, 30, 8, 19, 26]}))
-    result = json.loads(ab_test("paired", "group", "amount", unit_col="user_id"))
-    assert result["difference"]["absolute"] < 0
-    assert result["test"]["statistic"] < 0
-    assert result["test"]["difference_direction"] == "second_minus_first"
+def test_paired_test_sign_matches_reported_difference(engine):
+    loop, _ = engine
+    persist_original_data(loop, 'paired', pd.DataFrame({'user_id': [1, 2, 3, 1, 2, 3],
+        'group': [1, 1, 1, 2, 2, 2], 'amount': [10, 20, 30, 8, 19, 26]}))
+    native_operation_request(loop, '按 paired 的 user_id 配对比较 group 1与2的 amount，保差值方向和检验符号。',
+                             ['ab_test'])
+    receipt, result = native_tool_receipt(loop, 'registry', 'ab_test',
+        {'name': 'paired', 'group_col': 'group', 'metric_col': 'amount', 'unit_col': 'user_id'})
+    assert receipt and result['difference']['absolute'] < 0
+    assert result['test']['statistic'] < 0 and result['test']['difference_direction'] == 'second_minus_first'
 
 
 def test_sandbox_internal_import_error_explains_supported_subset():
@@ -248,38 +288,51 @@ def test_sandbox_internal_import_error_explains_supported_subset():
     assert "numpy._core._methods" in str(exc.value)
 
 
-def test_formal_chart_rejects_unrelated_or_stale_evidence(context, monkeypatch):
-    from data_agent.tools.visualization import create_chart
+def test_formal_chart_rejects_unrelated_or_stale_evidence(engine, monkeypatch):
     from plotly.graph_objects import Figure
-
+    from tests.support.source_units import changed_original_data
+    loop, _ = engine
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; the evidence-bound chart still requires HTML.')
-
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
-    context.workspace.add("series", pd.DataFrame({"x": [1, 2], "y": [5, 8]}))
-    identity = context.workspace.get_data_identity("series")
-    state = context.analysis_state
-    record = state.add_evidence_record({"id": "ev", "claim": "series"})
-    args = dict(chart_type="line", data="series", x_col="x", y_col="y", purpose="evidence", evidence_ids="ev")
-    assert json.loads(create_chart(**args))["error_code"] == "chart_evidence_binding_mismatch"
-    receipt = state.add_tool_receipt({"id": "r", "result_sha256": "sha256:test", "data_identities": {"series": identity}})
-    record["result_bindings"] = [{"receipt_id": "r", "result_sha256": receipt["result_sha256"], "data_identities": receipt["data_identities"]}]
-    current = create_chart(**args)
-    assert current.to_cli().startswith("Chart saved:")
-    assert current.artifacts and current.data["chart_metadata_sha256"].startswith("sha256:")
-    context.workspace.add("series", pd.DataFrame({"x": [1, 2], "y": [50, 80]}))
-    assert json.loads(create_chart(**args))["error_code"] == "chart_evidence_binding_mismatch"
+    persist_original_data(loop, 'series', pd.DataFrame({'x': [1, 2], 'y': [5, 8]}))
+    native_operation_request(loop, '描述 series 的 x/y 并绘制同源证据折线图；研究备注不得代原回执。',
+                             ['describe_dataset', 'record_evidence_record', 'create_chart'])
+    state = loop.context.analysis_state
+    state.add_evidence_record({'id': 'ev', 'claim': 'series'})  # Deliberately unbound research prose.
+    args = dict(chart_type='line', data='series', x_col='x', y_col='y', purpose='evidence', evidence_ids='ev')
+    refused = native_method_result(loop, 'create_chart', args)
+    assert refused.data['error_code'] == 'chart_evidence_binding_mismatch'
+    measured, original = native_tool_receipt(loop, 'registry', 'describe_dataset', {'name': 'series'})
+    assert measured and original['shape']['rows'] == 2
+    recorded, record = native_tool_receipt(loop, 'registry', 'record_evidence_record', {'record_json': {
+        'id': 'ev', 'claim': 'series', 'dataset': 'series', 'method': 'description',
+        'tool_calls': ['describe_dataset'], 'result_summary': 'x/y original values',
+        'limitations': [], 'confidence': 'medium'}})
+    assert recorded and record['evidence_id'] == 'ev', record
+    current = native_method_result(loop, 'create_chart', args)
+    assert current.to_cli().startswith('Chart saved:') and current.artifacts
+    assert current.data['chart_metadata_sha256'].startswith('sha256:')
+    with changed_original_data(loop, 'series', pd.DataFrame({'x': [1, 2], 'y': [50, 80]})) as changed:
+        native_operation_request(changed, '为新版本 series 绘制证据图，禁止旧版备注补证。', ['create_chart'])
+        refused = native_method_result(changed, 'create_chart', args)
+        assert refused.data['error_code'] == 'chart_evidence_binding_mismatch'
 
 
-def test_explicit_output_write_and_load_share_the_same_reference(context):
-    from data_agent.tools.data_io import export_data
-    import pandas as pd
-    from data_agent.tools.data_io import load_data
-    context.workspace.add("period_source",pd.DataFrame({"period":["A","B"],"revenue":[1818,684]}))
-    written = json.loads(export_data("period_source","output/period_summary.csv"))
-    assert written["destination"].replace("\\","/").endswith("/output/period_summary.csv")
-    assert "Error" not in load_data("output/period_summary.csv", name="period_summary")
-    assert context.workspace.get("period_summary")["revenue"].tolist() == [1818, 684]
+def test_explicit_output_write_and_load_share_the_same_reference(engine):
+    from data_agent.tools.data_io import _resolve_source
+    from tests.support.publication_inputs import load_original_input
+    loop, _ = engine
+    original = pd.DataFrame({'period': ['A', 'B'], 'revenue': [1818, 684]})
+    persist_original_data(loop, 'period_source', original)
+    native_operation_request(loop, '将 period_source 原值导出为 output/period_summary.csv。', ['export_data'])
+    exported, written = native_tool_receipt(loop, 'registry', 'export_data',
+        {'name': 'period_source', 'path': 'output/period_summary.csv'})
+    assert exported and written['destination'].replace('\\', '/').endswith('/output/period_summary.csv')
+    path = _resolve_source('output/period_summary.csv')
+    loaded, result = load_original_input(loop, path, 'period_summary')
+    assert loaded and 'error' not in result, result
+    pd.testing.assert_frame_equal(read_original_frame(loop, 'period_summary'), original)
 
 
 def test_retired_execution_metadata_is_read_only_historical_answer_data(context):

@@ -52,6 +52,10 @@ def changed_original_data(loop,name,frame):
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     loop._auto_save()
+    # End the prior component request before selecting a cold context. A live
+    # execution context cannot be swapped, and its grant must not return when
+    # this independent source-version context exits.
+    loop._reset_turn_tracking()
     external_source_write(loop,name,frame)
     reopened=AgentLoop(client=object(),session_id=loop.session_id)
     reopened.messages=deepcopy(loop.messages)
