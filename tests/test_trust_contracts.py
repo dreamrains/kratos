@@ -37,7 +37,7 @@ def test_build_cleaning_decision_log_classifies_decision_levels():
     json.dumps(log)
 
 
-def test_build_preview_digest_limits_examples_and_records_risks():
+def test_build_preview_digest_bounds_examples_and_explicit_quality_keeps_original_missing_risk():
     df = pd.DataFrame({
         "date": pd.date_range("2026-01-01", periods=8),
         "channel": ["a", "b"] * 4,
@@ -50,7 +50,14 @@ def test_build_preview_digest_limits_examples_and_records_risks():
     assert digest["sample_rows_count"] == 3
     assert len(digest["sample_rows"]) == 3
     assert "date" in digest["column_examples"]
-    assert any("missing" in risk.lower() for risk in digest["risks"])
+    assert digest['row_count']==8 and digest['column_examples']['gmv']==[1., 2.]
+    assert not {'risks', 'notable_patterns'} & digest.keys()
+    # This original missing observation belongs to the requested diagnostic,
+    # not an eager full-column scan while loading or saving its preview.
+    from data_agent.tools.data_understand import _quality_result
+    quality = _quality_result(df, 'main')
+    missing, = [issue for issue in quality['issues'] if issue['type']=='missing_values']
+    assert missing['column']=='gmv' and missing['count']==1
     json.dumps(digest)
 
 

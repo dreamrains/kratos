@@ -143,31 +143,16 @@ def build_cleaning_decision_log(
 
 
 def build_preview_digest(dataset: str, df: pd.DataFrame, max_rows: int = 5) -> dict[str, Any]:
-    """Create a compact preview that survives prompt compression."""
+    """Persist an exact bounded preview, without an automatic full profile."""
 
     bounded_rows = max(0, int(max_rows))
     sample = df.head(bounded_rows)
     column_examples: dict[str, list[Any]] = {}
-    notable_patterns: list[str] = []
-    risks: list[str] = []
-
-    for column in df.columns:
+    for column in sample.columns:
         name = str(column)
-        series = df[column]
+        series = sample[column]
         examples = [_json_safe(value) for value in series.dropna().head(3).tolist()]
         column_examples[name] = examples
-
-        missing_count = int(series.isna().sum())
-        missing_rate = missing_count / len(df) if len(df) else 0
-        unique_count = int(series.nunique(dropna=True))
-        notable_patterns.append(f"{name}: {unique_count} distinct values")
-
-        if missing_count:
-            risks.append(f"{name}: {missing_count} missing values ({missing_rate:.1%})")
-        if len(df) and unique_count == len(df):
-            notable_patterns.append(f"{name}: unique for every row")
-        if unique_count == 1 and len(df) > 1:
-            risks.append(f"{name}: constant value limits segmentation")
 
     sample_rows = [
         {str(key): _json_safe(value) for key, value in row.items()}
@@ -180,8 +165,6 @@ def build_preview_digest(dataset: str, df: pd.DataFrame, max_rows: int = 5) -> d
         "sample_rows_count": int(len(sample_rows)),
         "sample_rows": sample_rows,
         "column_examples": column_examples,
-        "notable_patterns": notable_patterns[:12],
-        "risks": risks[:12],
     }
     return {"id": _stable_id("preview", dataset, payload), **payload}
 

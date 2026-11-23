@@ -130,6 +130,56 @@ def test_load_data_trust_artifacts_do_not_escape_sessions_dir(tmp_path, monkeypa
     assert not (tmp_path / "escape").exists()
 
 
+def test_load_and_cold_restore_do_not_run_full_profile_but_requested_quality_still_runs(tmp_path, monkeypatch):
+    from contextvars import Context
+    from data_agent import config
+    from data_agent.tools import data_io, data_understand
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.tools.registry import registry
+
+    monkeypatch.setattr(config, '_config', AgentConfig(
+        PROJECT_DIR=tmp_path/'project', SESSIONS_DIR=tmp_path/'sessions'))
+    source = tmp_path/'orders.csv'
+    _write_orders_csv(source)
+    original = source.read_bytes()
+    loop = AgentLoop(client=object(), session_id='on_demand_input')
+    record = data_io._record_trust_workflow
+    recorded = []
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Input/restore cannot start an unrequested full diagnostic')
+    def metadata_only(**kwargs):
+        recorded.append(kwargs['dataset'])
+        with monkeypatch.context() as bounded:
+            bounded.setattr(pd.Series, 'nunique', forbidden)
+            return record(**kwargs)
+    with monkeypatch.context() as lazy:
+        lazy.setattr(data_io, '_record_trust_workflow', metadata_only)
+        for name in ('_quality_result', '_quick_profile_result', '_interpret_result'):
+            lazy.setattr(data_understand, name, forbidden)
+        receipt, loaded = load_original_input(loop, source, 'orders')
+        assert receipt and loaded['status']=='loaded', loaded
+        def cold_read():
+            reopened = AgentLoop(client=object(), session_id=loop.session_id)
+            reopened._restore_workspace()
+            assert not reopened.context.analysis_state.route_proposals
+            assert not reopened.context.analysis_state.file_relationships
+            return read_original_frame(reopened, 'orders')
+        pd.testing.assert_frame_equal(Context().run(cold_read), read_original_frame(loop, 'orders'))
+    assert recorded==['orders', 'orders__raw'] and source.read_bytes()==original
+    native_operation_request(loop, '检查orders的实际数据质量；本轮只核原表，不改数据。', ['detect_data_quality'])
+    author = authorize_existing_request(loop, permitted=('detect_data_quality',), business_scope={
+        'decision':'allow', 'businesses':[], 'datasets':['orders'],
+        'operations':[registry.get('detect_data_quality').execution_domain],
+        'parameter_limits':[], 'allow_derived_datasets':False, 'files':[]})
+    receipt, quality = native_tool_receipt(loop, 'registry', 'detect_data_quality', {'name':'orders'})
+    assert receipt, quality
+    diagnostic, = [row for row in quality['column_diagnostics'] if row['column']=='gmv']
+    assert diagnostic['source_rows']==8 and diagnostic['missing_count']==0
+    assert read_original_frame(loop, 'orders')['gmv'].tolist()==[100,120,90,150,160,170,130,180]
+    assert len(author.requests)==1 and source.read_bytes()==original
+
+
 def test_second_dataset_becomes_active_without_deleting_first_dataset(tmp_path):
     state = AnalysisSessionState(session_id="multi_upload")
 
