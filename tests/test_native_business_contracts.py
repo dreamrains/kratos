@@ -269,6 +269,51 @@ def test_actual_public_contract_has_domain_inputs_without_goal_graph(engine, too
     assert not {'goal_refs', 'goal_id', 'plan_json', 'snapshot_digest'} & definition.parameters['properties'].keys()
 
 
+@pytest.mark.parametrize('route', ['sync', 'stream'])
+@pytest.mark.parametrize('original,totals', [
+    ('只计算orders记录数。', False),
+    ('你好，请计算orders记录数。', False),
+    ('请计算orders记录数和amount总额，两项都要；附带预览不增加必要目标。', True),
+])
+def test_original_request_owns_direct_calculation_without_business_registration(engine, route, original, totals):
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import encode
+    loop, _ = engine
+    seed(loop)
+    model = PublicModel([
+        ('preview_data', {'name': 'orders', 'n': 2}),
+        ('describe_dataset', {'name': 'orders', 'record_count': True,
+                              'sum_columns': ['amount'] if totals else []}),
+    ])
+    model.content = original
+    model.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders'}]
+    loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop, original=original)
+    result = (loop.run_turn_structured(original) if route == 'sync'
+              else list(loop.stream_turn(original)))
+    state = loop.context.analysis_state
+    assert state.accepted_answers, result
+    root, = [row for row in state.answer_requirements if row.get('request_root')]
+    assert root['original_text'] == original and root['source_start'] == 0
+    assert root['source_end'] == len(original)
+    assert 'start_analysis' not in model.calls and 'continue_analysis' not in model.calls
+    assert {row['tool_name'] for row in state.tool_receipts} == {'preview_data', 'describe_dataset'}
+    assert all(row['request_requirement_id'] == root['id'] for row in state.tool_receipts)
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    requirement, = answer['source_snapshot']['requirements']
+    assert requirement['source_request'] == original and requirement['request_root']
+    assert {row['status'] for row in answer['requirement_outcomes']} == {'answered'}
+    values = [row['value'] for row in answer['source_snapshot']['claims']
+              if type(row['value']) in {int, float}]
+    assert 12 in values and (180 in values) == totals
+    assert len(model.audit_requests) == 1
+    assert original in encode(model.audit_requests[0])
+    restored = load_analysis_state(loop.session_id)
+    assert restored.answer_requirements == state.answer_requirements
+    assert read_answer(loop.session_id, restored.accepted_answers[-1]) == answer
+
+
 def test_continue_preserves_full_original_request_and_prior_products(engine):
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.publication.accepted_answers import read_answer

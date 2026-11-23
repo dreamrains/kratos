@@ -201,6 +201,10 @@ class PermissionClient:
         if is_authorization_request(tools):
             request=json.loads(messages[-1]['content']);self.authorizations.append(deepcopy(request))
             assert request['current_request']['text']==self.request
+            source = request['current_request']
+            assert all(set(row) == {'ref', 'start', 'end'} for row in source['spans'])
+            assert any(row['ref'] == source['message_ref'] and row['start'] == 0
+                       and row['end'] == len(self.request) for row in source['spans'])
             if self.mode=='provider_timeout':raise HardRequestTimeout('Controlled authorization deadline')
             if self.mode=='process_lost':raise LostAuthorizationCaller('Original caller lost after request dispatch')
             response=authorization_response(request,permitted=self.permitted,business_scope=getattr(self,'business_scope',None))

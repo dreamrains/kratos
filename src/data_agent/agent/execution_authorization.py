@@ -948,8 +948,12 @@ def _create_execution_authorization_owner():
         catalog = _catalog([name for name in registry.tool_names if registry.get(name).execution_domain is not None])
         from data_agent.session.uploads import current_request_uploads
         schema = SCOPED_SCHEMA
+        # Keep one complete original. Positional references remain available
+        # without repeating overlapping sentences in the actual C14 request.
+        current_source = {**source, 'spans': [
+            {key: row[key] for key in ('ref', 'start', 'end')} for row in source['spans']]}
         request = {'schema': schema, 'binding': binding,
-            'current_request': source, 'source_identities': _source_view(sources),
+            'current_request': current_source, 'source_identities': _source_view(sources),
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog)}
