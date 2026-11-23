@@ -676,3 +676,49 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
         ('before',before,['amendments',0,'before'],'scope_amendment_proposal',True),
         ('after',after,['amendments',0,'after',0,'scope'],'scope_amendment_proposal',True),
     ])
+
+
+def test_scope_argument_normalization_preserves_the_authors_nonmonetary_question(engine):
+    from data_agent.agent.execution_authorization import canonical_action_arguments
+    from data_agent.agent.request_context import current_request_root
+    from pandas.api.types import is_numeric_dtype
+
+    original = ('orders的amount是设备读数，不是销售金额。先提出仅扣代金券成本或也扣渠道成本的口径；'
+                '用户选择后再说明成本差异，不要求合计设备读数。')
+    loop, _, _, _, _ = scope_request(engine, content=original)
+    root = current_request_root(loop.context.analysis_state, loop.messages)
+    identity = loop.context.workspace._publication_data_identity('orders')
+    root['request_upload_sources'] = {'orders': {'filename':'scope-original.csv', 'identity':identity}}
+    # Reach every data/request predicate of the removed online shortcut.
+    assert root['confirmation_order'] and identity['role'] == 'analysis'
+    assert loop.context.workspace._receipt_identity_matches('orders', identity)
+    assert [column for column, dtype in loop.context.workspace._native_input_schema('orders').items()
+            if is_numeric_dtype(dtype)] == ['amount']
+    assert loop._publication_request_source['request_id'] == root['source_message_ref']
+    arguments = {'question':'设备读数不是金额；应采用哪种成本边界？',
+        'options':[{'label':'仅扣代金券成本','value':'coupon'},
+                   {'label':'同时扣代金券和渠道成本','value':'both'}],
+        'confirmation_type':'scope_confirmation','blocking_reason':'成本边界未决，不能改写为设备读数合计。'}
+    before = deepcopy(arguments)
+    assert canonical_action_arguments(loop, 'ask_user_question', arguments) == before
+    assert arguments == before and 'necessary_scope' not in arguments
+    assert root['original_text'] == original
+
+
+def test_typed_scope_card_keeps_original_question_and_reason_across_reuse(engine):
+    loop, _, frame, _, signal = scope_request(engine)
+    signal.question = '是否确认orders全表记录数，不按时间筛选？'
+    signal.blocking_reason = '筛选范围会改变记录数，必须先确认。'
+    active = confirmation_runtime.suspend_confirmation(loop, signal, turn_id='original_display', frame=frame)
+    record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id)
+    assert record.question.startswith(signal.question + '\n')
+    assert record.decision_impact.startswith(signal.blocking_reason + '\n')
+    assert record.resolution_params['necessary_scope']['results'][0]['scope'] == {
+        'datasets':['orders'],'quantity':'rows'}
+    before = record.to_dict()
+    changed = deepcopy(signal)
+    changed.question = '不能用后来的显示文本替换原卡'
+    changed.blocking_reason = '不能改写首次理由'
+    reused = confirmation_runtime.suspend_confirmation(loop, changed, turn_id='same_scope', frame=frame)
+    assert reused.confirmation_id == active.confirmation_id
+    assert confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id).to_dict() == before

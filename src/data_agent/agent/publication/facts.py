@@ -37,8 +37,10 @@ def load_execution_binding(context, receipt):
     ref=receipt.get('execution_binding_ref')
     if not isinstance(ref,dict) or set(ref)!={'path','sha256'}:
         raise ContractError('execution_dispatch_binding','原回执缺少实际派发原件。')
-    path=_safe_path(ref['path'])
-    if path.parent.name!='tool_outputs' or path.stat().st_size>MAX_RESULT_BYTES:
+    root = (get_config().sessions_resolved / context.session_id).resolve()
+    path = (root / ref['path']).resolve()
+    if (path.parent != root / 'tool_outputs' or not ref['path'].startswith('tool_outputs/')
+            or path.stat().st_size > MAX_RESULT_BYTES):
         raise ContractError('execution_dispatch_binding','实际派发原件位置或大小无效。')
     raw=path.read_bytes()
     if 'sha256:'+hashlib.sha256(raw).hexdigest()!=ref['sha256']:

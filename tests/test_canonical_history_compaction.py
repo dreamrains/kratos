@@ -565,3 +565,50 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
     else:
         assert any("历史归档不可核" in m.get("content", "") for m in public)
     assert [m.get("request_id") for m in public if m.get("request_id")] == ["last"]
+
+
+@pytest.mark.parametrize('fault', ['conflict','state_write','after_state_write','cold_read','warm_cache'])
+def test_rewind_state_transaction_keeps_every_original_on_conflict_or_storage_failure(tmp_path, monkeypatch, fault):
+    from data_agent.agent import analysis_state as state_owner
+    from data_agent.web.blueprints import sessions as session_owner
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    messages = [{'role':'user','content':'保留A','request_id':'kept_a'},
+                {'role':'assistant','content':'A原答'},
+                {'role':'user','content':'删除继续轮','request_id':'removed_followup'}]
+    history.save_session(messages, 'rewind_atomic')
+    state = state_owner.load_analysis_state('rewind_atomic')
+    state.answer_requirements = [{'id':'a','source_message_ref':'kept_a','request_root':True,
+                                  'lifecycle_status':'active','original_text':'保留A'}]
+    state.save()
+    own = sessions / 'rewind_atomic'
+    originals = {path.relative_to(own):path.read_bytes() for path in own.rglob('*') if path.is_file()}
+    loop = _loop(messages, MagicMock(), session_id='rewind_atomic')
+    loop.context.analysis_state = state
+    before_context = loop.context.analysis_state
+    if fault == 'conflict':
+        def conflict(*args, **kwargs):
+            raise history.CanonicalHistoryConflict('new canonical identity')
+        monkeypatch.setattr(session_owner, 'save_session', conflict)
+    elif fault in {'state_write','after_state_write'}:
+        original_save = state_owner.AnalysisSessionState.save
+        def fail_save(self, **kwargs):
+            if fault == 'after_state_write':
+                original_save(self, **kwargs)
+            raise OSError('original state storage unavailable')
+        monkeypatch.setattr(state_owner.AnalysisSessionState, 'save', fail_save)
+    elif fault == 'cold_read':
+        original_load = state_owner.load_analysis_state
+        calls = []
+        def fail_cold(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 2:
+                raise OSError('cold readback unavailable')
+            return original_load(*args, **kwargs)
+        monkeypatch.setattr(state_owner, 'load_analysis_state', fail_cold)
+    else:
+        loop.invalidate_prompt_cache.side_effect = OSError('cache replacement unavailable')
+    response = _sessions_app(loop).test_client().post('/api/sessions/rewind_atomic/rewind', json={'round':2})
+    assert response.status_code == 409
+    assert {path.relative_to(own):path.read_bytes() for path in own.rglob('*') if path.is_file()} == originals
+    assert loop.messages == messages and loop.context.analysis_state is before_context
+    assert loop._last_jsonl_idx == len(messages)

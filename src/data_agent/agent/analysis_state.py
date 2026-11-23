@@ -32,6 +32,12 @@ DEFAULT_ACTIVE_SCOPE = {
 
 
 
+BUSINESS_REWIND_FIELDS = (
+    'continuation_refs', 'business_changes', 'source_binding',
+    'source_data_identities', 'business_scope', 'lifecycle_status', 'retired_by',
+)
+
+
 class AnalysisStateRestoreError(ValueError):
     """An existing original cannot become a new empty execution state."""
     code='analysis_state_original'
@@ -268,6 +274,99 @@ class AnalysisSessionState:
                 raise RuntimeError('Analysis-state original save rollback incomplete') from failure
             raise
         return path
+
+    def rewind_requests(self, messages, original_messages):
+        """Project the retained canonical prefix without replaying tool effects.
+
+        Raw state, receipts, answers and events remain in their original files
+        and the existing state archive. Only current ownership is changed here.
+        """
+        from copy import deepcopy
+        from data_agent.agent.publication.facts import load_execution_binding
+        from data_agent.agent.publication.contracts import digest, ContractError
+        from data_agent.agent.operation_contracts import BUSINESS_OPERATIONS, operation_spec
+
+        kept_sources = {m['request_id'] for m in messages
+                        if m.get('role') == 'user' and m.get('request_id')}
+        originals = {m['request_id']:m for m in original_messages
+                     if m.get('role') == 'user' and m.get('request_id')}
+        rows = {row['id']:row for row in self.answer_requirements}
+        kept_ids = {row['id'] for row in self.answer_requirements
+                    if row.get('source_message_ref') in kept_sources}
+        removed_ids = set(rows) - kept_ids
+        unproved = set()
+        for receipt in reversed(self.tool_receipts):
+            if receipt.get('request_requirement_id') not in removed_ids or receipt.get('tool_name') not in BUSINESS_OPERATIONS:
+                continue
+            binding = load_execution_binding(self, receipt)
+            before = binding.get('operation_binding', {})
+            preimage = before.get('business_preimage')
+            if preimage is None:
+                # Old originals prove that a change happened, not its inverse.
+                # Never reconstruct a scope from hashes or current results.
+                if receipt['tool_name'] in {'withdraw_current_analysis','replace_current_analysis_source'}:
+                    unproved.update(kept_ids.intersection(receipt.get('requirement_ids', ())))
+                continue
+            source = preimage['source_message_ref']
+            if (source not in originals or source in kept_sources
+                    or before.get('source_message_ref') != source
+                    or preimage.get('source_request_sha256') != digest(originals[source]['content'])
+                    or before.get('operation') != operation_spec(receipt['tool_name'], receipt['method_parameters'])):
+                raise ContractError('rewind_business_origin', '业务前像不属于被删除的准确原请求。')
+            request = rows.get(receipt['request_requirement_id'])
+            if request is None or request.get('source_message_ref') != source:
+                raise ContractError('rewind_business_origin', '业务前像与原回执请求不一致。')
+            for saved in preimage['requirements']:
+                if saved['id'] not in kept_ids:
+                    continue
+                target = rows[saved['id']]
+                if set(saved['fields']) - set(BUSINESS_REWIND_FIELDS):
+                    raise ContractError('rewind_business_origin', '业务前像包含非所属字段。')
+                for key in BUSINESS_REWIND_FIELDS:
+                    target.pop(key, None)
+                target.update(deepcopy(saved['fields']))
+            self.active_business_requirement_id = preimage['active_business_requirement_id']
+        self.answer_requirements = [row for row in self.answer_requirements if row['id'] in kept_ids]
+        for row in self.answer_requirements:
+            row['continuation_refs'] = [ref for ref in row.get('continuation_refs', ())
+                                        if ref.get('source_message_ref') in kept_sources]
+            if row['id'] in unproved or row.get('business_requirement_id') in unproved or any(change.get('source_message_ref') not in kept_sources
+                                           for change in row.get('business_changes', ())):
+                row.update(lifecycle_status='retired', retired_by={'reason':'rewind_preimage_unavailable'})
+        self.tool_receipts = [r for r in self.tool_receipts if r.get('request_requirement_id') not in removed_ids]
+        answer_ids = {m['answer_ref']['answer_id'] for m in messages if m.get('answer_ref')}
+        self.accepted_answers = [ref for ref in self.accepted_answers if ref['answer_id'] in answer_ids]
+        answer_shas = {ref['sha256'] for ref in self.accepted_answers}
+        self.workbench_answers = {key:value for key,value in self.workbench_answers.items() if key in answer_shas}
+        # Candidate files are immutable. Read their exact source binding; a
+        # removed source cannot remain an active hypothesis-set reference.
+        own = _state_path(self.session_id).parent.resolve()
+        hypotheses = []
+        for ref in self.hypothesis_sets:
+            path = Path(ref['artifact_path']).resolve()
+            if not path.is_relative_to(own):
+                raise ContractError('rewind_hypothesis_origin', '竞争假设原件不属于本会话。')
+            raw = path.read_bytes()
+            if digest(raw.decode('utf-8')) != ref['sha256']:
+                raise ContractError('rewind_hypothesis_origin', '竞争假设原件摘要不符。')
+            if json.loads(raw).get('source_message_ref') in kept_sources:
+                hypotheses.append(ref)
+        self.hypothesis_sets = hypotheses
+        active = {r['id'] for r in self.answer_requirements if r.get('lifecycle_status') == 'active'}
+        if self.active_business_requirement_id not in active:
+            self.active_business_requirement_id = next((r.get('business_requirement_id', r['id'])
+                for message in reversed(messages) for r in self.answer_requirements
+                if message.get('role') == 'user' and message.get('request_id') == r.get('source_message_ref')
+                and r.get('business_requirement_id', r['id']) in active), '')
+        from data_agent.agent.confirmation.store import ConfirmationStore
+        records = ConfirmationStore(get_config().sessions_resolved, self.session_id).read_only()
+        if records.integrity_status != 'ok':
+            raise ContractError('rewind_confirmation_original', '确认原件完整性不可核。')
+        self.pending_confirmations = [item for item in self.pending_confirmations
+            if (record := records.records.get(item.get('confirmation_id', item.get('id')))) is not None
+            and record.continuation_context.get('request_id') in kept_sources]
+        self.active_scope = _normalize_active_scope(None)
+        self.requirement_revision += 1
 
     def add_data_requirement(self, requirement: dict[str, Any]) -> dict[str, Any]:
         item = dict(requirement)

@@ -1501,13 +1501,17 @@ def test_explicit_source_correction_only_replaces_its_own_operation(engine, edit
 
 
 @pytest.mark.parametrize('route', ['sync', 'stream'])
-def test_explicit_source_correction_keeps_same_original_through_publish_and_cold_read(engine, route):
+@pytest.mark.parametrize('original', [
+    '不要读取 orders。更正：读取 orders。计算 orders 的真实记录数。不要读取 backup。',
+    'orders仅备用。更正：读取orders。计算orders的真实记录数。不要读取backup。',
+    '不要把orders只作为参考；计算orders的真实记录数。不要读取backup。',
+])
+def test_explicit_source_correction_keeps_same_original_through_publish_and_cold_read(engine, route, original):
     from contextvars import Context
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import AppClient
     loop, _ = engine
-    original = '不要读取 orders。更正：读取 orders。计算 orders 的真实记录数。不要读取 backup。'
     author = AppClient(loop, 'describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop, original=original)
@@ -1894,3 +1898,75 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
     if allowed:assert sources=={'orders':identities['orders']}
     assert loop.context.analysis_state.tool_receipts==receipts
     assert not root.get('business_request') and not root.get('local_analysis_binding')
+
+
+@pytest.mark.parametrize('limit,expected', [
+    ('A仅备用。更正：读取A。', {'A','B'}),
+    ('不要把A只作为参考。', {'A','B'}),
+    ('A只作为参考。读取A。', {'B'}),
+    ('A仅备用。更正：读取B。', {'B'}),
+    ('A仅备用。更正：读取A并不要读取B。', {'A'}),
+    ('A仅备用。更正：读取A。A仅备用。', {'B'}),
+    ('仅读取B。更正：读取A。', {'A','B'}),
+    ('仅读取B。读取A。', {'B'}),
+    ('不要仅读取B。', {'A','B'}),
+    ('不要读取两表。更正：读取A。', {'A'}),
+    ('不要读取两表。更正：读取A。不要读取A。', set()),
+    ('不要统计两表。更正：读取A。', set()),
+    ('不要统计两表。更正：统计A。', {'A'}),
+])
+def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_order(limit, expected):
+    from data_agent.agent.request_requirements import original_analysis_clauses, upload_input_requested
+    original = '加载附件，将其命名为A和将其命名为B；计算A的真实记录数；计算B的真实记录数；' + limit
+    root = {'original_text':original,'request_upload_sources':{
+        'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
+    assert {name for name in ['A','B'] if original_analysis_clauses(root, name)} == expected
+    if '不要统计两表' in limit:
+        assert all(upload_input_requested(root,name,'load_data',name) for name in ['A','B'])
+    assert root['original_text'] == original
+
+
+def test_rewind_removed_continuation_does_not_block_new_original(engine):
+    from flask import Flask
+    from types import SimpleNamespace
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_canonical_history
+    from data_agent.web.blueprints.sessions import sessions_bp
+    from tests.test_necessary_scope import scope_request
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt, AppClient
+    from contextvars import Context
+
+    loop, cfg, _, _, _ = scope_request(engine, content='计算orders的真实记录数。')
+    original = deepcopy(current_request_root(loop.context.analysis_state, loop.messages))
+    continued = native_operation_request(loop, '继续原orders业务。', ['continue_analysis'])
+    receipt_id, result = native_tool_receipt(loop, 'registry', 'continue_analysis', {})
+    assert receipt_id and result['status'] == 'continued'
+    assert result['business_requirement_id'] == original['id']
+    history = load_canonical_history(loop.session_id)
+    users = [m for m in history.messages if m.get('role') == 'user']
+    target = next(i+1 for i,m in enumerate(users) if m['request_id'] == continued['source_message_ref'])
+    app = Flask(__name__)
+    app.config['agent_manager'] = SimpleNamespace(get=lambda sid:loop)
+    app.register_blueprint(sessions_bp, url_prefix='/api')
+    response = app.test_client().post(f'/api/sessions/{loop.session_id}/rewind', json={'round':target})
+    assert response.status_code == 200, response.json
+    cold = load_analysis_state(loop.session_id)
+    kept = next(row for row in cold.answer_requirements if row['id'] == original['id'])
+    assert kept.get('source_data_identities') == original.get('source_data_identities')
+    assert kept.get('business_scope') == original.get('business_scope')
+    assert not kept.get('continuation_refs')
+    assert continued['id'] not in {r['id'] for r in cold.answer_requirements}
+    assert receipt_id not in {r['id'] for r in cold.tool_receipts}
+    # Both dispatch and source originals survive; only current ownership exits.
+    new_original = '计算orders的amount合计。'
+    author = AppClient(loop, 'describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})
+    loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop, original=new_original)
+    loop.run_turn_structured(new_original)
+    final = load_analysis_state(loop.session_id)
+    answer = Context().run(read_answer, loop.session_id, final.accepted_answers[-1])
+    assert answer['source_snapshot']['requirements'][0]['source_request'] == new_original
+    assert any(claim['value'] == 180 for claim in answer['source_snapshot']['claims'])
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'

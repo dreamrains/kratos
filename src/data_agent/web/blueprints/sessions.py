@@ -130,17 +130,11 @@ def _get_rounds(messages: list[dict]) -> list[dict]:
 @sessions_bp.get("/sessions/<session_id>/rewind-info")
 def rewind_info(session_id: str):
     """Return conversation rounds for rewind UI."""
-    manager = current_app.config["agent_manager"]
-    loop = manager.get(session_id)
-
-    # Try in-memory loop first, fall back to persisted session
-    if loop and loop.messages:
-        messages = loop.messages
-    else:
-        data = load_session(session_id)
-        if not data:
-            return jsonify({"error": "Session not found"}), 404
-        messages = data.get("messages", [])
+    from data_agent.session.public_messages import _expanded_public_history
+    snapshot = load_canonical_history(session_id)
+    if not snapshot.message_count:
+        return jsonify({"error":"Session not found"}), 404
+    messages = _expanded_public_history(snapshot.messages, session_id, strict=True)
 
     rounds = _get_rounds(messages)
     result = []
@@ -175,87 +169,113 @@ def rewind_session(session_id: str):
     the user message from that round so the caller can populate an
     input for re-editing (ChatGPT/Claude style).
     """
+    from contextlib import ExitStack
+    from data_agent.agent.confirmation.service import _session_lock
+    from data_agent.config import get_config
+    from data_agent.session.history import _history_lock
+    from data_agent.web.run_state import ACTIVE
+
     data = request.get_json(force=True)
     round_num = data.get("round")
-
-    if not round_num or round_num < 1:
-        return jsonify({"error": "Invalid round number"}), 400
-
+    if type(round_num) is not int or round_num < 1:
+        return jsonify({"error":"Invalid round number"}), 400
     manager = current_app.config["agent_manager"]
-    loop = manager.get(session_id)
+    runs = getattr(manager, 'runs', None)
+    # begin/finish, native tools, confirmation commands and history CAS keep
+    # their existing owners. Hold them across this one idle-session edit.
+    with ExitStack() as locks:
+        if runs is not None:
+            locks.enter_context(runs._lock)
+            run = runs.snapshot(session_id)
+            if run.get('status') in ACTIVE | {'unknown'}:
+                return jsonify({'error':'session_busy', 'run_state':run,
+                    'message':'会话仍在执行、停止中或运行状态未确定，未回退。'}), 409
+        loop = manager.get(session_id)
+        if loop is not None and getattr(loop, '_tool_lock', None) is not None:
+            locks.enter_context(loop._tool_lock)
+        locks.enter_context(_session_lock(get_config().sessions_resolved, session_id))
+        locks.enter_context(_history_lock)
+        try:
+            return _rewind_idle_session(session_id, round_num, loop)
+        except CanonicalHistoryConflict:
+            return jsonify({'error':'canonical_history_conflict',
+                'message':'回退期间会话已有新消息，已保留最新历史。'}), 409
+        except (OSError, ValueError) as error:
+            current_app.logger.exception('Rewind transaction failed for %s', session_id)
+            return jsonify({'error':'rewind_state_transaction',
+                'message':'回退未完成，已保留回退前的历史与业务状态。'}), 409
 
-    # Rewind is an explicit truncation, but its input is still the canonical
-    # persisted snapshot rather than a potentially stale manager cache.
+
+def _rewind_idle_session(session_id, round_num, loop):
+    from datetime import datetime
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.public_messages import _expanded_public_history
+    from data_agent.utils.atomic_files import rollback_atomic_writes, write_text_atomic
+
     snapshot = load_canonical_history(session_id)
-    if snapshot.message_count == 0:
-        return jsonify({"error": "Session not found"}), 404
-    messages = snapshot.messages
-
+    if not snapshot.message_count:
+        return jsonify({'error':'Session not found'}), 404
+    messages = _expanded_public_history(snapshot.messages, session_id, strict=True)
     rounds = _get_rounds(messages)
     if round_num > len(rounds):
-        return jsonify({"error": f"Round {round_num} exceeds total rounds ({len(rounds)})"}), 400
-
-    # Extract user message from the target round for re-editing
-    target_round = rounds[round_num - 1]
-    user_message_text = ""
-    for msg in target_round:
-        if msg.get("role") == "user":
-            content = msg.get("content", "")
-            user_message_text = content if isinstance(content, str) else ""
-            break
-
-    # Keep everything BEFORE the selected round
-    messages_to_keep = sum(len(r) for r in rounds[: round_num - 1])
-    removed = len(messages) - messages_to_keep
-
-    if removed == 0 and round_num == 1:
-        # Special case: rewinding round 1 with no prior messages
-        pass
-    elif removed == 0:
-        return jsonify({"message": "Already at the latest state", "removed": 0})
-
-    # Save snapshot for undo
-    from datetime import datetime
-    snapshots_dir = _session_dir(session_id) / "rewind_snapshots"
-    snapshots_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    snapshot_path = snapshots_dir / f"rewind_{ts}.json"
-    snapshot_path.write_text(
-        json.dumps({"messages": messages, "rewound_at": ts}, default=str, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    truncated = messages[:messages_to_keep]
-
-    # Persist the authorized truncation only if no new message arrived after
-    # the rewind view was computed.
+        return jsonify({'error':f'Round {round_num} exceeds total rounds ({len(rounds)})'}), 400
+    target = next((m.get('content', '') for m in rounds[round_num - 1] if m.get('role') == 'user'), '')
+    truncated = messages[:sum(len(r) for r in rounds[:round_num - 1])]
+    removed = len(messages) - len(truncated)
+    state = load_analysis_state(session_id)
+    from copy import deepcopy
+    previous = deepcopy(state.to_dict())
+    state.rewind_requests(truncated, messages)
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    path = _session_dir(session_id) / 'rewind_snapshots' / f'rewind_{ts}.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    loop_before = dict(vars(loop)) if loop is not None else None
+    context_before = ({key:getattr(loop.context,key) for key in
+        ('analysis_state','turn_state','publication_read','turn_receipt_ids','turn_requirement_ids','requirement_revision')}
+        if loop is not None else None)
+    scope_before = getattr(loop.context, 'workspace_scope', None) if loop is not None else None
     try:
-        save_session(
-            truncated,
-            session_id,
-            merge_protect=False,
-            expected_history_revision=snapshot.revision,
-            expected_history_sha256=snapshot.sha256,
-        )
-    except CanonicalHistoryConflict:
-        return jsonify({
-            "error": "canonical_history_conflict",
-            "message": "回退期间会话已有新消息，已保留最新历史。",
-        }), 409
-
-    written = load_canonical_history(session_id)
-    if loop is not None:
-        loop.messages = written.messages
-        loop._last_jsonl_idx = len(written.messages)
-        loop.invalidate_prompt_cache()
-
-    return jsonify({
-        "message": f"Rewound to before round {round_num}, removed {removed} messages",
-        "removed": removed,
-        "round": round_num,
-        "user_message": user_message_text,
-        "history_revision": written.revision,
-    })
+        with rollback_atomic_writes():
+            write_text_atomic(path, json.dumps({'messages':snapshot.messages, 'analysis_state':previous,
+                'history_revision':snapshot.revision, 'history_sha256':snapshot.sha256,
+                'rewound_at':ts}, ensure_ascii=False, indent=2))
+            save_session(truncated, session_id, merge_protect=False,
+                expected_history_revision=snapshot.revision, expected_history_sha256=snapshot.sha256)
+            state.save(archive_current=True)
+            written = load_canonical_history(session_id)
+            from data_agent.session.history import _history_sha256
+            if written.sha256 != _history_sha256(truncated):
+                raise OSError('Rewound canonical history differs from the retained prefix')
+            cold = load_analysis_state(session_id)
+            if cold.to_dict() != state.to_dict():
+                raise OSError('Rewound business state differs after cold readback')
+            if loop is not None:
+                loop.context.analysis_state = state
+                loop.messages = written.messages
+                if callable(getattr(loop, '_reset_turn_tracking', None)):
+                    loop._reset_turn_tracking()
+                    loop.context.turn_state = None
+                    loop.context.publication_read = None
+                    loop.context.requirement_revision = state.requirement_revision
+                    loop._current_uploads = {}
+                    loop._publication_request_source = {}
+                    loop._publication_request_view = {}
+                    from data_agent.agent.compact import CompactState
+                    loop._compact_state = CompactState()
+                loop._last_jsonl_idx = len(written.messages)
+                loop.invalidate_prompt_cache()
+    except BaseException:
+        if loop is not None:
+            loop.__dict__.clear()
+            loop.__dict__.update(loop_before)
+            for key,value in context_before.items():
+                setattr(loop.context,key,value)
+            if scope_before is not None and callable(getattr(loop, '_AgentLoop__context_operation', None)):
+                loop._AgentLoop__context_operation('bind_dispatch', scope_before)
+        raise
+    return jsonify({'message':f'Rewound to before round {round_num}, removed {removed} messages',
+        'removed':removed, 'round':round_num, 'user_message':target if isinstance(target,str) else '',
+        'history_revision':written.revision})
 
 
 # ── Export ──────────────────────────────────────────────────

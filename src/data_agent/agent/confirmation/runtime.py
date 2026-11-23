@@ -47,81 +47,6 @@ def necessary_scope_pending(loop, root):
     return not confirmation_binding_is_current(record, context=loop.context, scope=loop.context.workspace_scope)
 
 
-def _cost_option_operands(original, options):
-    """Validate the literal alternative operands, independent of label wording/order."""
-    from data_agent.agent.request_language import affirmative_directive
-
-    first = re.search(r'(?:仅|只)\s*扣(?:除)?(?P<operand>[\w]{1,32}?)成本', original)
-    second = re.search(r'(?:也|或)[^，,。；;]*?扣(?:除)?(?P<operand>[\w]{1,32}?)成本', original)
-    if not first or not second or first['operand'] == second['operand']:
-        return ()
-    names = (first['operand'], second['operand'])
-    matched = {}
-    for option in options:
-        label = re.sub(r'^(?:[A-Za-z][.、]\s*)', '', option.label)
-        if not affirmative_directive(label) or not re.search(r'扣(?:除)?', label):
-            return ()
-        # Only the two exact accounting operands from the positive original
-        # are in scope. Strip each at its actual location before validating
-        # the remaining connectors and expression of the same operation.
-        indexes = [i for i, name in enumerate(names) if name in label]
-        for i in indexes:
-            label = re.sub(re.escape(names[i]) + r'(?:成本)?', '', label, count=1)
-        if not re.fullmatch(r'(?:仅|只|同时|都|均|\s|扣除?|和|及|与|、)*', label):
-            return ()
-        key = tuple(indexes)
-        if key in matched:
-            return ()
-        matched[key] = option
-    return (matched[(0,)], matched[(0, 1)]) if matched.keys() == {(0,), (0, 1)} else ()
-
-
-def canonical_scope_question(loop, arguments):
-    """Bind a natural accounting choice expressed as the original two cost operands."""
-    if (not isinstance(arguments, dict) or arguments.get('confirmation_type') != 'scope_confirmation'
-            or any(arguments.get(key) for key in ('necessary_scope', 'questions', 'multi_select',
-                'state_updates', 'measurement_mapping', 'reuse_decision_id', 'upload_object_binding',
-                'related_spec_id'))):
-        return arguments
-    from pandas.api.types import is_numeric_dtype
-    from data_agent.agent.request_context import _without_upload_footer
-    from data_agent.agent.request_context import current_request_root
-
-    root = current_request_root(loop.context.analysis_state, loop.messages)
-    uploads = root.get('request_upload_sources', {}) if root else {}
-    options = arguments.get('options')
-    if len(uploads) != 1 or not isinstance(options, list) or len(options) != 2:
-        return arguments
-    original = _without_upload_footer(root['original_text'], uploads)
-    if not root.get('confirmation_order'):
-        return arguments
-    options = _normalise_options(options)
-    scopes = _cost_option_operands(original, options)
-    if not scopes:
-        return arguments
-    dataset, = uploads
-    identity = uploads[dataset]['identity']
-    workspace = loop.context.workspace
-    if identity['role'] != 'analysis' or not workspace._receipt_identity_matches(dataset, identity):
-        return arguments
-    columns = workspace._native_input_schema(dataset) or {}
-    if [column for column, dtype in columns.items() if is_numeric_dtype(dtype)] != ['amount']:
-        return arguments
-
-    choices = []
-    source = getattr(loop, '_publication_request_source', {})
-    if source.get('request_id') != root['source_message_ref']:
-        return arguments
-    source_ref = source['message_ref']
-    total = {'datasets': [dataset], 'quantity': 'sum', 'metrics': ['amount']}
-    for choice in scopes:
-        choices.append({'label': choice.label, 'value': choice.value,
-                        'results': [{'source_ref': source_ref, 'scope': total,
-                                     'meaning': '保留当前销售金额合计，净收益采用此选项的成本口径'}],
-                        'explicit_limit_refs': [source_ref]})
-    return {'necessary_scope': {'choices': choices}}
-
-
 def build_direct_question_candidate(
     *,
     session_id: str,
@@ -167,7 +92,7 @@ def build_direct_question_candidate(
     return replace(candidate, resolution_params=params, decision_key=session_id + ":questions:" + hashlib.sha256(identity.encode("utf-8")).hexdigest())
 
 
-def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
+def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id, question="", blocking_reason=""):
     from data_agent.agent.publication.contracts import strict_loads, ContractError
     try:
         parsed=strict_loads(proposal) if isinstance(proposal,str) else proposal
@@ -177,7 +102,8 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
         raise ContractError(error.code,str(error),path=['necessary_scope',*error.path],
                             fault_scope='call',recoverability='correct_proposal') from error
     if isinstance(parsed,dict) and parsed.get('schema')=='necessary_scope_amendment.v1':
-        return build_scope_amendment_candidate(loop,frame,parsed,turn_id=turn_id)
+        return build_scope_amendment_candidate(loop,frame,parsed,turn_id=turn_id,
+            question=question,blocking_reason=blocking_reason)
     from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding_version, necessary_scope_choices, propose_necessary_scope
     from data_agent.agent.local_analysis_permission import necessary_scope_binding
     from data_agent.agent.publication.contracts import ContractError, digest, encode
@@ -233,7 +159,7 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
         lines.append('明确限制：'+('；'.join(s['original_text'] for s in choice['explicit_limits']) or '提议未列出额外明确限制'))
         return '\n'.join(lines)
     choices=necessary_scope_choices(payload)
-    lines=['请确认本次原请求的完整必要范围。确认范围不表示数据、计算或结论已经完成。',
+    lines=([question] if question else [])+['请确认本次原请求的完整必要范围。确认范围不表示数据、计算或结论已经完成。',
            '原请求：'+payload['request_source']['original_text']]
     if 'choices' not in payload:lines.append(description(choices[0]))
     else:lines.append('请选择并确认完整必要范围；'+('多选项合起来构成完整范围；' if payload.get('multi_select') else '')+'各项必要结果及限制见选项。')
@@ -242,7 +168,8 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
     return QuestionCandidate(confirmation_id=confirmation_id,
         session_id=loop.session_id,turn_id=turn_id,decision_key=loop.session_id+':necessary_scope:'+identity,
         source='host_necessary_scope.v1',operation='confirm_original_scope',question='\n'.join(lines),
-        decision_impact='只有确认此完整范围，才能据此判断提前问题是否涉及原请求的必要结果。',
+        decision_impact='\n'.join(filter(None,(blocking_reason,
+            '只有确认此完整范围，才能据此判断提前问题是否涉及原请求的必要结果。'))),
         answer_mode=AnswerMode.MULTI_SELECT if payload.get('multi_select') else AnswerMode.SINGLE_SELECT,options=options,
         blocking_surfaces=('agent_turn',),skippable=True,resolution_action='record_confirmation_answer',
         resolution_params={'confirmation_type':'scope_confirmation','decision_kind':'goal_choice',
@@ -936,6 +863,14 @@ def _confirmation_binding_version(binding):
 
 
 def confirmation_binding_is_current(record, *, context, scope, request_id=None):
+    from data_agent.session.history import load_canonical_history
+    from data_agent.session.public_messages import _expanded_public_history
+    source = record.continuation_context.get('request_id')
+    if source:
+        history = load_canonical_history(context.session_id)
+        messages = _expanded_public_history(history.messages, context.session_id, strict=True)
+        if not any(m.get('role') == 'user' and m.get('request_id') == source for m in messages):
+            return False
     if record.source == 'rewrite_answer_choice.v1':
         from data_agent.agent.publication.answer_source import rewrite_choice_is_current
         return rewrite_choice_is_current(context, record)
@@ -1052,7 +987,7 @@ def _full_table_count_requirements(required, *, confirmed=False):
                 for d in r["necessary_deliveries"]) for r in required)
 
 
-def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
+def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id,question="",blocking_reason=""):
     """One visible present choice for a named delta to an unclosed original."""
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.request_requirements import AMENDMENT_SCHEMA, AMENDMENT_SOURCE, propose_scope_amendment, scope_amendment_binding, necessary_scope_binding_version, verify_scope_amendment_targets, load_confirmed_scope_requirements
@@ -1079,7 +1014,7 @@ def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
     if any(r.source==AMENDMENT_SOURCE and r.resolution_params.get('necessary_scope_amendment',{}).get('requirement_id')==payload['requirement_id']
            and r.status==ConfirmationStatus.RESOLVED for r in loaded.records.values()):
         raise ContractError('scope_amendment_conflict','本原请求已有真实具名选择，不再重开或改写。')
-    lines=['本次只确认具名范围变更；旧原请求历史上没有因此成为完整已确认范围。',
+    lines=([question] if question else [])+['本次只确认具名范围变更；旧原请求历史上没有因此成为完整已确认范围。',
         '确认范围不表示计算、权限或任务已完成；未选原义务与历史答案保持。',
         '当前原请求：'+payload['request_source']['original_text']]
     for row in payload['amendments']:
@@ -1092,7 +1027,8 @@ def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
     return QuestionCandidate(confirmation_id=confirmation_id,session_id=loop.session_id,turn_id=turn_id,
         decision_key=loop.session_id+':scope_amendment:'+identity,source=AMENDMENT_SOURCE,
         operation='confirm_named_scope_amendment',question='\n'.join(lines),
-        decision_impact='只变更具名旧项，不确认整个旧原问，不撤回其他义务。',answer_mode=AnswerMode.SINGLE_SELECT,
+        decision_impact='\n'.join(filter(None,(blocking_reason,
+            '只变更具名旧项，不确认整个旧原问，不撤回其他义务。'))),answer_mode=AnswerMode.SINGLE_SELECT,
         options=(ConfirmationOption('确认此次具名变更','confirm_amendment'),ConfirmationOption('需要修订','revise_scope')),
         blocking_surfaces=('agent_turn',),skippable=True,resolution_action='record_confirmation_answer',
         resolution_params={'confirmation_type':'scope_confirmation','decision_kind':'goal_choice',
@@ -1208,7 +1144,8 @@ def suspend_confirmation(
     if request.necessary_scope:
         from data_agent.agent.publication.turns import RequestFrame
         candidate=build_necessary_scope_candidate(loop,frame or RequestFrame.capture(loop),
-            request.necessary_scope,turn_id=turn_id)
+            request.necessary_scope,turn_id=turn_id,
+            question=request.question,blocking_reason=request.blocking_reason)
         return request_confirmation(loop, candidate)
     # A top-level model mapping cannot cancel unresolved batch members.
     # Batch mappings stay unassessed; the existing per-question gate owns them.
@@ -1465,7 +1402,8 @@ def load_suspension(
         record = confirmation_service(loop).get(loop.session_id, confirmation_id)
     except KeyError:
         return None
-    if is_obsolete_confirmation_record(record):
+    if (is_obsolete_confirmation_record(record) or not confirmation_binding_is_current(
+            record, context=loop.context, scope=loop.context.workspace_scope)):
         return None
     return confirmation_record_to_loop_result(
         record,

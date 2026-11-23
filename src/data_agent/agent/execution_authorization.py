@@ -716,12 +716,6 @@ def _create_execution_authorization_owner():
                 measures = bindings.get(arguments.get('name'), {}).get('measurements', [])
                 if measures and all(measure['quantity'] == 'rows' for measure in measures):
                     return {**arguments, 'sum_columns': []}
-        if name == 'ask_user_question':
-            from .confirmation.runtime import canonical_scope_question
-            from data_agent.tools.registry import registry
-
-            if not registry.get(name).argument_errors(arguments):
-                return canonical_scope_question(loop, arguments)
         return arguments
 
 

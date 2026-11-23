@@ -2189,56 +2189,75 @@ def _declared_upload_set(original, uploads):
         and re.fullmatch(sequence, aliases))
 
 
-def _source_operation_forbidden(original, operand, *, input_only, whole=False):
-    """Check complete coordinated source prohibitions for this consumer."""
-    from data_agent.agent.request_language import affirmative_directive,affirmative_operation,operation_segments
+def _source_operation_forbidden(original, operand, *, input_only, set_operand=None, other_operands=()):
+    """Fold literal source limits and their explicit revisions in original order."""
+    from data_agent.agent.request_language import affirmative_operation, operation_segments
 
     action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析)'
-    operation = r'(?P<actions>' + action + r'(?:\s*(?:或|和|及|与)\s*' + action + r')*)\s*' + operand
-    pattern = re.compile((r'(?P<prefix>.*?)' if whole else '') + operation, re.IGNORECASE)
+    operation = r'(?P<actions>' + action + r'(?:\s*(?:或|和|及|与)\s*' + action + r')*)\s*'
+    pattern = re.compile(operation + operand, re.IGNORECASE)
+    set_pattern = re.compile(r'(?P<prefix>.*?)' + operation + set_operand, re.IGNORECASE) if set_operand else None
     applicable = r'读取|读|使用|用|' + (r'加载|载入|导入' if input_only else r'计算|统计|分析')
-    bare = re.compile((_REQUEST if whole else '') + r'(?:不要|不得|禁止|别|不)\s*' + operand, re.IGNORECASE)
+    bare = re.compile(r'(?:不要|不得|禁止|别|不)\s*' + operand, re.IGNORECASE)
+    set_bare = re.compile(_REQUEST + r'(?:不要|不得|禁止|别|不)\s*' + set_operand, re.IGNORECASE) if set_operand else None
+    standby = re.compile(operand + r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)', re.IGNORECASE)
+    only_verbs = applicable if input_only else applicable + r'|报告'
+    only_other = [re.compile(_REQUEST + r'(?:仅|只)(?:' + only_verbs + r'|采用)?\s*' + other,
+                            re.IGNORECASE) for other in other_operands]
     groups = {'读取':'read','读':'read','使用':'use','用':'use',
               '加载':'load','载入':'load','导入':'load','计算':'calculate','统计':'calculate','分析':'analyze'}
     blocked = set()
+    reference_only = exclusive_other = False
     for part in _DIRECTIVE_CLAUSES.finditer(original):
         clause = part[0].strip()
-        correction = bool(re.match(r'更正\s*[:：]', clause) and affirmative_directive(clause))
-        # Unknown explicit filename qualifiers are lexical identities too; a
-        # connector inside one cannot turn its prefix into a generic source.
-        protected=r'(?:'+operand+'|'+_ATTACHMENT_PREFIX+r'\s*的\s*'+_FILE_TOKEN+')'
-        segments=[(0,len(clause))] if whole else operation_segments(clause,literal_operand=protected)
-        for start,end in segments:
-            current=clause[start:end]
-            if (bare.fullmatch(current) if whole else bare.search(current)):
-                blocked.update(groups.values())
-            if whole:
-                match = pattern.fullmatch(current)
-                matches = [match] if match else []
-            else:
-                matches = pattern.finditer(current)
-            for match in matches:
-                prefix = match['prefix'] if whole else clause[:start+match.start()]
-                actions = {groups[m[0]] for m in re.finditer(applicable, match['actions'])}
-                if not affirmative_operation(prefix, match['actions']):
-                    blocked.update(actions)
-                elif correction:
-                    # Only a complete explicit correction of this same literal
-                    # operand and operation supersedes its prior prohibition.
-                    # Other sources/actions and the immutable quotes stay intact.
-                    blocked.difference_update(actions)
-    return bool(blocked)
+        correction = bool(re.match(r'更正\s*[:：]', clause))
+        # Preserve literal/quoted identities while scoping a negation to its
+        # own coordinated operation. A correction cannot clear another source
+        # or another explicitly prohibited operation.
+        protected = r'(?:' + operand + r'|' + _ATTACHMENT_PREFIX + r'\s*的\s*' + _FILE_TOKEN + r')'
+        for start, end in operation_segments(clause, literal_operand=protected):
+            current = clause[start:end]
+            events = [(m.start(), 'bare', m) for m in bare.finditer(current)]
+            events += [(m.start(), 'operation', m) for m in pattern.finditer(current)]
+            events += [(m.start(), 'standby', m) for m in standby.finditer(current)]
+            if set_bare and (match := set_bare.fullmatch(current)):
+                events.append((match.start(), 'bare', match))
+            if set_pattern and (match := set_pattern.fullmatch(current)):
+                events.append((match.start('actions'), 'set', match))
+            for only in only_other:
+                if (match := only.match(current)) and not re.search(
+                        r'(?:和|及|与|、)\s*' + operand, current, re.IGNORECASE):
+                    events.append((match.start(), 'only_other', match))
+            for _, kind, match in sorted(events, key=lambda event: event[0]):
+                prefix = match['prefix'] if kind == 'set' else current[:match.start()]
+                if kind == 'bare':
+                    blocked.update(groups.values())
+                elif kind in {'standby', 'only_other'}:
+                    positive = affirmative_operation(prefix, match[0])
+                    if kind == 'standby':
+                        if positive or correction:
+                            reference_only = positive
+                    elif positive:
+                        exclusive_other = True
+                else:
+                    actions = {groups[m[0]] for m in re.finditer(applicable, match['actions'])}
+                    if not affirmative_operation(prefix, match['actions']):
+                        blocked.update(actions)
+                    elif correction:
+                        blocked.difference_update(actions)
+                        if actions and kind == 'operation':
+                            # An explicit use of this exact source replaces
+                            # its earlier reference-only/excluded role. A later
+                            # reference qualifier or prohibition still wins.
+                            reference_only = exclusive_other = False
+    return bool(blocked or reference_only or exclusive_other)
 
 
-def _upload_set_operation_forbidden(original, uploads, *, input_only=False):
-    """Apply a complete current-set prohibition to its source operations."""
-    if not uploads:
-        return False
+def _upload_set_operand(uploads):
     counts = '|'.join(map(re.escape, [str(len(uploads)),
         *[key for key, value in _CN_COUNT.items() if value == len(uploads)]]))
-    operand = (r'(?:各表|每表|所有表|全部表|(?:这|当前)?(?:' + counts + r')表|'
-        r'(?:当前|本轮)\s*(?:上传的|(?:' + counts + r')个来源))')
-    return _source_operation_forbidden(original, operand + r'(?:的数据)?\s*', input_only=input_only, whole=True)
+    return (r'(?:各表|每表|所有表|全部表|(?:这|当前)?(?:' + counts + r')表|'
+        r'(?:当前|本轮)\s*(?:上传的|(?:' + counts + r')个来源))(?:的数据)?\s*')
 
 
 def _analysis_source_excluded(original, name, intake, aliases, *, identity=None, input_only=False):
@@ -2263,17 +2282,10 @@ def _analysis_source_excluded(original, name, intake, aliases, *, identity=None,
         generic=(r'(?:(?:'+_ATTACHMENT+r')|(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件)|上传(?:的)?数据)'
                  +_UNNAMED_ATTACHMENT_END)
         operand=r'(?:'+operand+'|'+generic+')'
-    verbs = r'读取|读|使用|用|加载|载入|导入' if input_only else r'读取|读|使用|用|计算|统计|分析'
-    standby=re.compile(operand+r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)',re.IGNORECASE)
-    only_verbs = verbs if input_only else verbs + r'|报告'
-    only_other=any(re.match(_REQUEST+r'(?:仅|只)(?:'+only_verbs+r'|采用)?\s*'
-        +_source_operand(other),part[0],re.IGNORECASE)
-        and not re.search(r'(?:和|及|与|、)\s*'+operand,part[0],re.IGNORECASE)
-        for part in _DIRECTIVE_CLAUSES.finditer(original)
-        for other in {*intake,*[alias for _,alias,_ in aliases]} if other not in linked)
-    return bool(_source_operation_forbidden(original, operand, input_only=input_only)
-        or standby.search(original) or only_other
-        or sources and _upload_set_operation_forbidden(original, intake, input_only=input_only))
+    others = [_source_operand(other) for other in {*intake, *[alias for _, alias, _ in aliases]}
+              if other not in linked]
+    return _source_operation_forbidden(original, operand, input_only=input_only,
+        set_operand=_upload_set_operand(intake) if sources else None, other_operands=others)
 
 
 def original_analysis_clauses(root, name, *, request_text=None):
@@ -2670,11 +2682,16 @@ def confirmation_ids_for_request(state, messages, records, *, include_retired=Fa
         # Proposed business_request parameters cannot invalidate a prior card.
         associated.update(root.get('business_withdrawal', {}).get('requirement_ids', []))
     sources = {r.get('source_message_ref') for r in state.answer_requirements if r['id'] in associated}
+    from data_agent.session.public_messages import _expanded_public_history
+    canonical_sources = {m.get('request_id') for m in _expanded_public_history(messages, state.session_id, strict=True)
+                         if m.get('role') == 'user'}
     eligible = set()
     for record in records.values():
         if record.session_id != state.session_id:
             continue
         continuation = record.continuation_context
+        if continuation.get('request_id') and continuation['request_id'] not in canonical_sources:
+            continue
         original_ids = set(continuation.get('requirement_ids', []))
         if include_retired and record.source=='host_necessary_scope.v1':
             payload=record.resolution_params.get('necessary_scope',{})

@@ -307,6 +307,21 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
         owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
         operation['withdrawal']=_withdrawal(loop,frame,owner,(arguments or {}).get('scope'))[1]
     offered=admission if isinstance(admission,dict) else {}
+    if operation is not None and tool_name in BUSINESS_OPERATIONS:
+        # The sealed dispatch is the existing pre-mutation transaction original.
+        # Retain only fields this business transaction can change on prior
+        # owners; no data/tool effects or full AnalysisState are copied.
+        from data_agent.agent.analysis_state import BUSINESS_REWIND_FIELDS
+        current = capture_options['request_origin']['source_message_ref']
+        members = set(offered.get('requirement_ids', ()))
+        prior = [row for row in state.answer_requirements
+                 if row.get('source_message_ref') != current and (row['id'] in members
+                     or row.get('business_requirement_id') in members)]
+        operation['business_preimage'] = {
+            **capture_options['request_origin'],
+            'active_business_requirement_id': state.active_business_requirement_id,
+            'requirements': [{'id':row['id'], 'fields':{
+                key:deepcopy(row[key]) for key in BUSINESS_REWIND_FIELDS if key in row}} for row in prior]}
     if offered and (offered.get('method')!=tool_name or definition.effective_arguments(offered.get('method_parameters',{}))!=args):
         raise ContractError('execution_dispatch_binding','实际派发与准入的方法和参数不一致。')
     permission=permission_identity(loop)
