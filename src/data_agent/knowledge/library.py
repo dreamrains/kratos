@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from data_agent.config import get_config
-from data_agent.knowledge.models import KnowledgeItem, KnowledgeSource, KnowledgeStatus
+from data_agent.knowledge.models import KnowledgeItem, KnowledgeStatus
 from data_agent.knowledge.sqlite_store import KnowledgeDatabase, row_to_dict, rows_to_dicts, search_limit
 
 
@@ -33,7 +33,9 @@ class KnowledgeLibrary:
             return self._get_with_connection(conn, item_id)
 
     def list(self, domain: str = "", status: str = "") -> list[KnowledgeItem]:
-        clauses = []
+        # Current reference discovery uses controlled user/import material.
+        # Other stored provenance remains data available by an explicit ID.
+        clauses = ["source IN ('user', 'import')"]
         params = []
         if domain:
             clauses.append("domain = ?")
@@ -83,7 +85,7 @@ class KnowledgeLibrary:
             summary=row["summary"],
             status=KnowledgeStatus(row["status"]),
             tags=json.loads(row["tags"] or "[]"),
-            source=KnowledgeSource(row["source"]),
+            source=row["source"],
             version=int(row["version"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],

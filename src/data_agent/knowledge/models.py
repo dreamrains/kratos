@@ -11,12 +11,6 @@ class KnowledgeStatus(str, Enum):
     ARCHIVED = "archived"
 
 
-class KnowledgeSource(str, Enum):
-    USER = "user"
-    MEMORY_PROMOTION = "memory_promotion"
-    IMPORT = "import"
-
-
 class EvidenceKind(str, Enum):
     MESSAGE = "message"
     TOOL_CALL = "tool_call"
@@ -34,7 +28,7 @@ class KnowledgeItem:
     summary: str
     status: KnowledgeStatus
     tags: list[str] = field(default_factory=list)
-    source: KnowledgeSource = KnowledgeSource.USER
+    source: str = "user"
     version: int = 1
     created_at: str = ""
     updated_at: str = ""

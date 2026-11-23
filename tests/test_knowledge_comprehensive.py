@@ -1,5 +1,5 @@
 from tests.support.reference_materials import reference_item,reference_status
-"""Comprehensive tests for knowledge library, memory store, and evidence store edge cases."""
+"""Read-only reference library and evidence-store edge cases."""
 
 import json
 import math
@@ -9,7 +9,6 @@ from data_agent.knowledge.evidence import EvidenceStore
 from data_agent.knowledge.library import KnowledgeLibrary
 from data_agent.knowledge.models import (
     EvidenceKind,
-    KnowledgeSource,
     KnowledgeStatus,
 )
 
@@ -18,6 +17,31 @@ from data_agent.knowledge.models import (
 
 
 class TestKnowledgeLibraryList:
+    def test_retired_origin_remains_data_but_is_never_current_reference_discovery(self, tmp_path: Path):
+        from data_agent.knowledge.retrieval import KnowledgeRetrievalService
+        library = KnowledgeLibrary(tmp_path / 'knowledge')
+        imported = reference_item(library, 'needle formal', 'general', 'needle 42', source='import')
+        user = reference_item(library, 'needle controlled', 'general', 'needle 5')
+        historical = reference_item(library, 'needle historical', 'general', 'needle 999', source='memory_promotion')
+        path = library.root / historical.path
+        original = path.read_bytes()
+        assert library.get(historical.id).source == 'memory_promotion'
+        assert library.get(historical.id).content == 'needle 999'
+        with library.db.connect() as conn:
+            before = tuple(conn.execute('SELECT * FROM knowledge_items WHERE id=?', (historical.id,)).fetchone())
+        archived = path.with_suffix('.unavailable')
+        path.rename(archived)  # Search must exclude this origin before trying its unavailable original.
+        assert {i.id for i in library.list()} == {imported.id, user.id}
+        assert {i.id for i in library.search('needle')} == {imported.id, user.id}
+        reader = KnowledgeRetrievalService(root=library.root, sessions_dir=tmp_path / 'sessions')
+        found = reader.retrieve('needle')
+        assert {i.id for i in found.knowledge_items} == {imported.id, user.id}
+        composed = reader.compose_prompt_context(found)
+        assert '42' in composed and '999' not in composed
+        with library.db.connect() as conn:
+            after = tuple(conn.execute('SELECT * FROM knowledge_items WHERE id=?', (historical.id,)).fetchone())
+        assert after == before and archived.read_bytes() == original
+
     def test_list_with_combined_domain_and_status(self, tmp_path: Path):
         library = KnowledgeLibrary(tmp_path / "knowledge")
         reference_item(library, "A", "ecommerce", "Content A")
@@ -97,9 +121,6 @@ class TestKnowledgeLibraryEdgeCases:
         assert loaded is not None
         assert loaded.content == "Original content"
         assert loaded.status == KnowledgeStatus.DEPRECATED
-
-# ── Memory Store ──────────────────────────────────────────────────────
-
 
 # ── Evidence Store ────────────────────────────────────────────────────
 

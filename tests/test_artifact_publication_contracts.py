@@ -344,7 +344,9 @@ def test_retired_execution_metadata_is_read_only_historical_answer_data(context)
     answer={'schema':SCHEMA,'session_id':context.session_id,'answer_id':'historical-retired',
             'body':body,'content_sha256':digest(body),
             'source_snapshot':{'claims':[{'basis_refs':[{'mcp_binding':{'historical':'unchanged'},
-                'skills_binding':{'schema_version':'skills_catalog_binding.v1'}}]}]}}
+                'skills_binding':{'schema_version':'skills_catalog_binding.v1'}}]}],
+                'effects':[{'object':{'kind':kind},'historical':'unchanged'}
+                           for kind in ('task','memory','skill')]}}
     raw=json.dumps(answer,ensure_ascii=False).encode('utf-8')
     path=get_config().sessions_resolved/context.session_id/'analyses/historical-retired.json'
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
@@ -354,3 +356,29 @@ def test_retired_execution_metadata_is_read_only_historical_answer_data(context)
     assert path.read_bytes()==raw
     from data_agent.tools.registry import registry
     assert registry.get('call_mcp_tool') is None and registry.get('load_skill') is None
+
+
+@pytest.mark.parametrize('kind', ['task', 'memory', 'skill'])
+def test_current_effect_contract_rejects_retired_object_kinds_after_real_effect(engine, kind):
+    from copy import deepcopy
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    loop, _ = engine
+    native_operation_request(loop, '选取orders.amount原值生成child，保原来源和实际作用。', ['transform_data'])
+    receipt, actual = native_tool_receipt(loop, 'registry', 'transform_data',
+        {'name': 'orders', 'operation': 'select', 'columns': ['amount'], 'save_as': 'child'})
+    assert receipt and actual['dataset'] == 'child' and actual['rows'] == 12
+    host = component_snapshot(loop).as_dict()
+    fields = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'mode',
+              'requirements', 'claims', 'artifacts', 'data_identities', 'uses_result_context',
+              'confirmation_refs', 'effects', 'hypotheses', 'current_use_views',
+              'current_use_requirements', 'hypothesis_execution_contexts')
+    original = {key: deepcopy(host[key]) for key in fields if key in host}
+    assert any(e['action'] == 'transform_data' and e['object']['kind'] == 'dataset' for e in original['effects'])
+    freeze_host_snapshot(**original)  # Same real current inputs are valid before the single fault.
+    changed = deepcopy(original)
+    effect = next(e for e in changed['effects'] if e['action'] == 'transform_data')
+    effect['object']['kind'] = kind
+    with pytest.raises(ContractError) as rejected:
+        freeze_host_snapshot(**changed)
+    assert rejected.value.code == 'effect_object'

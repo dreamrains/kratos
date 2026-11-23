@@ -550,10 +550,9 @@ def effect_text(effect):
         result=("会话导出部分完成：" if effect.get("completion_gap") else "会话已导出：")+artifact_text(artifact)
         if effect.get("completion_gap"):result+="；"+effect["completion_gap"]["reason"]
         return result+"；范围为调用前已保存的公开会话快照；导出不验证正文中的数据结论。"
-    shown=identity.get("version_id") if obj["kind"]=="dataset" else identity.get("sha256") if obj["kind"] in {"file","memory"} else encode({k:identity[k] for k in ("exists","enabled","loaded")})
+    shown=identity.get("version_id") if obj["kind"]=="dataset" else identity.get("sha256")
     gap=effect.get("completion_gap")
     result=("操作部分完成：" if gap else "操作完成：")+effect["action"]+"；对象 "+obj["name"]+"；已核身份 "+str(shown)+"；参数 "+encode(effect["arguments"])+"；权限范围 "+effect["permission_scope"]
-    if obj["kind"]=="memory" and effect.get("details",{}).get("changed") is False:result+="；已确认，状态未改变（幂等）"
     if effect.get("details"):result+="；实际处理 "+encode(effect["details"])
     if gap:result+="；"+gap["reason"]
     return result

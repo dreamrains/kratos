@@ -571,25 +571,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if effect["session_id"]!=session_id or effect["action"] not in OPERATION_TOOLS or not effect["receipt_id"] or effect["before"].get("session_id")!=session_id:
             raise ContractError("effect_scope","操作效果不属于当前会话和已知操作。")
         if any(data_identities.get(n)!=i for n,i in effect["data_identities"].items()):raise ContractError("effect_identity","操作对象来源身份变化。")
-        if effect["object"].get("kind") not in {"dataset","file","skill","memory","business_task","program_output","task"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
-        if effect['object']['kind']=='task':
-            import re
-            identity=effect['object']['identity'];fields(identity,{'ids','tasks','sha256'})
-            _require_digest(identity['sha256'],'effect_task','任务原件摘要无效。')
-            if not isinstance(identity['tasks'],list) or not identity['tasks']:
-                raise ContractError('effect_task','任务效果须保实际有界对象。')
-            for task in identity['tasks']:
-                fields(task,{'id','instance_id','subject','status','result_summary'})
-                if (type(task['id']) is not int or task['id']<=0 or not isinstance(task['instance_id'],str)
-                        or re.fullmatch('[0-9a-f]{32}',task['instance_id']) is None
-                        or any(not isinstance(task[k],str) for k in ('subject','status'))):
-                    raise ContractError('effect_task','任务效果没有准确实际身份或状态。')
-            if identity['ids']!=[t['id'] for t in identity['tasks']] or len(set(identity['ids']))!=len(identity['ids']):
-                raise ContractError('effect_task','任务身份与实际成员不一致。')
-        if effect["object"]["kind"]=="memory":
-            identity=effect["object"].get("identity",{});fields(identity,{"sha256","status"})
-            text(identity["sha256"])
-            if identity["status"] not in {"candidate","confirmed"}:raise ContractError("effect_memory","记忆效果状态不支持。")
+        if effect["object"].get("kind") not in {"dataset","file","business_task","program_output"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
         text(effect["permission_scope"]);text(effect["result_sha256"])
     for artifact in artifacts:
         fields(artifact,{"id","session_id","path","type","description","sha256"},{"target"})
