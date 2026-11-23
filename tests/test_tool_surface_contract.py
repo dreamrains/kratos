@@ -21,7 +21,7 @@ def test_registered_tool_surface_matches_reviewed_manifest_exactly():
     manifest = _tool_manifest()
     assert manifest["schema_version"] == "tool_surface_manifest.v1"
     assert set(registry.tool_names) == set(manifest["tools"])
-    assert len(registry.tool_names) == len(set(manifest["tools"])) == 80
+    assert len(registry.tool_names) == len(set(manifest["tools"])) == 56
 
 
 def test_static_tool_references_resolve_to_registered_tools():
@@ -48,16 +48,34 @@ def test_removed_or_never_registered_tools_have_no_runtime_references():
     assert offenders == []
 
 
-def test_read_file_receipt_sha_binds_original_crlf_bytes_without_changing_text_view(tmp_path,monkeypatch):
-    import hashlib,json
-    from data_agent.config import get_config
-    from data_agent.tools.file_ops import read_file
-    cfg=get_config();monkeypatch.setattr(cfg,"workspace_dir",tmp_path)
-    raw=("row1\r\nrow2\r\n"*400).encode("utf-8");(tmp_path/"crlf.txt").write_bytes(raw)
-    page=json.loads(read_file("crlf.txt",max_chars=100,expected_sha256=hashlib.sha256(raw).hexdigest()))
-    assert page["sha256"]==hashlib.sha256(raw).hexdigest() and "\r" not in page["content"]
-    wrong=hashlib.sha256(raw.replace(b"\r\n",b"\n")).hexdigest()
-    assert "file_changed" in read_file("crlf.txt",expected_sha256=wrong)
+def test_read_file_receipt_sha_binds_original_crlf_bytes_without_changing_text_view(tmp_path, monkeypatch):
+    import hashlib
+    from data_agent import config
+    from data_agent.config import AgentConfig
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+
+    monkeypatch.setattr(config, "_config", AgentConfig(
+        PROJECT_DIR=tmp_path/"project", WORKSPACE_DIR=tmp_path/"workspace",
+        SESSIONS_DIR=tmp_path/"sessions"))
+    cfg = config.get_config()
+    cfg.workspace_resolved.mkdir(parents=True)
+    raw = ("row1\r\nrow2\r\n" * 400).encode("utf-8")
+    path = cfg.workspace_resolved/"crlf.txt"
+    path.write_bytes(raw)
+    engine = loop.AgentLoop(client=object(), session_id="crlf_surface")
+    native_operation_request(engine, "分页读取选定的 crlf.txt 原文件，保持原字节身份。", ["read_file"])
+    digest = hashlib.sha256(raw).hexdigest()
+    author = authorize_existing_request(engine, permitted=["read_file"],
+        files=[{"path": str(path), "sha256": "sha256:"+digest}])
+    rid, page = native_tool_receipt(engine, "registry", "read_file", {
+        "path": "crlf.txt", "max_chars": 100, "expected_sha256": digest})
+    assert rid and page["sha256"] == digest and "\r" not in page["content"]
+    wrong = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+    bad_id, bad = native_tool_receipt(engine, "registry", "read_file", {
+        "path": "crlf.txt", "expected_sha256": wrong})
+    assert not bad_id and bad["error_type"] == "file_changed", bad
+    assert path.read_bytes() == raw and len(author.requests) == 1
 
 
 def test_argument_validation_keeps_strict_integers_and_current_schema_callable():

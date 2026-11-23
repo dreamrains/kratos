@@ -4,9 +4,9 @@ from pathlib import Path
 import pandas as pd
 
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.context import AgentContext, use_agent_context
+from data_agent.agent.loop import AgentLoop
+from tests.support.publication_inputs import load_original_input, read_original_frame
 from data_agent.config import AgentConfig
-from data_agent.session.workspace import Workspace
 
 
 def _write_orders_csv(path: Path) -> None:
@@ -23,7 +23,6 @@ def _assert_under(path: Path, base: Path) -> None:
 
 def test_load_data_creates_trust_workflow_records(tmp_path):
     from data_agent import config
-    from data_agent.tools.data_io import load_data
 
     old_cfg = config._config
     config._config = AgentConfig(
@@ -34,15 +33,11 @@ def test_load_data_creates_trust_workflow_records(tmp_path):
         source = tmp_path / "orders.csv"
         _write_orders_csv(source)
 
-        state = AnalysisSessionState(session_id="trust_load")
-        ctx = AgentContext(
-            session_id="trust_load",
-            workspace=Workspace(),
-            analysis_state=state,
-        )
-
-        with use_agent_context(ctx):
-            result = load_data(str(source), name="orders")
+        engine = AgentLoop(client=object(), session_id="trust_load")
+        receipt_id, loaded = load_original_input(engine, source, "orders")
+        assert receipt_id and loaded["status"] == "loaded", loaded
+        state = engine.context.analysis_state
+        result = loaded["message"]
 
         assert "[trust_workflow]" in result
         assert "contract=duc_orders_" in result
@@ -58,7 +53,9 @@ def test_load_data_creates_trust_workflow_records(tmp_path):
         assert {ref['dataset'] for ref in state.dataset_contracts} == {'orders','orders__raw'}
         assert len({ref['id'] for ref in state.dataset_contracts}) == 2
         assert state.data_pool[0]["dataset_contract_id"] == next(ref["id"] for ref in state.dataset_contracts if ref["dataset"]=="orders")
-        assert route_count >= 1
+        # Approved exit: load creates source metadata, not automatic analysis routes.
+        assert route_count == 0
+        assert read_original_frame(engine, "orders")["gmv"].tolist() == [100, 120, 90, 150, 160, 170, 130, 180]
 
         tool_outputs_dir = tmp_path / "sessions" / "trust_load" / "tool_outputs"
         refs_by_kind = {
@@ -91,46 +88,46 @@ def test_load_data_creates_trust_workflow_records(tmp_path):
         config._config = old_cfg
 
 
-def test_load_data_trust_artifacts_do_not_escape_sessions_dir(tmp_path):
+def test_load_data_trust_artifacts_do_not_escape_sessions_dir(tmp_path, monkeypatch):
+    import pytest
     from data_agent import config
-    from data_agent.tools.data_io import load_data
+    from data_agent.tools.data_io import _persist_trust_record, _save_trust_state
+    from data_agent.tools._utils import persist_detail
 
-    old_cfg = config._config
     sessions_dir = tmp_path / "sessions"
-    config._config = AgentConfig(
-        PROJECT_DIR=tmp_path / "project",
-        SESSIONS_DIR=sessions_dir,
-    )
-    try:
-        source = tmp_path / "orders.csv"
-        _write_orders_csv(source)
-
-        state = AnalysisSessionState(session_id="..\\escape")
-        ctx = AgentContext(
-            session_id="..\\escape",
-            workspace=Workspace(),
-            analysis_state=state,
-        )
-
-        with use_agent_context(ctx):
-            result = load_data(str(source), name="orders")
-
-        assert "[trust_workflow]" in result
-        all_refs = (
-            state.cleaning_logs
-            + state.preview_digests
-            + state.dataset_contracts
-            + state.route_proposals
-        )
-        assert all_refs
-        for ref in all_refs:
-            artifact_path = Path(ref["artifact_path"])
-            assert artifact_path.exists()
-            _assert_under(artifact_path, sessions_dir)
-            assert artifact_path.parent.name == "tool_outputs"
-        assert not (tmp_path / "escape" / "tool_outputs").exists()
-    finally:
-        config._config = old_cfg
+    monkeypatch.setattr(config, "_config", AgentConfig(
+        PROJECT_DIR=tmp_path / "project", SESSIONS_DIR=sessions_dir,
+    ))
+    source = tmp_path / "orders.csv"
+    _write_orders_csv(source)
+    engine = AgentLoop(client=object(), session_id="trust_boundary")
+    receipt_id, loaded = load_original_input(engine, source, "orders")
+    assert receipt_id and loaded["status"] == "loaded", loaded
+    state = engine.context.analysis_state
+    all_refs = state.cleaning_logs + state.preview_digests + state.dataset_contracts
+    assert len(all_refs) == 6
+    for ref in all_refs:
+        path = Path(ref["artifact_path"])
+        assert path.is_file() and path.parent.name == "tool_outputs"
+        _assert_under(path, sessions_dir / engine.session_id)
+    originals = {p: p.read_bytes() for p in sessions_dir.rglob("*") if p.is_file()}
+    reads = []
+    real_read = Path.read_bytes
+    def observe(path):
+        if path == source: reads.append(path)
+        return real_read(path)
+    monkeypatch.setattr(Path, "read_bytes", observe)
+    # Invalid identity is rejected by the existing session owner before a load.
+    with pytest.raises(ValueError, match="Invalid analysis-state session id"):
+        AgentLoop(client=object(), session_id="..\\escape")
+    for writer in (lambda: _persist_trust_record("..\\escape", "orders", "contract", {"id": "bad"}),
+                   lambda: persist_detail("..\\escape", "bad", {"id": "bad"})):
+        with pytest.raises(ValueError, match="Invalid session id"): writer()
+    with pytest.raises(ValueError, match="different session"):
+        _save_trust_state(state, "foreign")
+    assert state.session_id == engine.session_id and reads == []
+    assert {p: p.read_bytes() for p in sessions_dir.rglob("*") if p.is_file()} == originals
+    assert not (tmp_path / "escape").exists()
 
 
 def test_second_dataset_becomes_active_without_deleting_first_dataset(tmp_path):

@@ -4,9 +4,9 @@ from pathlib import Path
 import pandas as pd
 
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.context import AgentContext, use_agent_context
+from data_agent.agent.loop import AgentLoop
+from tests.support.publication_inputs import load_original_input, read_original_frame
 from data_agent.config import AgentConfig
-from data_agent.session.workspace import Workspace
 
 
 def _write_orders_csv(path: Path) -> None:
@@ -20,7 +20,6 @@ def _write_orders_csv(path: Path) -> None:
 
 def test_load_data_records_data_understanding_bundle_ref(tmp_path):
     from data_agent import config
-    from data_agent.tools.data_io import load_data
 
     old_cfg = config._config
     config._config = AgentConfig(
@@ -31,15 +30,11 @@ def test_load_data_records_data_understanding_bundle_ref(tmp_path):
         source = tmp_path / "orders.csv"
         _write_orders_csv(source)
 
-        state = AnalysisSessionState(session_id="brief_load")
-        ctx = AgentContext(
-            session_id="brief_load",
-            workspace=Workspace(),
-            analysis_state=state,
-        )
-
-        with use_agent_context(ctx):
-            result = load_data(str(source), name="orders")
+        engine = AgentLoop(client=object(), session_id="brief_load")
+        receipt_id, loaded = load_original_input(engine, source, "orders")
+        assert receipt_id and loaded["status"] == "loaded", loaded
+        state = engine.context.analysis_state
+        result = loaded["message"]
 
         assert "[trust_workflow]" in result
         assert state.data_understanding_bundles

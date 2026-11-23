@@ -42,9 +42,8 @@ def persist_detail(session_id: str, tool_call_id: str, data: dict) -> Path:
 
     数据不进入对话历史，LLM 需要时可通过 read_file 获取。
     """
-    from data_agent.config import get_config
-    cfg = get_config()
-    detail_dir = cfg.sessions_resolved / session_id / "tool_outputs"
+    from data_agent.session.history import _session_dir
+    detail_dir = _session_dir(session_id) / "tool_outputs"
     detail_dir.mkdir(parents=True, exist_ok=True)
     path = detail_dir / f"{sanitize_filename(tool_call_id)}_detail.json"
     raw = json.dumps(data, ensure_ascii=False, indent=2, default=str).encode('utf-8')

@@ -149,33 +149,16 @@ def _detect_injection_patterns(df: pd.DataFrame) -> list[str]:
 def _persist_trust_record(session_id: str, dataset: str, kind: str, record: dict[str, Any]) -> Path:
     from data_agent.tools._utils import persist_detail
 
-    safe_session_id = sanitize_filename(session_id)
     safe_kind = sanitize_filename(kind)
     raw = json.dumps(record, ensure_ascii=False, indent=2, default=str).encode('utf-8')
     identity = hashlib.sha256(raw).hexdigest()[:24]
-    key = f"trust_{safe_kind}_{identity}"
-    from data_agent.config import get_config
-    path = get_config().sessions_resolved / safe_session_id / 'tool_outputs' / (key+'_detail.json')
-    if path.exists():
-        existing = path.read_bytes()
-        if existing != raw and existing != raw.replace(b'\n', b'\r\n'):
-            raise ValueError('Immutable source metadata identity collision')
-        return path
-    return persist_detail(safe_session_id, key, record)
+    return persist_detail(session_id, f"trust_{safe_kind}_{identity}", record)
 
 
 def _save_trust_state(state: Any, session_id: str) -> None:
-    safe_session_id = sanitize_filename(session_id)
-    original_session_id = getattr(state, "session_id", None)
-    if original_session_id == safe_session_id:
-        state.save()
-        return
-
-    state.session_id = safe_session_id
-    try:
-        state.save()
-    finally:
-        state.session_id = original_session_id
+    if state.session_id != session_id:
+        raise ValueError("Trust state belongs to a different session")
+    state.save()
 
 
 def _record_dataset_contract(*, state, session_id, dataset, df, quality,
@@ -552,12 +535,11 @@ def _load_data(
             from data_agent.agent.context import get_current_context
             ctx = get_current_context()
             if ctx:
-                safe_session_id = sanitize_filename(ctx.session_id)
-                workspace.save_meta(safe_session_id)
-                workspace.persist_dataset(safe_session_id, raw_dataset_name)
-                workspace.persist_dataset(safe_session_id, dataset_name)
+                workspace.save_meta(ctx.session_id)
+                workspace.persist_dataset(ctx.session_id, raw_dataset_name)
+                workspace.persist_dataset(ctx.session_id, dataset_name)
                 if archived_dataset_name:
-                    workspace.persist_dataset(safe_session_id, archived_dataset_name)
+                    workspace.persist_dataset(ctx.session_id, archived_dataset_name)
             ctx = None
             state = None
             contract_for_bundle: dict[str, Any] = {"field_roles": {}}
@@ -735,10 +717,9 @@ def load_sql(connection_string: str, query: str, name: str = "main") -> str:
             from data_agent.agent.context import get_current_context
             ctx = get_current_context()
             if ctx is not None:
-                safe_session_id = sanitize_filename(ctx.session_id)
-                workspace.persist_dataset(safe_session_id, installed["raw_dataset"])
-                workspace.persist_dataset(safe_session_id, name)
-                workspace.save_meta(safe_session_id)
+                workspace.persist_dataset(ctx.session_id, installed["raw_dataset"])
+                workspace.persist_dataset(ctx.session_id, name)
+                workspace.save_meta(ctx.session_id)
                 if ctx.analysis_state is not None:
                     _record_trust_workflow(
                         session_id=ctx.session_id, state=ctx.analysis_state,
