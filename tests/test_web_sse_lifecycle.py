@@ -487,7 +487,10 @@ async function keepalivePreventsFalseSilentStreamRecovery() {
 async function exactReplyNavigationSurvivesSuccessfulSessionRefresh() {
   const app = context.__chatApp();
   app.currentSessionId = 'session-a';
-  app.turns = [{role:'assistant',replyId:'original'}, {role:'assistant',replyId:'latest'}];
+  app.turns = app._reconstructTurns([
+    {role:'assistant',reply_id:'original',answer_id:'aa-original',content:'same original words'},
+    {role:'assistant',reply_id:'latest',answer_id:'aa-latest',content:'same original words'},
+  ]);
   app.$nextTick = async () => {};
   const lookups = [], scrolled = [];
   documentStub.getElementById = id => {
@@ -519,11 +522,36 @@ async function exactReplyNavigationSurvivesSuccessfulSessionRefresh() {
   query('latest');
   await app._scrollToRequestedReply('session-b');
   assert.strictEqual(scrolled.length,1); // A foreign session cannot choose its latest reply.
+  const originalUrl = app.acceptedAnswerUrl('aa-original');
+  const target = new URL(originalUrl, 'http://localhost');
+  assert.strictEqual(target.searchParams.get('session_id'),'session-a');
+  assert.strictEqual(target.searchParams.get('answer_id'),'aa-original');
+  assert.strictEqual(target.searchParams.get('reply_id'),null);
+  windowStub.location.href = target.href;
+  windowStub.location.search = target.search;
+  await app._scrollToRequestedReply('session-a');
+  assert.strictEqual(app.replyNavigationError,'');
+  assert.deepStrictEqual(scrolled.at(-1),['reply-original','start']);
+  target.searchParams.set('reply_id','latest');
+  windowStub.location.href = target.href;
+  windowStub.location.search = target.search;
+  await app._scrollToRequestedReply('session-a');
+  assert.ok(app.replyNavigationError.includes('原答定位未找到'));
+  assert.strictEqual(scrolled.length,2,'Conflicting exact IDs cannot select equal prose or latest');
+  target.searchParams.delete('reply_id');
+  target.searchParams.set('answer_id','unavailable-original');
+  windowStub.location.href = target.href;
+  windowStub.location.search = target.search;
+  await app._scrollToRequestedReply('session-a');
+  assert.strictEqual(scrolled.length,2);
+  assert.ok(app.replyNavigationError.includes('原答定位未找到'));
+  assert.strictEqual(app.acceptedAnswerUrl(null),'');
   app.replyNavigationError = rejection;
   let replaced;
   windowStub.history.replaceState = (_,__,url) => { replaced = url; };
   app._syncSessionUrl('session-b');
   assert.strictEqual(replaced.searchParams.get('reply_id'),null);
+  assert.strictEqual(replaced.searchParams.get('answer_id'),null);
   assert.strictEqual(app.replyNavigationError,'');
 }
 
@@ -595,6 +623,8 @@ function acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority() {
   assert(safe.includes('<pre><code') && Object.keys(app._chartData).length === 0);
   const template = fs.readFileSync(require('path').join(require('path').dirname(appPath), '../../templates/index.html'), 'utf8');
   assert(template.includes('x-html="renderMarkdown(conclusion.summary, null, false)"'));
+  assert(template.includes(':href="acceptedAnswerUrl(conclusion.answer_id)"'));
+  assert(template.includes(':href="acceptedAnswerUrl(suggestion.answer_id)"'));
   const css = fs.readFileSync(require('path').join(require('path').dirname(appPath), '../css/app.css'), 'utf8');
   const detailRule = css.match(/\.workbench-conclusion-summary\s*\{([^}]+)\}/)[1];
   assert(/white-space:\s*normal/.test(detailRule), 'HTML details must not preserve Markdown-generated whitespace');

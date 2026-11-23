@@ -173,8 +173,18 @@ def test_hard_stop_preserves_only_independent_pinned_verified_products(engine, m
     # A kernel-only frame has no actual publication products. Pin through the
     # normal request producer before testing preservation of an already seen fact.
     frame = next(e['response'].request_frame for e in loop._model_round(1, streaming=False) if e['type'] == '_response')
+    pinned = [claim for claim in json.loads(frame.products_json)['claim'].values()
+              if claim.get('target',{}).get('statistic')=='sum'
+              and claim.get('target',{}).get('metric')=='amount']
+    assert len(pinned)==1 and pinned[0]['value']==180
     if changed_source:
-        loop.context.workspace.add('orders', pd.DataFrame({'amount': [999]}))
+        from tests.support.source_units import external_source_write
+        from tests.support.publication_inputs import read_original_frame
+        identity = loop.context.workspace._publication_data_identity('orders')
+        assert loop.context.workspace._receipt_identity_matches('orders', identity)
+        external_source_write(loop, 'orders', pd.DataFrame({'amount':[999]}))
+        assert read_original_frame(loop, 'orders')['amount'].tolist()==[999]
+        assert not loop.context.workspace._receipt_identity_matches('orders', identity)
     tool = registry.get('list_files')
     monkeypatch.setattr(tool, 'description', tool.description + ' changed')
     before = deepcopy(loop.context.analysis_state.tool_receipts)

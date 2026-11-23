@@ -158,6 +158,7 @@ function chatApp() {
             const url = new URL(window.location.href);
             if (url.searchParams.get('session_id') !== sessionId) {
                 url.searchParams.delete('reply_id');
+                url.searchParams.delete('answer_id');
                 this.replyNavigationError = '';
             }
             if (sessionId && sessionId !== '_pending_') {
@@ -249,7 +250,7 @@ function chatApp() {
                 // Resolve the exact target through the normal backend reader.
                 const loaded = await this.switchSession(requestedSessionId);
                 if (loaded !== false) await this._scrollToRequestedReply(requestedSessionId);
-                else if (new URLSearchParams(window.location.search).has('reply_id')) {
+                else if (['reply_id', 'answer_id'].some(key => new URLSearchParams(window.location.search).has(key))) {
                     this.replyNavigationError = '原答会话不存在或当前不可访问，请核对原答链接';
                 }
             }
@@ -871,6 +872,13 @@ function chatApp() {
 
         verifiedConclusions() {
             return this.trustView?.workbench?.verified_conclusions || [];
+        },
+
+        acceptedAnswerUrl(answerId) {
+            if (!this.currentSessionId || this.currentSessionId === '_pending_'
+                || typeof answerId !== 'string' || !answerId) return '';
+            return '/?session_id=' + encodeURIComponent(this.currentSessionId)
+                + '&answer_id=' + encodeURIComponent(answerId);
         },
 
         verifiedTotal() {
@@ -2624,6 +2632,7 @@ function chatApp() {
                             isThinking: false, isResponding: false, _copied: false,
                         };
                     }
+                    if (msg.answer_id) currentAssistant.answerId = msg.answer_id;
                     if (Array.isArray(msg.accepted_artifacts)) {
                         currentAssistant.acceptedChartArtifacts = msg.accepted_artifacts;
                         for (const art of msg.accepted_artifacts) this._addTurnArtifact(currentAssistant, art, this.currentSessionId);
@@ -2644,13 +2653,18 @@ function chatApp() {
 
         async _scrollToRequestedReply(sessionId) {
             const query = new URLSearchParams(window.location.search);
-            const replyId = query.get('reply_id');
+            const requestedReply = query.get('reply_id');
+            const answerId = query.get('answer_id');
             this.replyNavigationError = '';
-            if (query.get('session_id') !== sessionId || !replyId) return;
-            if (!this.turns.some(turn => turn.role === 'assistant' && turn.replyId === replyId)) {
+            if (query.get('session_id') !== sessionId || !(requestedReply || answerId)) return;
+            const matches = this.turns.filter(turn => turn.role === 'assistant'
+                && (!requestedReply || turn.replyId === requestedReply)
+                && (!answerId || turn.answerId === answerId));
+            if (matches.length !== 1 || !matches[0].replyId) {
                 this.replyNavigationError = '原答定位未找到，请核对该会话的原答链接';
                 return;
             }
+            const replyId = matches[0].replyId;
             await this.$nextTick();
             requestAnimationFrame(() => {
                 if (this.currentSessionId !== sessionId) return;

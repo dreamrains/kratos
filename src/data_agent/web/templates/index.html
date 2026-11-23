@@ -551,6 +551,8 @@
                     <details x-show="conclusion.summary" class="workbench-conclusion-details mt-1">
                       <summary>查看证据与限制</summary>
                       <div class="workbench-conclusion-summary prose prose-sm dark:prose-invert max-w-none" x-html="renderMarkdown(conclusion.summary, null, false)"></div>
+                      <a x-show="conclusion.answer_id" :href="acceptedAnswerUrl(conclusion.answer_id)"
+                         class="text-xs underline" target="_blank" rel="noopener">查看原回答与依据</a>
                     </details>
                   </div>
                 </template>
@@ -572,8 +574,11 @@
               <div class="space-y-2 mt-2">
                 <template x-for="suggestion in reviewedGuidance()"
                           :key="suggestion.answer_id + ':' + suggestion.requirement_id + ':' + suggestion.part_id">
-                  <div class="workbench-item text-xs text-stone-700 dark:text-stone-300 whitespace-pre-wrap"
-                       x-text="suggestion.text"></div>
+                  <div class="workbench-item text-xs text-stone-700 dark:text-stone-300">
+                    <div class="whitespace-pre-wrap" x-text="suggestion.text"></div>
+                    <a :href="acceptedAnswerUrl(suggestion.answer_id)" class="text-xs underline"
+                       target="_blank" rel="noopener">查看原回答与依据</a>
+                  </div>
                 </template>
               </div>
             </section>
