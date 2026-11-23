@@ -566,14 +566,136 @@ class TestAnalysisStateSummary:
 @pytest.mark.parametrize('raw',[b'{broken',b'[]',b'{"session_id":"foreign","goal":"must not copy"}'])
 def test_existing_invalid_state_cannot_be_replaced_by_an_empty_current_state(tmp_path,monkeypatch,raw):
     from data_agent.config import get_config
-    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.analysis_state import load_analysis_state,reset_analysis_state
     cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
     own=cfg.sessions_resolved/'original';own.mkdir(parents=True)
     path=own/'analysis_state.json';path.write_bytes(raw)
     before={p.relative_to(cfg.sessions_resolved):p.read_bytes() for p in cfg.sessions_resolved.rglob('*') if p.is_file()}
     with pytest.raises(ValueError,match='原文件与对话仍保留'):load_analysis_state('original')
+    with pytest.raises(ValueError,match='原文件与对话仍保留'):AnalysisSessionState(session_id='original').save()
+    with pytest.raises(ValueError,match='原文件与对话仍保留'):reset_analysis_state('original')
     assert path.read_bytes()==raw
     assert {p.relative_to(cfg.sessions_resolved):p.read_bytes() for p in cfg.sessions_resolved.rglob('*') if p.is_file()}==before
+
+
+@pytest.mark.parametrize('reset',[False,True])
+def test_retired_state_is_preserved_as_exact_original_without_reactivating_fields(tmp_path,monkeypatch,reset):
+    import hashlib
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import load_analysis_state,reset_analysis_state
+    from data_agent.agent.context import AgentContext,use_agent_context
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    own=cfg.sessions_resolved/'retired';own.mkdir(parents=True)
+    path=own/'analysis_state.json'
+    raw=json.dumps({'session_id':'retired','stage':'execute','goal':'历史原文，不能成为当前授权',
+        'analysis_plan':{'id':'old_plan','steps':[{'status':'completed'}]},
+        'tasks':[{'id':'old_task','status':'completed'}],'future_field':{'source':'original'}},
+        ensure_ascii=False,indent=2).replace('\n','\r\n').encode('utf-8')
+    path.write_bytes(raw)
+    state=load_analysis_state('retired')
+    assert path.read_bytes()==raw and not (own/'archives').exists()
+    assert not hasattr(state,'analysis_plan') and not hasattr(state,'tasks')
+    if reset:state=reset_analysis_state('retired')
+    else:state.goal='New current request';state.save()
+    archive,=(own/'archives').glob('*.json')
+    assert archive.read_bytes()==raw and hashlib.sha256(raw).hexdigest() in archive.name
+    saved=json.loads(path.read_bytes())
+    assert not {'analysis_plan','tasks','future_field'} & saved.keys()
+    with use_agent_context(AgentContext(session_id='retired',analysis_state=state)) as context:
+        assert context.workspace_scope.phase=='idle' and not context.workspace.list_datasets()
+    before=archive.read_bytes();state.save(touch=False)
+    assert list((own/'archives').glob('*.json'))==[archive] and archive.read_bytes()==before
+
+
+@pytest.mark.parametrize('reset',[False,True])
+@pytest.mark.parametrize('fault',['archive_write','state_write','state_readback'])
+def test_state_original_archive_and_replacement_fail_atomically(tmp_path,monkeypatch,reset,fault):
+    from pathlib import Path
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import load_analysis_state,reset_analysis_state
+    from data_agent.utils import atomic_files
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    own=cfg.sessions_resolved/'retired';own.mkdir(parents=True)
+    path=own/'analysis_state.json';raw=b'{"session_id":"retired","goal":"original","analysis_plan":{"id":"old"}}\r\n'
+    path.write_bytes(raw);state=load_analysis_state('retired');state.goal='New current request'
+    before={p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
+    real_text,real_bytes,real_read=atomic_files.write_text_atomic,atomic_files.write_bytes_atomic,Path.read_bytes
+    fired=[];state_written=[]
+    def text(destination,content):
+        real_text(destination,content)
+        if destination==path:
+            state_written.append(True)
+            if fault=='state_write' and not fired:
+                fired.append(fault);raise OSError('injected state write failure')
+    def binary(destination,content):
+        real_bytes(destination,content)
+        if destination.parent.name=='archives' and fault=='archive_write' and not fired:
+            fired.append(fault);raise OSError('injected original archive write failure')
+    def read(file):
+        if file==path and state_written and fault=='state_readback' and not fired:
+            fired.append(fault);return b'changed readback'
+        return real_read(file)
+    with monkeypatch.context() as patch:
+        patch.setattr(atomic_files,'write_text_atomic',text)
+        patch.setattr(atomic_files,'write_bytes_atomic',binary)
+        patch.setattr(Path,'read_bytes',read)
+        with pytest.raises(OSError):
+            if reset:reset_analysis_state('retired')
+            else:state.save()
+    assert fired==[fault]
+    assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}==before
+    assert path.read_bytes()==raw
+
+
+@pytest.mark.parametrize('fault',['bytes','live_state_link'])
+def test_changed_state_original_archive_cannot_be_replaced_or_used_for_migration(tmp_path,monkeypatch,fault):
+    import hashlib
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import load_analysis_state
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    own=cfg.sessions_resolved/'retired';own.mkdir(parents=True)
+    path=own/'analysis_state.json';raw=b'{"session_id":"retired","analysis_plan":{"id":"old"}}'
+    path.write_bytes(raw)
+    archive=own/'archives'/('analysis-state-'+hashlib.sha256(raw).hexdigest()+'.json')
+    archive.parent.mkdir()
+    if fault=='bytes':archive.write_bytes(b'changed original')
+    else:
+        try:archive.symlink_to(path)
+        except OSError:pytest.skip('Environment cannot create the required archive symlink; not a pass')
+    state=load_analysis_state('retired')
+    with pytest.raises((OSError,ValueError),match='archive'):state.save()
+    assert path.read_bytes()==raw and archive.read_bytes()==(b'changed original' if fault=='bytes' else raw)
+
+
+def test_state_session_symlink_cannot_read_save_or_reset_a_different_owner(tmp_path,monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import load_analysis_state,reset_analysis_state
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    path=AnalysisSessionState(session_id='owner',goal='Keep exact owner').save();raw=path.read_bytes()
+    alias=cfg.sessions_resolved/'alias'
+    try:alias.symlink_to(path.parent,target_is_directory=True)
+    except OSError:pytest.skip('Environment cannot create the required session-directory symlink; not a pass')
+    for operation in (lambda:load_analysis_state('alias'),lambda:AnalysisSessionState(session_id='alias').save(),
+                      lambda:reset_analysis_state('alias')):
+        with pytest.raises(ValueError):operation()
+    assert path.read_bytes()==raw and not (path.parent/'archives').exists()
+
+
+def test_existing_state_project_owner_cannot_be_reassigned_by_load_save_or_reset(tmp_path,monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import load_analysis_state,reset_analysis_state
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    path=AnalysisSessionState(session_id='owned',project_name='original_project',goal='Original goal').save()
+    raw=path.read_bytes()
+    for operation in (lambda:load_analysis_state('owned','other_project'),
+                      lambda:AnalysisSessionState(session_id='owned',project_name='other_project').save(),
+                      lambda:reset_analysis_state('owned','other_project')):
+        with pytest.raises(ValueError,match='原文件与对话仍保留'):operation()
+        assert path.read_bytes()==raw and not (path.parent/'archives').exists()
+    state=reset_analysis_state('owned')
+    assert state.project_name=='original_project' and load_analysis_state('owned').project_name=='original_project'
+    archive,=(path.parent/'archives').glob('*.json')
+    assert archive.read_bytes()==raw
 
 
 def test_unreadable_current_state_does_not_mint_a_new_empty_state(tmp_path,monkeypatch):

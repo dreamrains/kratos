@@ -122,7 +122,7 @@ def _state_path(session_id: str) -> Path:
         raise ValueError('Invalid analysis-state session id')
     root=get_config().sessions_resolved.resolve()
     own=(root/session_id).resolve()
-    if own==root or not own.is_relative_to(root):
+    if own==root or own!=root/session_id or not own.is_relative_to(root):
         raise ValueError('Analysis state belongs outside the owning session root')
     path=own/'analysis_state.json'
     if not path.resolve().is_relative_to(own):
@@ -246,16 +246,64 @@ class AnalysisSessionState:
 
 
 
-    def save(self, *, touch: bool = True) -> Path:
+    def save(self, *, touch: bool = True, archive_current: bool = False) -> Path:
+        previous_updated = self.updated_at
         if touch:
             self.touch()
         path = _state_path(self.session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        from data_agent.utils.atomic_files import write_text_atomic
-        serialized = json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
-        write_text_atomic(path, serialized)
-        if path.read_bytes() != serialized.encode('utf-8'):
-            raise OSError('Analysis state readback differs from the saved snapshot')
+        from data_agent.utils.atomic_files import write_text_atomic, write_bytes_atomic, unlink_with_rollback
+        document = self.to_dict()
+        original = None
+        archive = None
+        archive_created = False
+        replacing = False
+        try:
+            try:original = path.read_bytes()
+            except FileNotFoundError:pass
+            if original is not None:
+                try:stored = json.loads(original)
+                except (ValueError,TypeError) as exc:raise AnalysisStateRestoreError() from exc
+                if (not isinstance(stored,dict)
+                        or stored.get('session_id') not in (None,'',self.session_id)
+                        or stored.get('project_name') and stored['project_name']!=document.get('project_name')):
+                    raise AnalysisStateRestoreError()
+                archive_current = archive_current or bool(stored.keys() - document.keys())
+                if archive_current:
+                    # Preserve removed/unknown fields as opaque original data.
+                    # No archived plan, task or permission is loaded back.
+                    import hashlib
+                    archive = path.parent / 'archives' / ('analysis-state-' + hashlib.sha256(original).hexdigest() + '.json')
+                    if archive.resolve()!=archive or not archive.resolve().is_relative_to(path.parent.resolve()):
+                        raise ValueError('Analysis-state original archive is not a canonical file in its owning session')
+                    archive.parent.mkdir(parents=True,exist_ok=True)
+                    if archive.exists():
+                        if archive.read_bytes() != original:
+                            raise OSError('Analysis-state original archive identity collision')
+                    else:
+                        archive_created = True
+                        write_bytes_atomic(archive,original)
+                        if archive.read_bytes() != original:
+                            raise OSError('Analysis-state original archive could not be read back')
+            serialized = json.dumps(document, ensure_ascii=False, indent=2)
+            replacing = True
+            write_text_atomic(path, serialized)
+            if path.read_bytes() != serialized.encode('utf-8'):
+                raise OSError('Analysis state readback differs from the saved snapshot')
+        except BaseException as failure:
+            self.updated_at = previous_updated
+            rollback_errors = []
+            if replacing:
+                try:
+                    if original is None:unlink_with_rollback(path)
+                    else:write_bytes_atomic(path,original)
+                except OSError as exc:rollback_errors.append(exc)
+            if archive_created:
+                try:unlink_with_rollback(archive)
+                except OSError as exc:rollback_errors.append(exc)
+            if rollback_errors:
+                raise RuntimeError('Analysis-state original save rollback incomplete') from failure
+            raise
         return path
 
     def add_data_requirement(self, requirement: dict[str, Any]) -> dict[str, Any]:
@@ -539,16 +587,18 @@ def load_analysis_state(session_id: str, project_name: Optional[str] = None) -> 
             state=AnalysisSessionState.from_dict(json.loads(raw),session_id)
         except (ValueError,TypeError,KeyError,AttributeError) as exc:
             raise AnalysisStateRestoreError() from exc
+    if project_name and state.project_name and state.project_name != project_name:
+        raise AnalysisStateRestoreError()
     if project_name and state.project_name != project_name:
         state.project_name=project_name
     return state
 
 
 def reset_analysis_state(session_id: str, project_name: Optional[str] = None) -> AnalysisSessionState:
-    path = _state_path(session_id)
-    path.unlink(missing_ok=True)
+    if project_name is None:
+        project_name=load_analysis_state(session_id).project_name
     state = AnalysisSessionState(session_id=session_id, project_name=project_name)
-    state.save()
+    state.save(archive_current=True)
     return state
 
 
