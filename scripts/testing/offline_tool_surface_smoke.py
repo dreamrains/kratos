@@ -11,6 +11,10 @@ import tempfile
 from pathlib import Path
 from datetime import datetime
 
+REPOSITORY_ROOT=Path(__file__).resolve().parents[2]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0,str(REPOSITORY_ROOT))
+
 if sys.platform == "win32":
     os.system("")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -47,11 +51,9 @@ def test(name, func):
         traceback.print_exc()
 
 
-def assert_ok(result, label=""):
-    if isinstance(result, str) and result.startswith("Error"):
-        return f"{label} returned error: {result[:300]}"
-    if isinstance(result, str) and '"error"' in result[:80]:
-        return f"{label} returned error JSON: {result[:300]}"
+def assert_ok(result,label=""):
+    if ToolResult.from_str(result).is_error:
+        return f"{label} returned a structured error: {result}"
     return True
 
 
@@ -66,7 +68,38 @@ discover_tools()
 
 import numpy as np
 import pandas as pd
-from data_agent.session.workspace import workspace
+from data_agent.session.workspace import Workspace
+from data_agent.agent.loop import AgentLoop
+from data_agent.agent.context import set_current_context,reset_current_context
+from data_agent.tools.registry import registry,ToolResult
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+
+# This existing component smoke owns an isolated durable namespace. No model
+# client is constructed, no user workspace or long-term database is reused.
+_storage=tempfile.TemporaryDirectory(prefix='data-agent-tool-smoke-')
+cfg=get_config()
+cfg.workspace_dir=Path(_storage.name)/'workspace'
+cfg.sessions_dir=Path(_storage.name)/'sessions'
+workspace=Workspace()
+_loop=AgentLoop(client=object(),session_id='offline_tool_surface')
+_loop.context.workspace=workspace
+_context_token=set_current_context(_loop.context)
+
+
+def _tool(name,*args,**kwargs):
+    """An independently authored component action through the current owner."""
+    import inspect
+    parameters=dict(inspect.signature(registry.get(name).func).bind(*args,**kwargs).arguments)
+    # Raw storage belongs to the test author. Freeze those exact originals
+    # before the new independent action's C14, without model read permission.
+    for source in workspace.list_datasets():
+        assert workspace.persist_dataset(_loop.session_id,source)
+    workspace.save_meta(_loop.session_id)
+    original='离线原工具检查：'+name+'；参数：'+json.dumps(parameters,ensure_ascii=False)
+    native_operation_request(_loop,original,[name])
+    route='automatic' if registry.get(name).argument_errors(parameters) else 'registry'
+    _,result=native_tool_receipt(_loop,route,name,parameters,result_kind='tool')
+    return result.summary if isinstance(result,ToolResult) else json.dumps(result,ensure_ascii=False)
 
 
 def _make_test_df():
@@ -191,7 +224,7 @@ def test_clean_data_drop_missing():
     workspace.add("clean_test", pd.DataFrame({
         "a": [1, None, 3], "b": [4, 5, None]
     }))
-    result = clean_data("clean_test", missing_strategy="drop")
+    result = _tool('clean_data',"clean_test", missing_strategy="drop")
     data = json.loads(result)
     if data["final_rows"] != 1:
         return f"drop should leave 1 row, got {data['final_rows']}"
@@ -203,7 +236,7 @@ def test_clean_data_fill_mean():
     workspace.add("mean_test", pd.DataFrame({
         "val": [10.0, None, 30.0], "cat": ["a", "b", "c"]
     }))
-    result = clean_data("mean_test", missing_strategy="fill_mean")
+    result = _tool('clean_data',"mean_test", missing_strategy="fill_mean")
     data = json.loads(result)
     if data["final_rows"] != 3:
         return "fill_mean should keep all rows"
@@ -215,7 +248,7 @@ def test_clean_data_fill_constant():
     workspace.add("const_test", pd.DataFrame({
         "val": [1, None, 3], "cat": ["a", None, "c"]
     }))
-    result = clean_data("const_test", missing_strategy="fill_constant", fill_value="0")
+    result = _tool('clean_data',"const_test", missing_strategy="fill_constant", fill_value="0")
     data = json.loads(result)
     if data["final_rows"] != 3:
         return "fill_constant should keep all rows"
@@ -227,7 +260,7 @@ def test_clean_data_outlier_cap():
     workspace.add("outlier_test", pd.DataFrame({
         "val": [1, 2, 3, 100, 5, 6, 200]
     }))
-    result = clean_data("outlier_test", outlier_strategy="cap")
+    result = _tool('clean_data',"outlier_test", outlier_strategy="cap")
     data = json.loads(result)
     if data["final_rows"] != 7:
         return "cap should not remove rows"
@@ -239,7 +272,7 @@ def test_clean_data_dedup():
     workspace.add("dup_test", pd.DataFrame({
         "a": [1, 1, 2], "b": [3, 3, 4]
     }))
-    result = clean_data("dup_test", deduplicate=True)
+    result = _tool('clean_data',"dup_test", deduplicate=True)
     data = json.loads(result)
     if data["final_rows"] != 2:
         return f"should remove 1 duplicate, got {data['final_rows']} rows"
@@ -248,7 +281,7 @@ def test_clean_data_dedup():
 
 def test_suggest_column_types():
     from data_agent.tools.data_clean import suggest_column_types
-    result = suggest_column_types("test")
+    result = _tool('suggest_column_types',"test")
     data = json.loads(result)
     if "suggestions" not in data:
         return "should have suggestions"
@@ -260,7 +293,7 @@ def test_apply_type_auto():
     workspace.add("type_test", pd.DataFrame({
         "pct": ["10%", "20%"], "num_str": ["100", "200"]
     }))
-    result = apply_type_conversion("type_test", auto=True)
+    result = _tool('apply_type_conversion',"type_test", auto=True)
     data = json.loads(result)
     if "auto_applied" not in data:
         return "should have auto_applied"
@@ -293,7 +326,7 @@ _reset_test_data()
 
 def test_transform_select():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="select",
+    result = _tool('transform_data',"test", operation="select",
                            params='{"columns": ["sales", "users"]}', save_as="sel_test")
     r = assert_ok(result, "select")
     if r is not True:
@@ -306,7 +339,7 @@ def test_transform_select():
 
 def test_transform_filter():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="filter",
+    result = _tool('transform_data',"test", operation="filter",
                            params='{"condition": "sales > 500"}', save_as="filt_test")
     return assert_ok(result, "filter")
 
@@ -314,7 +347,7 @@ def test_transform_filter():
 def test_transform_filter_blocked():
     """filter 条件应经过安全校验"""
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="filter", params='{"condition": "open(\\"x\\")"}')
+    result = _tool('transform_data',"test", operation="filter", params='{"condition": "open(\\"x\\")"}')
     data = json.loads(result)
     if "error" not in data:
         return "should block unsafe expression"
@@ -323,14 +356,14 @@ def test_transform_filter_blocked():
 
 def test_transform_sort():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="sort",
+    result = _tool('transform_data',"test", operation="sort",
                            params='{"by": "sales", "ascending": "false"}', save_as="sort_test")
     return assert_ok(result, "sort")
 
 
 def test_transform_rename():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="rename",
+    result = _tool('transform_data',"test", operation="rename",
                            params='{"mapping": "sales:sales_amount"}', save_as="renamed")
     r = assert_ok(result, "rename")
     if r is not True:
@@ -342,7 +375,7 @@ def test_transform_rename():
 
 def test_transform_group_aggregate():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="group_aggregate",
+    result = _tool('transform_data',"test", operation="group_aggregate",
                            params='{"group_by": "channel", "agg": {"sales": ["sum", "mean"], "users": ["count"]}}',
                            save_as="grp_test")
     return assert_ok(result, "group_aggregate")
@@ -350,7 +383,7 @@ def test_transform_group_aggregate():
 
 def test_transform_group_aggregate_old_format():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="group_aggregate",
+    result = _tool('transform_data',"test", operation="group_aggregate",
                            params='{"group_by": "channel", "agg_func": "mean", "agg_col": "sales"}',
                            save_as="grp_old_test")
     return assert_ok(result, "group_aggregate(old)")
@@ -360,7 +393,7 @@ def test_transform_merge():
     from data_agent.tools.data_transform import transform_data
     workspace.add("merge_a", pd.DataFrame({"id": [1, 2], "val_a": [10, 20]}))
     workspace.add("merge_b", pd.DataFrame({"id": [1, 2], "val_b": [30, 40]}))
-    result = transform_data("merge_a", operation="merge",
+    result = _tool('transform_data',"merge_a", operation="merge",
                            params='{"other_name": "merge_b", "on": "id"}')
     r = assert_ok(result, "merge")
     if r is not True:
@@ -373,7 +406,7 @@ def test_transform_merge():
 
 def test_transform_merge_missing_other():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="merge", params='{"other_name": "nonexistent"}')
+    result = _tool('transform_data',"test", operation="merge", params='{"other_name": "nonexistent"}')
     data = json.loads(result)
     if "error" not in data:
         return "should error for missing other dataset"
@@ -385,14 +418,14 @@ def test_transform_pivot_melt():
     workspace.add("wide_df", pd.DataFrame({
         "id": [1, 2], "metric_a": [10, 20], "metric_b": [30, 40]
     }))
-    result = transform_data("wide_df", operation="pivot",
+    result = _tool('transform_data',"wide_df", operation="pivot",
                            params='{"id_vars": ["id"], "value_vars": ["metric_a", "metric_b"]}')
     return assert_ok(result, "pivot(melt)")
 
 
 def test_transform_resample():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="resample",
+    result = _tool('transform_data',"test", operation="resample",
                            params='{"date_col": "date", "freq": "W", "agg": {"sales": "sum", "users": "mean"}}',
                            save_as="resample_test")
     return assert_ok(result, "resample")
@@ -400,7 +433,7 @@ def test_transform_resample():
 
 def test_transform_resample_no_date():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test_small", operation="resample",
+    result = _tool('transform_data',"test_small", operation="resample",
                            params='{"date_col": "nonexistent_col", "freq": "W"}')
     data = json.loads(result)
     if "error" not in data:
@@ -410,7 +443,7 @@ def test_transform_resample_no_date():
 
 def test_transform_save_as():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="select",
+    result = _tool('transform_data',"test", operation="select",
                            params='{"columns": ["sales"]}', save_as="subset")
     r = assert_ok(result, "save_as")
     if r is not True:
@@ -424,7 +457,7 @@ def test_transform_save_as():
 
 def test_transform_invalid_params():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="select", params="not json")
+    result = _tool('transform_data',"test", operation="select", params="not json")
     data = json.loads(result)
     if "error" not in data:
         return "should error for invalid JSON params"
@@ -433,7 +466,7 @@ def test_transform_invalid_params():
 
 def test_transform_unsupported_op():
     from data_agent.tools.data_transform import transform_data
-    result = transform_data("test", operation="invalid_op")
+    result = _tool('transform_data',"test", operation="invalid_op")
     data = json.loads(result)
     if "error" not in data:
         return "should error for unsupported operation"
@@ -446,7 +479,7 @@ test("transform: filter 不安全条件拦截", test_transform_filter_blocked)
 test("transform: sort", test_transform_sort)
 test("transform: rename", test_transform_rename)
 test("transform: group_aggregate 新格式", test_transform_group_aggregate)
-test("transform: group_aggregate 旧格式兼容", test_transform_group_aggregate_old_format)
+test("transform: group_aggregate JSON参数格式", test_transform_group_aggregate_old_format)
 test("transform: merge", test_transform_merge)
 test("transform: merge 不存在数据集", test_transform_merge_missing_other)
 test("transform: pivot(melt)", test_transform_pivot_melt)
@@ -467,7 +500,7 @@ _reset_test_data()
 
 def test_describe_structure():
     from data_agent.tools.data_understand import describe_dataset
-    result = json.loads(describe_dataset("test"))
+    result = json.loads(_tool('describe_dataset',"test"))
     if "shape" not in result:
         return "should have shape"
     if result["shape"]["rows"] != 100:
@@ -479,7 +512,7 @@ def test_describe_structure():
 
 def test_quality_issues():
     from data_agent.tools.data_understand import detect_data_quality
-    result = json.loads(detect_data_quality("test_nulls"))
+    result = json.loads(_tool('detect_data_quality',"test_nulls"))
     if result["total_issues"] < 1:
         return "should find quality issues in null dataset"
     return True
@@ -487,7 +520,7 @@ def test_quality_issues():
 
 def test_quality_no_issues():
     from data_agent.tools.data_understand import detect_data_quality
-    result = json.loads(detect_data_quality("test_small"))
+    result = json.loads(_tool('detect_data_quality',"test_small"))
     if result["total_issues"] > 0:
         return f"clean dataset should have 0 issues, got {result['total_issues']}"
     return True
@@ -495,7 +528,7 @@ def test_quality_no_issues():
 
 def test_derive_field_basic():
     from data_agent.tools.data_understand import derive_field
-    result = derive_field("test", field_name="avg_sale", expression="sales / users")
+    result = _tool('derive_field',"test", field_name="avg_sale", expression="sales / users")
     r = assert_ok(result, "derive_field")
     if r is not True:
         return r
@@ -506,15 +539,15 @@ def test_derive_field_basic():
 
 def test_derive_field_blocked():
     from data_agent.tools.data_understand import derive_field
-    result = derive_field("test", field_name="evil", expression="open('x')")
-    if "Error" not in result and "不安全" not in result:
+    result = _tool('derive_field',"test", field_name="evil", expression="open('x')")
+    if not ToolResult.from_str(result).is_error and "不安全" not in result:
         return "should block unsafe expression"
     return True
 
 
 def test_quick_profile():
     from data_agent.tools.data_understand import quick_profile
-    result = json.loads(quick_profile("test"))
+    result = json.loads(_tool('quick_profile',"test"))
     if result["shape"] != [100, 7]:
         return f"shape should be [100, 7], got {result['shape']}"
     if "grain" not in result:
@@ -526,7 +559,7 @@ def test_quick_profile():
 
 def test_quick_profile_compact():
     from data_agent.tools.data_understand import quick_profile
-    result = json.loads(quick_profile("test", compact=True))
+    result = json.loads(_tool('quick_profile',"test", compact=True))
     if "shape" not in result:
         return "compact should have shape"
     if "summary" not in result:
@@ -537,8 +570,8 @@ def test_quick_profile_compact():
 def test_quick_profile_cache():
     """第二次调用应使用缓存"""
     from data_agent.tools.data_understand import quick_profile
-    r1 = quick_profile("test")
-    r2 = quick_profile("test")
+    r1 = _tool('quick_profile',"test")
+    r2 = _tool('quick_profile',"test")
     if r1 != r2:
         return "cached result should be identical"
     return True
@@ -546,7 +579,7 @@ def test_quick_profile_cache():
 
 def test_assess_readiness():
     from data_agent.tools.data_understand import assess_readiness
-    result = json.loads(assess_readiness("test"))
+    result = json.loads(_tool('assess_readiness',"test"))
     if "overall" not in result:
         return "should have overall readiness"
     if result["rows"] != 100:
@@ -556,7 +589,7 @@ def test_assess_readiness():
 
 def test_assess_readiness_ml_intent():
     from data_agent.tools.data_understand import assess_readiness
-    result = json.loads(assess_readiness("test_small", intent="classification"))
+    result = json.loads(_tool('assess_readiness',"test_small", intent="classification"))
     r = assert_ok(result, "readiness_ml")
     if r is not True:
         return r
@@ -586,7 +619,7 @@ _reset_test_data()
 
 def test_time_series_auto_infer():
     from data_agent.tools.eda import analyze_time_series
-    result = analyze_time_series("test")
+    result = _tool('analyze_time_series',"test")
     r = assert_ok(result, "time_series_auto")
     if r is not True:
         return r
@@ -599,7 +632,7 @@ def test_time_series_auto_infer():
 def test_correlation_methods():
     from data_agent.tools.eda import correlation_analysis
     for method in ["pearson", "spearman", "kendall"]:
-        result = correlation_analysis("test", method=method)
+        result = _tool('correlation_analysis',"test", method=method)
         r = assert_ok(result, f"correlation_{method}")
         if r is not True:
             return r
@@ -608,7 +641,7 @@ def test_correlation_methods():
 
 def test_correlation_specific_cols():
     from data_agent.tools.eda import correlation_analysis
-    result = correlation_analysis("test", columns="sales,users,revenue")
+    result = _tool('correlation_analysis',"test", columns="sales,users,revenue")
     r = assert_ok(result, "correlation_cols")
     if r is not True:
         return r
@@ -622,7 +655,7 @@ def test_correlation_specific_cols():
 
 def test_distribution_analysis():
     from data_agent.tools.eda import distribution_analysis
-    result = distribution_analysis("test")
+    result = _tool('distribution_analysis',"test")
     r = assert_ok(result, "distribution")
     if r is not True:
         return r
@@ -636,7 +669,7 @@ def test_distribution_analysis():
 
 def test_segmentation():
     from data_agent.tools.eda import segmentation_analysis
-    result = segmentation_analysis("test", features="sales,users", n_clusters=3)
+    result = _tool('segmentation_analysis',"test", features="sales,users", n_clusters=3)
     r = assert_ok(result, "segmentation")
     if r is not True:
         return r
@@ -648,8 +681,8 @@ def test_segmentation():
 
 def test_segmentation_too_many_clusters():
     from data_agent.tools.eda import segmentation_analysis
-    result = segmentation_analysis("test_small", features="a,b", n_clusters=100)
-    if "Error" not in result:
+    result = _tool('segmentation_analysis',"test_small", features="a,b", n_clusters=100)
+    if not ToolResult.from_str(result).is_error:
         return "should error when clusters > data points"
     return True
 
@@ -662,7 +695,7 @@ def test_cohort_analysis():
         "event": ["login", "purchase", "login", "login", "login", "purchase"],
     }))
     from data_agent.tools.eda import cohort_analysis
-    result = cohort_analysis("cohort_test", user_col="user_id", time_col="event_time")
+    result = _tool('cohort_analysis',"cohort_test", user_col="user_id", time_col="event_time")
     r = assert_ok(result, "cohort")
     if r is not True:
         return r
@@ -674,21 +707,21 @@ def test_cohort_analysis():
 
 def test_compare_periods_shortcut():
     from data_agent.tools.eda import compare_periods
-    result = compare_periods("test", date_col="date",
+    result = _tool('compare_periods',"test", date_col="date",
                             period_a="last_month", period_b="this_month")
     return assert_ok(result, "compare_shortcuts")
 
 
 def test_top_n_boundary():
     from data_agent.tools.eda import top_n
-    result = top_n("test", sort_by="sales", n=0)
+    result = _tool('top_n',"test", sort_by="sales", n=0)
     return True if result.startswith("Error:") else "n=0 must refuse under the approved positive-integer boundary"
 
 
 def test_top_n_large_n():
     """n 大于数据行数"""
     from data_agent.tools.eda import top_n
-    result = top_n("test", sort_by="sales", n=99999)
+    result = _tool('top_n',"test", sort_by="sales", n=99999)
     data = json.loads(result)
     if data["n"] > 100:
         return f"should not exceed dataset size, got {data['n']}"
@@ -718,7 +751,7 @@ _reset_test_data()
 def test_regression_methods():
     from data_agent.tools.ml import regression_analysis
     for method in ["auto", "linear", "rf", "gbrt"]:
-        result = regression_analysis("test", target_col="sales",
+        result = _tool('regression_analysis',"test", target_col="sales",
                                      features="users,revenue,is_new", method=method)
         r = assert_ok(result, f"regression_{method}")
         if r is not True:
@@ -733,7 +766,7 @@ def test_regression_methods():
 
 def test_regression_cv():
     from data_agent.tools.ml import regression_analysis
-    result = regression_analysis("test", target_col="sales",
+    result = _tool('regression_analysis',"test", target_col="sales",
                                  features="users,revenue", cv_folds=3)
     r = assert_ok(result, "regression_cv")
     if r is not True:
@@ -749,15 +782,15 @@ def test_regression_cv():
 def test_regression_too_few_data():
     from data_agent.tools.ml import regression_analysis
     workspace.add("tiny", pd.DataFrame({"x": [1, 2], "y": [3, 4]}))
-    result = regression_analysis("tiny", target_col="y", features="x")
-    if "Error" not in result and "error" not in result[:80]:
+    result = _tool('regression_analysis',"tiny", target_col="y", features="x")
+    if not ToolResult.from_str(result).is_error:
         return "should error for too few data points"
     return True
 
 
 def test_classification_basic():
     from data_agent.tools.ml import classification
-    result = classification("test", target_col="channel",
+    result = _tool('classification',"test", target_col="channel",
                            features="sales,users,revenue")
     r = assert_ok(result, "classification")
     if r is not True:
@@ -772,22 +805,22 @@ def test_classification_basic():
 
 def test_forecast_retired_alias_rejected():
     from data_agent.tools.ml import forecast
-    result = json.loads(forecast("test", target_col="sales", method="simple", periods=5))
-    return result.get("error_type")=="invalid_parameter" and result.get("field")=="method" and "forecast" not in result
+    result = json.loads(_tool('forecast',"test", target_col="sales", method="simple", periods=5))
+    return result.get("code")=="invalid_tool_arguments" and result.get("path")==["method"] and "forecast" not in result
 
 
 def test_forecast_too_few_points():
     from data_agent.tools.ml import forecast
     workspace.add("short_ts", pd.DataFrame({"val": [1, 2, 3]}))
-    result = forecast("short_ts", target_col="val", method="auto")
-    if "error" not in result and "Error" not in result:
+    result = _tool('forecast',"short_ts", target_col="val", method="auto")
+    if "error" not in result and not ToolResult.from_str(result).is_error:
         return "should error for too few points"
     return True
 
 
 def test_attribution_analysis():
     from data_agent.tools.ml import attribution_analysis
-    result = attribution_analysis("test", target_col="sales")
+    result = _tool('attribution_analysis',"test", target_col="sales")
     r = assert_ok(result, "attribution")
     if r is not True:
         return r
@@ -816,7 +849,7 @@ _reset_test_data()
 
 def test_ab_test_auto():
     from data_agent.tools.statistics import ab_test
-    result = ab_test("test", group_col="region", metric_col="sales")
+    result = _tool('ab_test',"test", group_col="region", metric_col="sales")
     r = assert_ok(result, "ab_test")
     if r is not True:
         return r
@@ -832,7 +865,7 @@ def test_ab_test_chi2():
     """chi2 检验：使用数值列 + 分类分组列"""
     from data_agent.tools.statistics import ab_test
     # 使用 region 作为分组（2个类别），sales 作为数值指标
-    result = ab_test("test", group_col="region", metric_col="sales", method="chi2")
+    result = _tool('ab_test',"test", group_col="region", metric_col="sales", method="chi2")
     r = assert_ok(result, "ab_chi2")
     if r is not True:
         return r
@@ -844,7 +877,7 @@ def test_ab_test_single_group():
     workspace.add("one_group", pd.DataFrame({
         "group": ["A", "A", "A"], "val": [1, 2, 3]
     }))
-    result = ab_test("one_group", group_col="group", metric_col="val")
+    result = _tool('ab_test',"one_group", group_col="group", metric_col="val")
     if json.loads(result).get("error_type")!="invalid_ab_groups":
         return "should return invalid_ab_groups for single group"
     return True
@@ -857,7 +890,7 @@ def test_causal_did():
         "period":   [0, 0, 1, 1, 0, 0, 1, 1],
     }))
     from data_agent.tools.statistics import causal_analysis
-    result = causal_analysis("did_test", treatment_col="treatment",
+    result = _tool('causal_analysis',"did_test", treatment_col="treatment",
                              outcome_col="outcome", time_col="period", method="did")
     r = assert_ok(result, "did")
     if r is not True:
@@ -870,7 +903,7 @@ def test_causal_did():
 
 def test_causal_missing_time():
     from data_agent.tools.statistics import causal_analysis
-    result = causal_analysis("did_test", treatment_col="treatment",
+    result = _tool('causal_analysis',"did_test", treatment_col="treatment",
                              outcome_col="outcome", method="did")
     if "error" not in json.loads(result):
         return "should return structured error when time_col missing"
@@ -894,63 +927,63 @@ _reset_test_data()
 
 def test_chart_line():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="line", data="test", x_col="date", y_col="sales", title="Test Line")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="line", data="test", x_col="date", y_col="sales", title="Test Line")
+    if ToolResult.from_str(result).is_error:
         return f"line chart failed: {result}"
     return True
 
 
 def test_chart_bar():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="bar", data="test", x_col="channel", y_col="sales", title="Test Bar")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="bar", data="test", x_col="channel", y_col="sales", title="Test Bar")
+    if ToolResult.from_str(result).is_error:
         return f"bar chart failed: {result}"
     return True
 
 
 def test_chart_scatter():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="scatter", data="test", x_col="sales", y_col="users", title="Test Scatter")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="scatter", data="test", x_col="sales", y_col="users", title="Test Scatter")
+    if ToolResult.from_str(result).is_error:
         return f"scatter chart failed: {result}"
     return True
 
 
 def test_chart_box():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="box", data="test", y_col="sales", title="Test Box")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="box", data="test", y_col="sales", title="Test Box")
+    if ToolResult.from_str(result).is_error:
         return f"box chart failed: {result}"
     return True
 
 
 def test_chart_histogram():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="histogram", data="test", y_col="sales", title="Test Hist")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="histogram", data="test", y_col="sales", title="Test Hist")
+    if ToolResult.from_str(result).is_error:
         return f"histogram chart failed: {result}"
     return True
 
 
 def test_chart_heatmap():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="heatmap", data="test", title="Test Heatmap")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="heatmap", data="test", title="Test Heatmap")
+    if ToolResult.from_str(result).is_error:
         return f"heatmap chart failed: {result}"
     return True
 
 
 def test_chart_pie():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="pie", data="test", x_col="channel", title="Test Pie")
-    if "Error" in result:
+    result = _tool('create_chart',chart_type="pie", data="test", x_col="channel", title="Test Pie")
+    if ToolResult.from_str(result).is_error:
         return f"pie chart failed: {result}"
     return True
 
 
 def test_chart_stacked_bar():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="stacked_bar", data="test",
+    result = _tool('create_chart',chart_type="stacked_bar", data="test",
                          x_col="channel", y_col="sales", color_col="region",
                          aggregation="sum", title="Test Stacked")
     r = assert_ok(result, "stacked_bar")
@@ -961,10 +994,9 @@ def test_chart_stacked_bar():
 
 def test_chart_unsupported():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="radar", data="test")
-    if "不支持" not in result:
-        return "should reject unsupported chart type"
-    return True
+    result = _tool('create_chart',chart_type="radar", data="test")
+    error=json.loads(result)
+    return error.get('code')=='invalid_tool_arguments' and error.get('path')==['chart_type']
 
 
 def test_chart_no_data():
@@ -976,8 +1008,8 @@ def test_chart_no_data():
         saved[name] = workspace.get(name)
         workspace.remove(name)
     try:
-        result = create_chart(chart_type="line")
-        if "Error" not in result:
+        result = _tool('create_chart',chart_type="line")
+        if not ToolResult.from_str(result).is_error:
             return "should error when no data available"
     finally:
         # 恢复 workspace
@@ -989,9 +1021,9 @@ def test_chart_no_data():
 
 def test_chart_data_json():
     from data_agent.tools.visualization import create_chart
-    result = create_chart(chart_type="scatter", data_json='[{"x":1,"y":10},{"x":2,"y":20}]',
+    result = _tool('create_chart',chart_type="scatter", data_json='[{"x":1,"y":10},{"x":2,"y":20}]',
                          x_col="x", y_col="y", title="JSON Data")
-    if "Error" in result:
+    if ToolResult.from_str(result).is_error:
         return f"JSON data chart failed: {result}"
     return True
 
@@ -1021,25 +1053,32 @@ _reset_test_data()
 
 
 def test_file_read_missing():
-    from data_agent.tools.file_ops import read_file
-    result = read_file("nonexistent_file_12345.txt")
-    if "Error" not in result:
-        return "should error for missing file"
-    return True
-
-
-
-
-
+    # General workspace file access retired. Preserve the unique missing-byte
+    # oracle at the same real reader used for a selected owned original.
+    from data_agent.tools.file_ops import _read_file_page
+    directory=cfg.sessions_resolved/_loop.session_id/'tool_outputs'
+    directory.mkdir(parents=True,exist_ok=True)
+    # Preserve the original write+read case's independent exact-byte oracle;
+    # the retired model write/edit capability is not recreated.
+    selected=directory/'unit_test.txt';selected.write_bytes(b'hello world')
+    page=_read_file_page(selected,'tool_outputs/unit_test.txt')
+    import hashlib
+    assert page['content']=='hello world' and page['sha256']==hashlib.sha256(b'hello world').hexdigest()
+    missing=directory/'nonexistent_file_12345.txt'
+    try:
+        _read_file_page(missing,'tool_outputs/nonexistent_file_12345.txt')
+    except FileNotFoundError:
+        return True
+    return 'Missing owned original must not produce content'
 
 
 
 def test_file_list():
     from data_agent.tools.file_ops import list_files
-    result = list_files("*.csv")
-    if not isinstance(result, str):
-        return "should return string"
-    return True
+    result = _tool('list_files',"*.csv")
+    data=json.loads(result)
+    return (data.get('schema_version')=='file_catalog.v1' and isinstance(data.get('entries'),list)
+        and data.get('returned_entries')==len(data['entries']))
 
 
 test("file: read missing", test_file_read_missing)
@@ -1056,7 +1095,7 @@ _reset_test_data()
 
 def test_derive_time_features():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="time_features", columns="date",
+    result = _tool('derive_features',"test", feature_type="time_features", columns="date",
                             save_as="time_test")
     r = assert_ok(result, "time_features")
     if r is not True:
@@ -1069,7 +1108,7 @@ def test_derive_time_features():
 
 def test_derive_lag_features():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="lag_features",
+    result = _tool('derive_features',"test", feature_type="lag_features",
                            columns="sales", params='{"lag_periods": "1,7"}',
                            save_as="lag_test")
     r = assert_ok(result, "lag_features")
@@ -1083,7 +1122,7 @@ def test_derive_lag_features():
 
 def test_derive_rolling_features():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="rolling_features",
+    result = _tool('derive_features',"test", feature_type="rolling_features",
                            columns="sales", params='{"window": 7, "agg": "mean"}',
                            save_as="rolling_test")
     r = assert_ok(result, "rolling_features")
@@ -1094,7 +1133,7 @@ def test_derive_rolling_features():
 
 def test_derive_ratio_features():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="ratio_features",
+    result = _tool('derive_features',"test", feature_type="ratio_features",
                            params='{"numerator": "sales", "denominator": "users"}',
                            save_as="ratio_test")
     r = assert_ok(result, "ratio_features")
@@ -1105,7 +1144,7 @@ def test_derive_ratio_features():
 
 def test_derive_bin_features():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="bin_features",
+    result = _tool('derive_features',"test", feature_type="bin_features",
                            columns="sales", params='{"bins": 5}',
                            save_as="bin_test")
     r = assert_ok(result, "bin_features")
@@ -1116,7 +1155,7 @@ def test_derive_bin_features():
 
 def test_derive_onehot():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="onehot_encoding", columns="channel",
+    result = _tool('derive_features',"test", feature_type="onehot_encoding", columns="channel",
                             save_as="onehot_test")
     r = assert_ok(result, "onehot")
     if r is not True:
@@ -1129,7 +1168,7 @@ def test_derive_onehot():
 
 def test_derive_ratio_missing_params():
     from data_agent.tools.derive_features import derive_features
-    result = derive_features("test", feature_type="ratio_features")
+    result = _tool('derive_features',"test", feature_type="ratio_features")
     data = json.loads(result)
     if "error" not in data:
         return "should error when missing ratio params"
@@ -1163,50 +1202,54 @@ def _get_export_path(filename):
 
 def test_list_data():
     from data_agent.tools.data_io import list_data
-    result = list_data()
-    if not isinstance(result, str):
-        return "should return string"
-    if "test" not in result:
-        return "should list test dataset"
+    result = _tool('list_data')
+    data=json.loads(result)
+    assert data['datasets']['test_small']=={'rows':2,'columns':2,'column_names':['a','b'],'derived_from':None}
+    assert data['datasets']['test']['rows']==100 and data['datasets']['test']['columns']==7
     return True
 
 
 def test_export_csv():
     from data_agent.tools.data_io import export_data
-    result = export_data("test_small", path=_get_export_path("unit_test_out.csv"), fmt="csv")
-    if "Error" in result:
+    result = _tool('export_data',"test_small", path=_get_export_path("unit_test_out.csv"), fmt="csv")
+    if ToolResult.from_str(result).is_error:
         return f"export csv failed: {result}"
+    actual=pd.read_csv(_get_export_path('unit_test_out.csv'))
+    pd.testing.assert_frame_equal(actual,pd.DataFrame({'a':[1,2],'b':[3,4]}),check_exact=True)
     return True
 
 
 def test_export_excel():
     from data_agent.tools.data_io import export_data
-    result = export_data("test_small", path=_get_export_path("unit_test_out.xlsx"), fmt="excel")
-    if "Error" in result:
+    result = _tool('export_data',"test_small", path=_get_export_path("unit_test_out.xlsx"), fmt="excel")
+    if ToolResult.from_str(result).is_error:
         return f"export excel failed: {result}"
+    actual=pd.read_excel(_get_export_path('unit_test_out.xlsx'))
+    pd.testing.assert_frame_equal(actual,pd.DataFrame({'a':[1,2],'b':[3,4]}),check_exact=True)
     return True
 
 
 def test_export_json():
     from data_agent.tools.data_io import export_data
-    result = export_data("test_small", path=_get_export_path("unit_test_out.json"), fmt="json")
-    if "Error" in result:
+    result = _tool('export_data',"test_small", path=_get_export_path("unit_test_out.json"), fmt="json")
+    if ToolResult.from_str(result).is_error:
         return f"export json failed: {result}"
+    actual=pd.read_json(_get_export_path('unit_test_out.json'))
+    pd.testing.assert_frame_equal(actual,pd.DataFrame({'a':[1,2],'b':[3,4]}),check_exact=True)
     return True
 
 
 def test_export_unsupported():
     from data_agent.tools.data_io import export_data
-    result = export_data("test_small", path=_get_export_path("unit_test_out.xyz"), fmt="xyz")
-    if "Error" not in result and "不支持" not in result:
-        return "should reject unsupported format"
-    return True
+    result = _tool('export_data',"test_small", path=_get_export_path("unit_test_out.xyz"), fmt="xyz")
+    error=json.loads(result)
+    return error.get('code')=='invalid_tool_arguments' and error.get('path')==['fmt']
 
 
 def test_export_missing_dataset():
     from data_agent.tools.data_io import export_data
-    result = export_data("nonexistent_xyz", path="out.csv")
-    if "Error" not in result:
+    result = _tool('export_data',"nonexistent_xyz", path="out.csv")
+    if not ToolResult.from_str(result).is_error:
         return "should error for missing dataset"
     return True
 
@@ -1372,4 +1415,6 @@ if FAIL > 0:
 else:
     print("\n所有工具单元测试通过！")
 
+reset_current_context(_context_token)
+_storage.cleanup()
 raise SystemExit(1 if FAIL else 0)

@@ -28,16 +28,18 @@ def test_offline_tool_surface_smoke() -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        # This process imports and executes the full ML/plotting tool surface.
-        # A cold Windows run is normally ~80s on the acceptance host, leaving
-        # the former 90s limit vulnerable to scheduler noise while all 104
-        # assertions still progress. Keep a finite bound without making a
-        # healthy cold-cache run flaky.
+        # Preserve the existing finite budget. The admitted component path
+        # keeps the original authored cases; its current duration is unmeasured
+        # until the complete candidate enters concentrated validation.
         timeout=180,
         check=False,
     )
 
     output = f"{completed.stdout}\n{completed.stderr}"
     assert completed.returncode == 0, output
-    assert "PASS: 104" in output
+    # Four general write/edit cases and two export_output alias cases retired
+    # with the approved P5 scope (33dcecfc -> 0663c866). Exact read bytes and
+    # CSV values now live in retained reader/export_data programs, not passes
+    # for the six removed capabilities.
+    assert "PASS: 98" in output
     assert "FAIL: 0" in output
