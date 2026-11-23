@@ -41,7 +41,7 @@ def _reload_archive(context, history, owner, change, dataset, target):
     (reload_index, loaded), = [(i, r) for i, r in receipts if r.get('id') == change['reload_receipt_id']
                                and r.get('tool_name') == 'reload_data']
     (replace_index, replaced), = [(i, r) for i, r in receipts if r.get('tool_name') == replacement
-                                  and r.get('arguments') == args]
+                                  and r.get('method_parameters') == args]
     if reload_index >= replace_index or not verify_recorded_source_change(context, root, original, (loaded, replaced)):
         return None
 
@@ -689,7 +689,7 @@ def verified_filter_scope(context, dataset, requirement_ids, *, request_requirem
         return False, None
     state = context.analysis_state
     candidates = [r for r in state.tool_receipts
-                  if r.get('tool_name') == 'transform_data' and r.get('arguments', {}).get('operation') == 'filter'
+                  if r.get('tool_name') == 'transform_data' and r.get('method_parameters', {}).get('operation') == 'filter'
                   and r.get('data_identities', {}).get(dataset) == identity
                   and dataset not in r.get('operation_binding', {}).get('source_data_identities', {})]
     # The immutable execution expression only restricts missing-producer

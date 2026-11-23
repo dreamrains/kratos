@@ -1,4 +1,4 @@
-"""优化效果对比测试 — 使用与 74d0077ccce2 相同的数据和提示词。
+"""Retained original inputs and cost observations; current owner components.
 
 对比维度：
 1. 上下文膨胀：load_data 产生的上下文字符数（P3前后）
@@ -8,28 +8,31 @@
 5. 用户要求在 system prompt 中的注入（P1-2）
 6. compact_history 保留用户要求（P1-3）
 7. workspace 数据丢失场景（旧会话的 bug）
-8. 僵尸 task 过滤（P2-2）
-9. 任务完成约束（P2-1）
 
 测试方法：
 - 使用真实数据文件进行工具级测试（不依赖 LLM API）
-- 对比 P3 前后的上下文大小
-- 模拟旧会话的问题场景验证修复
+- 历史字符估算仅作观测，不授整链性能资格或新SLO
+- 当前组件使用真实请求／C14／派发；同原问完整分析另有验证
+- 自动profile／通用task已按批准范围退出，原件和原指标不删
 """
 
 from __future__ import annotations
 
 import json
-import os
-import sys
-import tempfile
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pandas as pd
 import pytest
+
+from tests.support.publication_inputs import load_original_input, persist_original_data, read_original_frame
+from tests.support.publication_runtime import native_operation_request, native_method_call, native_tool_receipt, native_method_result
+
+
+def _load_original(loop,source,name):
+    receipt,result=load_original_input(loop,source,name)
+    assert receipt,result
+    return json.dumps(result,ensure_ascii=False)
 
 from tests.support.real_data_manifest import (
     REFERENCE_DATA_AVAILABLE,
@@ -37,10 +40,6 @@ from tests.support.real_data_manifest import (
     reference_data_path,
 )
 
-if sys.platform == "win32":
-    os.system("")
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 # === 真实数据文件路径 ===
 TEST_DATA_DIR = REFERENCE_DATA_DIR
@@ -107,110 +106,79 @@ class TestContextBloating:
     """对比 P3 前后 load_data 产生的上下文大小。"""
 
     @pytest.fixture
-    def clean_ctx(self, tmp_path):
-        """创建临时配置和上下文。"""
+    def clean_ctx(self,tmp_path):
         from data_agent import config
         from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.context import use_agent_context
+        from data_agent.tools import discover_tools
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            discover_tools()
+            loop=AgentLoop(client=object(),session_id='opt_test')
+            with use_agent_context(loop.context):
+                yield loop
+        finally:
+            config._config=old_cfg
 
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-        ctx = AgentContext(session_id="opt_test", workspace=Workspace())
-        token = set_current_context(ctx)
-        yield ctx
-        reset_current_context(token)
-        config._config = old_cfg
-
-    def test_load_data_output_size_reduction(self, clean_ctx):
-        """P3 load_data 输出应比旧模式显著减少上下文字符数。
-
-        旧会话中，每个 load_data 的 tool result 被截断到 215 字符。
-        但在 P3 之前，完整的 load_data 输出可能达到 5000-10000 字符。
-        P3 的阶段化输出应让 summary_part 保持紧凑。
-        """
-        if not HAS_TEST_DATA:
-            pytest.skip("测试数据文件不存在")
-
-        from data_agent.tools.data_io import load_data
-
-        # 使用省钱卡流水（大数据集，会产生较多自动分析）
-        result = load_data(str(ECARD_FLOW), name="flow_test")
-
-        # 核心断言：输出不应过长
-        assert len(result) < 5000, (
-            f"load_data 输出过长: {len(result)} 字符。"
-            f"P3 阶段化输出应将摘要控制在合理范围内。"
-        )
-
-        # 应包含关键信息标签
-        assert "[profile]" in result, "应包含 [profile] 标签"
-        assert "[detail_file]" in result, "应包含 [detail_file] 指向持久化详情"
+    def test_load_data_output_size_reduction(self,clean_ctx,tmp_path):
+        """Observe the original flow file; identity proofs are not a new size gate."""
+        if not HAS_TEST_DATA:pytest.skip('测试数据文件不存在')
+        loop=clean_ctx;raw=_load_original(loop,str(ECARD_FLOW),name='flow_test');payload=json.loads(raw)
+        assert payload['status']=='loaded' and payload['data_identity']
+        assert '[profile]' not in raw and '[insights]' not in raw
+        assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['load_data']
+        (tmp_path/'load-output-cost.json').write_text(json.dumps({'scope':'guarded component return only; not SDK or natural-model acceptance',
+            'actual_chars':len(raw),'legacy_reference_chars':5000,'observed_below_legacy_reference':len(raw)<5000,
+            'full_result_ref':loop.context.analysis_state.tool_receipts[-1]['detail_ref']},ensure_ascii=False),encoding='utf-8')
 
     def test_load_data_summary_contains_key_info(self, clean_ctx):
         """阶段化摘要应保留关键信息：行数、列数、字段名。"""
+        loop = clean_ctx
         if not HAS_TEST_DATA:
             pytest.skip("测试数据文件不存在")
 
-        from data_agent.tools.data_io import load_data
 
-        result = load_data(str(ECARD_ORDER), name="order_test")
+        result = _load_original(loop, str(ECARD_ORDER), name="order_test")
 
         # 应包含基本信息
         assert "省钱卡订单" in result or "已加载" in result
         assert "行" in result or "rows" in result.lower()
 
-    def test_load_data_detail_file_persisted(self, tmp_path, clean_ctx, monkeypatch):
-        """真实返回的详情引用必须对应本次真实写入的完整原件。"""
-        if not HAS_TEST_DATA:
-            pytest.skip("测试数据文件不存在")
-
+    def test_load_data_detail_file_persisted(self, tmp_path, clean_ctx,monkeypatch):
+        """Observe actual full-result writes, then follow the real receipt reference."""
+        if not HAS_REAL_DATA:pytest.skip('真实数据文件不存在')
+        loop=clean_ctx
         import hashlib
-        import re
-        from data_agent.tools import _utils as tool_utils
-        from data_agent.tools.data_io import load_data
+        from data_agent.tools import _utils as owner
         from data_agent.config import get_config
-
-        original_persist_detail = tool_utils.persist_detail
-        writes = []
-
-        def observe_persist_detail(session_id, tool_call_id, data):
-            if session_id != "opt_test" or tool_call_id != "load_persist_test":
-                return original_persist_detail(session_id, tool_call_id, data)
-            expected = json.loads(json.dumps(data, ensure_ascii=False, default=str))
-            path = original_persist_detail(session_id, tool_call_id, data)
-            raw = path.read_bytes()
-            writes.append({"path": path.resolve(), "data": expected,
-                           "sha256": hashlib.sha256(raw).hexdigest()})
+        original=owner.persist_detail;writes=[]
+        def observe(session_id,key,data):
+            path=original(session_id,key,data)
+            writes.append({'path':path.resolve(),'raw':path.read_bytes(),'data':json.loads(json.dumps(data,ensure_ascii=False,default=str))})
             return path
-
-        monkeypatch.setattr(tool_utils, "persist_detail", observe_persist_detail)
-        result = load_data(str(ECARD_FLOW), name="persist_test")
-        assert "Error" not in result, result
-        refs = re.findall(r"\[detail_file\]\s*(.*?)\s*\[/detail_file\]", result)
-        assert refs == ["tool_outputs/load_persist_test_detail.json"], result
-        assert len(writes) == 1, "必须观察到本次具名load的唯一真实详情写入"
-        cfg = get_config()
-        detail_path = cfg.sessions_resolved / "opt_test" / refs[0]
-        assert detail_path.is_file(), "真实返回引用的详情文件必须存在"
-        assert detail_path.resolve() == writes[0]["path"]
-        raw = detail_path.read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == writes[0]["sha256"]
-        detail = json.loads(raw)
-        assert detail == writes[0]["data"], "原件必须保留真实生产者交付的完整内容"
-        assert isinstance(detail, dict), "详情文件应为 JSON dict"
-        assert len(detail) > 0, "详情文件不应为空"
+        monkeypatch.setattr(owner,'persist_detail',observe)
+        rid,result=load_original_input(loop,ECARD_FLOW,'persist_test')
+        assert rid and result['status']=='loaded'
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+        reference=receipt['detail_ref'];path=get_config().sessions_resolved/loop.session_id/reference['path']
+        raw=path.read_bytes();actual=json.loads(raw)
+        observed=[w for w in writes if w['path']==path.resolve()]
+        assert len(observed)==1 and observed[0]['raw']==raw and observed[0]['data']==actual==result
+        assert reference['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+        assert actual['source_writes']['persist_test']==actual['data_identity']
+        assert len(read_original_frame(loop,'persist_test'))>0
+        assert '[detail_file]' not in result['message'] and '[profile]' not in result['message']
 
     def test_load_4_datasets_context_growth(self, clean_ctx, tmp_path):
         """Keep four real loads and complete proofs; observe cost without a hard SLO."""
+        loop = clean_ctx
         if not HAS_REAL_DATA:
             pytest.skip("真实数据文件不存在")
 
         import hashlib
-        from data_agent.tools.data_io import load_data
+
 
         datasets = [
             (str(CARD_PAYMENT), "购卡用户付费数据"),
@@ -223,18 +191,18 @@ class TestContextBloating:
         original_outputs = []
         for path, name in datasets:
             wall, cpu = time.perf_counter(), time.process_time()
-            result = load_data(path, name=name)
+            result = _load_original(loop, path, name=name)
             elapsed, cpu_elapsed = time.perf_counter()-wall, time.process_time()-cpu
             assert "Error" not in result, f"加载 {name} 失败: {result[:200]}"
             total_output_chars += len(result)
             payload = json.loads(result)
             assert payload['status'] == 'loaded' and payload['dataset'] == name
-            assert payload['data_identity'] == clean_ctx.workspace._publication_data_identity(name)
-            assert payload['raw_identity'] == clean_ctx.workspace._publication_data_identity(payload['raw_dataset'])
+            assert payload['data_identity'] == clean_ctx.context.workspace._publication_data_identity(name)
+            assert payload['raw_identity'] == clean_ctx.context.workspace._publication_data_identity(payload['raw_dataset'])
             assert payload['data_identity']['parent_version_ids'] == [payload['raw_identity']['version_id']]
             assert payload['source_writes'][name] == payload['data_identity']
             assert payload['source_writes'][payload['raw_dataset']] == payload['raw_identity']
-            frame = clean_ctx.workspace.get(name)
+            frame = read_original_frame(loop,name)
             assert frame is not None
             message = payload.get('message', '')
             assert isinstance(message, str)
@@ -257,7 +225,7 @@ class TestContextBloating:
         assert len(original_outputs) == 4
         assert total_output_chars == sum(row['raw_chars'] for row in original_outputs)
         observation = {'schema': 'test_cost_observation.v1',
-            'scope': 'original direct returns; not Provider-context, natural acceptance or a new SLO',
+            'scope': 'guarded request/C14/load/receipt component; not Provider-context, natural acceptance or a new SLO',
             'policy': 'C24 performance is observed and does not block acceptance or any phase; original call/time budgets remain',
             'legacy_raw_character_reference': 10000,
             'observed_below_legacy_reference': total_output_chars < 10000,
@@ -268,20 +236,13 @@ class TestContextBloating:
         (tmp_path/'load4-original-context-observations.json').write_text(
             json.dumps(observation, ensure_ascii=False, indent=2), encoding='utf-8')
 
-    def test_load_data_output_not_json_bomb(self, clean_ctx):
-        """load_data 输出不应包含大量 JSON 数据（完整的 data_profile 应持久化而非内联）。"""
-        if not HAS_TEST_DATA:
-            pytest.skip("测试数据文件不存在")
-
-        from data_agent.tools.data_io import load_data
-
-        result = load_data(str(ECARD_FLOW), name="json_test")
-
-        # 不应包含完整的 JSON 嵌套结构（如完整的列统计）
-        json_like_depth = result.count('{"')
-        assert json_like_depth < 20, (
-            f"输出包含 {json_like_depth} 个 JSON 对象，可能包含过多内联数据"
-        )
+    def test_load_data_output_not_json_bomb(self,clean_ctx):
+        """Load keeps exact identity without inlining an unrequested full profile."""
+        if not HAS_TEST_DATA:pytest.skip('测试数据文件不存在')
+        loop=clean_ctx;payload=json.loads(_load_original(loop,str(ECARD_FLOW),name='json_test'))
+        assert payload['status']=='loaded' and payload['data_identity'] and payload['raw_identity']
+        assert not {'data_profile','insights','cross_dataset_hints','domain_detected'}.intersection(payload)
+        assert not any(r['tool_name'] in {'quick_profile','interpret_dataset'} for r in loop.context.analysis_state.tool_receipts)
 
 
 # ============================================================
@@ -292,30 +253,21 @@ class TestToolOutputCompaction:
     """测试 _compact_tool_output 的截断和持久化行为。"""
 
     @pytest.fixture
-    def loop_with_ctx(self, tmp_path):
-        """创建带上下文的 AgentLoop。"""
+    def loop_with_ctx(self,tmp_path):
         from data_agent import config
         from data_agent.config import AgentConfig
         from data_agent.agent.loop import AgentLoop
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-        from data_agent.session.workspace import Workspace
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        ctx = AgentContext(session_id="compact_test", workspace=Workspace())
-        token = set_current_context(ctx)
-
-        loop = AgentLoop(session_id="compact_test")
-        loop._get_system_prompt = lambda: ""
-
-        yield loop, ctx
-
-        reset_current_context(token)
-        config._config = old_cfg
+        from data_agent.agent.context import use_agent_context
+        from data_agent.tools import discover_tools
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            discover_tools()
+            loop=AgentLoop(client=object(),session_id='compact_test')
+            with use_agent_context(loop.context):
+                yield loop, loop.context
+        finally:
+            config._config=old_cfg
 
     def test_short_output_unchanged(self, loop_with_ctx):
         """短工具输出不被截断。"""
@@ -604,16 +556,33 @@ class TestUserRequirementsPreservation:
         )
         assert "计算方式方法与流程" in prompt_with or "user_requirements" in prompt_with
 
-    def test_compact_history_preserves_requirements(self):
-        """compact_history 的摘要 prompt 应包含第0条（用户要求保留）。"""
-        from data_agent.agent.compact import compact_history, CompactState
-
-        # 检查 compact_history 的摘要 prompt 是否要求保留用户要求
-        import inspect
-        source = inspect.getsource(compact_history)
-        assert "0. 用户对输出格式、质量、详细程度的明确要求" in source or \
-               "用户对输出格式" in source or \
-               "质量、详细程度" in source
+    def test_compact_history_preserves_requirements(self,tmp_path):
+        """The summarizer receives the full original; exact archived bytes survive."""
+        from data_agent import config
+        from data_agent.config import AgentConfig
+        from data_agent.agent.compact import compact_history,CompactState
+        from data_agent.llm.client import Response
+        from data_agent.session.history import read_canonical_prefix
+        class Author:
+            def __init__(self):self.requests=[]
+            def chat(self,messages,system='',**kwargs):
+                self.requests.append({'messages':messages,'system':system})
+                return Response(text='保留用户原指标、方法及完整原件引用；尚未完成计算。')
+        old=config._config;config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            messages=[]
+            for i in range(16):
+                messages.extend([{'role':'user','request_id':f'original_{i}','content':ORIGINAL_PROMPT if i==0 else f'继续第{i}轮，保留原要求。'},
+                    {'role':'assistant','content':'有来源的方法说明，尚未授权执行。'*40}])
+            author=Author();state=CompactState();result=compact_history('requirements',author,messages,state,token_threshold=0)
+            assert state.has_compacted and author.requests
+            sent=json.loads(author.requests[0]['messages'][0]['content'])
+            assert sent['messages'][0]['content']==ORIGINAL_PROMPT
+            assert 'current goals, corrections, pending obligations' in author.requests[0]['system']
+            archived=read_canonical_prefix('requirements',result[0]['canonical_transcript'],result[0])
+            assert archived[0]==messages[0] and archived[0]['content']==ORIGINAL_PROMPT
+            assert archived+result[1:]==messages
+        finally:config._config=old
 
 
 # ============================================================
@@ -624,85 +593,54 @@ class TestWorkspaceDataLoss:
     """旧会话中 msg 40-43 出现数据集丢失。验证 workspace 生命周期。"""
 
     @pytest.fixture
-    def session_env(self, tmp_path):
-        """创建完整的会话环境。"""
+    def session_env(self,tmp_path):
         from data_agent import config
         from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
-        ctx = AgentContext(session_id="workspace_test", workspace=Workspace())
-        token = set_current_context(ctx)
-        yield ctx, tmp_path
-
-        reset_current_context(token)
-        config._config = old_cfg
-
-    def test_workspace_survives_save_restore(self, session_env):
-        """workspace 数据在 save_meta + restore 后应完整恢复。"""
-        ctx, tmp_path = session_env
-        from data_agent.session.workspace import workspace
-
-        # 加载数据
-        df = pd.DataFrame({
-            "user_id": [1, 2, 3],
-            "amount": [100, 200, 300],
-        })
-        workspace.add("test_data", df)
-        workspace.set_metadata("test_data", "_source_path", "/some/path.csv")
-        workspace.set_metadata("test_data", "_source_fmt", "csv")
-
-        # 保存
-        workspace.save_meta("workspace_test")
-        workspace.persist_dataset("workspace_test", "test_data")
-
-        # 清空
-        workspace.remove("test_data")
-        assert workspace.get("test_data") is None
-
-        # 恢复
         from data_agent.agent.loop import AgentLoop
-        loop = AgentLoop(session_id="workspace_test")
-        loop._get_system_prompt = lambda: ""
-        loop._restore_workspace()
-
         from data_agent.agent.context import use_agent_context
-        with use_agent_context(loop.context):
-            restored = loop.context.workspace.get("test_data")
-        assert restored is not None, "workspace 恢复后数据应存在"
-        assert restored.shape[0] == 3
+        from data_agent.tools import discover_tools
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            discover_tools()
+            loop=AgentLoop(client=object(),session_id='workspace_test')
+            with use_agent_context(loop.context):
+                yield loop, tmp_path
+        finally:
+            config._config=old_cfg
 
-    def test_workspace_not_cleared_between_turns(self, session_env):
-        """新 turn 开始时 workspace 不应被清空。
-
-        旧会话 msg 38 (user: "请开始") → msg 40-43 数据集不存在。
-        """
-        ctx, tmp_path = session_env
-        from data_agent.session.workspace import workspace
-
-        df = pd.DataFrame({"a": [1, 2, 3]})
-        workspace.add("test_data", df)
-
-        # 模拟新 turn（创建新 loop 但同一 session）
+    def test_workspace_survives_save_restore(self,session_env):
+        """The original three rows restore exactly without granting model reads."""
+        loop,_=session_env
+        df=pd.DataFrame({'user_id':[1,2,3],'amount':[100,200,300]})
+        persist_original_data(loop,'test_data',df)
+        identity=loop.context.workspace._publication_data_identity('test_data')
         from data_agent.agent.loop import AgentLoop
-        loop2 = AgentLoop(session_id="workspace_test")
-        loop2._get_system_prompt = lambda: ""
+        from data_agent.agent.context import use_agent_context
+        restored=AgentLoop(client=object(),session_id=loop.session_id)
+        with use_agent_context(restored.context):
+            restored._restore_workspace()
+            pd.testing.assert_frame_equal(read_original_frame(restored,'test_data'),df)
+            assert restored.context.workspace._publication_data_identity('test_data')==identity
+            assert restored.context.workspace.get('test_data') is None
+            assert restored.context.workspace_scope.phase=='idle'
 
-        # workspace 是全局单例，不应因创建新 loop 而丢失
-        assert workspace.get("test_data") is not None, (
-            "创建新 AgentLoop 不应清空 workspace"
-        )
+    def test_workspace_not_cleared_between_turns(self,session_env):
+        """A new loop does not clear the owned namespace or inherit an old grant."""
+        loop,_=session_env;df=pd.DataFrame({'a':[1,2,3]});persist_original_data(loop,'test_data',df)
+        native_operation_request(loop,'读取 test_data 的记录数，保持来源不变。',['describe_dataset'])
+        rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'test_data','record_count':True})
+        assert rid and result['shape']['rows']==3
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.context import use_agent_context
+        loop._reset_turn_tracking()
+        next_loop=AgentLoop(client=object(),session_id=loop.session_id)
+        with use_agent_context(next_loop.context):
+            next_loop._restore_workspace()
+            pd.testing.assert_frame_equal(read_original_frame(next_loop,'test_data'),df)
+            assert next_loop.context.workspace.get('test_data') is None and next_loop.context.workspace_scope.phase=='idle'
+        pd.testing.assert_frame_equal(read_original_frame(loop,'test_data'),df)
 
-
-# ============================================================
-# 六、僵尸 Task 过滤（P2-2）
-# ============================================================
 
 # ============================================================
 # 七、旧会话问题复现与验证
@@ -712,135 +650,60 @@ class TestOldSessionIssues:
     """复现旧会话中发现的具体问题，验证修复效果。"""
 
     @pytest.fixture
-    def full_env(self, tmp_path):
-        """完整测试环境。"""
+    def full_env(self,tmp_path):
         from data_agent import config
         from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.context import use_agent_context
+        from data_agent.tools import discover_tools
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            discover_tools()
+            loop=AgentLoop(client=object(),session_id='old_session_test')
+            with use_agent_context(loop.context):
+                yield loop, tmp_path
+        finally:
+            config._config=old_cfg
 
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
+    def test_old_session_chart_purpose_error(self,full_env):
+        """Keep 3980/2715; invalid enum, missing evidence, and a real exploratory file differ."""
+        loop,_=full_env
+        persist_original_data(loop,'chart_test',pd.DataFrame({'period':['购卡前','购卡后'],'amount':[3980,2715]}))
+        native_operation_request(loop,'画 chart_test 购卡前后付费金额柱图，未有证据时不能冒充正式证据图。',['create_chart'])
+        args={'chart_type':'bar','data':'chart_test','x_col':'period','y_col':'amount','title':'购卡前后付费金额对比'}
+        invalid=native_method_result(loop,'create_chart',{**args,'purpose':'展示购卡前后付费金额的基本对比'}).data
+        assert invalid['error_type']=='invalid_tool_arguments' and invalid['phase']=='admission'
+        assert not loop.context.analysis_state.tool_receipts
+        missing=native_method_result(loop,'create_chart',{**args,'purpose':'evidence'}).data
+        assert missing['error'] and 'requires evidence_ids' in str(missing)
+        assert not loop.context.analysis_state.tool_receipts
+        actual=native_method_result(loop,'create_chart',{**args,'purpose':'exploratory'})
+        assert not actual.is_error and actual.artifacts
+        assert len(loop.context.analysis_state.tool_receipts)==1
+        assert loop.context.analysis_state.tool_receipts[0]['tool_name']=='create_chart'
+        assert read_original_frame(loop,'chart_test')['amount'].tolist()==[3980,2715]
 
-        ctx = AgentContext(session_id="old_session_test", workspace=Workspace())
-        token = set_current_context(ctx)
-        yield ctx, tmp_path
+    def test_old_session_transform_security_error(self,full_env):
+        """Reach the original expression validator, with a real current source."""
+        loop,_=full_env;original=pd.DataFrame({'user_id':[1,2,3],'amount':[100,200,300]})
+        persist_original_data(loop,'transform_test',original)
+        native_operation_request(loop,'筛选 transform_test.amount>100 为 filtered；不执行任意函数或lambda。',['transform_data'])
+        result=json.loads(native_method_call(loop,'transform_data',name='transform_test',operation='filter',
+            condition="df['amount'].apply(lambda x: x > 100)",save_as='filtered'))
+        assert '条件不安全' in result['error'] and '不允许的操作' in result['error']
+        assert not loop.context.analysis_state.tool_receipts and not loop.context.workspace._publication_data_identity('filtered')
+        pd.testing.assert_frame_equal(read_original_frame(loop,'transform_test'),original)
 
-        reset_current_context(token)
-        config._config = old_cfg
-
-    def test_old_session_chart_purpose_error(self, full_env):
-        """旧会话 msg 96-97: chart purpose 验证错误。
-
-        LLM 使用了 '展示购卡前后付费金额的基本对比' 作为 purpose，
-        但系统只接受 ['evidence', 'exploratory', 'insight']。
-        """
-        ctx, tmp_path = full_env
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.visualization import create_chart
-
-        # 加载数据
-        df = pd.DataFrame({
-            "period": ["购卡前", "购卡后"],
-            "amount": [3980, 2715],
-        })
-        workspace.add("chart_test", df)
-
-        # 使用无效 purpose
-        result = create_chart(
-            chart_type="bar",
-            data="chart_test",
-            x_col="period",
-            y_col="amount",
-            purpose="展示购卡前后付费金额的基本对比",  # 无效 purpose
-            title="购卡前后付费金额对比",
-        )
-
-        # 应返回错误并提示有效值
-        assert "error" in result.lower() or "purpose" in result.lower(), (
-            "无效 purpose 应被拒绝并提示有效值"
-        )
-
-        # evidence/insight purpose 还必须绑定证据 id，避免把未溯源图表当作证据。
-        result2 = create_chart(
-            chart_type="bar",
-            data="chart_test",
-            x_col="period",
-            y_col="amount",
-            purpose="evidence",
-            title="购卡前后付费金额对比",
-        )
-        assert "requires evidence_ids" in result2
-
-        result3 = create_chart(
-            chart_type="bar",
-            data="chart_test",
-            x_col="period",
-            y_col="amount",
-            purpose="exploratory",
-            title="购卡前后付费金额对比",
-        )
-        assert "requires evidence_ids" not in result3
-
-    def test_old_session_transform_security_error(self, full_env):
-        """旧会话 msg 52-53: 条件不安全错误。
-
-        LLM 尝试用 pandas 表达式做 filter，但表达式包含不允许的操作。
-        """
-        ctx, tmp_path = full_env
-        from data_agent.session.workspace import workspace
-        from data_agent.tools.data_transform import transform_data
-
-        df = pd.DataFrame({
-            "user_id": [1, 2, 3],
-            "amount": [100, 200, 300],
-        })
-        workspace.add("transform_test", df)
-
-        # 模拟 LLM 使用不安全的表达式
-        result = transform_data(
-            name="transform_test",
-            operation="filter",
-            condition="df['amount'].apply(lambda x: x > 100)",  # 包含 Call 和 Lambda
-            save_as="filtered",
-        )
-
-        # 应报安全错误
-        assert "不安全" in result or "不允许" in result or "Error" in result
-
-    def test_context_size_comparison_simulation(self, full_env):
-        """模拟对比 P3 前后的上下文大小。
-
-        使用相同的数据文件，测量 load_data 的输出大小差异。
-        """
-        if not HAS_TEST_DATA:
-            pytest.skip("测试数据文件不存在")
-
-        ctx, tmp_path = full_env
-        from data_agent.tools.data_io import load_data
-        from data_agent.session.workspace import workspace
-
-        # 加载多个数据集
-        result = load_data(str(ECARD_FLOW), name="flow")
-        p3_output_size = len(result)
-
-        # 旧模式估算：
-        # 完整 quick_profile (~3000) + interpret_dataset (~2000) +
-        # quality_card (~1500) + auto_insight (~2000) +
-        # cross_dataset_hints (~500) + domain_detection (~200) = ~9200 字符
-        estimated_old_size = 9000
-
-        # P3 模式应显著更小
-        assert p3_output_size < estimated_old_size, (
-            f"P3 输出({p3_output_size})应小于估算的旧模式({estimated_old_size})"
-        )
-
-        # 计算节省比例
-        reduction_pct = (1 - p3_output_size / estimated_old_size) * 100
-        print(f"  上下文缩减: {reduction_pct:.0f}% ({estimated_old_size} → {p3_output_size} chars)")
+    def test_context_size_comparison_simulation(self,full_env):
+        """Retain the historical 9000-character estimate as an observed comparison."""
+        if not HAS_TEST_DATA:pytest.skip('测试数据文件不存在')
+        loop,tmp_path=full_env;raw=_load_original(loop,str(ECARD_FLOW),name='flow')
+        payload=json.loads(raw);assert payload['status']=='loaded' and payload['data_identity']
+        (tmp_path/'original-estimate-comparison.json').write_text(json.dumps({
+            'scope':'current guarded component return versus historical estimate; not speedup or SDK acceptance',
+            'actual_chars':len(raw),'historical_estimated_chars':9000,
+            'observed_reduction_pct':(1-len(raw)/9000)*100},ensure_ascii=False),encoding='utf-8')
 
 
 # ============================================================
@@ -851,125 +714,68 @@ class TestFullPipelineComparison:
     """使用真实数据跑完整加载链路，生成对比报告。"""
 
     @pytest.fixture
-    def pipeline_env(self, tmp_path):
+    def pipeline_env(self,tmp_path):
         from data_agent import config
         from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-        ctx = AgentContext(session_id="pipeline_test", workspace=Workspace())
-        token = set_current_context(ctx)
-        yield ctx, tmp_path
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.context import use_agent_context
+        from data_agent.tools import discover_tools
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            discover_tools()
+            loop=AgentLoop(client=object(),session_id='pipeline_test')
+            with use_agent_context(loop.context):
+                yield loop, tmp_path
+        finally:
+            config._config=old_cfg
+    def test_full_4_dataset_load(self,pipeline_env):
+        """Four original files and their actual full receipts; no whole-analysis cost claim."""
+        if not HAS_REAL_DATA:pytest.skip('真实数据文件不存在')
+        loop,tmp_path=pipeline_env
+        datasets=[(CARD_PAYMENT,'购卡用户付费数据'),(VOUCHER_DETAIL,'代金券明细订单'),
+            (BEFORE_AFTER,'购卡前后订单'),(CARD_ORDER,'省钱卡订单')]
+        results=[]
+        for path,name in datasets:
+            raw=_load_original(loop,str(path),name=name);payload=json.loads(raw)
+            assert payload['status']=='loaded' and payload['dataset']==name
+            frame=read_original_frame(loop,name)
+            assert len(frame)>0 and payload['data_identity']==loop.context.workspace._publication_data_identity(name)
+            receipt=loop.context.analysis_state.tool_receipts[-1]
+            assert receipt['tool_name']=='load_data'
+            assert '[profile]' not in raw and '[insights]' not in raw
+            results.append({'dataset':name,'output_chars':len(raw),'shape':list(frame.shape),
+                'data_identity':payload['data_identity'],'full_result_ref':receipt['detail_ref']})
+        assert len(results)==4 and sum(r['tool_name']=='load_data' for r in loop.context.analysis_state.tool_receipts)==4
+        observation={'scope':'four guarded component loads only; not same-original full analysis, SDK cost or natural acceptance',
+            'original_prompt':ORIGINAL_PROMPT,'total_output_chars':sum(row['output_chars'] for row in results),
+            'legacy_tool_avg_chars_reference':OLD_SESSION_METRICS['tool_avg_size_chars'],'outputs':results}
+        (tmp_path/'four-original-loads.json').write_text(json.dumps(observation,ensure_ascii=False,indent=2),encoding='utf-8')
 
-        reset_current_context(token)
-        config._config = old_cfg
-    def test_full_4_dataset_load(self, pipeline_env):
-        """加载4个真实数据文件，测量完整指标。"""
-        if not HAS_REAL_DATA:
-            pytest.skip("真实数据文件不存在")
-
-        ctx, tmp_path = pipeline_env
-        from data_agent.tools.data_io import load_data
-        from data_agent.session.workspace import workspace
-
-        datasets = [
-            (str(CARD_PAYMENT), "购卡用户付费数据"),
-            (str(VOUCHER_DETAIL), "代金券明细订单"),
-            (str(BEFORE_AFTER), "购卡前后订单"),
-            (str(CARD_ORDER), "省钱卡订单"),
-        ]
-
-        results = {}
-        total_chars = 0
-        for path, name in datasets:
-            r = load_data(path, name=name)
-            results[name] = {
-                "output_chars": len(r),
-                "has_profile_tag": "[profile]" in r,
-                "has_detail_ref": "[detail_file]" in r,
-                "has_insights": "[insights]" in r,
-            }
-            total_chars += len(r)
-
-            # 基本验证
-            assert "Error" not in r, f"{name} 加载失败"
-            df = workspace.get(name)
-            assert df is not None, f"{name} 未注册到 workspace"
-
-        # 生成对比报告
-        report_lines = [
-            "\n=== 优化效果对比报告 ===\n",
-            f"4个 load_data 总输出字符数: {total_chars:,}",
-            f"旧会话中 tool result 总字符数: {OLD_SESSION_METRICS['tool_avg_size_chars'] * 4:,}",
-            "",
-        ]
-
-        for name, metrics in results.items():
-            report_lines.append(
-                f"  {name}: {metrics['output_chars']:,} chars "
-                f"(profile:{metrics['has_profile_tag']} detail:{metrics['has_detail_ref']} insights:{metrics['has_insights']})"
-            )
-
-        report = "\n".join(report_lines)
-        print(report)
-
-        # 断言关键改进
-        # 1. 每个数据集输出都应有标签结构
-        for name, metrics in results.items():
-            assert metrics["has_profile_tag"], f"{name} 应有 [profile] 标签"
-
-    def test_detail_files_created(self, pipeline_env, monkeypatch):
-        """真实加载须创建详情原件，返回引用、内容与写入SHA保持一致。"""
-        if not HAS_REAL_DATA:
-            pytest.skip("真实数据文件不存在")
-
+    def test_detail_files_created(self, pipeline_env,monkeypatch):
+        """Observe actual full-result writes, then follow the real receipt reference."""
+        if not HAS_REAL_DATA:pytest.skip('真实数据文件不存在')
+        loop=pipeline_env[0]
         import hashlib
-        import re
-        ctx, tmp_path = pipeline_env
-        from data_agent.tools import _utils as tool_utils
-        from data_agent.tools.data_io import load_data
+        from data_agent.tools import _utils as owner
         from data_agent.config import get_config
-
-        original_persist_detail = tool_utils.persist_detail
-        writes = []
-
-        def observe_persist_detail(session_id, tool_call_id, data):
-            if session_id != "pipeline_test" or tool_call_id != "load_detail_test":
-                return original_persist_detail(session_id, tool_call_id, data)
-            expected = json.loads(json.dumps(data, ensure_ascii=False, default=str))
-            path = original_persist_detail(session_id, tool_call_id, data)
-            raw = path.read_bytes()
-            writes.append({"path": path.resolve(), "data": expected,
-                           "sha256": hashlib.sha256(raw).hexdigest()})
+        original=owner.persist_detail;writes=[]
+        def observe(session_id,key,data):
+            path=original(session_id,key,data)
+            writes.append({'path':path.resolve(),'raw':path.read_bytes(),'data':json.loads(json.dumps(data,ensure_ascii=False,default=str))})
             return path
-
-        monkeypatch.setattr(tool_utils, "persist_detail", observe_persist_detail)
-        result = load_data(str(CARD_PAYMENT), name="detail_test")
-        assert "Error" not in result, result
-        refs = re.findall(r"\[detail_file\]\s*(.*?)\s*\[/detail_file\]", result)
-        assert refs == ["tool_outputs/load_detail_test_detail.json"], result
-        assert len(writes) == 1, "必须观察到本次具名load的唯一真实详情写入"
-        cfg = get_config()
-        detail_path = cfg.sessions_resolved / "pipeline_test" / refs[0]
-        assert detail_path.is_file(), "真实返回引用的详情文件必须存在"
-        assert detail_path.resolve() == writes[0]["path"]
-        raw = detail_path.read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == writes[0]["sha256"]
-        assert json.loads(raw) == writes[0]["data"], "原件必须保留真实生产者交付的完整内容"
-        detail_dir = cfg.sessions_resolved / "pipeline_test" / "tool_outputs"
-        assert detail_dir.is_dir(), "详情目录必须存在"
-        detail_files = list(detail_dir.glob("*.json"))
-        assert len(detail_files) > 0, "应创建详情持久化文件"
-        assert detail_path in detail_files
-        for f in detail_files:
-            content = json.loads(f.read_text(encoding="utf-8"))
-            assert isinstance(content, dict)
-            total_json_len = len(json.dumps(content, ensure_ascii=False))
-            assert total_json_len > 100, f"详情文件 {f.name} 内容过短"
+        monkeypatch.setattr(owner,'persist_detail',observe)
+        rid,result=load_original_input(loop,CARD_PAYMENT,'detail_test')
+        assert rid and result['status']=='loaded'
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+        reference=receipt['detail_ref'];path=get_config().sessions_resolved/loop.session_id/reference['path']
+        raw=path.read_bytes();actual=json.loads(raw)
+        observed=[w for w in writes if w['path']==path.resolve()]
+        assert len(observed)==1 and observed[0]['raw']==raw and observed[0]['data']==actual==result
+        assert reference['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+        assert actual['source_writes']['detail_test']==actual['data_identity']
+        assert len(read_original_frame(loop,'detail_test'))>0
+        assert '[detail_file]' not in result['message'] and '[profile]' not in result['message']
 
 
 # ============================================================
@@ -980,75 +786,61 @@ class TestAnalysisQualityTools:
     """测试与输出质量直接相关的工具和机制。"""
 
     @pytest.fixture
-    def quality_env(self, tmp_path):
+    def quality_env(self,tmp_path):
         from data_agent import config
         from data_agent.config import AgentConfig
-        from data_agent.session.workspace import Workspace
-        from data_agent.agent.context import AgentContext, set_current_context, reset_current_context
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.context import use_agent_context
+        from data_agent.tools import discover_tools
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
+        try:
+            discover_tools()
+            loop=AgentLoop(client=object(),session_id='quality_test')
+            with use_agent_context(loop.context):
+                yield loop, tmp_path
+        finally:
+            config._config=old_cfg
 
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
+    def test_evidence_confidence_calibration(self,quality_env):
+        """Keep high/15/35% as annotations beside an actual transformation receipt."""
+        loop,_=quality_env
+        persist_original_data(loop,'main',pd.DataFrame({'user_id':list(range(15)),'amount':[100,200,300]*5}))
+        native_operation_request(loop,'选取 main.amount 原值并保存研究备注；未执行因果检验，不升级35%自报值。',
+            ['transform_data','record_evidence_record'])
+        rid,actual=native_tool_receipt(loop,'registry','transform_data',
+            {'name':'main','operation':'select','columns':['amount'],'save_as':'amounts'})
+        assert rid and actual['rows']==15
+        evidence={'claim':'省钱卡使付费增加35%','dataset':'main','method':'购卡前后对比',
+            'tool_calls':['transform_data'],'result_summary':'购卡后35%用户付费增加',
+            'limitations':['无对照组','样本量小'],'confidence':'high','sample_size':15}
+        result=json.loads(native_method_call(loop,'record_evidence_record',json.dumps(evidence)))
+        assert result['type']=='evidence_record'
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['claim']==evidence['claim'] and saved['confidence']=='high'
+        assert saved['result_summary']==evidence['result_summary'] and saved['limitations']==evidence['limitations']
+        assert saved['reported_statistical_details']['sample_size']==15 and saved['sample_size']==15
+        assert saved['tool_receipt_ids']==[rid] and not saved['statistical_inference']
+        assert 'confidence_auto_downgraded' not in saved and not loop.context.analysis_state.accepted_answers
 
-        ctx = AgentContext(session_id="quality_test", workspace=Workspace())
-        token = set_current_context(ctx)
-        yield ctx, tmp_path
-
-        reset_current_context(token)
-        config._config = old_cfg
-
-    def test_evidence_confidence_calibration(self, quality_env):
-        """证据置信度校准：高置信 + 小样本应降级。"""
-        from data_agent.tools.analysis_flow import record_evidence_record
-
-        evidence = json.dumps({
-            "claim": "省钱卡使付费增加35%",
-            "dataset": "main",
-            "method": "购卡前后对比",
-            "tool_calls": ["transform_data"],
-            "result_summary": "购卡后35%用户付费增加",
-            "limitations": ["无对照组", "样本量小"],
-            "confidence": "high",
-            "sample_size": 15,  # 小样本
-        })
-
-        result = record_evidence_record(evidence)
-        parsed = json.loads(result)
-
-        # 小样本 + 高置信度 应触发降级或警告
-        has_calibration = (
-            parsed.get("confidence_auto_downgraded") is True or
-            "calibration" in str(parsed).lower() or
-            "saved" in parsed  # 至少不崩溃
-        )
-        assert has_calibration, "小样本+高置信应触发校准"
-
-    def test_evidence_must_have_limitations(self, quality_env):
-        """证据记录必须包含 limitations。"""
-        from data_agent.tools.analysis_flow import record_evidence_record
-
-        evidence_no_limit = json.dumps({
-            "claim": "付费增加了",
-            "dataset": "main",
-            "method": "对比分析",
-            "tool_calls": [],
-            "result_summary": "增加了30%",
-            "limitations": [],  # 空 limitations
-            "confidence": "medium",
-        })
-
-        result = record_evidence_record(evidence_no_limit)
-        parsed = json.loads(result)
-
-        # 空 limitations 应触发警告
-        has_warning = (
-            "limitation" in str(parsed).lower() or
-            "warning" in str(parsed).lower() or
-            "saved" in parsed
-        )
-        assert has_warning or "error" not in str(parsed).lower(), "空 limitations 应有警告"
+    def test_evidence_must_have_limitations(self,quality_env):
+        """Empty model limitations do not authorize a 30% claim or select a receipt."""
+        loop,_=quality_env;persist_original_data(loop,'main',pd.DataFrame({'amount':[100,200,300]}))
+        native_operation_request(loop,'描述 main 并核研究备注，不把模型自报30%当作真实结果。',
+            ['describe_dataset','record_evidence_record'])
+        rid,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'main','record_count':True})
+        assert rid and actual['shape']['rows']==3 and actual['limitations']
+        evidence={'claim':'付费增加了','dataset':'main','method':'对比分析','tool_calls':[],
+            'result_summary':'增加了30%','limitations':[],'confidence':'medium'}
+        rejected=json.loads(native_method_call(loop,'record_evidence_record',json.dumps(evidence)))
+        assert rejected['error_type']=='missing_tool_receipt' and not loop.context.analysis_state.evidence_records
+        parsed=json.loads(native_method_call(loop,'record_evidence_record',json.dumps({**evidence,'tool_calls':['describe_dataset']})))
+        assert parsed['type']=='evidence_record'
+        saved=loop.context.analysis_state.evidence_records[-1]
+        assert saved['limitations']==[] and saved['result_summary']=='增加了30%'
+        assert saved['metrics']['describe_dataset']['limitations']==actual['limitations']
+        assert saved['sample_size']==3 and saved['tool_receipt_ids']==[rid]
+        assert not loop.context.analysis_state.accepted_answers
 
 
 if __name__ == "__main__":

@@ -1315,7 +1315,7 @@ def _preserved_column_proof(session_id, receipt, binding, dataset, columns):
         return []
     ctx=get_current_context()
     candidates=[r for r in ctx.analysis_state.tool_receipts if r.get("tool_name")=="derive_field"
-                and r.get("arguments",{}).get("name")==dataset]
+                and r.get("method_parameters",{}).get("name")==dataset]
     proofs=[]
     if len(candidates)>32: raise ContractError("lineage_limit","派生列证明超过读取预算。")
     for old in candidates:
@@ -1328,8 +1328,8 @@ def _preserved_column_proof(session_id, receipt, binding, dataset, columns):
         identities=origin["data_identities"]
         source=identities.get(dataset,{});child=identities.get(current,{})
         if (result.get("operation")!="derive_field" or result.get("source_dataset")!=dataset
-                or result.get("field_name")!=parent["arguments"].get("field_name")
-                or result.get("expression")!=parent["arguments"].get("expression")
+                or result.get("field_name")!=parent["method_parameters"].get("field_name")
+                or result.get("expression")!=parent["method_parameters"].get("expression")
                 or result.get("rows")!=result.get("source_rows")
                 or child!=binding["data_identities"].get(current)
                 or child.get("parent_version_ids")!=[source.get("version_id")]

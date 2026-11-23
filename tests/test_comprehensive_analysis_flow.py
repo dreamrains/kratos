@@ -714,6 +714,7 @@ class TestSessionPersistence:
         original_bytes=csv_path.read_bytes()
         loaded,result=load_original_input(loop,csv_path,'restore_a');assert loaded,result
         original=read_original_frame(loop,'restore_a');assert len(original)==40
+        loop._reset_turn_tracking()
         restored=AgentLoop(client=object(),session_id=loop.session_id);restored._restore_workspace()
         pd.testing.assert_frame_equal(read_original_frame(restored,'restore_a'),original)
         # Drop only the historical identity in this independent fixture. The
@@ -742,6 +743,7 @@ class TestSessionPersistence:
         loaded,result=load_original_input(loop,source,'restore_b');assert loaded,result
         original=read_original_frame(loop,'restore_b');identity=loop.context.workspace._publication_data_identity('restore_b')
         source.unlink()
+        loop._reset_turn_tracking()
         restored=AgentLoop(client=object(),session_id=loop.session_id);scope=restored.context.refresh_workspace_scope()
         restored._restore_workspace()
         pd.testing.assert_frame_equal(read_original_frame(restored,'restore_b'),original)

@@ -544,22 +544,9 @@ def _load_data(
                     workspace.set_metadata(loaded_name, '_original_filename', ticket['filename'])
                     workspace.set_metadata(loaded_name, '_source_sha256', ticket['sha256'])
 
-            # === 阶段化输出：紧凑摘要入上下文，完整分析持久化到磁盘 ===
+            # Load returns identity and necessary parsing diagnostics only.
+            # Full results are archived by the actual dispatch receipt owner.
             summary_parts = [load_msg]
-            detail_sections = {}
-            interpretation_data: dict[str, Any] = {}
-            quality_data: dict[str, Any] = {}
-            detail_path = ""
-
-            # Deeper profiling is an explicit tool action, never a load side effect.
-            # 持久化完整分析详情到磁盘
-            if detail_sections:
-                from data_agent.agent.context import get_current_context
-                ctx = get_current_context()
-                if ctx:
-                    from data_agent.tools._utils import persist_detail
-                    detail_path = str(persist_detail(sanitize_filename(ctx.session_id), f"load_{name}", detail_sections))
-                    summary_parts.append(f"[detail_file] tool_outputs/load_{name}_detail.json [/detail_file]")
 
             # 持久化工作空间元信息和数据备份（用于会话恢复）
             from data_agent.agent.context import get_current_context
@@ -585,9 +572,9 @@ def _load_data(
                     df=df,
                     applied=applied,
                     needs_confirm=needs_confirm,
-                    quality=quality_data,
-                    interpretation_data=interpretation_data,
-                    detail_path=detail_path,
+                    quality={},
+                    interpretation_data={},
+                    detail_path="",
                 )
                 # Both installed objects are public, real inputs. Their
                 # contracts belong to this ingestion transaction; a later
@@ -618,7 +605,7 @@ def _load_data(
                     dataset=dataset_name,
                     df=df,
                     contract=contract_for_bundle,
-                    quality=quality_data,
+                    quality={},
                 )
             if applied:
                 summary_parts.append("\n自动类型清洗:")
