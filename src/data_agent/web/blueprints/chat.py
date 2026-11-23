@@ -221,7 +221,7 @@ def chat():
     try:
         agent_loop = open_session(**options)
     except ValueError as exc:
-        return jsonify({'error':str(exc),'code':'session_project'}),422
+        return jsonify({'error':str(exc),'code':getattr(exc,'code','session_project')}),422
 
     turn_id = f"t_{uuid.uuid4().hex[:6]}"
     eq = EventQueue()

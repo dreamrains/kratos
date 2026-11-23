@@ -451,3 +451,87 @@ class TestHypothesisRelations:
         assert "未决" in brief or "inconclusive" in brief
         assert "区分" in brief
         assert "已排除" not in brief
+
+
+import pytest
+
+
+@pytest.mark.parametrize('case',[
+    'H01_negated','H04_text_only','H05_stale_summary','H06_proposed_support',
+    'H07_proposed_refutation','H08_support_then_refute','H08_refute_then_support',
+    'H09_english','H09_chinese','causal_annotation','wrong_metric','wrong_measurement',
+])
+def test_original_annotations_leave_full_statements_for_the_one_actual_review(engine,tmp_path,case):
+    """Original H annotations remain proposals along the real result/AA chain."""
+    import json
+    from copy import deepcopy
+    import pandas as pd
+    from tests.support.hypothesis_cases import revenue_candidates
+    from tests.support.publication_inputs import load_original_input
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+    from data_agent.agent.hypotheses import hydrate_hypothesis_refs
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_execution_binding
+    loop,cfg=engine
+    source=cfg.workspace_resolved/'inbox'/'original-revenue.csv';source.parent.mkdir(parents=True,exist_ok=True)
+    pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),
+        'revenue':[10,15,20],'orders':[1,2,3],'conversion_rate':[.1,.2,.3],
+        'channel':['A','B','A']}).to_csv(source,index=False)
+    rid,result=load_original_input(loop,source,'sales');assert rid and result['status']=='loaded',result
+    original='比较sales在九月一日与九月三日的revenue，保留完整竞争解释及未决边界；研究备注不能替代真实检验。'
+    root=native_operation_request(loop,original,[])
+    declare_goal_deliveries(loop,[(root['id'],'hypothesis',{'datasets':['sales'],'metrics':['revenue']})])
+    rid,result=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['sales']});assert rid,result
+    candidates=revenue_candidates()
+    rid,result=native_tool_receipt(loop,'registry','propose_hypotheses',{'data':'sales','candidates':candidates})
+    assert rid and result['status']=='registered',result
+    registered=deepcopy(result['hypothesis_set']);state=loop.context.analysis_state
+    primary=registered['hypotheses'][1 if case=='causal_annotation' else 0]
+    if case=='H05_stale_summary':state.hypothesis_sets[-1]['status_summary']={'supported':4}
+    args={'name':'sales','date_col':'date','metrics':'revenue',
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'}
+    measured,result=native_tool_receipt(loop,'registry','compare_periods',args)
+    assert measured and result['metrics']['revenue']['diff']==10,result
+    receipt=next(r for r in state.tool_receipts if r['id']==measured)
+    assert load_execution_binding(loop.context,receipt)['method']=='compare_periods'
+    phrase=('It is false that '+primary['claim'] if case=='H01_negated' else
+            '对比周期内收入上升。' if case=='H09_chinese' else
+            'Conversion funnel improved markedly' if case=='H04_text_only' else primary['claim'])
+    relations=[] if case in {'H01_negated','H04_text_only','H05_stale_summary'} else [{
+        'hypothesis_id':primary['id'],'relation':'refutes' if case=='H07_proposed_refutation' else 'supports',
+        'metric':'orders' if case=='wrong_metric' or case=='causal_annotation' else 'revenue','observed':'increased'}]
+    if case.startswith('H08_'):
+        other=dict(relations[0],relation='refutes',observed='flat')
+        relations=[relations[0],other] if case=='H08_support_then_refute' else [other,relations[0]]
+    note={'claim':phrase,'dataset':'sales','method':'causal' if case=='causal_annotation' else 'compare_periods',
+        'tool_calls':['compare_periods'],'tool_receipt_ids':[measured],'result_summary':phrase,
+        'limitations':['描述性观察不能建立因果。'],'confidence':'high',
+        'measurements':[{'metric':'revenue','delta':99 if case=='wrong_measurement' else 112,
+                        'value':212,'direction':'increased'}], 'competing_hypotheses':relations}
+    note_id,saved=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':note})
+    assert note_id and saved.get('evidence_id'),saved
+    actual=hydrate_hypothesis_refs(state.hypothesis_sets)[-1]
+    assert all(actual[key]==value for key,value in registered.items())
+    assert all(h['status']=='proposed' and not h['supporting_evidence_ids'] and not h['conflicting_evidence_ids']
+               for h in actual['hypotheses'])
+    assert state.evidence_records[-1]['competing_hypotheses']==relations
+    declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],
+        expected_result_available=False)
+    reviewer.review_hypotheses.update(c['statement'] for c in candidates)
+    reviewer.hypothesis_relations={c['statement']:'unresolved' for c in candidates}
+    loop.auxiliary_llm_client=reviewer
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=[])
+    assert error is None,error
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    public={row['ref']:row for row in answer['render_trace'] if row['kind']=='hypothesis'}
+    assert set(public)=={h['id'] for h in registered['hypotheses']}
+    assert all(row['relation']=='unresolved' and row['semantic_reviewed'] for row in public.values())
+    assert all(c['statement'] in answer['body'] for c in candidates)
+    assert not any(c['target'].get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
+    assert len(reviewer.audit_requests)==1
+    assert read_answer(loop.session_id,state.accepted_answers[-1])['body']==body

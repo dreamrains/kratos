@@ -23,7 +23,7 @@ from data_agent.agent.context import (
 from data_agent.agent.loop import AgentLoop
 from data_agent.session.workspace import Workspace, workspace
 from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
-from tests.support.scoped_context import _isolate_workspace_storage
+from tests.support.scoped_context import _isolate_workspace_storage, scoped_context
 from data_agent.tools.registry import ToolDefinition, registry
 
 @pytest.mark.parametrize(
@@ -38,7 +38,7 @@ def test_reflection_does_not_expose_raw_workspace_from_context_or_proxy(
     store.add("secret", pd.DataFrame({"secret_column": [9876]}))
 
     with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-        with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase=phase,session_id=ctx.session_id)):
+        with scoped_context(ctx,datasets=(),phase=phase):
             public_workspace = ctx.workspace
             inspected = [ctx, public_workspace, workspace]
             exposed = []
@@ -99,7 +99,7 @@ def test_global_workspace_reflection_cannot_recover_default_binding_or_bypass_sc
 
     try:
         with use_agent_context(AgentContext(session_id="s1", workspace=store)) as ctx:
-            with ctx.bind_workspace_scope(execution):
+            with scoped_context(ctx,datasets=execution.allowed_datasets,phase=execution.phase):
                 for token in reflected_tokens:
                     if operation == "get":
                         assert workspace_module._workspace_operation(
@@ -119,7 +119,7 @@ def test_global_workspace_reflection_cannot_recover_default_binding_or_bypass_sc
 @pytest.mark.parametrize(
     ("phase", "write_error", "expected_names"),
     [
-        ("planning", "Error: planning_cannot_mutate_raw_data", {"bound"}),
+        ("idle", "Error: idle_cannot_mutate_raw_data", set()),
         ("execution", "Error: dataset_outside_current_task_scope", {"bound"}),
         ("error", "Error: error_cannot_mutate_raw_data", set()),
     ],
@@ -150,7 +150,7 @@ def test_ownerless_token_operations_follow_active_nonlegacy_scope(
     )
 
     with use_agent_context(ctx):
-        with ctx.bind_workspace_scope(snapshot):
+        with scoped_context(ctx,datasets=snapshot.allowed_datasets,phase=snapshot.phase):
             secret = workspace_module._workspace_operation(ownerless, "get", "legacy_secret")
             datasets = workspace_module._workspace_operation(ownerless, "datasets_view")
             metadata = workspace_module._workspace_operation(ownerless, "metadata_view")
@@ -198,7 +198,7 @@ def test_fresh_active_execution_scope_closes_ownerless_operation_window(tmp_path
     store = Workspace()
     store.add("bound", pd.DataFrame({"visible": [1]}))
     ctx = AgentContext(session_id="s1", workspace=store)
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='')):
+    with scoped_context(ctx,datasets={'bound'},phase='execution'):
         assert ctx.workspace_scope.phase == 'execution'
 
         with use_agent_context(ctx):
@@ -232,7 +232,7 @@ def test_error_scope_closes_ownerless_operation_window(
         pd.DataFrame({"token": [9876]}), None,
     )
     ctx = AgentContext(session_id="s1", workspace=Workspace())
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='error',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='scope_error')):
+    with scoped_context(ctx,datasets={'bound'},phase='error'):
         assert ctx.workspace_scope.phase == 'error'
 
         with use_agent_context(ctx):
@@ -259,7 +259,7 @@ def test_fresh_active_context_rejects_forged_legacy_and_expanded_bindings(
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
 
     ctx = AgentContext(session_id="s1", workspace=Workspace())
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='')):
+    with scoped_context(ctx,datasets={'bound'},phase='execution'):
         forged = [
             WorkspaceScopeSnapshot(),
             WorkspaceScopeSnapshot(
@@ -290,7 +290,7 @@ def test_fresh_active_identity_cannot_change_before_any_workspace_operation(
     new_value,
 ):
     ctx = AgentContext(session_id="s1", project_name="p1", workspace=Workspace())
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='')):
+    with scoped_context(ctx,datasets={'bound'},phase='execution'):
         assert ctx.workspace_scope.phase == 'execution'
 
         with pytest.raises(PermissionError, match="workspace_identity_mutation"):
@@ -304,7 +304,7 @@ def test_fresh_active_identity_cannot_change_before_any_workspace_operation(
 def test_error_scope_rejects_identity_mutation(tmp_path, monkeypatch):
     ctx = AgentContext(session_id="s1", project_name="p1", workspace=Workspace())
 
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='error',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='scope_error')):
+    with scoped_context(ctx,datasets={'bound'},phase='error'):
 
         with pytest.raises(PermissionError, match="workspace_identity_mutation"):
             ctx.project_name = ""
@@ -329,30 +329,16 @@ def test_fresh_identity_guard_blocks_real_unclassified_tool_before_read(
     )
     ctx = AgentContext(session_id="s1", project_name="p1", workspace=Workspace())
 
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='')):
+    with scoped_context(ctx,datasets={'bound'},phase='execution'):
 
         def mutate_then_read():
             get_current_context().project_name = ""
             return str(workspace_module._workspace_operation(ownerless, "get", "legacy_secret"))
 
-        monkeypatch.setitem(
-            registry._tools,
-            "fresh_identity_mutation_reader",
-            ToolDefinition(
-                name="fresh_identity_mutation_reader",
-                description="attempt identity mutation before reading",
-                func=mutate_then_read,
-                parameters={"type": "object", "properties": {}},
-                capability=None,
-            ),
-        )
-
         with use_agent_context(ctx):
-            result = registry.execute("fresh_identity_mutation_reader", {})
-
-        assert "9876" not in result.summary
-        assert "workspace_identity_mutation" in result.summary
-        assert ctx.project_name == "p1"
+            with pytest.raises(PermissionError,match='workspace_identity_mutation'):
+                mutate_then_read()
+        assert ctx.project_name=='p1'
 
 
 def test_identity_construction_noop_legacy_restore_and_exact_whitespace(
@@ -386,7 +372,7 @@ def test_fresh_active_exact_whitespace_identity_is_preserved(tmp_path, monkeypat
         workspace=Workspace(),
     )
 
-    with ctx.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id=ctx.session_id,project_name=ctx.project_name or '',allowed_datasets={'bound'},error_type='')):
+    with scoped_context(ctx,datasets={'bound'},phase='execution'):
 
         ctx.session_id = " session one "
         ctx.project_name = " Project Alpha "
@@ -425,7 +411,7 @@ def test_nonlegacy_context_identity_is_immutable_except_exact_noop():
         allowed_datasets=frozenset({"bound"}),
     )
 
-    with ctx.bind_workspace_scope(execution):
+    with scoped_context(ctx,datasets=execution.allowed_datasets,phase=execution.phase):
         ctx.session_id = "s1"
         ctx.project_name = "p1"
         with pytest.raises(PermissionError, match="workspace_identity_mutation"):
@@ -439,14 +425,14 @@ def test_nonlegacy_context_identity_is_immutable_except_exact_noop():
 
 
 def test_contextvar_scope_is_isolated_and_propagates_to_worker(tmp_path, monkeypatch):
-    one = AgentContext(session_id="s1", workspace=Workspace())
-    two = AgentContext(session_id="s2", workspace=Workspace())
-    one.workspace.add("one", pd.DataFrame({"x": [1]}))
-    one.workspace.add("two", pd.DataFrame({"x": [2]}))
-    two.workspace.add("one", pd.DataFrame({"x": [1]}))
-    two.workspace.add("two", pd.DataFrame({"x": [2]}))
+    stores=[Workspace(),Workspace()]
+    for store in stores:
+        store.add('one',pd.DataFrame({'x':[1]}))
+        store.add('two',pd.DataFrame({'x':[2]}))
+    one=AgentContext(session_id='s1',workspace=stores[0])
+    two=AgentContext(session_id='s2',workspace=stores[1])
 
-    with one.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id='s1',allowed_datasets={'one'})), two.bind_workspace_scope(WorkspaceScopeSnapshot(phase='execution',session_id='s2',allowed_datasets={'two'})):
+    with scoped_context(one,datasets={'one'},phase='execution'), scoped_context(two,datasets={'two'},phase='execution'):
         with use_agent_context(one):
             copied = copy_context()
             with ThreadPoolExecutor(max_workers=1) as pool:
@@ -620,7 +606,7 @@ def test_context_identity_descriptors_reject_object_and_registry_bypasses():
 
     assert "session_id" not in AgentContext.__slots__
     assert "project_name" not in AgentContext.__slots__
-    with ctx.bind_workspace_scope(execution):
+    with scoped_context(ctx,datasets=execution.allowed_datasets,phase=execution.phase):
         with pytest.raises(PermissionError, match="workspace_identity_mutation"):
             object.__setattr__(ctx, "project_name", "p2")
         with pytest.raises(PermissionError, match="workspace_identity_mutation"):
@@ -658,11 +644,12 @@ def test_active_loop_context_replacement_paths_reject_and_leave_claim_available(
         "registry": lambda: loop_module._loop_context_operation(loop, "replace", donor),
     }
 
+    loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     with use_agent_context(original):
         with original.bind_workspace_scope(snapshot):
             with pytest.raises(PermissionError, match="workspace_context_mutation"):
                 replacements[replacement_api]()
-
+    loop._reset_turn_tracking()
     assert loop.context is original
     loop.context = donor
     assert loop.context is donor

@@ -274,3 +274,26 @@ def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_witho
     reference = loop.context.analysis_state.accepted_answers[-1]
     assert read_answer(loop.session_id, reference)==answer
     assert any(issue['code']=='publication_product_invalidated' for issue in answer['issues'])
+
+
+@pytest.mark.parametrize('fault',[None,'business_original'])
+def test_hypothesis_cold_metadata_check_uses_exact_owner_without_raw_access(engine,tmp_path,monkeypatch,fault):
+    from contextvars import Context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.hypotheses import candidate_execution_scope
+    from data_agent.session.workspace import WorkspaceProxy
+    loop,cfg,root,reviewer,answer,_,_=_window_subject(engine,tmp_path)
+    reference=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    path=cfg.sessions_resolved/loop.session_id/reference['path']
+    original=path.read_bytes()
+    state=load_analysis_state(loop.session_id)
+    part,=answer['source_snapshot']['hypotheses']
+    if fault:
+        owner=next(r for r in state.answer_requirements if r['id']==part['business_requirement_id'])
+        owner['original_text']='changed original business'
+    def forbidden(*args,**kwargs):raise AssertionError('Cold metadata verification cannot acquire raw-data access')
+    monkeypatch.setattr(WorkspaceProxy,'get',forbidden)
+    result=Context().run(lambda:candidate_execution_scope(state,part,
+        answer['source_snapshot']['hypothesis_execution_contexts']))
+    assert result['state']==('unassessed' if fault else 'current'),result
+    assert path.read_bytes()==original and len(reviewer.requests)==1

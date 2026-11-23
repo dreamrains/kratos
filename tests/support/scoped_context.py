@@ -29,5 +29,8 @@ def scoped_context(context, *, datasets=('bound',), phase='execution'):
         return
     _, _, _, bind = _claim_authoritative_scope_controller(context)
     bind(snapshot)
-    with use_agent_context(context):
-        yield context
+    try:
+        with use_agent_context(context):
+            yield context
+    finally:
+        bind(current)

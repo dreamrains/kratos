@@ -581,3 +581,42 @@ class TestAnalysisStateSummary:
         state.last_recommended_paths = [{"title": "Trend Analysis"}]
         summary = analysis_state_summary(state)
         assert "Trend Analysis" in summary
+
+
+@pytest.mark.parametrize('raw',[b'{broken',b'[]',b'{"session_id":"foreign","goal":"must not copy"}'])
+def test_existing_invalid_state_cannot_be_replaced_by_an_empty_current_state(tmp_path,monkeypatch,raw):
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import load_analysis_state
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    own=cfg.sessions_resolved/'original';own.mkdir(parents=True)
+    path=own/'analysis_state.json';path.write_bytes(raw)
+    before={p.relative_to(cfg.sessions_resolved):p.read_bytes() for p in cfg.sessions_resolved.rglob('*') if p.is_file()}
+    with pytest.raises(ValueError,match='原文件与对话仍保留'):load_analysis_state('original')
+    assert path.read_bytes()==raw
+    assert {p.relative_to(cfg.sessions_resolved):p.read_bytes() for p in cfg.sessions_resolved.rglob('*') if p.is_file()}==before
+
+
+def test_unreadable_current_state_does_not_mint_a_new_empty_state(tmp_path,monkeypatch):
+    from pathlib import Path
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import AnalysisSessionState,load_analysis_state
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    path=AnalysisSessionState(session_id='original',goal='keep original').save()
+    raw=path.read_bytes();read=Path.read_bytes
+    def inaccessible(file):
+        if file==path:raise PermissionError('controlled original read failure')
+        return read(file)
+    with monkeypatch.context() as fault:
+        fault.setattr(Path,'read_bytes',inaccessible)
+        with pytest.raises(ValueError,match='原文件与对话仍保留'):load_analysis_state('original')
+    assert path.read_bytes()==raw
+
+
+@pytest.mark.parametrize('sid',['../other','..','a/b','a\\b','D:foreign'])
+def test_analysis_state_identity_cannot_escape_the_owning_root(tmp_path,monkeypatch,sid):
+    from data_agent.config import get_config
+    from data_agent.agent.analysis_state import AnalysisSessionState,load_analysis_state
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    with pytest.raises(ValueError):load_analysis_state(sid)
+    with pytest.raises(ValueError):AnalysisSessionState(session_id=sid).save()
+    assert not cfg.sessions_resolved.exists()

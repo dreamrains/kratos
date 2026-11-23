@@ -53,13 +53,19 @@ def get_session(session_id: str):
         cfg.sessions_resolved,
         action_registry=build_action_registry(),
     )
+    state=None
+    if not data['read_only']:
+        from data_agent.agent.analysis_state import load_analysis_state,AnalysisStateRestoreError
+        try:
+            persisted=load_analysis_state(session_id)
+            state=loop.context.analysis_state if loop else persisted
+        except AnalysisStateRestoreError as exc:
+            data.update(read_only=True,read_only_reason=str(exc),analysis_state_issue={'code':exc.code})
     if data["read_only"]:
         # Preserve old event/snapshot bytes; no resumable card in another protocol.
         data.update(active_confirmation=None, queued_confirmation_count=0, failed_confirmation_count=0,
                     historical_confirmations=[])
     else:
-        from data_agent.agent.analysis_state import load_analysis_state
-        state = loop.context.analysis_state if loop else load_analysis_state(session_id)
         messages = data.get('messages', [])
         loaded = service._store(session_id).read_only()
         records = loaded.records if loaded.integrity_status == 'ok' else {}

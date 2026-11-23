@@ -21,6 +21,8 @@ from data_agent.session.workspace import workspace
 
 
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt,kernel_request_frame
+from tests.support.publication_inputs import persist_original_data,load_original_input
 
 
 def _payload(*, tool_calls):
@@ -39,29 +41,40 @@ def _payload(*, tool_calls):
     }
 
 
-def test_evidence_record_binds_the_successful_receipt_from_its_current_turn():
-    loop = AgentLoop(client=object(), session_id="evidence-receipt")
-    state = AnalysisSessionState(session_id="evidence-receipt")
-    loop.context.analysis_state = state
-    loop.context.turn_state = TurnExecutionState()
 
-    with use_agent_context(loop.context):
-        receipt_id = loop._record_turn_tool_result(
-            "analyze_time_series",
-            '{"trend": {"direction": "down"}}',
-            {"name": "daily_revenue", "date_col": "date", "value_col": "revenue"},
-            "call_daily_trend",
-        )
-        result = json.loads(record_evidence_record(json.dumps(_payload(tool_calls=["analyze_time_series"]))))
+def _period_args():
+    return {'name':'orders','date_col':'day','metrics':'amount',
+        'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'}
 
-    assert receipt_id
-    assert result["evidence_id"]
-    record = state.evidence_records[0]
-    assert record["tool_receipt_ids"] == [receipt_id]
-    receipt = state.tool_receipts[0]
-    assert receipt["tool_call_id"] == "call_daily_trend"
-    assert receipt["dataset_refs"] == ["daily_revenue"]
-    assert receipt["result_sha256"].startswith("sha256:")
+
+def _daily_revenue_input(loop):
+    # The original annotation's sample/window and two totals have actual rows.
+    first=list(pd.date_range('2026-04-07','2026-04-21'))
+    second=list(pd.date_range('2026-04-22','2026-05-06'))
+    dates=(first*3)[:35]+(second*3)[:36]
+    values=[1818]+[0]*34+[684]+[0]*35
+    frame=pd.DataFrame({'date':dates,'revenue':values})
+    assert len(frame)==71 and frame.iloc[:35].revenue.sum()==1818 and frame.iloc[35:].revenue.sum()==684
+    persist_original_data(loop,'daily_revenue',frame)
+    native_operation_request(loop,'核daily_revenue原窗口的趋势并保存研究注解；备注不能替代原测量。',[])
+
+
+def test_evidence_record_binds_the_successful_receipt_from_its_current_turn(engine):
+    loop,_=engine
+    _daily_revenue_input(loop)
+    receipt_id,result=native_tool_receipt(loop,'registry','analyze_time_series',
+        {'name':'daily_revenue','date_col':'date','value_col':'revenue'},call_id='call_daily_trend')
+    assert receipt_id and result['data_points']==71 and result['parameters']['value_col']=='revenue',result
+    note_id,result=native_tool_receipt(loop,'registry','record_evidence_record',
+        {'record_json':_payload(tool_calls=['analyze_time_series'])})
+    assert note_id and result['evidence_id'],result
+    record=loop.context.analysis_state.evidence_records[0]
+    assert record['tool_receipt_ids']==[receipt_id]
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==receipt_id)
+    assert receipt['tool_call_id']=='call_daily_trend'
+    assert receipt['dataset_refs']==['daily_revenue'] and receipt['result_sha256'].startswith('sha256:')
+    assert receipt['execution_binding_ref']
+
 
 
 def test_dynamic_python_reads_bind_executed_values_to_all_six_source_versions(engine):
@@ -70,17 +83,14 @@ def test_dynamic_python_reads_bind_executed_values_to_all_six_source_versions(en
     loop.context.turn_state = TurnExecutionState()
     names = [f"source_{index}" for index in range(1, 7)]
     with use_agent_context(loop.context):
-        for index, name in enumerate(names, 1):
-            loop.context.workspace.add(name, pd.DataFrame({"value": [index]}))
+        for index,name in enumerate(names,1):persist_original_data(loop,name,pd.DataFrame({'value':[index]}))
         code = (
             f"names = {names!r}\n"
             "result = {'table': [{'source': name, 'value': int(get_dataset(name)['value'].sum())} "
             "for name in names]}"
         )
         args={"code":code,"inputs":names,"outputs":[{"key":"table","kind":"table"}]}
-        from tests.support.publication_inputs import persist_original_data,read_original_frame
         from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-        for name in names:persist_original_data(loop,name,loop.context.workspace.get(name).copy())
         native_operation_request(loop,'读取六个当前来源，分别精确求和value，完整交付六行，不借单源代替。',['run_python'])
         receipt_id,data=native_tool_receipt(loop,'registry','run_python',args)
 
@@ -147,7 +157,8 @@ def test_evidence_uses_actual_current_recompute_without_erasing_old_receipt(engi
     from data_agent.tools.data_io import load_data
     loop,cfg=engine;state=loop.context.analysis_state
     source=tmp_path/'first.csv';source.write_bytes(b'group,amount\nall,20\n')
-    assert json.loads(load_data(str(source),'versioned_sales'))['status']=='loaded'
+    rid,loaded=load_original_input(loop,source,'versioned_sales')
+    assert rid and loaded['status']=='loaded',loaded
     unit_request(loop,'Compute the original grouped amount total of 20.')
     args={'name':'versioned_sales','operation':'group_aggregate','group_by':['group'],'aggregations':[{'column':'amount','functions':['sum']}],'save_as':'versioned_sum_v1'}
     old_id,old=native_tool_receipt(loop,'registry','transform_data',args)
@@ -176,115 +187,88 @@ def test_evidence_uses_actual_current_recompute_without_erasing_old_receipt(engi
     assert (cfg.sessions_resolved/loop.session_id/old_receipt['detail_ref']['path']).read_bytes()==old_raw
 
 
-def test_structured_result_reference_has_a_bounded_filename_for_long_provider_call_id():
-    loop = AgentLoop(client=object(), session_id="bounded-result-reference")
-    state = AnalysisSessionState(session_id="bounded-result-reference")
-    loop.context.analysis_state = state
-    loop.context.turn_state = TurnExecutionState()
-    structured_result = {"metrics": {"amount": {"value": 10}}}
-
-    with use_agent_context(loop.context):
-        receipt_id = loop._record_turn_tool_result(
-            "compare_periods",
-            json.dumps(structured_result),
-            {"name": "hyp", "metrics": "amount"},
-            "provider-" + ("x" * 500),
-            structured_data=structured_result,
-        )
-
-    assert receipt_id
-    detail_name = state.tool_receipts[0]["detail_ref"]["path"].split("/")[-1]
-    assert len(detail_name) < 100
+def test_structured_result_reference_has_a_bounded_filename_for_long_provider_call_id(engine):
+    loop,_=engine
+    native_operation_request(loop,'比较orders两个原窗口的amount合计。',['compare_periods'])
+    receipt_id,result=native_tool_receipt(loop,'registry','compare_periods',_period_args(),
+        call_id='provider-'+('x'*500))
+    assert receipt_id,result
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==receipt_id)
+    assert len(receipt['detail_ref']['path'].split('/')[-1])<100
+    original,_=load_result_reference(receipt['detail_ref']['path'],expected_receipt_id=receipt_id)
+    assert original==result
 
 
-def test_new_receipt_rejects_legacy_path_even_when_payload_digest_matches(tmp_path, monkeypatch):
-    from data_agent.config import get_config
+
+def test_new_receipt_rejects_legacy_path_even_when_payload_digest_matches(engine):
     from data_agent.tools._utils import persist_detail
-
-    monkeypatch.setattr(get_config(), "sessions_dir", tmp_path / "sessions")
-    loop = AgentLoop(client=object(), session_id="strict-result-reference")
-    state = AnalysisSessionState(session_id="strict-result-reference")
-    loop.context.analysis_state = state
-    loop.context.turn_state = TurnExecutionState()
-    structured_result = {"metrics": {"amount": {"value": 10}}}
-
-    with use_agent_context(loop.context):
-        receipt_id = loop._record_turn_tool_result(
-            "compare_periods",
-            json.dumps(structured_result),
-            {"name": "hyp", "metrics": "amount"},
-            "legacy-call",
-            structured_data=structured_result,
-        )
-        persist_detail(loop.session_id, "legacy-call", structured_result)
-        with pytest.raises(ValueError, match="does not match"):
-            load_result_reference("tool_outputs/legacy-call_detail.json")
-
-    assert receipt_id
+    loop,_=engine
+    native_operation_request(loop,'比较orders两个原窗口的amount合计。',['compare_periods'])
+    receipt_id,result=native_tool_receipt(loop,'registry','compare_periods',_period_args(),call_id='legacy-call')
+    assert receipt_id,result
+    unbound=persist_detail(loop.session_id,'legacy-call',result)
+    with pytest.raises(ValueError,match='does not match'):
+        load_result_reference('tool_outputs/'+unbound.name)
 
 
-def test_evidence_record_rejects_a_tool_not_executed_in_the_current_turn():
-    loop = AgentLoop(client=object(), session_id="evidence-receipt-reject")
-    state = AnalysisSessionState(session_id="evidence-receipt-reject")
-    loop.context.analysis_state = state
-    loop.context.turn_state = TurnExecutionState()
 
-    with use_agent_context(loop.context):
-        loop._record_turn_tool_result("analyze_time_series", "{}", {"name": "daily_revenue"}, "call_1")
-        result = json.loads(record_evidence_record(json.dumps(_payload(tool_calls=["compare_periods"]))))
-
-    assert result["error_type"] == "unbound_tool_receipt"
-    assert result["missing_tool_receipts"] == ["compare_periods"]
-    assert state.evidence_records == []
+def test_evidence_record_rejects_a_tool_not_executed_in_the_current_turn(engine):
+    loop,_=engine;_daily_revenue_input(loop)
+    receipt_id,result=native_tool_receipt(loop,'registry','analyze_time_series',
+        {'name':'daily_revenue','date_col':'date','value_col':'revenue'})
+    assert receipt_id,result
+    note_id,result=native_tool_receipt(loop,'registry','record_evidence_record',
+        {'record_json':_payload(tool_calls=['compare_periods'])})
+    assert not note_id and result['error_type']=='unbound_tool_receipt',result
+    assert result['missing_tool_receipts']==['compare_periods']
+    assert loop.context.analysis_state.evidence_records==[]
 
 
-def test_publication_boundary_verifies_current_receipted_evidence():
-    loop = AgentLoop(client=object(), session_id="publication-verifies-evidence")
-    state = AnalysisSessionState(session_id="publication-verifies-evidence")
-    loop.context.analysis_state = state
-    loop.context.turn_state = TurnExecutionState()
 
-    with use_agent_context(loop.context):
-        receipt_id = loop._record_turn_tool_result(
-            "analyze_time_series", "{}", {"name": "daily_revenue"}, "call_publish"
-        )
-        payload = _payload(tool_calls=["analyze_time_series"])
-        payload["id"] = "ev_publish"
-        result = json.loads(record_evidence_record(json.dumps(payload)))
-        assert result["evidence_id"] == "ev_publish"
-        assert state.evidence_records[0]["tool_receipt_ids"] == [receipt_id]
-        from data_agent.agent.publication.products import collect_products
-        claims,_,_,_,_=collect_products(state,loop.session_id)
-        assert not claims
+def test_publication_boundary_verifies_current_receipted_evidence(engine,monkeypatch):
+    from data_agent.tools.registry import registry,ToolResult
+    from data_agent.agent.publication.products import collect_products
+    loop,_=engine;_daily_revenue_input(loop)
+    # Controlled producer fault reaches the actual dispatch/result boundary;
+    # an empty successful payload must not become an analytic fact.
+    monkeypatch.setattr(registry.get('analyze_time_series'),'func',lambda **kwargs:ToolResult(summary='{}'))
+    receipt_id,result=native_tool_receipt(loop,'registry','analyze_time_series',
+        {'name':'daily_revenue','date_col':'date','value_col':'revenue'},call_id='call_publish')
+    assert not receipt_id and result['error_type']=='receipt_persistence',result
+    receipt,=[r for r in loop.context.analysis_state.tool_receipts if r.get('tool_call_id')=='call_publish']
+    receipt_id=receipt['id']
+    assert not receipt.get('product_ref')
+    payload=_payload(tool_calls=['analyze_time_series']);payload['id']='ev_publish'
+    note_id,result=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':payload})
+    state=loop.context.analysis_state
+    assert note_id and result['evidence_id']=='ev_publish',result
+    assert state.evidence_records[0]['tool_receipt_ids']==[receipt_id]
+    assert state.evidence_records[0]['statistical_detail_status']=='missing'
+    assert state.evidence_records[0]['reported_statistical_details']['sample_size']==71
+    assert not collect_products(state,loop.session_id)[0]
+    assert state.verification_reports==[] and build_workbench_view(state)['verified_total']==0
 
-    # A model annotation linked to an empty result cannot grant Workbench fact authority.
-    assert state.verification_reports == []
-    assert build_workbench_view(state)["verified_total"] == 0
 
-def test_actual_receipt_chain_survives_turn_routing_state_reset():
-    loop = AgentLoop(client=object(), session_id="receipt-survives-replan")
-    state = AnalysisSessionState(session_id="receipt-survives-replan")
-    loop.context.analysis_state = state
-    loop.context.turn_state = TurnExecutionState()
+def test_actual_receipt_chain_survives_turn_routing_state_reset(engine):
+    from data_agent.tools.registry import registry
+    loop,_=engine;_daily_revenue_input(loop)
+    first_receipt,result=native_tool_receipt(loop,'registry','describe_dataset',
+        {'name':'daily_revenue','record_count':True,'sum_columns':['revenue']},call_id='call_load')
+    assert first_receipt and result['shape']['rows']==71
+    turn=loop.context.turn_state
+    registry.reset_groups()
+    assert loop.context.turn_state is turn
+    second_receipt,result=native_tool_receipt(loop,'registry','analyze_time_series',
+        {'name':'daily_revenue','date_col':'date','value_col':'revenue'},call_id='call_trend')
+    assert second_receipt,result
+    note_id,result=native_tool_receipt(loop,'registry','record_evidence_record',
+        {'record_json':_payload(tool_calls=['describe_dataset','analyze_time_series'])})
+    assert note_id,result
+    record=loop.context.analysis_state.evidence_records[0]
+    assert 'plan_id' not in record and 'step_id' not in record
+    assert record['tool_receipt_ids']==[first_receipt,second_receipt]
+    assert loop.context.turn_state is turn
 
-    with use_agent_context(loop.context):
-        first_receipt = loop._record_turn_tool_result("load_data", "{}", {"name": "d03_orders"}, "call_load")
-        # Replanning after load resets tool routing and replaces the execution
-        # budget state, but it must not erase the current turn's auditable
-        # receipt chain.
-        loop.context.reset_turn_state()
-        loop.context.turn_state = TurnExecutionState()
-        second_receipt = loop._record_turn_tool_result(
-            "analyze_time_series", "{}", {"name": "d03_orders"}, "call_trend"
-        )
-        result = json.loads(record_evidence_record(json.dumps(_payload(
-            tool_calls=["load_data", "analyze_time_series"]
-        ))))
-
-    record = state.evidence_records[0]
-    assert result["evidence_id"] == record["id"]
-    assert "plan_id" not in record and "step_id" not in record
-    assert record["tool_receipt_ids"] == [first_receipt, second_receipt]
 
 
 from tests.test_trusted_publication_semantics import engine

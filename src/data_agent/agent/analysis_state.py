@@ -1,8 +1,8 @@
 """Session-scoped analysis workflow state.
 
-The state in this module is intentionally lightweight. It gives the agent a
-stable memory for analysis planning artifacts without replacing the chat
-history or the task system.
+The state retains request, source, research and accepted-answer references.
+Execution rights come from the current request and its original authorization;
+historical stage labels and research annotations grant no control.
 """
 
 from __future__ import annotations
@@ -29,6 +29,16 @@ DEFAULT_ACTIVE_SCOPE = {
     "related_ref_ids": {},
     "updated_at": "",
 }
+
+
+
+class AnalysisStateRestoreError(ValueError):
+    """An existing original cannot become a new empty execution state."""
+    code='analysis_state_original'
+    public_reason='会话分析状态无法核定，原文件与对话仍保留；请新建会话继续分析。'
+
+    def __init__(self):
+        super().__init__(self.public_reason)
 
 
 def _now() -> str:
@@ -107,7 +117,17 @@ def _dedupe(values: list[str]) -> list[str]:
 
 
 def _state_path(session_id: str) -> Path:
-    return get_config().sessions_resolved / session_id / "analysis_state.json"
+    if (not isinstance(session_id,str) or not session_id or session_id in {'.','..'}
+            or any(c in session_id for c in '/\\:')):
+        raise ValueError('Invalid analysis-state session id')
+    root=get_config().sessions_resolved.resolve()
+    own=(root/session_id).resolve()
+    if own==root or not own.is_relative_to(root):
+        raise ValueError('Analysis state belongs outside the owning session root')
+    path=own/'analysis_state.json'
+    if not path.resolve().is_relative_to(own):
+        raise ValueError('Analysis-state file escapes its owning session')
+    return path
 
 
 
@@ -148,10 +168,12 @@ class AnalysisSessionState:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], session_id: str) -> "AnalysisSessionState":
+        if not isinstance(data,dict) or data.get('session_id') not in (None,'',session_id):
+            raise ValueError('Stored analysis state does not belong to the requested session')
         stage = data.get("stage") if data.get("stage") in STAGES else "discover"
         data_state = data.get("data_state") if data.get("data_state") in DATA_STATES else "unknown"
         return cls(
-            session_id=data.get("session_id") or session_id,
+            session_id=session_id,
             project_name=data.get("project_name"),
             goal=data.get("goal", ""),
             stage=stage,
@@ -557,16 +579,20 @@ class AnalysisSessionState:
 
 
 def load_analysis_state(session_id: str, project_name: Optional[str] = None) -> AnalysisSessionState:
-    path = _state_path(session_id)
-    if path.exists():
-        try:
-            state = AnalysisSessionState.from_dict(json.loads(path.read_text(encoding="utf-8")), session_id)
-        except (json.JSONDecodeError, OSError):
-            state = AnalysisSessionState(session_id=session_id)
+    path=_state_path(session_id)
+    try:
+        raw=path.read_bytes()
+    except FileNotFoundError:
+        state=AnalysisSessionState(session_id=session_id)
+    except OSError as exc:
+        raise AnalysisStateRestoreError() from exc
     else:
-        state = AnalysisSessionState(session_id=session_id)
+        try:
+            state=AnalysisSessionState.from_dict(json.loads(raw),session_id)
+        except (ValueError,TypeError,KeyError,AttributeError) as exc:
+            raise AnalysisStateRestoreError() from exc
     if project_name and state.project_name != project_name:
-        state.project_name = project_name
+        state.project_name=project_name
     return state
 
 

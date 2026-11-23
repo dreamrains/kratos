@@ -324,3 +324,74 @@ def test_live_smoke_single_scenario():
     )
     assert "fatal" in out and "soft" in out
     assert isinstance(out["soft"]["absolute"], dict)
+
+
+
+def test_retained_driver_stages_tickets_without_parsing_or_guessing_a_card(tmp_path,monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
+    from data_agent.tools import registry as tool_registry
+    import pandas as pd
+    cfg=get_config();monkeypatch.setattr(cfg,'workspace_dir',tmp_path/'workspace')
+    monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    source=tmp_path/'input'/'original.csv';source.parent.mkdir();source.write_bytes(b'amount\n12\n45\n')
+    original=source.read_bytes();observed=[];routing=tool_registry.get_read_only_tools
+    def forbidden(*args,**kwargs):raise AssertionError('Ticket staging cannot parse a table or choose a business answer')
+    monkeypatch.setattr(pd,'read_csv',forbidden)
+    monkeypatch.setattr(AgentLoop,'resume_turn',forbidden)
+    def pause(loop,question):
+        assert not loop.context.workspace._publication_source_identities()
+        assert question.startswith('Compare the original amount values.')
+        tickets=loop._current_uploads['uploads'];assert len(tickets)==1
+        assert tickets[0]['filename']=='original.csv'
+        observed.append(loop.session_id)
+        return SuspendedForConfirmation(suspension_id='exact_original_card',confirmation_id='exact_original_card',
+            question='选择真实业务口径',options=[{'value':'net','label':'净额'},{'value':'gross','label':'毛额'}],
+            context='independent original scope',snapshot={})
+    monkeypatch.setattr(AgentLoop,'run_turn_structured',pause)
+    scenario={'id':'ticket_boundary','required_files':['original.csv'],
+        'business_question':'Compare the original amount values.'}
+    with pytest.raises(gar.ScenarioNeedsConfirmation) as blocked:
+        gar.drive_agent_for_scenario(scenario,source.parent,client=object())
+    assert observed==[blocked.value.details['session_id']]
+    assert blocked.value.details['confirmation_id']=='exact_original_card'
+    assert [o['value'] for o in blocked.value.details['options']]==['net','gross']
+    assert source.read_bytes()==original and tool_registry.get_read_only_tools is routing
+
+
+def test_blocked_measurement_does_not_judge_an_unresolved_card_and_keeps_independent_cases(tmp_path,monkeypatch):
+    from data_agent.agent.confirmation.models import SuspendedForConfirmation
+    manifest=tmp_path/'manifest.json';data=tmp_path/'data';data.mkdir();(data/'x.csv').write_bytes(b'x\n1\n')
+    scenarios=[{'id':name,'required_files':['x.csv'],'business_question':name,'soft_dimension_focus':[]}
+               for name in ['blocked','independent']]
+    manifest.write_text(json.dumps({'schema_version':gar.GOLDEN_MANIFEST_SCHEMA,'scenarios':scenarios}),encoding='utf-8')
+    reached=[]
+    def drive(scenario,*args,**kwargs):
+        reached.append(scenario['id'])
+        if scenario['id']=='blocked':
+            card=SuspendedForConfirmation(suspension_id='original_card',question='原口径未选',options=[],context='',snapshot={})
+            raise gar.ScenarioNeedsConfirmation('blocked','owned_session',card,model_id='fixture')
+        return 'actual independent answer',_FakeState(evidence=[]),'fixture'
+    monkeypatch.setattr(gar,'drive_agent_for_scenario',drive)
+    evaluated=[]
+    def evaluate(answer,*args,**kwargs):evaluated.append(answer);return {'controlled':'independent'}
+    monkeypatch.setattr(gar,'evaluate_answer',evaluate)
+    result=gar.run_golden_manifest(manifest,data,tmp_path/'results',agent_client=object(),judge_client=object())
+    payload=json.loads(result.read_bytes())
+    assert reached==['blocked','independent'] and evaluated==['actual independent answer']
+    assert [s['status'] for s in payload['scenarios']]==['needs_confirmation','evaluated']
+    assert payload['scenarios'][0]['confirmation_id']=='original_card'
+
+
+@pytest.mark.parametrize('status,expected',[('evaluated',0),('needs_confirmation',1),('failed',1),('missing_required_files',1)])
+def test_measurement_cli_outer_exit_distinguishes_undelivered_scenarios(tmp_path,monkeypatch,status,expected):
+    from types import SimpleNamespace
+    import scripts.run_golden_answer_quality as command
+    path=tmp_path/'result.json';path.write_text(json.dumps({'scenarios':[{'id':'original','status':status}]}),encoding='utf-8')
+    args=SimpleNamespace(manifest=tmp_path/'manifest.json',data_dir=tmp_path/'data',
+        output_root=tmp_path/'output',baseline_dir=tmp_path/'baseline',update_baseline=False)
+    monkeypatch.setattr(command,'_parse_args',lambda:args)
+    monkeypatch.setattr(gar,'run_golden_manifest',lambda **kwargs:path)
+    assert command.main()==expected
+    assert not args.baseline_dir.exists()

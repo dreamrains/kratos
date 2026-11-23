@@ -226,7 +226,9 @@ def bind_computed_statistics(payload: dict, receipts: list[dict]) -> None:
                              "recovery": "Use a native analysis tool or return a literal result dictionary with metrics and scope; free-form stdout is retained as exploratory output."})
         else:
             gaps.append({"receipt_id": binding["receipt_id"], "reason": "unsupported_statistical_method"})
-        if projected is not None:
+        if projected == {}:
+            gaps.append({'receipt_id':binding['receipt_id'],'reason':'missing_statistical_result'})
+        elif projected is not None:
             # Multiple calls to the same tool must not overwrite earlier facts.
             key = tool if tool not in metrics else tool + ":" + binding["receipt_id"]
             metrics[key] = projected

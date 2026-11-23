@@ -81,3 +81,26 @@ def observed_dispatch_original(context,method,arguments):
                 'binding':binding})
     assert len(candidates)==1,{'method':method,'arguments':arguments,'root_id':root['id'],'candidates':candidates}
     return candidates[0]
+
+
+def load_original_input(loop,path,name,*,action='load_data',original=None):
+    """Explicit file fixture through the original request/C14/input transaction.
+
+    The test author chooses the original file and alias, independently of a
+    main response. This is not an SDK fallback or a new production permission.
+    """
+    from pathlib import Path
+    import hashlib
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    source=Path(path).resolve();raw=source.read_bytes()
+    args={'source':str(source),'name':name}
+    native_operation_request(loop,original or f'载入原测试文件 {source.name}，保存为 {name}。',[action])
+    author=authorize_existing_request(loop,permitted=(action,),
+        proposed=[ToolCall('original_input',action,args)],
+        files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+    rid,result=native_tool_receipt(loop,'registry',action,args)
+    assert len(author.requests)==1
+    assert source.read_bytes()==raw
+    return rid,result

@@ -76,6 +76,13 @@ def create_app() -> Flask:
         from flask import jsonify
         return jsonify({"error": str(error), "error_type": "legacy_session_readonly", "requires_new_session": True}), 409
 
+    from data_agent.agent.analysis_state import AnalysisStateRestoreError
+
+    @app.errorhandler(AnalysisStateRestoreError)
+    def unavailable_analysis_state(error):
+        from flask import jsonify
+        return jsonify({'error':str(error),'code':error.code,'requires_new_session':True}),422
+
     @app.before_request
     def protect_legacy_session_mutation():
         from flask import request

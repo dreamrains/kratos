@@ -440,7 +440,7 @@
             <div class="px-4 pb-4 pt-2">
                 <div class="max-w-3xl mx-auto">
                     <div class="relative input-box">
-                        <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500">历史会话仅供查阅与导出，请新建会话开始分析。</p>
+                        <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500" x-text="sessionReadOnlyReason || '历史会话仅供查阅与导出，请新建会话开始分析。'"></p>
                         <textarea x-ref="inputBox" x-model="inputText" @keydown.enter="if(!$event.shiftKey) { $event.preventDefault(); sendMessage() }"
                                   placeholder="描述你的数据分析任务..." rows="1"
                                   class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly || isLoading"></textarea>

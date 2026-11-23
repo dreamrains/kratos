@@ -44,15 +44,15 @@ def main() -> int:
         mode="generate",
         baseline_dir=args.baseline_dir if args.update_baseline else None,
     )
+    run=json.loads(result_path.read_text(encoding='utf-8'))
     if args.update_baseline:
         manifest = load_golden_manifest(args.manifest)
-        run = json.loads(result_path.read_text(encoding="utf-8"))
         ids_present = {s["id"] for s in manifest["scenarios"]}
         for scenario in run["scenarios"]:
             if scenario.get("status") == "evaluated" and scenario["id"] in ids_present:
                 write_baseline(args.baseline_dir, scenario["id"], scenario["answer_text"])
     print(result_path.resolve())
-    return 0
+    return 0 if all(scenario['status']=='evaluated' for scenario in run['scenarios']) else 1
 
 
 if __name__ == "__main__":

@@ -327,3 +327,50 @@ def test_s3_p7_explicit_future_schema_blocks_even_empty_history(tmp_path, monkey
         if route == "guard": require_writable("future_empty")
         elif route == "manager": AgentManager(client_factory=lambda **kw: (_ for _ in ()).throw(AssertionError("no client"))).get_or_create("future_empty")
         else: AgentLoop(client=object(), session_id="future_empty").run_turn_structured("continue")
+
+
+from tests.test_trusted_publication_semantics import engine
+
+
+@pytest.mark.parametrize('warm',[False,True])
+def test_unreadable_analysis_state_preserves_exact_published_history_and_refuses_mutation(engine,warm):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.publication_runtime import _NativeProductModel,declare_review_original
+    from tests.support.review_observation import observed_turn
+    loop,cfg=engine
+    original='请说明如何制定可复核的分析方案，不读取当前数据。'
+    author=_NativeProductModel('先明确分析单位和窗口，再选择适用方法并保留局限。',None,None,None,[],
+        review_original=original,authorization_permissions='none')
+    loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
+    observed_turn(loop,original)
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    answer=read_answer(loop.session_id,reference)
+    own=cfg.sessions_resolved/loop.session_id
+    state_path=own/'analysis_state.json';state_path.write_bytes(b'{controlled broken state')
+    before={p.relative_to(own).as_posix():p.read_bytes() for p in own.rglob('*') if p.is_file()}
+    calls=[]
+    def forbidden(**kwargs):
+        calls.append(kwargs)
+        raise AssertionError('Unavailable state must not create a model client')
+    manager=AgentManager(client_factory=forbidden,auxiliary_client_factory=forbidden)
+    if warm:manager._loops[loop.session_id]=loop
+    app=create_app();app.config['agent_manager']=manager
+    with app.test_client() as http:
+        reply=http.get('/api/sessions/'+loop.session_id)
+        assert reply.status_code==200
+        data=reply.get_json()
+        assert data['read_only'] and data['analysis_state_issue']['code']=='analysis_state_original'
+        assert '原文件与对话仍保留' in data['read_only_reason']
+        message=next(m for m in data['messages'] if m.get('answer_ref')==reference)
+        assert message['content']==answer['body']
+        for suffix in ['analysis','trust']:
+            failed=http.get('/api/sessions/'+loop.session_id+'/'+suffix)
+            assert failed.status_code==422 and failed.get_json()['code']=='analysis_state_original'
+        failed=http.post('/api/chat',json={'session_id':loop.session_id,'message':'继续原分析。'})
+        assert failed.status_code==422 and failed.get_json()['requires_new_session']
+    assert not calls
+    assert {p.relative_to(own).as_posix():p.read_bytes() for p in own.rglob('*') if p.is_file()}==before
+    assert read_answer(loop.session_id,reference)==answer

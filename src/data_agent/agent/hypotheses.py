@@ -15,9 +15,6 @@ from data_agent.config import get_config
 
 # Relation vocabulary for model-proposed, host-validated evidence relations.
 _RELATION_TYPES = ("supports", "refutes")
-_OBSERVED_DIRECTIONS = ("increased", "decreased", "flat")
-_CAUSAL_METHODS = {"causal", "ab_test", "experiment", "did", "difference_in_differences"}
-_DECIDED_STATUSES = {"supported", "refuted", "contested"}
 
 
 def build_candidate_set(context, data, candidates, owner, source_message_ref):
@@ -127,28 +124,6 @@ def hydrate_hypothesis_refs(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return hydrate_refs(refs,metadata_selection=None)
 
 
-def _measurement_direction(measurement: dict[str, Any]) -> str:
-    """Deterministic direction from structured measurement fields.
-
-    Non-finite deltas (NaN/inf) carry no comparable direction and count as
-    unknown, so no relation can be decided from them.
-    """
-    import math
-
-    for key in ("delta", "change", "total_change", "pct_change"):
-        value = measurement.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            if not math.isfinite(value):
-                return "unknown"
-            if value > 0:
-                return "increased"
-            if value < 0:
-                return "decreased"
-            return "flat"
-    direction = measurement.get("direction")
-    if isinstance(direction, str) and direction.strip().lower() in _OBSERVED_DIRECTIONS:
-        return direction.strip().lower()
-    return "unknown"
 
 
 def _relation_proposals(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -394,7 +369,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
                                  for name,identity in needed.items()):
                 raise ContractError('hypothesis_execution_context','冷读实际持久来源或权限不可核。')
             cold = AgentContext(session_id=state.session_id,project_name=state.project_name,
-                                analysis_state=deepcopy(state))
+                                analysis_state=deepcopy(state),turn_requirement_ids=[owner_id])
             with use_agent_context(cold):
                 for name,identity in needed.items():
                     if (not cold.workspace._restore_persisted_snapshot(name)
@@ -423,8 +398,8 @@ def candidate_execution_scope(state, candidate, execution_contexts):
             or encode(state.tool_receipts) != encode(live.tool_receipts)):
         return {'state':'unassessed','reason':'当前业务没有同一真实所有者。'}
     try:
-        # Re-read the same original plan authority; old checksums are not a
-        # permission grant. No fake cold workspace/context is constructed.
+        # Re-read the same immutable dispatch and exact business ownership.
+        # Historical checksums grant no new execution or raw-data permission.
         receipts = {}
         for receipt in live.tool_receipts:
             rid = receipt.get('id')

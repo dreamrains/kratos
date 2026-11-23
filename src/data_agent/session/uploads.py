@@ -89,6 +89,33 @@ def _sha256_file(path: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
+
+def create_pending_upload(filename,stream):
+    """Store only original bytes and a ticket; no table or method is executed."""
+    import shutil
+    from uuid import uuid4
+    filename=_normalise_filename(filename)
+    if Path(filename).suffix.lower() not in ALLOWED_EXTENSIONS:
+        raise UploadBindingError('Unsupported file type: '+Path(filename).suffix.lower())
+    upload_id=uuid4().hex
+    root=_pending_uploads_dir().resolve()
+    temporary=root/('.'+upload_id+'.tmp');ticket=root/upload_id
+    temporary.mkdir(parents=False,exist_ok=False)
+    try:
+        destination=temporary/filename
+        with destination.open('xb') as output:shutil.copyfileobj(stream,output)
+        record={'schema_version':1,'upload_id':upload_id,'filename':filename,
+            'size':destination.stat().st_size,'sha256':_sha256_file(destination),
+            'status':'pending','session_id':'','created_at':_now()}
+        _write_json_atomic(temporary/'upload.json',record)
+        temporary.replace(ticket)
+    except Exception:
+        target=temporary.resolve()
+        if target!=root and target.is_relative_to(root):shutil.rmtree(target,ignore_errors=True)
+        raise
+    return {key:record[key] for key in ('upload_id','filename','size','sha256')}
+
+
 def _read_upload_record(directory: Path, upload_id: str) -> dict:
     record_path = directory / "upload.json"
     try:

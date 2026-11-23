@@ -13,6 +13,7 @@ function chatApp() {
         currentSessionId: null,
         _sessionViewGeneration: 0,
         sessionReadOnly: false,
+        sessionReadOnlyReason: '',
         inputText: '',
         isUploading: false,
         uploadedFiles: [],
@@ -115,6 +116,7 @@ function chatApp() {
                 _historyRevision: null,
                 _snapshotGeneration: 0,
                 readOnly: false,
+                readOnlyReason: '',
                 _interruptPending: false,
             };
         },
@@ -137,6 +139,7 @@ function chatApp() {
             s.tokenSupported = this.tokenSupported;
             s.isCompact = this.isCompact;
             s.readOnly = this.sessionReadOnly;
+            s.readOnlyReason = this.sessionReadOnlyReason;
         },
 
         // Restore reactive properties from per-session state
@@ -148,6 +151,7 @@ function chatApp() {
             this.tokenSupported = s.tokenSupported;
             this.isCompact = s.isCompact;
             this.sessionReadOnly = s.readOnly === true;
+            this.sessionReadOnlyReason = s.readOnlyReason || '';
         },
 
         _syncSessionUrl(sessionId) {
@@ -604,6 +608,7 @@ function chatApp() {
             this._sessionViewGeneration += 1;
             this.currentSessionId = null;
             this.sessionReadOnly = false;
+            this.sessionReadOnlyReason = '';
             this._trustRequestGeneration += 1;
             this.activeProjectName = projectName;
             this.analysisState = null;
@@ -1615,6 +1620,7 @@ function chatApp() {
             state._historyRunKey = observedRun ? this._runStateKey(observedRun) : null;
             this.sessionReadOnly = data.read_only === true;
             state.readOnly = this.sessionReadOnly;
+            state.readOnlyReason = data.read_only_reason || '';
             this.activeProjectName = data.project_name || '';
             state.tokenPct = data.token_usage?.pct || 0;
             state.tokenSupported = !!data.token_usage;
