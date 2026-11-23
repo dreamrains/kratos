@@ -9,13 +9,23 @@ from pathlib import Path
 import pytest
 
 from data_agent.tools.registry import registry
-from data_agent.tools.sandbox import run_python
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+from data_agent.agent.publication.contracts import ContractError
 
 from tests.support.publication_records import _current_record_author, _record_row
 from tests.test_trusted_publication_semantics import engine
 
 
-_s3py_out=Path(os.environ.get('DATA_AGENT_S3_PYTHON_EVIDENCE','tmp/s3-sandbox-20261014-r2/evidence'));_s3py_out.mkdir(parents=True,exist_ok=True)
+_s3py_out=None
+
+
+@pytest.fixture(autouse=True)
+def _python_evidence_destination(tmp_path,monkeypatch):
+ import sys
+ output=Path(os.environ['DATA_AGENT_S3_PYTHON_EVIDENCE']) if os.environ.get('DATA_AGENT_S3_PYTHON_EVIDENCE') else tmp_path/'evidence'
+ output.mkdir(parents=True,exist_ok=True)
+ monkeypatch.setattr(sys.modules[__name__],'_s3py_out',output)
+
 
 
 _s3py_bad=[True,1.75,'1',0,-1,31]
@@ -25,21 +35,43 @@ _s3py_bad=[True,1.75,'1',0,-1,31]
 @pytest.mark.parametrize('timeout',_s3py_bad)
 def test_rejected_before_subprocess_s3_python_timeout(engine,monkeypatch,route,timeout):
  import data_agent.tools.sandbox as module
- calls=[]
- def stopped(*args):calls.append(args[1]);raise AssertionError('invalid parameter reached child executor')
- monkeypatch.setattr(module,'_execute_isolated',stopped);params={'code':"result={'calculation':{'value':1+1}}",'inputs':[],'outputs':[{'key':'calculation','kind':'table'}],'timeout':timeout};r=run_python(**params) if route=='direct' else registry.execute('run_python',params);d=json.loads(r) if isinstance(r,str) else r.data
- (_s3py_out/(route+'_'+type(timeout).__name__+'_'+str(timeout)+'.json')).write_text(json.dumps({'input':params,'actual_dispatches':calls,'result':d,'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8');assert not calls and 'error' in d
+ loop,_=engine;calls=[];rejections=[]
+ def observed(code,seconds,datasets):
+  calls.append(seconds);return ('',"{'calculation':{'value':2}}",{'calculation':{'value':2}},'available',[])
+ monkeypatch.setattr(module,'_execute_isolated',observed)
+ params={'code':"result={'calculation':{'value':1+1}}",'inputs':[],'outputs':[{'key':'calculation','kind':'table'}]}
+ invalid={**params,'timeout':timeout}
+ native_operation_request(loop,'只做封闭算术1+1，超时须为1至30的真实整数，错误提议不能启动子进程。',['run_python'])
+ def rejected_before_actual_positive():
+  if route=='direct':
+   with pytest.raises(ContractError) as error:registry.get('run_python').func(**invalid)
+   assert error.value.code=='execution_dispatch_binding'
+   d=error.value.as_tool_error(phase='admission')
+  else:
+   error=registry.execute('run_python',invalid)
+   assert error.is_error and error.data['error_type']=='invalid_tool_arguments'
+   d=error.data
+  assert not calls
+  rejections.append(d)
+ rid,result=native_tool_receipt(loop,route,'run_python',params,before_execute=rejected_before_actual_positive)
+ assert rid and calls==[30] and result['result_data']=={'calculation':{'value':2}}
+ assert len(rejections)==1 and rejections[0]['error']
+ (_s3py_out/(route+'_'+type(timeout).__name__+'_'+str(timeout)+'.json')).write_text(json.dumps({'input':invalid,
+  'invalid_dispatches':[],'positive_dispatches':calls,'rejection':rejections[0],'positive':result,'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('seconds',[None,1,30])
 def test_valid_timeout_original_executor_contract_s3_python_timeout(engine,monkeypatch,route,seconds):
  import data_agent.tools.sandbox as module
+ loop,_=engine
+ native_operation_request(loop,'只做封闭算术1+1，保原timeout默认30、显式1／30以及原子进程重放参数。',['run_python'])
  calls=[]
  def observed(code,timeout,datasets):calls.append(timeout);return ('',"{'calculation':{'value':2}}",{'calculation':{'value':2}},'available',[])
  monkeypatch.setattr(module,'_execute_isolated',observed);p={'code':"result={'calculation':{'value':1+1}}",'inputs':[],'outputs':[{'key':'calculation','kind':'table'}]}
  if seconds is not None:p['timeout']=seconds
- r=run_python(**p) if route=='direct' else registry.execute('run_python',p);d=json.loads(r) if isinstance(r,str) else r.data
+ rid,d=native_tool_receipt(loop,route,'run_python',p)
+ assert rid
  assert calls==[30 if seconds is None else seconds] and d['result_data']=={'calculation':{'value':2}} and d['replay']['timeout_seconds']==calls[0]
 
 
@@ -53,7 +85,7 @@ def test_normal_upload_reject_correct_calculate_save_export_s3_python_timeout(en
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.agent.publication.facts import load_receipt_result
- _,cfg=engine;content='分析上传数据，将其命名为experiment；用受限Python计算当前记录数与amount合计，保留真实来源和原值。'
+ origin,cfg=engine;origin._reset_turn_tracking();content='分析上传数据，将其命名为experiment；用受限Python计算当前记录数与amount合计，保留真实来源和原值。'
  code="df=get_dataset('experiment')\nresult={'calculation':{'rows':len(df),'amount_sum':int(df['amount'].sum())}}"
  good={'code':code,'inputs':['experiment'],'outputs':[{'key':'calculation','kind':'table'}]}
  if case=='max':good['timeout']=30

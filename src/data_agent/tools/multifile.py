@@ -6,29 +6,31 @@ import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools.registry import ToolResult, registry, field_uses
+from data_agent.agent.publication.contracts import ContractError
 
 
 def _synthesis_parameters(arguments):
     names = [item.strip() for item in arguments['datasets'].split(',') if item.strip()]
     pairs = [item.strip() for item in arguments['metrics'].split(',') if item.strip()]
     if len(names) < 2 or len(set(names)) != len(names) or 'date' in names:
-        raise ValueError('至少指定两个不重复的数据集；来源名称不能与输出日期列 date 冲突。')
+        raise ContractError('invalid_parameter','至少指定两个不重复的数据集；来源名称不能与输出日期列 date 冲突。',fault_scope='call',recoverability='correct_proposal')
     metric_map = {}
     for pair in pairs:
         if ':' not in pair:
-            raise ValueError('metrics 必须使用 dataset:metric 格式。')
+            raise ContractError('invalid_parameter','metrics 必须使用 dataset:metric 格式。',fault_scope='call',recoverability='correct_proposal')
         dataset, metric = (part.strip() for part in pair.split(':', 1))
         if not dataset or not metric or dataset in metric_map:
-            raise ValueError('每个来源必须且只能声明一个非空指标，不能重复或覆盖。')
+            raise ContractError('invalid_parameter','每个来源必须且只能声明一个非空指标，不能重复或覆盖。',fault_scope='call',recoverability='correct_proposal')
         metric_map[dataset] = metric
     if set(names) != set(metric_map):
-        raise ValueError('每个数据集必须指定一个 metric，不能遗漏或包含其他来源。')
+        raise ContractError('invalid_parameter','每个数据集必须指定一个 metric，不能遗漏或包含其他来源。',fault_scope='call',recoverability='correct_proposal')
     date_col = arguments['date_col']
     if not isinstance(date_col, str) or not date_col.strip():
-        raise ValueError('date_col 必须为明确的日期列。')
+        raise ContractError('invalid_parameter','date_col 必须为明确的日期列。',fault_scope='call',recoverability='correct_proposal')
     if arguments.get('save_as'):
         from data_agent.session.workspace import validate_dataset_alias
-        validate_dataset_alias(arguments['save_as'])
+        try:validate_dataset_alias(arguments['save_as'])
+        except ValueError as exc:raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
     return names, metric_map
 
 
@@ -129,10 +131,7 @@ def _time_synthesis_result(frames, identities, arguments):
 
 
 def synthesis_deliveries(context, arguments):
-    from data_agent.agent.publication.contracts import ContractError
-    try:names,metrics=_synthesis_parameters(arguments)
-    except ValueError as exc:
-        raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+    names,metrics=_synthesis_parameters(arguments)
     deliveries=[{'kind':'series' if output=='aligned_data' else 'measurement' if output=='aligned_rows' else 'table',
         'scope':{'datasets':names,'metrics':list(dict.fromkeys(metrics.values())),
             **({'quantity':'count'} if output=='aligned_rows' else {}),

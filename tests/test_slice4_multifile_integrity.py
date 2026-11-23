@@ -3,26 +3,30 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
+from tests.support.publication_inputs import load_original_input
+from tests.support.publication_runtime import native_operation_request,native_method_call,native_tool_receipt
+from tests.support.execution_authorization import authorize_existing_request
 
 from tests.test_trusted_publication_semantics import engine
-from data_agent.session.workspace import workspace
-from data_agent.tools.multifile import synthesize_time_series
 from data_agent.tools.registry import registry
 
 
-ROOT = Path("reference/test_doc")
+def _load(loop,name,filename):
+    from tests.support.real_data_manifest import reference_data_path
+    source=reference_data_path(filename)
+    if not source.is_file():pytest.skip('缺必要原件：'+source.name+'；不计通过')
+    receipt,result=load_original_input(loop,source,name)
+    assert receipt and result['status']=='loaded'
 
 
-def _load(name: str, filename: str) -> None:
-    workspace.remove(name)
-    workspace.add(name, pd.read_excel(ROOT / filename, sheet_name="数据"))
-
-
-def test_r04_aligns_three_real_game_files_with_explicit_coverage_and_lineage():
-    _load("r04_rewarded", "游戏A激励视频汇总数据报表.xlsx")
-    _load("r04_iap", "游戏A内购数据.xlsx")
-    _load("r04_banner", "游戏Abanner汇总数据.xlsx")
-    result = synthesize_time_series(
+def test_r04_aligns_three_real_game_files_with_explicit_coverage_and_lineage(engine):
+    loop,_=engine
+    _load(loop,"r04_rewarded", "游戏A激励视频汇总数据报表.xlsx")
+    _load(loop,"r04_iap", "游戏A内购数据.xlsx")
+    _load(loop,"r04_banner", "游戏Abanner汇总数据.xlsx")
+    native_operation_request(loop,'按共同原日期对齐r04_rewarded视频广告收入、r04_iap内购收入与r04_banner的BN_广告收入，保覆盖、未知值及三父源，保存r04_aligned_daily。',['synthesize_time_series'])
+    result = native_method_call(loop,'synthesize_time_series',
         "r04_rewarded,r04_iap,r04_banner",
         metrics="r04_rewarded:视频广告收入,r04_iap:内购收入,r04_banner:BN_广告收入",
         save_as="r04_aligned_daily",
@@ -37,10 +41,14 @@ def test_r04_aligns_three_real_game_files_with_explicit_coverage_and_lineage():
 
 
 
-def test_multifile_requires_every_explicit_metric_and_dataset():
-    _load("r04_only_banner", "游戏Abanner汇总数据.xlsx")
-    result = synthesize_time_series("r04_only_banner,missing", metrics="r04_only_banner:BN_广告收入")
-    assert "每个数据集必须指定一个 metric" in result.summary
+def test_multifile_requires_every_explicit_metric_and_dataset(engine):
+    loop,_=engine
+    _load(loop,"r04_only_banner", "游戏Abanner汇总数据.xlsx")
+    native_operation_request(loop,'对齐r04_only_banner与missing，每个来源必须先有明确指标；不读取缺少指标的对象或制造新表。',['synthesize_time_series'])
+    authorize_existing_request(loop,permitted=['synthesize_time_series'])
+    rid,result=native_tool_receipt(loop,'automatic','synthesize_time_series',{'datasets':'r04_only_banner,missing','metrics':'r04_only_banner:BN_广告收入'})
+    assert not rid and result['error_type']=='invalid_parameter' and '每个数据集必须指定一个 metric' in result['error']
+    assert not any(r['tool_name']=='synthesize_time_series' for r in loop.context.analysis_state.tool_receipts)
 
 
 def test_multifile_synthesis_is_registered_for_provider_neutral_routing():
@@ -59,6 +67,8 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
     from data_agent.web.agent_manager import AgentManager
     paths=[reference_data_path(n) for n in ['省钱卡订单.xlsx','省钱卡0201到0510购卡用户付费数据.xlsx']]
     expected_sha=['9475ab522503a735a49cd82346d655d9a38040e951a52c08b6b621f98323d4d3','cb0dab0ad6e0f8b7edf3ba2476bc525371f667a934242d29cf8d891a60e8ab03']
+    missing=[p.name for p in paths if not p.is_file()]
+    if missing:pytest.skip('缺必要原件：'+', '.join(missing)+'；不计通过')
     originals=[p.read_bytes() for p in paths]
     assert [hashlib.sha256(b).hexdigest() for b in originals]==expected_sha
     frames=[pd.read_excel(io.BytesIO(b)) for b in originals]
@@ -68,7 +78,8 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
     assert all(f['user_id'].notna().all() for f in frames)
     assert sum(v*counts[1][k] for k,v in counts[0].items())==15315
     main=_Main([],[{'kind':'claim','tool':'describe_dataset','dataset':'joined','statistic':'rows'}]);review=RemainingReview(originals=['加载card_orders、user_flow两份附件。明确按user_id做inner合并，保留重复键的全部配对，保存为joined；只报告joined记录数，不将同键关系解释为因果。']);review.authorization_permissions='all'
-    app,manager=_app(main,review);sid='r05_actual_merge';_,cfg=engine
+    origin,cfg=engine;origin._reset_turn_tracking()
+    app,manager=_app(main,review);sid='r05_actual_merge'
     with app.test_client() as http:
         tickets=[http.post('/api/upload',data={'file':(io.BytesIO(b),p.name)},content_type='multipart/form-data').get_json() for p,b in zip(paths,originals)]
         main.actions=[*[('load_data',{'source':'upload:'+t['upload_id'],'name':name}) for t,name in zip(tickets,['card_orders','user_flow'])],
