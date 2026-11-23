@@ -1,4 +1,4 @@
-"""The existing ticket-bound local load can precede a C14 consumer."""
+"""Ticket-bound input is parsed only after the original C14 and real admission."""
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import io
@@ -86,17 +86,23 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
 @pytest.mark.parametrize('multiple',[False,True])
 @pytest.mark.parametrize('restriction',['','不要加载任何附件。','不要读取或加载所有附件。'])
 def test_explicit_load_consumes_later_attachment_prohibition_before_local_license(engine,multiple,restriction,monkeypatch):
+    import pandas as pd
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
+    from tests.support.publication_inputs import read_original_frame
     main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
     app,manager=_app(main,review)
     sid='load_later_prohibition'
-    before_dispatch=[]
+    before_dispatch=[];parsed=[]
+    reader=pd.read_csv
+    def parse(*args,**kwargs):
+        parsed.append(len(review.authorization_requests))
+        return reader(*args,**kwargs)
+    monkeypatch.setattr(pd,'read_csv',parse)
     invoke=AgentLoop._invoke_tool
     def observed(loop,call,*args,**kwargs):
         if loop.session_id==sid and call.name=='load_data':
-            before_dispatch.append({n:loop.context.workspace.get_data_identity(n)
-                                    for n in loop.context.workspace.list_datasets()})
+            before_dispatch.append(deepcopy(loop.context.workspace._publication_source_identities()))
         return invoke(loop,call,*args,**kwargs)
     monkeypatch.setattr(AgentLoop,'_invoke_tool',observed)
     names=['a','b'] if multiple else ['a']
@@ -104,22 +110,23 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
     with app.test_client() as http:
         tickets=[http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n'),n+'.csv')},
             content_type='multipart/form-data').get_json() for n in names]
-        main.actions=([('load_data',{'source':'upload:'+ticket['upload_id'],'name':name})
-            for name,ticket in zip(names,tickets)] if restriction else [('start_analysis',{'datasets':names})])
+        main.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':name})
+            for name,ticket in zip(names,tickets)]
         review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':original,'uploads':tickets}))
     loop=manager.get(sid)
     loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
     with use_agent_context(loop.context):
         if restriction:
-            assert not loads and before_dispatch,events
-            assert {n:loop.context.workspace.get_data_identity(n) for n in loop.context.workspace.list_datasets()}==before_dispatch[0]
+            assert not loads and before_dispatch and not parsed,events
+            assert loop.context.workspace._publication_source_identities()==before_dispatch[0]
             issues=[m['tool_issue'] for m in loop.messages if m.get('name')=='load_data' and m.get('tool_issue')]
             assert len(issues)==len(names) and all(i['code']=='execution_not_authorized' and i['phase']=='admission' for i in issues)
         else:
-            assert not loads and len(review.authorization_requests)==1,events
+            assert len(loads)==len(names) and len(review.authorization_requests)==1,events
+            assert parsed and set(parsed)=={1},'Parsing must begin after the original once-only C14'
             assert not any(kind=='error' for kind,_ in events),events
-            assert all(loop.context.workspace.get(n)['amount'].tolist()==[10] for n in names)
+            assert all(read_original_frame(loop,n)['amount'].tolist()==[10] for n in names)
 
 
 def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write_identity(engine):
@@ -301,6 +308,7 @@ def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_
 
 def test_actual_input_handoff_refuses_external_version_before_next_computation(engine,monkeypatch):
     import pandas as pd
+    from tests.support.publication_inputs import external_source_write,read_original_frame
     from data_agent.agent.loop import AgentLoop
     from data_agent.tools.registry import registry
     main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
@@ -314,9 +322,10 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(e
             loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
             assert len(loads)==1
             require_tool_permission(loop,'describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})
-            before=deepcopy(loop.context.workspace._publication_source_identities())
-            assert not loop.context.workspace.add('m06_promo',pd.DataFrame({'amount':[999]*12})).startswith('Error')
-            assert loop.context.workspace._publication_source_identities()!=before
+            before=deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
+            external_source_write(loop,'m06_promo',pd.DataFrame({'amount':[999]*12}))
+            assert read_original_frame(loop,'m06_promo')['amount'].tolist()==[999]*12
+            assert not loop.context.workspace._receipt_identity_matches('m06_promo',before)
             observed.append(deepcopy(loads[0]))
         return events
     monkeypatch.setattr(AgentLoop,'_invoke_tool',external_write)
