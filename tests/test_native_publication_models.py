@@ -98,7 +98,7 @@ def test_ml_regression_all_methods_match_independent_holdout_metric_oracle(engin
 
 @pytest.mark.parametrize("tool",["classification","regression_analysis"])
 @pytest.mark.parametrize("fault",["unknown_method","target_leakage","bad_feature","missing_feature","fold_one","fold_negative","fold_too_large"])
-def test_ml_invalid_declared_inputs_fail_before_recording_a_model(engine,tool,fault):
+def test_ml_invalid_declared_inputs_fail_before_recording_a_model(engine,monkeypatch,tool,fault):
     from data_agent.tools import ml
     loop,_=engine;frame=_ml_frame(tool=="classification");args={"name":"orders","target_col":"target","features":"x,z","method":"auto","cv_folds":0}
     if fault=="unknown_method":args["method"]="typo"
@@ -107,8 +107,25 @@ def test_ml_invalid_declared_inputs_fail_before_recording_a_model(engine,tool,fa
     if fault=="bad_feature":frame["x"]=frame["x"].astype(object);frame.loc[0,"x"]="bad"
     if fault.startswith("fold_"):args["cv_folds"]={"fold_one":1,"fold_negative":-1,"fold_too_large":100}[fault]
     persist_original_data(loop,"orders",frame)
-    result=json.loads(getattr(ml,tool)(**args))
+    recorded = []
+    def forbid_model_save(*values, **options):
+        recorded.append(True)
+        raise AssertionError('Invalid original inputs cannot create a trained model')
+    monkeypatch.setattr(ml, '_record_model', forbid_model_save)
+    result=native_method_result(loop, tool, args).data
     assert "error" in result and "metrics" not in result
+    assert not recorded
+    expected_error = {
+        'unknown_method': 'invalid_tool_arguments',
+        'target_leakage': 'target_leakage',
+        'bad_feature': 'invalid_feature_values',
+        'missing_feature': 'invalid_features',
+        'fold_one': 'invalid_tool_arguments',
+        'fold_negative': 'invalid_tool_arguments',
+        'fold_too_large': 'invalid_cv_folds',
+    }[fault]
+    assert result.get('code', result.get('error_type')) == expected_error
+    assert not any(row['tool_name'] == tool for row in loop.context.analysis_state.tool_receipts)
 
 
 @pytest.mark.parametrize("shape",["array","list"])

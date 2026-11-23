@@ -199,16 +199,16 @@ def native_method_result(loop, name, arguments, *, route='registry'):
         summary=json.dumps(result,ensure_ascii=False,allow_nan=False),data=result)
 
 
-def native_method_call(loop, name, *args, **kwargs):
+def native_method_call(loop, tool_name, *args, **kwargs):
     """Preserve the original positional/default contract at the direct entry."""
     import inspect,json
     from data_agent.tools.registry import registry,ToolResult
-    definition=registry.get(name)
+    definition=registry.get(tool_name)
     bound=inspect.signature(definition.func).bind(*args,**kwargs)
     arguments=dict(bound.arguments)
     if definition.argument_errors(arguments):
-        return native_method_result(loop,name,arguments,route='automatic').summary
-    _,result=native_tool_receipt(loop,'direct',name,arguments,result_kind='native')
+        return native_method_result(loop,tool_name,arguments,route='automatic').summary
+    _,result=native_tool_receipt(loop,'direct',tool_name,arguments,result_kind='native')
     # The actual producer owns whether its public result is text or a rich
     # ToolResult. Preserve that type, including artifacts and typed .data.
     return result if isinstance(result,(str,ToolResult)) else json.dumps(result,ensure_ascii=False)
