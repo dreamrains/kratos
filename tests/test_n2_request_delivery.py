@@ -133,21 +133,20 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
             assert len(original(dataset,x_col,y_col,data))==1
             ctx=get_current_context()
             changed=frame.copy();changed['source_revision_marker']='v2'
-            from concurrent.futures import ThreadPoolExecutor
-            from contextvars import Context
+            from tests.support.source_units import external_source_write
+            from tests.support.publication_inputs import read_original_frame
             before=ctx.workspace.get_data_identity('orders')
             # An external test actor changes the fixture; the executing tool
             # keeps its original protected scope and cannot broaden it.
-            with ThreadPoolExecutor(max_workers=1) as external:
-                external.submit(lambda:Context().run(lambda:ctx.workspace.add('orders',changed))).result()
-            assert ctx.workspace.get_data_identity('orders')!=before
-            try:
-                original(dataset,x_col,y_col,changed)
-            except ValueError as error:
-                assert 'earlier data version' in str(error)
-                observed['changed_source_declined']=True
-                raise
-            pytest.fail('The chart proof accepted a result belonging to the prior source version.')
+            external_source_write(loop,'orders',changed)
+            persisted=read_original_frame(loop,'orders')
+            pd.testing.assert_frame_equal(persisted,changed)
+            assert not ctx.workspace._receipt_identity_matches('orders',before)
+            pd.testing.assert_frame_equal(persisted[[x_col,y_col]],data)
+            proof=original(dataset,x_col,y_col,persisted[[x_col,y_col]])
+            assert proof=={}, 'The chart proof accepted the previous durable source version.'
+            observed['changed_source_declined']=True
+            return proof
         monkeypatch.setattr(visualization,'_host_comparison_chart_evidence',source_changed_at_producer)
     main=DirectMain('compare_periods',args)
     main.batch_actions = True
@@ -178,7 +177,10 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
         assert any(e.get('code')=='chart_validation' for e in rejected),rejected
     elif fault=='changed_source':
         assert observed.get('changed_source_declined')
-        assert any(e['type']=='error' and 'earlier data version' in e.get('message','') for e in rejected), rejected
+        issues=[e['issue'] for e in rejected if e['type']=='tool_issue' and e.get('name')=='create_chart']
+        assert len(issues)==1 and issues[0]['code']=='chart_evidence_required',rejected
+        from tests.support.publication_inputs import read_original_frame
+        assert read_original_frame(loop,'orders')['source_revision_marker'].tolist()==['v2','v2']
     else:
         issues=[e['issue'] for e in rejected if e['type']=='tool_issue' and e.get('name')=='create_chart']
         assert len(issues)==1 and issues[0]['code']=='chart_evidence_required',rejected

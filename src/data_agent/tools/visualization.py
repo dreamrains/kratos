@@ -321,7 +321,10 @@ def comparison_chart_input(context, root, arguments, *, producer_id=None):
                         any(metric['observation'][key]['source_rows'] != 1 or
                             metric['observation'][key]['effective_rows'] != 1 for key in periods)):
                     continue
-                claims, _ = read_products(state, receipt)
+                try:
+                    claims, _ = read_products(state, receipt)
+                except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
+                    continue  # A same-response result still needs current proof.
                 table, = [c for c in claims if c['basis_refs'][0]['result_path'] == ['metrics']
                           and c['target']['business_product']['kind'] == 'table']
                 parameters = table['target']['business_product']['parameters']
