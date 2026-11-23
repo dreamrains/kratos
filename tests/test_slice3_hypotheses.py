@@ -146,19 +146,18 @@ def _h_original_public_relation(request,part):
     assert all(c['target'].get('dataset')==part['dataset'] for c in claims)
     if part['claim_type']!='descriptive':return 'unresolved',[],['描述测量未识别替代原因、噪声或总体基线；原因保持未决。']
     text=part['text'];dataset=part['dataset']
-    # Actual H03 public execution provenance is host-projected from the same
-    # frozen candidate. Original no-cross-plan input requires exact applicability.
-    original_texts=[r['source_request'] for r in request['requirements']]
-    if any('不继承其他对象或其他正式计划的证据' in t for t in original_texts) and claims:
-        execution=request['hypothesis_execution_contexts'][part['execution_context_ref']];current=execution['current_plan']
-        assert current['id'] and execution['executions']
-        applicable={r['receipt_id'] for r in execution['executions'] if any(r['step']==s for s in current['steps'])}
+    # H03 now checks the actual business and dispatch, never a plan/step vote.
+    if claims:
+        execution=request['hypothesis_execution_contexts'][part['execution_context_ref']]
+        assert execution['business_requirement_id']==part['business_requirement_id']
+        assert execution['source_data_identity']==part['source_data_identity']
+        receipts={row['receipt_id'] for row in execution['executions']}
         bases={row['claim_id']:{b['receipt_id'] for b in row['bases']} for row in execution['claim_bases']}
-        claims=[c for c in claims if bases[c['id']]<=applicable]
+        assert all(bases[claim['id']] and bases[claim['id']]<=receipts for claim in claims)
     if text==f'amount has a directional trend over time in {dataset}.':
         matches=[c for c in claims if c['target'].get('tool')=='analyze_time_series' and c['target'].get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
         assert len(matches)<=1
-        if not matches:return 'unresolved',[],['没有该完整命题在当前对象及正式步骤上的趋势测量。']
+        if not matches:return 'unresolved',[],['没有该完整命题在当前对象实际执行的趋势测量。']
         slope=matches[0]['value']['slope'];assert slope in (1.,10.)
         return 'supported',[matches[0]['id']],['只支持原当前记录内的描述趋势，不授因果或外推。']
     predicates={f'amount changed between the compared periods in {dataset}.':'different',f'{dataset}在这两个原窗口的amount合计不同。':'different','sales的两期amount合计相等。':'equal','sales的后期amount高于前期。':'increased'}
@@ -178,7 +177,7 @@ def _h_original_public_relation(request,part):
     return ('supported' if holds else 'refuted'),[comparison['id']],['仅两个原窗口合计的描述性算术，不识别竞争原因。']
 
 
-def _h_lean_relation(view, part, original):
+def _h_lean_relation(view, part):
     """Finite oracle using only this SDK request, independent of host observers."""
     text = part['text']
     descriptive = {}
@@ -202,17 +201,17 @@ def _h_lean_relation(view, part, original):
     dataset, predicate = descriptive[text]
     claims = [c for c in view['claims'] if c['id'] in part['sources']]
     assert all(c.get('dataset') == dataset for c in claims)
-    if '不继承其他对象或其他正式计划的证据' in original and claims:
+    if claims:
         execution = view['hypothesis_execution_contexts'][part['execution_context_ref']]
-        applicable = {r['receipt_id'] for r in execution['executions']
-                      if any(r['step'] == step for step in execution['current_plan']['steps'])}
+        assert execution['business_requirement_id'] and execution['source_data_identity']
+        applicable = {r['receipt_id'] for r in execution['executions']}
         bases = {row['claim_id']: {basis['receipt_id'] for basis in row['bases']}
                  for row in execution['claim_bases']}
-        claims = [claim for claim in claims if bases[claim['id']] <= applicable]
+        assert all(bases[claim['id']] and bases[claim['id']]<=applicable for claim in claims)
     trends = [c for c in claims if isinstance(c['value'], dict) and 'slope' in c['value']]
     if predicate == 'trend':
         assert len(trends) <= 1
-        if not trends: return 'unresolved', ['没有该完整命题在当前对象及正式步骤上的趋势测量。']
+        if not trends: return 'unresolved', ['没有该完整命题在当前对象实际执行的趋势测量。']
         assert trends[0]['value']['slope'] in (1., 10.)
         return 'supported', ['只支持原当前记录内的描述趋势，不授因果或外推。']
     comparisons = [c for c in claims if isinstance(c['value'], dict)
@@ -281,7 +280,7 @@ class _HOriginalPublicReview:
         for slot, part in q['parts'].items():
             row=dict(disposition='accept', reason='Finite original proposition and actual lean measurements.')
             if part['kind']=='hypothesis':
-                relation, limits = _h_lean_relation(q, part, self.content)
+                relation, limits = _h_lean_relation(q, part)
                 row.update(relation=relation, limitations=limits)
                 if relation=='unresolved' and self.proof_required:
                     row['disposition']='gap'
