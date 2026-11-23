@@ -135,7 +135,7 @@ def test_serving_initializes_isolation_before_any_contract_config_read(tmp_path,
     import os
     from scripts.testing.run_regression import EVIDENCE_ENVIRONMENT_NAMES
     launcher = _script("run_p08_real_matrix.py")
-    names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR", "MCP_ENABLED",
+    names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR",
         "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED", "MAX_TOKENS",
         "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS")
     for name in names:

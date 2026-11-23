@@ -116,7 +116,12 @@ def read_products(state, receipt, *, previous=None):
                 # Captured scope is replayed only by the original verifier;
                 # it is never installed as a raw-read permission or new turn.
                 from data_agent.agent.publication.source_scope import validate_catalog_binding
-                validate_catalog_binding(receipt.get('catalog_binding'), state.session_id)
+                captured = validate_catalog_binding(receipt.get('catalog_binding'), state.session_id)
+                if not captured.allowed_datasets:
+                    # This exact scope exposes no data or history, regardless
+                    # of hidden namespace contents. The normal verifier still
+                    # checks its actual dispatch, result and scope originals.
+                    return resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'])
                 from data_agent.session.workspace_metadata import decode_workspace_metadata
                 sessions = get_config().sessions_resolved.resolve()
                 own = (sessions / state.session_id).resolve()

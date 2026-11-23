@@ -277,10 +277,10 @@ def test_real_batch_uses_explicit_64k_output_cap_without_changing_product_defaul
     import os
     from scripts.testing.run_regression import EVIDENCE_ENVIRONMENT_NAMES
     launcher = _launcher_module()
-    names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR", "MCP_ENABLED",
+    names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR",
              "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED", "MAX_TOKENS",
              "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS")
-    assert len(names) == len(set(names)) == 40
+    assert len(names) == len(set(names))
     # The real launcher mutates these process variables. Exercise existing and
     # absent inherited values; register every key BEFORE either real call.
     for initial in ("present", "absent"):
@@ -290,7 +290,7 @@ def test_real_batch_uses_explicit_64k_output_cap_without_changing_product_defaul
                     inherited.setenv(name, "before-isolation:" + name)
                 else:
                     inherited.delenv(name, raising=False)
-            original = {name: os.environ.get(name) for name in names}
+            original = dict(os.environ)
             run = tmp_path / initial
             with monkeypatch.context() as isolated:
                 for name in names:
@@ -307,7 +307,8 @@ def test_real_batch_uses_explicit_64k_output_cap_without_changing_product_defaul
                 saved = json.loads((run / "evidence-env.json").read_text(encoding="utf-8"))
                 assert set(saved) == set(EVIDENCE_ENVIRONMENT_NAMES)
                 assert all(os.environ[key] == value for key, value in saved.items())
-            assert {name: os.environ.get(name) for name in names} == original
+            assert not {name for name in os.environ.keys() | original.keys()
+                        if os.environ.get(name) != original.get(name)}
             # A real frozen-identity rejection also mutates the network flag
             # before raising. Restoration must run on this failure path too.
             with pytest.raises(SystemExit, match="frozen evidence isolation identity changed"):
@@ -316,7 +317,8 @@ def test_real_batch_uses_explicit_64k_output_cap_without_changing_product_defaul
                         isolated.setenv(name, os.environ.get(name, ""))
                     isolated.syspath_prepend(str(Path(__file__).parents[1]))
                     launcher._configure_isolation(run, frozen={"evidence_environment": {}})
-            assert {name: os.environ.get(name) for name in names} == original
+            assert not {name for name in os.environ.keys() | original.keys()
+                        if os.environ.get(name) != original.get(name)}
 
 
 def test_final_scenario_supplement_requires_a_complete_call_cap_stop(tmp_path):

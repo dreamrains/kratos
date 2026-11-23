@@ -52,15 +52,6 @@ def test_declared_diag18_six_proposals_cross_actual_current_sdk_and_schema(engin
 
 
 def _assert_review_wire_matches_answer(answer, audit, exploration):
-    def same_public_values(original, visible):
-        if original['label']=='完整时段比较（含真实有效范围）':
-            # This M04 witness has one additive amount metric. These are all
-            # declared judgement values; host observation/provenance stays in AA.
-            fields=('aggregation','change_pct','daily_avg_a','daily_avg_b','daily_avg_change_pct',
-                    'daily_avg_diff','diff','exact_aggregates','period_a','period_b','period_gaps')
-            assert set(original['value'])=={'amount'}
-            return visible=={'amount':{key:original['value']['amount'][key] for key in fields}}
-        return original['value']==visible
     claims={c['id']:c for c in audit['claims']}
     originals={c['id']:c for c in answer['source_snapshot']['claims']}
     paired={}
@@ -76,7 +67,7 @@ def _assert_review_wire_matches_answer(answer, audit, exploration):
                 except ValueError:pass
             return claim['range']==raw
         candidates=[c for c in originals.values() if c['label']==claim['label']
-            and same_public_values(c,claim['value']) and c.get('unit')==claim.get('unit')
+            and c['value']==claim['value'] and c.get('unit')==claim.get('unit')
             and c.get('scope',{}).get('dataset')==claim.get('dataset') and same_range(c)]
         assert len(candidates)==1,(claim,candidates)
         original,=candidates
