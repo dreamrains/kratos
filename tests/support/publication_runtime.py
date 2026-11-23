@@ -167,7 +167,7 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             from data_agent.tools.registry import ToolResult
             native_result=result
             result=ToolResult.from_str(result) if isinstance(result,str) else result
-            data=result.data or json.loads(result.summary);summary=result.summary
+            data=result.data or json.loads(result.summary);summary=result.to_cli()
             rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
             if rid:
                 finish(rid)

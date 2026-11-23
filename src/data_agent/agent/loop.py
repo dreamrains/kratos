@@ -905,22 +905,26 @@ class AgentLoop:
                 "content": json.dumps({"error": reason, "error_type": "early_termination"}, ensure_ascii=False),
             })
 
-    def _compact_tool_output(self, tool_result, tc) -> str:
+    def _compact_tool_output(self, tool_result, tc, *, receipt=None) -> str:
         """Compact tool output for LLM context. Persist data/details to disk, return concise summary."""
         from data_agent.tools.registry import ToolResult
 
         summary = tool_result.to_cli()
 
-        # If ToolResult has structured data, persist it
-        if tool_result.data is not None:
+        detail_ref = ""
+        if receipt is not None:
+            # Normal dispatch has already preserved the complete original in
+            # this receipt; context formatting must not write it a second time.
+            reference = receipt.get('detail_ref') or {}
+            if reference.get('path') and reference.get('sha256'):
+                detail_ref = f" [detail: {reference['path']}]"
+        elif tool_result.data is not None:
             try:
                 detail_key, _ = _structured_detail_identity(tc.id, tool_result.data)
                 detail_path = persist_detail(self.session_id, detail_key, tool_result.data)
                 detail_ref = f" [detail: tool_outputs/{detail_path.name}]"
             except Exception:
                 detail_ref = ""
-        else:
-            detail_ref = ""
 
         # Persist the receipt, but deliver the bounded page itself unchanged.
         # A summary of this page would recursively replace the requested bytes.
@@ -936,8 +940,18 @@ class AgentLoop:
 
         # Long summary: persist full version, return truncated + reference
         try:
-            from data_agent.agent.compact import _persist_tool_output
-            summary_path = _persist_tool_output(self.session_id, tc.id, summary)
+            from data_agent.agent.compact import _persist_tool_output, _content_addressed_path
+            if receipt is None:
+                # Pure compaction callers preserve originals too, but a file
+                # created here alone is not a model execution permission.
+                summary_path = _persist_tool_output(self.session_id, tc.id, summary)
+            else:
+                reference = receipt.get('summary_ref') or {}
+                summary_path = _content_addressed_path(
+                    get_config().sessions_resolved / self.session_id / 'tool_outputs', tc.id, summary)
+                if (reference.get('path') != 'tool_outputs/' + summary_path.name
+                        or reference.get('sha256') != 'sha256:' + hashlib.sha256(summary.encode('utf-8')).hexdigest()):
+                    return summary  # Never replace an unarchived original with an unreadable link.
             if summary_path is None:
                 return summary
             truncated = summary[:TOOL_SUMMARY_THRESHOLD]
@@ -1270,6 +1284,13 @@ class AgentLoop:
                         "Structured result detail persistence failed",
                         extra={"extra_data": {"tool": tool_name, "error": str(exc)}},
                     )
+            summary_ref = {}
+            if len(tool_msg_content or '') > TOOL_SUMMARY_THRESHOLD:
+                from data_agent.agent.compact import _persist_tool_output
+                summary_path = _persist_tool_output(self.session_id, str(tool_call_id or tool_name), tool_msg_content)
+                if summary_path is not None:
+                    summary_ref = {'path': 'tool_outputs/' + summary_path.name,
+                        'sha256': 'sha256:' + hashlib.sha256(tool_msg_content.encode('utf-8')).hexdigest()}
             receipt = add_receipt({
                 "tool_name": tool_name,
                 **binding,
@@ -1283,6 +1304,7 @@ class AgentLoop:
                 ).hexdigest(),
                 "result_preview": (tool_msg_content or "")[:2000],
                 "detail_ref": detail_ref,
+                **({'summary_ref': summary_ref} if summary_ref else {}),
             })
             receipt_id = str(receipt.get("id") or "")
             if receipt_id and (tool_name in {'transform_data','derive_field','synthesize_time_series','interpret_dataset'} or tool_name=="top_n" and args.get("save_as")):
@@ -2192,13 +2214,16 @@ class AgentLoop:
             result=ToolResult.from_str(json.dumps(ContractError("workspace_scope_guard_error",
                 "Workspace scope guard failed.").as_tool_error(phase="admission")))
         with self._tool_lock:
-            content = self._compact_tool_output(result, tc)
             data = result.data if isinstance(result.data, dict) else {}
             failed = result.is_error
             if failed:
                 if turn_state is not None and data.get('code') != 'registration_dependency_pending':
                     turn_state.record_tool_error(tc.name, args, data)
-            receipt = self._record_turn_tool_result(tc.name, content, args, tc.id, result.data, execution_binding=binding)
+            # The existing receipt owns the complete original before the
+            # active view is shortened. It also owns any readable summary ref.
+            receipt = self._record_turn_tool_result(tc.name, result.to_cli(), args, tc.id, result.data, execution_binding=binding)
+            recorded = next((r for r in getattr(self.context.analysis_state,'tool_receipts',()) if r['id'] == receipt), {})
+            content = self._compact_tool_output(result, tc, receipt=recorded)
             if not failed:
                 try:
                     with self.__context_operation('use'):

@@ -772,9 +772,11 @@ def _create_execution_authorization_owner():
                 # A current explicit file or verified result handle must own it
                 # before any bytes are read by this authorization guard.
                 actual_sha=None
+                actual_raw=None
                 permitted=False
                 if len(entries)==1:
-                    actual_sha='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+                    actual_raw=path.read_bytes()
+                    actual_sha='sha256:'+hashlib.sha256(actual_raw).hexdigest()
                     permitted=actual_sha==entries[0]['sha256']
                 if not permitted and tool.name=='read_file':
                     # Result handles exist only after the actual producer. C14
@@ -785,14 +787,25 @@ def _create_execution_authorization_owner():
                     for receipt in loop.context.analysis_state.tool_receipts:
                         if (receipt.get('request_requirement_id')!=root['id']
                                 or receipt.get('execution_authorization_ref')!=record['request_ref']):continue
-                        for key in ('detail_ref','product_ref'):
+                        for key in ('detail_ref','product_ref','summary_ref'):
                             ref=receipt.get(key) or {}
-                            if not ref.get('path') or _safe_path(ref['path']).resolve()!=path:continue
+                            if not isinstance(ref,dict) or not ref.get('path') or _safe_path(ref['path']).resolve()!=path:continue
+                            if key=='summary_ref':
+                                if (not isinstance(receipt.get('tool_call_id'),str) or not receipt['tool_call_id']
+                                        or not isinstance(ref.get('sha256'),str) or not re.fullmatch(r'sha256:[0-9a-f]{64}',ref['sha256'])
+                                        or ref['sha256']!=receipt.get('result_sha256')):continue
+                                from data_agent.agent.compact import _content_addressed_path
+                                from data_agent.config import get_config
+                                own=(get_config().sessions_resolved/loop.session_id/'tool_outputs').resolve()
+                                prefix=_content_addressed_path(own,receipt['tool_call_id'],'').name.rsplit('__',1)[0]
+                                if path.parent!=own or not re.fullmatch(re.escape(prefix)+r'__[0-9a-f]{10}\.txt',path.name):continue
                             load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
                             if key=='product_ref' and not verify_product_seal(loop.context,receipt):continue
                             if actual_sha is None:
-                                actual_sha='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+                                actual_raw=path.read_bytes()
+                                actual_sha='sha256:'+hashlib.sha256(actual_raw).hexdigest()
                             if ref.get('sha256')!=actual_sha:continue
+                            if key=='summary_ref' and _content_addressed_path(path.parent,receipt['tool_call_id'],actual_raw.decode('utf-8')).resolve()!=path:continue
                             permitted=True
                             break
                         if permitted:break

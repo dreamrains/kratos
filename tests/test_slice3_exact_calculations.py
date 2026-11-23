@@ -28,6 +28,8 @@ from tests.support.slice3_original_inputs import (
 )
 from tests.support.slice3_publication import _joint_http_answer, _p1_original_call
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.publication_runtime import native_tool_receipt
+from tests.support.publication_inputs import persist_original_data
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -36,14 +38,19 @@ def test_original_compact_same_call_id_two_real_outputs_keeps_both_summary_refer
     from types import SimpleNamespace
     from data_agent.tools.registry import ToolResult
     from data_agent.agent.compact import micro_compact
-    from data_agent.tools.file_ops import read_file
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;request(loop,'报告当前orders的weighted_delta，保留原回执与完整输出。',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['weighted_delta'],'quantity':'value'}})
     originals=[];views=[]
     for value in [.00277,.00554]:
         code="df=get_dataset('orders');result={'weighted_delta':float(len(df))*0+"+repr(value)+"};print('overview completed\\n'+'x'*2500+'\\nweighted_delta='+str(result['weighted_delta']))"
-        rid,result,summary=_p1_original_call(loop,route,'run_python',{'code':code,'inputs':['orders'],'outputs':[{'key':'weighted_delta','kind':'measurement'}]});assert result['result_data']['weighted_delta']==value
-        view=loop._compact_tool_output(ToolResult(summary=summary,data=result),SimpleNamespace(id='same_original_call',name='run_python'));ref=re.search(r'Full summary: (tool_outputs/[^\]\s]+)',view).group(1);path=cfg.sessions_resolved/loop.session_id/ref
+        rid,call=native_tool_receipt(loop,route,'run_python',{'code':code,'inputs':['orders'],'outputs':[{'key':'weighted_delta','kind':'measurement'}]},call_id='same_original_call',result_kind='tool')
+        assert rid and call.data['result_data']['weighted_delta']==value
+        receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+        summary=call.to_cli()
+        view=loop._compact_tool_output(call,SimpleNamespace(id='same_original_call',name='run_python'),receipt=receipt)
+        ref=re.search(r'Full summary: (tool_outputs/[^\]\s]+)',view).group(1)
+        assert ref==receipt['summary_ref']['path']
+        path=cfg.sessions_resolved/loop.session_id/ref
         originals.append(dict(value=value,rid=rid,ref=ref,raw_hex=path.read_bytes().hex(),sha256=hashlib.sha256(path.read_bytes()).hexdigest(),summary=summary));views.append(view)
     messages=[{'role':'tool','tool_call_id':'same_original_call','content':view} for view in views]+[{'role':'tool','tool_call_id':str(i),'content':'recent'} for i in range(8)];micro_compact(loop.session_id,messages);first=[dict(m) for m in messages];micro_compact(loop.session_id,messages)
     (tmp_path/'same-id-summary-pre-read.json').write_text(json.dumps(dict(originals=originals,views=views,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -52,7 +59,9 @@ def test_original_compact_same_call_id_two_real_outputs_keeps_both_summary_refer
     for item in originals:
         path=cfg.sessions_resolved/loop.session_id/item['ref'];chunks=[];offset=0
         for _ in range(200):
-            payload=registry.execute('read_file',dict(path=item['ref'],offset=offset,expected_sha256=item['sha256'])) if route=='registry' else read_file(item['ref'],offset=offset,expected_sha256=item['sha256']);page=json.loads(str(payload));chunks.append(page['content'])
+            rid,page=native_tool_receipt(loop,route,'read_file',dict(path=item['ref'],offset=offset,expected_sha256=item['sha256']))
+            assert rid,page
+            chunks.append(page['content'])
             if page['next_offset'] is None:break
             offset=page['next_offset']
         restored=''.join(chunks);pages.append(restored)
@@ -72,13 +81,14 @@ def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.tools.file_ops import read_file
     loop,cfg=engine;request(loop,'报告orders真实weighted_delta；只有原stdout不能升级为已核测量。',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['weighted_delta'],'quantity':'value'}})
     n=21000 if case=='beyond_stdout_cap' else 2500
     code="df=get_dataset('orders');delta=float(len(df))*0+.00277;print('overview completed\\n'+'x'*"+str(n)+"+'\\nweighted_delta='+str(delta))"+(";result={'weighted_delta':delta}" if case!='stdout_only' else ";result={'diagnostic':{'status':'stdout_only'}}")
     rid,result,summary=_p1_original_call(loop,route,'run_python',{'code':code,'inputs':['orders'],'outputs':[{'key':'diagnostic' if case=='stdout_only' else 'weighted_delta','kind':'table' if case=='stdout_only' else 'measurement'}]});receipt=next(x for x in loop.context.analysis_state.tool_receipts if x['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];sha=hashlib.sha256(path.read_bytes()).hexdigest();offset=0;chunks=[]
     for _ in range(200):
-        args=dict(path=receipt['detail_ref']['path'],offset=offset,expected_sha256=sha);value=registry.execute('read_file',args) if route=='registry' else read_file(**args);page=json.loads(str(value));chunks.append(page['content'])
+        args=dict(path=receipt['detail_ref']['path'],offset=offset,expected_sha256=sha)
+        page_receipt,page=native_tool_receipt(loop,route,'read_file',args);assert page_receipt,page
+        chunks.append(page['content'])
         if page['next_offset'] is None:break
         offset=page['next_offset']
     restored=json.loads(''.join(chunks));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
@@ -98,8 +108,7 @@ def test_original_cp12_large_single_group_last_required_group_and_unknown_count(
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import RequestCapacityError, ONE_SHOT
-    from data_agent.tools.file_ops import read_file
-    loop,cfg=engine;frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149});loop.context.workspace.add('groups',frame)
+    loop,cfg=engine;frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149});persist_original_data(loop,'groups',frame)
     request(loop,'保留全部150组原金额与单位、超大首组和最后group_149；unobserved_count未计算时保持未知。',[{'kind':'table','scope':{'datasets':['groups']}},{'kind':'measurement','scope':{'datasets':['groups'],'metrics':['unobserved_count'],'quantity':'count'}}])
     rid,result,_=_p1_original_call(loop,route,'top_n',{'name':'groups','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'})
     snap=component_snapshot(loop)
@@ -117,10 +126,12 @@ def test_original_cp12_large_single_group_last_required_group_and_unknown_count(
     if fault=='changed':path.write_bytes(raw+b'changed')
     chunks=[];offset=0;failure=''
     for _ in range(500):
-        args=dict(path=receipt['detail_ref']['path'],offset=offset,max_chars=127,expected_sha256=sha);value=registry.execute('read_file',args) if route=='registry' else read_file(**args)
-        if str(value).startswith('Error:'):failure=str(value);break
-        page=json.loads(str(value))
-        if page.get('error'):failure=json.dumps(page,ensure_ascii=False);break
+        args=dict(path=receipt['detail_ref']['path'],offset=offset,max_chars=127,expected_sha256=sha)
+        page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
+        if page.get('error'):
+            assert not page_receipt
+            failure=json.dumps(page,ensure_ascii=False);break
+        assert page_receipt,page
         chunks.append(page['content']);assert page['sha256']==sha
         if page['next_offset'] is None:break
         offset=page['next_offset']
@@ -135,7 +146,7 @@ def test_original_cp12_large_single_group_last_required_group_and_unknown_count(
     final=component_snapshot(loop,bindings={owner['id']:{'claim_ids':final_host['requirements'][0]['claim_ids'],'gap':unknown}})
     body,error=component_candidate(loop,snapshot=final,sections=json.loads(draft(final))['sections']);assert error is None
     (tmp_path/'cp12-actual-groups.json').write_text(json.dumps(dict(route=route,fault=fault,raw_sha256=sha,restored=restored,failure=failure,view=view,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    if fault=='changed':assert not chunks and 'file_changed' in failure and not final.as_dict()['claims']
+    if fault=='changed':assert not chunks and json.loads(failure)['error_type']=='execution_not_authorized' and not final.as_dict()['claims']
     else:
         assert restored['records']==frame.to_dict('records') and len(restored['records'])==150
         last=restored['records'][-1];assert last=={'name':'group_149','amount':149.00277,'unit':'元/人','note':'original'}

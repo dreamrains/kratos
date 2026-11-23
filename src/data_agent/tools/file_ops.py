@@ -162,7 +162,7 @@ def _file_catalog(pattern):
                 # dispatch file being sealed for this very catalogue must not
                 # change the enumeration between capture and execution.
                 for receipt in (context.analysis_state.tool_receipts if context is not None else []):
-                    for key in ('detail_ref','product_ref','execution_binding_ref'):
+                    for key in ('detail_ref','product_ref','execution_binding_ref','summary_ref'):
                         ref=receipt.get(key) or {}
                         if isinstance(ref.get('path'),str) and ref['path'].startswith('tool_outputs/'):
                             references['sessions/'+sid+'/'+ref['path']]=ref.get('sha256','').removeprefix('sha256:') or None

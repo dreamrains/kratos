@@ -1130,3 +1130,76 @@ def test_direct_parameter_type_alias_cannot_read_before_exact_dispatch_check(eng
     with pytest.raises(ContractError) as rejected:load_execution_binding(loop.context,forged)
     assert rejected.value.code=='execution_parameter_binding' and receipt==original
     assert read(source)==raw
+
+
+@pytest.mark.parametrize('route',['direct','registry','automatic'])
+@pytest.mark.parametrize('fault',['unselected','unlinked','reference','bytes'])
+def test_long_summary_reader_uses_current_actual_receipt_before_hashing_other_paths(engine,monkeypatch,route,fault):
+    import hashlib
+    from pathlib import Path
+    from types import SimpleNamespace
+    from data_agent.tools.registry import ToolResult
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,cfg=engine
+    original='执行封闭算术1+1并打印长诊断；只读该真实工具的完整原摘要，不读取其他文件或将stdout升级为业务事实。'
+    native_operation_request(loop,original,['run_python','read_file'])
+    author=authorize_existing_request(loop,permitted=['run_python','read_file'])
+    args={'code':"print('你😊\\r\\n' * 1100);result={'calculation':{'value':1+1}}",'inputs':[],
+          'outputs':[{'key':'calculation','kind':'table'}],'purpose':'unsupported calculation'}
+    rid,result=native_tool_receipt(loop,route,'run_python',args,call_id='actual_summary_origin')
+    assert rid and result['result_data']=={'calculation':{'value':2}}
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    saved=deepcopy(receipt);ref=receipt['summary_ref'];path=cfg.sessions_resolved/loop.session_id/ref['path'];raw=path.read_bytes()
+    assert len(raw.decode('utf-8'))>3000 and ref['sha256']==receipt['result_sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    if route=='automatic':
+        message=next(m for m in reversed(loop.messages) if m.get('tool_call_id')=='actual_summary_origin')
+        assert 'Full summary: '+ref['path'] in message['content'] and len(message['content'])<len(raw.decode('utf-8'))
+    selected=ref['path']
+    if fault in {'unselected','reference'}:
+        other=cfg.project_resolved/'unselected.txt';other.parent.mkdir(parents=True,exist_ok=True);other.write_bytes(raw)
+        target=str(other)
+        if fault=='reference':receipt['summary_ref']={'path':target,'sha256':ref['sha256']}
+    elif fault=='unlinked':
+        output=loop._compact_tool_output(ToolResult(summary='unlinked-secret '*400),SimpleNamespace(id='no_actual_producer',name='run_python'))
+        import re
+        target=re.search(r'Full summary: (tool_outputs/[^\]\s]+)',output).group(1)
+        other=cfg.sessions_resolved/loop.session_id/target
+    else:
+        path.write_bytes(raw+b'changed');target=selected;other=path
+    read=Path.read_bytes;reads=[]
+    def observe(candidate):
+        if candidate.resolve()==other.resolve():reads.append(str(candidate))
+        return read(candidate)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path,'read_bytes',observe)
+        denied,error=native_tool_receipt(loop,route,'read_file',{'path':target})
+    assert not denied and error['error_type']=='execution_not_authorized'
+    if fault!='bytes':assert not reads,'An unlinked candidate is not a file to open for hashing'
+    receipt['summary_ref']=saved['summary_ref']
+    if fault=='bytes':path.write_bytes(raw)
+    good,page=native_tool_receipt(loop,route,'read_file',{'path':selected,'max_chars':2000,'expected_sha256':ref['sha256']})
+    assert good and page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
+    assert page['next_offset']==2000 and len(author.requests)==1
+    assert receipt==saved and path.read_bytes()==raw and not loop.context.analysis_state.accepted_answers
+
+
+def test_normal_dispatch_keeps_complete_output_when_summary_archive_fails(engine,monkeypatch):
+    import data_agent.agent.compact as compact
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,_=engine
+    native_operation_request(loop,'执行封闭算术1+1并保留完整长stdout；归档失败不能给不可读短链接或假装已读。',['run_python'])
+    author=authorize_existing_request(loop,permitted=['run_python'])
+    writes=[]
+    def unavailable(*args):writes.append(args);return None
+    monkeypatch.setattr(compact,'_persist_tool_output',unavailable)
+    rid,result=native_tool_receipt(loop,'automatic','run_python',{'code':"print('original-diagnostic-' * 400);result={'calculation':{'value':1+1}}",'inputs':[],
+        'outputs':[{'key':'calculation','kind':'table'}],'purpose':'unsupported calculation'},call_id='summary_archive_failure')
+    assert rid and result['result_data']=={'calculation':{'value':2}}
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    message=next(m for m in reversed(loop.messages) if m.get('tool_call_id')=='summary_archive_failure')
+    assert len(writes)==1 and 'summary_ref' not in receipt
+    assert 'Full summary:' not in message['content'] and len(message['content'])>3000
+    assert json.loads(message['content'])['output']=='original-diagnostic-'*400+'\n'
+    assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
