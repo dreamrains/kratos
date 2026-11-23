@@ -931,9 +931,12 @@ def _review_context(root, headers, prior, read, read_sources):
         row = {'answer_id': answer['answer_id'], 'answer_ref': ref,
                'request_id': source}
         size = len(body.encode('utf-8'))
-        if size <= remaining:
+        # The incidental-history allowance cannot omit the exact source the
+        # main author selected. Its full body uses the existing whole-request
+        # capacity check; a pointer alone cannot support preservation review.
+        if selected or size <= remaining:
             row['accepted_body'] = body
-            remaining -= size
+            remaining = max(0, remaining - size)
         else:
             row['body_omitted'] = True
         historical.append(row)

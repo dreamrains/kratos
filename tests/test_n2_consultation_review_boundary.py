@@ -106,6 +106,56 @@ def test_general_numeric_knowledge_survives_same_once_review_and_cold_export(eng
     assert body in report.read_text(encoding='utf-8') and answer['answer_id'] in report.read_text(encoding='utf-8')
 
 
+@pytest.mark.parametrize('streaming', [False, True])
+def test_exact_selected_long_answer_reaches_main_and_same_single_review(engine, streaming):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import digest
+    from tests.support.publication_runtime import NativeRewriteModel
+    from tests.support.rewrite_author import supplied_material
+    from tests.test_n2_multiturn_context import fixed_client
+
+    loop, cfg = engine
+    original = '详细说明观察、推断与因果的区别，完整保留方法限制。'
+    body = ('描述当前观测范围，区分统计推断和业务因果；方法前提须结合采样设计核对。\n' * 150
+            + '末段限制：未执行随机或可信识别设计时，不能保证行动收益。')
+    assert len(body.encode('utf-8')) > 12_000 and len(body) < 12_000
+    first = FixedAuthor(body)
+    assert turn(loop, original, first, streaming)[0] == body
+    reference, = deepcopy(loop.context.analysis_state.accepted_answers)
+    old = read_answer(loop.session_id, reference)
+    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    raw = path.read_bytes()
+    prompt = '将刚才的完整答复改为通俗表达；保留末段限制，不重新分析。'
+
+    class Rewrite(NativeRewriteModel):
+        def __init__(self):
+            super().__init__()
+            self.terminal_content = [{'purpose':'knowledge', 'text':body}]
+            self.materials = []
+        def chat(self, messages, system='', tools=None, **kwargs):
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            if '</accepted_answer_contract>\n' in system:
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                slot, = view['answer_slots']
+                self.materials.append(supplied_material(view, messages, slot))
+            return response
+
+    rewrite, sdk = Rewrite(), []
+    rewrite.review_originals.update([original, prompt])
+    rewrite.review_texts.add(body)
+    client = fixed_client(rewrite, sdk)
+    turn(loop, prompt, client, streaming)
+    main, = rewrite.materials
+    assert main['answer_id'] == old['answer_id'] and main['body'] == body
+    review, = [row for row in sdk if row['purpose']=='publication_review']
+    wire = json.loads(review['messages'][-1]['content'])
+    prior, = [row for row in wire['prior_context']['accepted_answers'] if row['answer_id']==old['answer_id']]
+    assert prior['answer_ref'] == reference and prior['accepted_body'] == body
+    assert 'body_omitted' not in prior and digest(prior['accepted_body']) == old['content_sha256']
+    assert not loop.context.analysis_state.tool_receipts
+    assert read_answer(loop.session_id, reference)==old and path.read_bytes()==raw
+
+
 def test_prior_knowledge_review_never_authorizes_a_new_data_question(engine):
     loop,_=engine
     first=FixedAuthor('p值范围为0到1。')

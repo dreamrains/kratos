@@ -209,19 +209,6 @@ def _obligations(request, part):
     return [{'source': {'start': 0, 'end': len(part['text'])}, 'kind': 'explanation'}]
 
 
-_PROVENANCE_KEYS = frozenset({'observation', 'completion_gaps', 'percentage_limitation'})
-
-
-def _compact_value(value, depth=0):
-    """Keep judgement inputs; drop provenance bookkeeping the host verifies."""
-    if isinstance(value, dict):
-        return {key: _compact_value(child, depth + 1)
-                for key, child in value.items() if key not in _PROVENANCE_KEYS}
-    if isinstance(value, list) and depth < 4:
-        return [_compact_value(item, depth + 1) for item in value]
-    return deepcopy(value)
-
-
 def _lean_claim(claim, slot, source_versions):
     row = {'id': slot, 'label': claim['label'], 'unit': claim.get('unit')}
     if claim.get('limitations'):
@@ -231,23 +218,23 @@ def _lean_claim(claim, slot, source_versions):
             and isinstance(value,list) and value):
         shared = {name: value[0][name] for name in ('x', 'status', 'validation', 'observed_x_range')
                   if value and name in value[0] and all(item.get(name) == value[0][name] for item in value)}
-        value = {**shared, 'families': [{name: item[name]
-                  for name in ('family', 'value', 'x', 'status', 'validation', 'observed_x_range')
-                  if name in item and name not in shared} for item in value]}
-    row['value'] = _compact_value(value)
+        value = {**shared, 'families': [{name: child for name, child in item.items()
+                  if name not in shared} for item in value]}
+    # These are actual result fields: observation counts, exclusions, partial
+    # completion and denominator limits affect meaning, not proof bookkeeping.
+    row['value'] = deepcopy(value)
     scope = claim.get('scope', {})
     if scope.get('dataset'):
         row['dataset'] = scope['dataset']
-    # A compact window descriptor is judgement-relevant; a serialized dataset
-    # statistics dump is not per-claim evidence and once dominated the
-    # dispatch message (r6 #09: claims 59.3% of the body).
+    # Keep the original window's full applicability. The existing whole-request
+    # capacity bound handles size; a per-claim cut cannot erase its conditions.
     time_scope = scope.get('time_scope')
     if isinstance(time_scope, str):
         try:
             time_scope = json.loads(time_scope)
         except ValueError:
             pass  # A bounded original date range is still relevant context.
-    if isinstance(time_scope, (dict, list, str)) and time_scope and len(encode(time_scope)) <= 128:
+    if isinstance(time_scope, (dict, list, str)) and time_scope:
         row['range'] = deepcopy(time_scope)
     if source_versions:
         row['source_versions'] = source_versions

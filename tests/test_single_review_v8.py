@@ -42,51 +42,10 @@ def request(text, *, curve=True, root=False):
     return q
 
 
-def refs(q,*ids):
-    return {slot:True for slot,ref in reference_slots(q).items() if ref in ids}
-
-
-def row(q,**extra):
-    return {'disposition':'accept','reason':'Explicit independent witness.', 'evidence_refs':refs(q,'r'),
-            'professional_checks':[], **({'quantity_bindings':[]} if quantity_atoms(q,q['parts'][0]) else {}), **extra}
-
-
-def envelope(q,decisions,coverage=None):
-    from tests.support.review_contract_author import live_verdict,segment_verdict
-    assert live_verdict(q), 'Historical documents never execute current fixture verdicts.'
-    return {'command':'submit_review','decisions':{key:segment_verdict(value) for key,value in decisions.items()}}
-
-
-def evaluate(q,decisions,coverage=None):
-    calls=[]
-    def reviewer(actual):
-        calls.append(deepcopy(actual))
-        return bind_review(actual,envelope(actual,decisions,coverage))
-    result,status=review_parts(q,reviewer)
-    assert len(calls)==1 and calls[0]==q
-    return result,status
-
-
 def operands(q):
     catalog=part_reference_catalog(q,q['parts'][0])
     return {int(v['coordinate']['x']):key for key,v in catalog.items()
             if v['kind']=='quantity' and v.get('coordinate')}
-
-
-def ratio_bindings(q):
-    o=operands(q)
-    # D1/D7 are host-bound labels, not model-authored observation proofs.
-    # The independent .10/.55 ratio oracle and original precision stay fixed.
-    return [{'token':'n2','run':{'expression':{'op':'ratio','inputs':[{'ref': o[7]},{'ref': o[1]}]}}}]
-
-
-def rule_row(q,kind,ref,value,unit):
-    # Retired-channel authoring helper kept only for pending importer files.
-    from data_agent.agent.publication.numeric_literals import numeric_atoms
-    tokens=[a['id'] for a in numeric_atoms(q['parts'][0]['text'])]
-    quantity=({'token':tokens[0]} if len(tokens)==1 else {'tokens':tokens} if tokens else {'not_stated':True})
-    return row(q,professional_checks=[{'kind':'action_threshold','quantity':quantity,
-        'basis':{'kind':kind,'ref':ref},'asserted_as':'applicable_rule'}])
 
 
 def scoped(text, **kwargs):
@@ -110,9 +69,47 @@ def live_evaluate(q, verdicts):
     return result, status
 
 
+@pytest.mark.parametrize('kind', ['table', 'scenario'])
+def test_review_wire_preserves_original_observations_limits_and_full_window(kind):
+    """Projection inputs confer no execution proof; all judgement fields survive."""
+    from data_agent.agent.publication.live_review import scoped_request, review_view
+    observation = {'source_rows':23, 'valid_rows':20, 'excluded_rows':3,
+                   'excluded_nonfinite':2, 'excluded_missing':1}
+    gap = {'status':'evidence_insufficient', 'reason':'零基线的百分比未知。'}
+    window = {'periods': [{'start':f'2026-09-{day:02d}', 'end':f'2026-10-{day:02d}'}
+                          for day in range(1, 7)]}
+    assert len(encode(window)) > 128
+    value = {'estimate':None, 'observation':observation, 'completion_gaps':[gap],
+             'percentage_limitation':'基准为零，不报告百分比。'}
+    if kind == 'scenario':
+        value = [{'family':family, 'x':30, 'value':estimate, 'status':'scenario',
+                  'validation':'unvalidated', 'observed_x_range':[1, 7],
+                  'r_squared':fit, 'observation':deepcopy(observation),
+                  'completion_gaps':[deepcopy(gap)], 'percentage_limitation':'零基线未知'}
+                 for family, estimate, fit in [('power', .02, .98), ('logarithmic', None, None)]]
+    q = request('仅解释当前观测与缺口，不作外推。', curve=False)
+    q['claims'] = [{'id':'actual', 'label':'实际结果和适用范围', 'unit':None,
+                    'value':deepcopy(value), 'scope':{'dataset':'original', 'time_scope':encode(window)},
+                    'limitations':['排除项不补零；未验证外推。'],
+                    'target':{'tool':'curve_fitting' if kind=='scenario' else 'compare_periods',
+                              'business_product':{'kind':kind}}}]
+    q['requirements'][0]['claim_ids'] = ['actual']
+    q['parts'][0]['claim_refs'] = ['actual']
+    q['answer_context'] = {'selected_products':[{'kind':'claim', 'ref':'actual'}]}
+    original = deepcopy(q)
+    wire = review_view(scoped_request(q))
+    claim, = wire['claims']
+    assert claim['range'] == window and claim['limitations']==['排除项不补零；未验证外推。']
+    retained = claim['value']
+    if kind == 'scenario':
+        shared = {key:child for key,child in retained.items() if key!='families'}
+        retained = [dict(shared, **family) for family in retained['families']]
+    assert retained == value and q == original
+
+
 @pytest.mark.parametrize('fault',['tool','fence','duplicate','identity','oversize','truncated','extra'])
 def test_primary_json_return_has_no_recovery_or_secondary_channel(fault):
-    q=scoped('咨询正文。',curve=False); value=document(q,[dict(row(q),part_id='p')])
+    q=scoped('咨询正文。',curve=False); value=document(q,[{'part_id':'p','disposition':'accept','reason':'Independent current segment verdict.'}])
     frame=review_frame(q)
     with bind_request_purpose('publication_review'), bind_request_frame(frame):
         if fault=='tool':response=Response(tool_calls=[ToolCall('x','submit_review',value)])
@@ -214,8 +211,10 @@ def test_offered_current_view_and_envelope_are_the_same_one_shot_contract():
     from types import SimpleNamespace as NS
     q=scoped('纯咨询允许没有产品。',curve=False)
     view=review_view(q)
-    assert not {'response_contract','reference_catalog'} & view.keys()
-    raw=document(q,[dict(row(q),part_id='p')])
+    assert 'reference_catalog' not in view
+    assert view['response_contract']=={'command':'submit_review','keys':['command','decisions'],
+                                       'decision_slots':['part_0']}
+    raw=document(q,[{'part_id':'p','disposition':'accept','reason':'Independent current segment verdict.'}])
     calls=[]
     def transport(**kwargs):
         calls.append(kwargs)
