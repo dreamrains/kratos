@@ -79,10 +79,11 @@ def test_rewind_dialog_action_is_bound_to_the_topbar_button(buttons_with_ancesto
 
 def test_message_rewind_action_uses_its_own_round_in_the_user_loop(buttons_with_ancestors):
     matches = [(attrs, ancestors) for attrs, ancestors in buttons_with_ancestors
-               if attrs.get('title') == '编辑并重新发送']
+               if attrs.get('@click') == 'rewindMessage(turn.roundIndex, turn.isControlResponse)']
     assert len(matches) == 1
     attrs, ancestors = matches[0]
-    assert attrs['@click'] == 'rewindMessage(turn.roundIndex)'
+    assert attrs['@click'] == 'rewindMessage(turn.roundIndex, turn.isControlResponse)'
+    assert '回退所属问题并重新发送' in attrs[':title']
     assert attrs['x-show'] == 'currentSessionId && !isLoading'
     assert any(tag == 'template' and parent.get('x-for') == '(turn, idx) in turns'
                for tag, parent in ancestors)

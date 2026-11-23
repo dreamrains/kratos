@@ -8,6 +8,7 @@ import sys
 import pandas as pd
 
 from tests.support.real_data_manifest import REFERENCE_DATA_DIR
+from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.analysis_quality_rubric import score_analysis_quality
 
@@ -125,27 +126,26 @@ def test_original_card_time_coverage_and_actual_duplicate_key_pairs():
     assert flow_times.min()<order_times.min() and flow_times.max()>order_times.max()
 
 
-def test_actual_merge_keeps_duplicate_null_and_composite_key_semantics_and_rejects_missing_key():
-    from data_agent.agent.context import AgentContext,use_agent_context
-    from data_agent.session.workspace import Workspace
-    from data_agent.tools.data_transform import transform_data
-    ctx=AgentContext(session_id='merge_component',workspace=Workspace())
+def test_actual_merge_keeps_duplicate_null_and_composite_key_semantics_and_rejects_missing_key(engine):
+    from tests.support.publication_inputs import persist_original_data,read_original_frame
+    from tests.support.publication_runtime import native_method_call,native_operation_request
+    loop,_=engine
     left=pd.DataFrame({'user_id':[1,1,None],'period':['A','A','B'],'left_row':[0,1,2]})
     right=pd.DataFrame({'user_id':[1,1,2,None],'period':['A','B','B','B'],'right_row':[0,1,2,3]})
-    with use_agent_context(ctx):
-        ctx.workspace.add('left',left);ctx.workspace.add('right',right)
-        before=ctx.workspace._publication_source_identities()
-        bad=json.loads(transform_data('left','merge',other_name='right',merge_on='missing_key',save_as='bad'))
-        assert bad.get('error') and not ctx.workspace.exists('bad')
-        assert ctx.workspace._publication_source_identities()==before
-        for name,keys in [('single',['user_id']),('composite',['user_id','period'])]:
-            result=json.loads(transform_data('left','merge',params=json.dumps({'other_name':'right','on':keys,'how':'inner'}),save_as=name))
-            assert not result.get('error'),result
-            actual=ctx.workspace.get(name)
-            def key(row):return tuple(None if pd.isna(row[k]) else row[k] for k in keys)
-            pairs={(int(a['left_row']),int(b['right_row'])) for _,a in left.iterrows() for _,b in right.iterrows() if key(a)==key(b)}
-            assert set(zip(actual['left_row'],actual['right_row']))==pairs
-            assert len(actual)==(5 if name=='single' else 3)
-            assert len(ctx.workspace._publication_data_identity(name)['parent_version_ids'])==2
-        assert ctx.workspace._publication_data_identity('left')==before['left']
-        assert ctx.workspace._publication_data_identity('right')==before['right']
+    persist_original_data(loop,'left',left);persist_original_data(loop,'right',right)
+    native_operation_request(loop,'合并left和right，分别按user_id单键和user_id、period复合键保存；保留原重复和空键语义。',['transform_data'])
+    before=loop.context.workspace._publication_source_identities()
+    bad=json.loads(native_method_call(loop,'transform_data','left','merge',other_name='right',merge_on='missing_key',save_as='bad'))
+    assert bad.get('error') and not loop.context.workspace._publication_dataset_exists('bad')
+    assert loop.context.workspace._publication_source_identities()==before
+    for name,keys in [('single',['user_id']),('composite',['user_id','period'])]:
+        result=json.loads(native_method_call(loop,'transform_data','left','merge',params=json.dumps({'other_name':'right','on':keys,'how':'inner'}),save_as=name))
+        assert not result.get('error'),result
+        actual=read_original_frame(loop,name)
+        def key(row):return tuple(None if pd.isna(row[k]) else row[k] for k in keys)
+        pairs={(int(a['left_row']),int(b['right_row'])) for _,a in left.iterrows() for _,b in right.iterrows() if key(a)==key(b)}
+        assert set(zip(actual['left_row'],actual['right_row']))==pairs
+        assert len(actual)==(5 if name=='single' else 3)
+        assert len(loop.context.workspace._publication_data_identity(name)['parent_version_ids'])==2
+    assert loop.context.workspace._publication_data_identity('left')==before['left']
+    assert loop.context.workspace._publication_data_identity('right')==before['right']

@@ -32,6 +32,8 @@ DEFAULT_ACTIVE_SCOPE = {
 
 
 
+REQUEST_REWIND_FIELDS = ('goal','stage','data_state','last_recommended_paths','analysis_spec')
+
 BUSINESS_REWIND_FIELDS = (
     'continuation_refs', 'business_changes', 'source_binding',
     'source_data_identities', 'business_scope', 'lifecycle_status', 'retired_by',
@@ -283,17 +285,22 @@ class AnalysisSessionState:
         """
         from copy import deepcopy
         from data_agent.agent.publication.facts import load_execution_binding
-        from data_agent.agent.publication.contracts import digest, encode, ContractError
+        from data_agent.agent.publication.contracts import digest, encode, fields, text, ContractError
         from data_agent.agent.operation_contracts import BUSINESS_OPERATIONS, RECORD_OPERATIONS, operation_spec
 
         kept_sources = {m['request_id'] for m in messages
                         if m.get('role') == 'user' and m.get('request_id')}
         originals = {m['request_id']:m for m in original_messages
                      if m.get('role') == 'user' and m.get('request_id')}
+        if len(originals) != sum(m.get('role')=='user' and bool(m.get('request_id')) for m in original_messages):
+            raise ContractError('rewind_request_original', '规范请求身份重复，未回退。')
         rows = {row['id']:row for row in self.answer_requirements}
         kept_ids = {row['id'] for row in self.answer_requirements
                     if row.get('source_message_ref') in kept_sources}
         removed_ids = set(rows) - kept_ids
+        removed_roots = [row for source in originals for row in self.answer_requirements
+                         if row.get('request_root') and row.get('source_message_ref') == source
+                         and row['id'] in removed_ids]
         unproved = set()
         for receipt in reversed(self.tool_receipts):
             if receipt.get('request_requirement_id') not in removed_ids or receipt.get('tool_name') not in BUSINESS_OPERATIONS | RECORD_OPERATIONS.keys():
@@ -301,20 +308,24 @@ class AnalysisSessionState:
             binding = load_execution_binding(self, receipt)
             before = binding.get('operation_binding', {})
             if receipt['tool_name'] in RECORD_OPERATIONS:
+                from types import SimpleNamespace
+                from data_agent.agent.publication.facts import verify_record_request_origin
+                context = SimpleNamespace(session_id=self.session_id, analysis_state=self)
+                verify_record_request_origin(context,receipt,before)
                 projection = before.get('analysis_preimage')
                 field = {'record_data_requirement':'data_requirements',
                     'record_analysis_spec':'analysis_spec','record_evidence_record':'evidence_records'}[receipt['tool_name']]
                 if projection is None:
                     # The exact saved record can exit current supply, but its
                     # old result cannot prove a predecessor. Keep other records.
-                    from types import SimpleNamespace
                     from data_agent.agent.publication.facts import _load_receipt_result_originals
                     from data_agent.agent.operation_effects import _operation_effect
-                    context = SimpleNamespace(session_id=self.session_id, analysis_state=self)
                     _, _, _, raw, dispatch = _load_receipt_result_originals(
                         session_id=self.session_id, receipt_id=receipt['id'], operation=True, context=context)
                     result = json.loads(raw)
-                    _operation_effect(context, receipt, result, dispatch)
+                    from data_agent.tools.result_reference import verify_result_binding, structured_result_digest
+                    proof=verify_result_binding(context,receipt,result,receipt['detail_ref']['path'],structured_result_digest(result))
+                    _operation_effect(context, receipt, result, proof)
                     record_id = result[RECORD_OPERATIONS[receipt['tool_name']][1]]
                     if field == 'analysis_spec':
                         if self.analysis_spec and self.analysis_spec.get('id') == record_id:
@@ -365,8 +376,9 @@ class AnalysisSessionState:
             self.active_business_requirement_id = preimage['active_business_requirement_id']
         self.answer_requirements = [row for row in self.answer_requirements if row['id'] in kept_ids]
         for row in self.answer_requirements:
-            row['continuation_refs'] = [ref for ref in row.get('continuation_refs', ())
-                                        if ref.get('source_message_ref') in kept_sources]
+            if 'continuation_refs' in row:
+                row['continuation_refs'] = [ref for ref in row['continuation_refs']
+                                            if ref.get('source_message_ref') in kept_sources]
             if row['id'] in unproved or row.get('business_requirement_id') in unproved or any(change.get('source_message_ref') not in kept_sources
                                            for change in row.get('business_changes', ())):
                 row.update(lifecycle_status='retired', retired_by={'reason':'rewind_preimage_unavailable'})
@@ -397,7 +409,9 @@ class AnalysisSessionState:
             if json.loads(raw).get('source_message_ref') in kept_sources:
                 hypotheses.append(ref)
         self.hypothesis_sets = hypotheses
-        active = {r['id'] for r in self.answer_requirements if r.get('lifecycle_status') == 'active'}
+        active = {r['id'] for r in self.answer_requirements if r.get('lifecycle_status') == 'active'
+                  and r.get('request_root') and (r.get('uses_data')
+                      or r.get('business_requirement_id') == r['id'])}
         if self.active_business_requirement_id not in active:
             self.active_business_requirement_id = next((r.get('business_requirement_id', r['id'])
                 for message in reversed(messages) for r in self.answer_requirements
@@ -410,6 +424,30 @@ class AnalysisSessionState:
         self.pending_confirmations = [item for item in self.pending_confirmations
             if (record := records.records.get(item.get('confirmation_id', item.get('id')))) is not None
             and record.continuation_context.get('request_id') in kept_sources]
+        reference = removed_roots[0].get('projection_before_ref') if removed_roots else None
+        if reference is not None:
+            fields(reference, {'path','sha256'})
+            text(reference['path'], limit=1024)
+            own = _state_path(self.session_id).parent.resolve()
+            path = (own / reference['path']).resolve()
+            if path.parent != own / 'tool_outputs' or not reference['path'].startswith('tool_outputs/') or path.stat().st_size > 8_000_000:
+                raise ContractError('rewind_request_original', '请求前像不属于本会话原件。')
+            raw = path.read_bytes()
+            if digest(raw.decode('utf-8')) != reference['sha256']:
+                raise ContractError('rewind_request_original', '请求前像原字节摘要不符。')
+            before = json.loads(raw)
+            source = removed_roots[0]['source_message_ref']
+            if (before.get('session_id') != self.session_id or before.get('source_message_ref') != source
+                    or before.get('source_request_sha256') != digest(originals[source]['content'])
+                    or set(before.get('projection', {})) != set(REQUEST_REWIND_FIELDS)):
+                raise ContractError('rewind_request_original', '请求前像与被删除的规范原文不一致。')
+            for key,value in before['projection'].items():
+                setattr(self,key,value)
+        else:
+            # Missing old preimages cannot restore an applied advisory action.
+            # Clear that current projection; archived records remain unchanged.
+            self.goal, self.stage, self.data_state = '', 'discover', 'unknown'
+            self.last_recommended_paths, self.analysis_spec = [], None
         self.active_scope = _normalize_active_scope(None)
         self.requirement_revision += 1
 

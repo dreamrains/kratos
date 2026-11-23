@@ -525,9 +525,12 @@ function chatApp() {
             this.compactDialog.show = false;
         },
 
-        async rewindMessage(roundIndex) {
+        async rewindMessage(roundIndex, isControlResponse = false) {
             if (!this.currentSessionId || this.currentSessionId === '_pending_') return;
-            if (!confirm('回退到这条消息之前？该消息及之后的所有内容将被移除，消息内容将填入输入框供编辑重发。')) return;
+            const question = isControlResponse
+                ? '将回退到这次确认所属的原问题之前，并把原问题填回输入框供编辑重发。'
+                : '回退到这条消息之前？该消息及之后的所有内容将被移除，消息内容将填入输入框供编辑重发。';
+            if (!confirm(question)) return;
             await this._doRewind(roundIndex);
         },
 
@@ -573,7 +576,7 @@ function chatApp() {
                     }
                     this.showToast(`已回滚到 Round ${roundIndex}`);
                 } else {
-                    alert(data.error || '回退失败');
+                    alert(data.message || data.error || '回退失败');
                 }
             } catch (e) {
                 alert('回退失败：' + e.message);
@@ -1105,12 +1108,6 @@ function chatApp() {
             }
         },
 
-        // --- Rewind (toolbar alias) ---
-
-        async rewindToRound(roundIndex) {
-            return this.rewindMessage(roundIndex);
-        },
-
         // --- Chat ---
 
         async sendMessage() {
@@ -1396,8 +1393,9 @@ function chatApp() {
                 }
                 state.turns.push({
                     role: 'user', content: this._confirmationAnswerText(confirmation, userResponse),
-                    roundIndex: this._countUserTurns(state.turns) + 1,
+                    roundIndex: this._countUserTurns(state.turns),
                     isConfirmationResponse: true,
+                    isControlResponse: true,
                 });
                 state.turns.push({
                     role: 'assistant', content: '', toolCalls: [], artifacts: [],
@@ -2569,7 +2567,7 @@ function chatApp() {
         // --- Helpers ---
 
         _countUserTurns(turns) {
-            return turns.filter(t => t.role === 'user').length;
+            return turns.filter(t => t.role === 'user' && !t.isControlResponse).length;
         },
 
         _confirmationAnswerText(confirmation, response) {
@@ -2600,7 +2598,10 @@ function chatApp() {
             for (const msg of messages) {
                 if (msg.role === 'user') {
                     if (currentAssistant) { turns.push(currentAssistant); currentAssistant = null; }
-                    roundIndex++;
+                    const isControlResponse = !!msg.confirmation_request_id ||
+                        (msg.confirmation_display !== null && typeof msg.confirmation_display === 'object' &&
+                            !Array.isArray(msg.confirmation_display));
+                    if (!isControlResponse) roundIndex++;
                     const confirmationAnswer = msg.is_confirmation_response
                         ? (msg.content || '已确认') : this._persistedConfirmationAnswer(msg.content);
                     turns.push({
@@ -2609,6 +2610,7 @@ function chatApp() {
                         roundIndex,
                         requestId: msg.request_id || null,
                         isConfirmationResponse: confirmationAnswer !== null,
+                        isControlResponse,
                     });
                 } else if (msg.role === 'assistant') {
                     if (currentAssistant && msg.reply_id && currentAssistant.replyId

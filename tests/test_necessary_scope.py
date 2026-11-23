@@ -683,7 +683,7 @@ def test_scope_argument_normalization_preserves_the_authors_nonmonetary_question
     from data_agent.agent.request_context import current_request_root
     from pandas.api.types import is_numeric_dtype
 
-    original = ('orders的amount是设备读数，不是销售金额。先提出仅扣代金券成本或也扣渠道成本的口径；'
+    original = ('检查orders的amount单位。amount是设备读数，不是销售金额。先提出仅扣代金券成本或也扣渠道成本的口径；'
                 '用户选择后再说明成本差异，不要求合计设备读数。')
     loop, _, _, _, _ = scope_request(engine, content=original)
     root = current_request_root(loop.context.analysis_state, loop.messages)
@@ -713,6 +713,9 @@ def test_typed_scope_card_keeps_original_question_and_reason_across_reuse(engine
     record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id)
     assert record.question.startswith(signal.question + '\n')
     assert record.decision_impact.startswith(signal.blocking_reason + '\n')
+    assert active.question==record.question and active.blocking_reason==record.decision_impact
+    public = confirmation_runtime.confirmation_record_to_session_payload(record)
+    assert public['question']==record.question and public['blocking_reason']==record.decision_impact
     assert record.resolution_params['necessary_scope']['results'][0]['scope'] == {
         'datasets':['orders'],'quantity':'rows'}
     before = record.to_dict()

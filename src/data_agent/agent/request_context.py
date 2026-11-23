@@ -161,9 +161,29 @@ def ensure_request_root(loop):
                 for u in bound_uploads['uploads'] if u['dataset'] in identities}
         if order := confirmation_order(existing):
             existing['confirmation_order'] = order
-        state.answer_requirements.append(existing)
-        state.requirement_revision += 1
-        state.save()
+        # Advisory state may also change when answering a card, without a tool
+        # receipt. Keep its minimal pre-request original before the first write.
+        from contextlib import nullcontext
+        from data_agent.tools._utils import persist_detail
+        from data_agent.agent.analysis_state import REQUEST_REWIND_FIELDS
+        from data_agent.utils.atomic_files import rollback_atomic_writes, _pending_writes
+        original = {'session_id':loop.session_id,'source_message_ref':message['request_id'],
+            'source_request_sha256':digest(message['content']),
+            'projection':{key:deepcopy(getattr(state,key)) for key in REQUEST_REWIND_FIELDS}}
+        previous_revision = state.requirement_revision
+        try:
+            with (nullcontext() if _pending_writes.get() is not None else rollback_atomic_writes()):
+                path = persist_detail(loop.session_id,'request_before_'+digest(encode(original))[7:],original)
+                existing['projection_before_ref'] = {'path':'tool_outputs/'+path.name,
+                    'sha256':digest(path.read_bytes().decode('utf-8'))}
+                state.answer_requirements.append(existing)
+                state.requirement_revision += 1
+                state.save()
+        except BaseException:
+            if existing in state.answer_requirements:
+                state.answer_requirements.remove(existing)
+            state.requirement_revision = previous_revision
+            raise
         if pending_uploads is not None:
             loop._current_uploads = pending_uploads
     elif (current_request_root(state, history.messages) is not existing

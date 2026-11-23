@@ -225,7 +225,7 @@ def test_normal_canonical_self_consistent_note_cannot_replace_actual_sum(engine,
     content='加载附件将其命名为sales；只报告当前amount真实合计，canonical记录及其自洽算式仍须有实际工具原测量。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum'))
     model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec])
     for total in (1000.,999.):
-        payload=_canonical_evidence();payload.pop('plan_id');payload.pop('step_id')
+        payload=_canonical_evidence()
         payload.update(dataset='sales',dataset_contract_id='unverified_model_declaration',method='describe_dataset',tool_calls=['describe_dataset'],measurements=[_measurement('amount',999.,'unknown')],derived_measurements=[dict(id='model_total',operation='sum',operand_refs=['amount'],result=total,unit='unknown',scale=1,rounding='none',scope_ref='sales_current')])
         model.actions.append(('record_evidence_record',dict(record_json=payload)))
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame(dict(amount=[10.,20.]))],'canonical_normal');records=hydrate_refs(loop.context.analysis_state.evidence_records)
@@ -287,7 +287,7 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
     operations={'difference':'-0.1','product':'0.02','ratio':'0.5','percent_change':'100','percentage_point_change':'10'}
     model=_NativeProductModel(content,'rates','run_python',dict(code=code,inputs=['rates'],outputs=[{'key':key,'kind':'measurement'} for key in operations]),[dict(kind='table',scope=dict(datasets=['rates']))],expected_result_available=False)
     for proposal in range(3):
-        payload=_canonical_evidence();payload.pop('plan_id');payload.pop('step_id')
+        payload=_canonical_evidence()
         measurements=[dict(_measurement('a','0.10','ratio'),limitations=['arithmetic annotation only']),dict(_measurement('b','0.20','ratio'),limitations=['arithmetic annotation only'])]
         derived=[dict(_derived(op,['a','b'],value,'percentage_point' if op=='percentage_point_change' else 'percent' if op=='percent_change' else 'ratio'),id='derived_'+op) for op,value in operations.items()]
         if proposal==0:measurements.append(dict(_measurement('a','0.90','ratio'),limitations=['ambiguous duplicate']))

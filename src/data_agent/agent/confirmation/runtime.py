@@ -862,15 +862,24 @@ def _confirmation_binding_version(binding):
                        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def confirmation_binding_is_current(record, *, context, scope, request_id=None):
+def _confirmation_origin_is_present(record, session_id):
+    from data_agent.agent.request_context import canonical_request_sources
     from data_agent.session.history import load_canonical_history
-    from data_agent.session.public_messages import _expanded_public_history
+    if record.session_id != session_id:
+        return False
     source = record.continuation_context.get('request_id')
-    if source:
-        history = load_canonical_history(context.session_id)
-        messages = _expanded_public_history(history.messages, context.session_id, strict=True)
-        if not any(m.get('role') == 'user' and m.get('request_id') == source for m in messages):
-            return False
+    if not source:
+        return True  # A low-level DTO grants no native continuation or budget.
+    try:
+        canonical_request_sources(load_canonical_history(session_id), [source], session_id)
+    except (ValueError, OSError, KeyError, TypeError):
+        return False
+    return True
+
+
+def confirmation_binding_is_current(record, *, context, scope, request_id=None):
+    if not _confirmation_origin_is_present(record, context.session_id):
+        return False
     if record.source == 'rewrite_answer_choice.v1':
         from data_agent.agent.publication.answer_source import rewrite_choice_is_current
         return rewrite_choice_is_current(context, record)
@@ -1402,9 +1411,12 @@ def load_suspension(
         record = confirmation_service(loop).get(loop.session_id, confirmation_id)
     except KeyError:
         return None
-    if (is_obsolete_confirmation_record(record) or not confirmation_binding_is_current(
-            record, context=loop.context, scope=loop.context.workspace_scope)):
+    if is_obsolete_confirmation_record(record):
         return None
+    if not _confirmation_origin_is_present(record, loop.session_id):
+        return None
+    # Loading a cold DTO grants no source/permission. The existing resolver
+    # refreshes and validates those bindings before restoring/applying it.
     return confirmation_record_to_loop_result(
         record,
         {"messages": loop._serialize_messages()},
@@ -1424,6 +1436,9 @@ def resolve_confirmation(
     confirmation_id = susp.confirmation_id or susp.suspension_id
     service = confirmation_service(loop)
     record = service.get(loop.session_id, confirmation_id)
+    if not _confirmation_origin_is_present(record, loop.session_id):
+        from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+        raise ConfirmationVersionConflict('确认来源已回退或不可核；未恢复旧续接或应用回答。')
     if any(r.get('request_root') for r in loop.context.analysis_state.answer_requirements):
         from data_agent.agent.request_requirements import confirmation_ids_for_request
         from data_agent.agent.confirmation.service import ConfirmationVersionConflict

@@ -423,6 +423,9 @@ def test_rewind_uses_canonical_snapshot_and_advances_identity(tmp_path, monkeypa
     ]
     history.save_session(messages, "rewind", extra_meta={"publication_schema": publication_schema})
     before = history.load_canonical_history("rewind")
+    own = history._session_dir('rewind')
+    raw_originals = {name:(own/name).read_bytes() for name in
+                     ('conversation.json','conversation.jsonl','meta.json') if (own/name).exists()}
     loop = _loop([{"role": "user", "content": "stale cache"}], MagicMock())
 
     response = _sessions_app(loop).test_client().post(
@@ -438,6 +441,14 @@ def test_rewind_uses_canonical_snapshot_and_advances_identity(tmp_path, monkeypa
     assert loop.messages == written.messages
     assert loop._last_jsonl_idx == 2
     loop.invalidate_prompt_cache.assert_called_once()
+    import hashlib
+    manifests = [json.loads(path.read_bytes()) for path in (own/'rewind_snapshots').glob('*.json')]
+    manifest, = [data for data in manifests if isinstance(data,dict) and 'history_originals' in data]
+    assert set(manifest['history_originals'])==set(raw_originals)
+    for name,raw in raw_originals.items():
+        reference = manifest['history_originals'][name]
+        assert (own/reference['path']).read_bytes()==raw
+        assert reference['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
 
 
 def test_long_complete_analysis_then_short_followup_is_actually_compacted(tmp_path, monkeypatch):
@@ -635,3 +646,28 @@ def test_rewind_never_truncates_an_active_or_unknown_run(tmp_path, monkeypatch, 
     assert response.status_code == 409 and response.json['error'] == 'session_busy'
     assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()} == originals
     assert history.load_canonical_history('busy_rewind').messages == messages
+
+
+def test_rewind_groups_host_confirmation_controls_with_their_original_question(tmp_path, monkeypatch):
+    _use_session_root(monkeypatch,tmp_path)
+    messages = [
+        {'role':'user','request_id':'original_a','content':'原问题A'},
+        {'role':'assistant','content':'请选择口径'},
+        {'role':'user','confirmation_request_id':'original_a',
+         'confirmation_display':{'question':'范围','answer':'全表'},
+         'content':'<confirmation_response confirmation_id="scope">\nUser answered: all\n</confirmation_response>'},
+        {'role':'assistant','content':'保留A原答'},
+        {'role':'user','request_id':'original_b','content':'独立问题B'},
+        {'role':'assistant','content':'B原答'},
+    ]
+    history.save_session(messages,'control_rounds')
+    http = _sessions_app(None).test_client()
+    information = http.get('/api/sessions/control_rounds/rewind-info').json
+    assert len(information['rounds'])==2
+    assert [r['user_text'] for r in information['rounds']]==['原问题A','独立问题B']
+    response = http.post('/api/sessions/control_rounds/rewind',json={'round':2})
+    assert response.status_code==200 and response.json['user_message']=='独立问题B'
+    assert history.load_canonical_history('control_rounds').messages==messages[:4]
+    response = http.post('/api/sessions/control_rounds/rewind',json={'round':1})
+    assert response.status_code==200 and response.json['user_message']=='原问题A'
+    assert not history.load_canonical_history('control_rounds').messages

@@ -56,15 +56,16 @@ def affirmative_operation(prefix: str, operation: str) -> bool:
 
 
 
-def operation_segments(clause: str, *, literal_operand: str):
+def operation_segments(clause: str, *, literal_operand: str, clause_boundaries: bool = False):
     """Locate later operations without cutting known or quoted identities.
 
     Offsets keep the complete preceding negation/contrast available to the
     existing operation predicate. They do not rewrite a request or its duties.
     """
     quoted=r'`[^`\r\n]*`|“[^”\r\n]*”|「[^」\r\n]*」|"[^"\r\n]*"'
+    boundary = r'[，,。；;！？!?\r\n]+' if clause_boundaries else r'(?:但是|但|然而|不过|并且|并|而且|而|but|however)'
     pattern=re.compile(r'(?P<quoted>'+quoted+r')|(?P<literal>'+literal_operand+r')|(?P<next>'
-        r'(?:但是|但|然而|不过|并且|并|而且|而|but|however))',re.IGNORECASE)
+        +boundary+r')',re.IGNORECASE)
     offsets=[0,*[m.start() for m in pattern.finditer(clause)
                   if m.lastgroup=='next' and m.start()>0],len(clause)]
     return list(zip(offsets,offsets[1:]))

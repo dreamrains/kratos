@@ -212,6 +212,35 @@ async function persistedConfirmationProtocolIsReconstructedAsFriendlyAnswer() {
   assert.strictEqual(turns[1].content.includes('<confirmation_response'), false);
 }
 
+async function boundConfirmationResponseKeepsItsOriginalRewindRound() {
+  const app=makeApp(), rewinds=[], questions=[];
+  app.currentSessionId='session-a';
+  const turns=app._reconstructTurns([
+    {role:'user',request_id:'original-a',content:'原问题A'},
+    {role:'assistant',content:'请选择口径'},
+    {role:'user',confirmation_request_id:'original-a',is_confirmation_response:true,
+      confirmation_display:{question:'口径',answer:'全表'},content:'口径\n全表'},
+    {role:'assistant',content:'原结果A'},
+    {role:'user',request_id:'original-b',content:'独立问题B'},
+  ]);
+  const users=turns.filter(turn=>turn.role==='user');
+  assert.deepStrictEqual(Array.from(users,turn=>turn.roundIndex),[1,1,2]);
+  assert.strictEqual(users[1].isControlResponse,true);
+  assert.strictEqual(users[1].isConfirmationResponse,true);
+  assert.strictEqual(app._countUserTurns(turns),2);
+  context.confirm=message=>{questions.push(message);return true;};
+  app._doRewind=async round=>{rewinds.push(round);};
+  await app.rewindMessage(users[1].roundIndex,users[1].isControlResponse);
+  assert.deepStrictEqual(rewinds,[1]);
+  assert.ok(questions[0].includes('所属的原问题'));
+  // Legacy display syntax alone does not establish a control-message owner.
+  const legacy=app._reconstructTurns([
+    {role:'user',content:'原问题'},
+    {role:'user',content:'<confirmation_response confirmation_id="old">\nUser answered: all\n</confirmation_response>'},
+  ]);
+  assert.strictEqual(app._countUserTurns(legacy),2);
+}
+
 async function chunkedSSEPreservesEventStateAndFlushesEOF() {
   const app = makeApp();
   app.loadTrustView = async () => {};
@@ -1074,6 +1103,7 @@ const scenarios = {
   historical_confirmation: originalCardRemainsOnItsOwnRequestAfterIndependentAnswer,
   stale_trust: staleTrustResponseCannotOverwriteNewerProjection,
   reconstruct_confirmation: persistedConfirmationProtocolIsReconstructedAsFriendlyAnswer,
+  rewind_confirmation_round: boundConfirmationResponseKeepsItsOriginalRewindRound,
 };
 
 (async () => {
@@ -1113,6 +1143,7 @@ const scenarios = {
         "session_switch",
         "stale_trust",
         "reconstruct_confirmation",
+        "rewind_confirmation_round",
         "execution_notice",
         "reply_export_names",
         "r07_identity",

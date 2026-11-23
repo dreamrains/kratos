@@ -27,8 +27,6 @@ def _canonical_evidence(
     evidence_id: str | None = None,
 ) -> dict:
     record = {
-        "plan_id": "plan_abc",
-        "step_id": "step_banner",
         "claim_key": claim_key or evidence_requirement,
         "claim": f"Banner {evidence_requirement} is supported by current data.",
         "dataset": "banner",

@@ -430,7 +430,62 @@ def test_feature_all_existing_modes_produce_exact_columns_and_preserve_parent_so
     assert persisted_receipt_identity_matches(loop.session_id, 'orders', identity)
     assert persisted_receipt_identity_matches(loop.session_id, 'features', child)
     assert result["parameters"]==json.loads(params or '{}')
+    from tests.support.publication_inputs import verified_dispatch_original
+    from data_agent.session.workspace import Workspace
+    receipt = next(r for r in reversed(loop.context.analysis_state.tool_receipts) if r['tool_name']=='derive_features')
+    binding, _ = verified_dispatch_original(loop, receipt)
+    assert binding['method_parameters']['feature_type']==kind
+    assert binding['method_parameters']['params']==params
+    assert binding['operation_binding']['source_data_identities']=={'orders':identity}
+    assert receipt['data_identities']['features']==child
+    from data_agent.agent.publication.facts import resolve_source_operation
+    effect=resolve_source_operation(session_id=loop.session_id,receipt_id=receipt['id'])
+    assert effect['object']=={'kind':'dataset','name':'features','identity':child}
+    restored = Workspace()
+    assert restored.restore_persisted_snapshot(loop.session_id,'features')
+    pd.testing.assert_frame_equal(restored.get('features'),output)
     if kind in {"lag_features","rolling_features"}:assert result["row_order"]=="existing_dataset_order" and "排序" in " ".join(result["limitations"])
+
+
+@pytest.mark.parametrize('phase',['snapshot_write','metadata_write','cold_readback'])
+def test_feature_durability_failure_reaches_the_write_and_preserves_parent_namespace(engine,monkeypatch,phase):
+    from copy import deepcopy
+    import data_agent.session.workspace as module
+    from data_agent.session.workspace import Workspace
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,cfg=engine
+    frame=pd.DataFrame({'x':[1.,2.,3.]})
+    persist_original_data(loop,'orders',frame)
+    native_operation_request(loop,'从orders的x按原行序派生两行窗口均值，保存为features。',['derive_features'])
+    namespace=deepcopy(loop.context.workspace._publication_source_identities())
+    original_files={path:path.read_bytes() for path in (cfg.sessions_resolved/loop.session_id/'data').iterdir() if path.is_file()}
+    meta=cfg.sessions_resolved/loop.session_id/'workspace_meta.json';meta_raw=meta.read_bytes()
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    hit=[]
+    method={'snapshot_write':'persist_dataset','metadata_write':'save_meta','cold_readback':'_read_persisted_snapshot'}[phase]
+    owner=module if phase=='cold_readback' else Workspace
+    original=getattr(owner,method)
+    def fail_after_write(*args,**kwargs):
+        value=original(*args,**kwargs)
+        if (phase=='snapshot_write' and args[2]=='features') or phase=='metadata_write':
+            assert args[0].get_data_identity('features')
+            hit.append(phase)
+            raise OSError('feature durability fault after actual write')
+        if phase=='cold_readback' and args[1]=='features':
+            assert value is not None
+            hit.append(phase)
+            return None
+        return value
+    monkeypatch.setattr(owner,method,fail_after_write)
+    with pytest.raises((OSError,ValueError),match='feature durability fault|派生对象的实际快照'):
+        native_tool_receipt(loop,'direct','derive_features',{'name':'orders','feature_type':'rolling_features',
+            'columns':'x','params':'{"window":2}','save_as':'features'})
+    assert hit==[phase]
+    assert loop.context.workspace._publication_source_identities()==namespace
+    assert loop.context.analysis_state.tool_receipts==receipts
+    assert meta.read_bytes()==meta_raw
+    assert {path:path.read_bytes() for path in meta.parent.joinpath('data').iterdir() if path.is_file()}==original_files
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),frame)
 
 
 @pytest.mark.parametrize("tool",["classification","regression_analysis"])

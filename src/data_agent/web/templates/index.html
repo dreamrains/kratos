@@ -206,9 +206,9 @@
                             <!-- User message with rewind -->
                             <div x-show="turn.role === 'user'" class="flex justify-end mb-2 group/msg">
                                 <div class="flex items-end gap-1.5 max-w-[85%]">
-                                    <button @click="rewindMessage(turn.roundIndex)"
+                                    <button @click="rewindMessage(turn.roundIndex, turn.isControlResponse)"
                                             class="action-btn opacity-0 group-hover/msg:opacity-100 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 shrink-0 pb-0.5"
-                                            x-show="currentSessionId && !isLoading" title="编辑并重新发送">
+                                            x-show="currentSessionId && !isLoading" :title="turn.isControlResponse ? '回退所属问题并重新发送' : '编辑并重新发送'">
                                         <span class="kratos-icon kratos-icon-rewind kratos-icon-sm" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-rewind.svg') }}')" aria-hidden="true"></span>
                                     </button>
                                     <div class="user-bubble text-white px-4 py-2.5 rounded-2xl rounded-br-md text-sm leading-relaxed whitespace-pre-wrap" x-text="turn.content"></div>

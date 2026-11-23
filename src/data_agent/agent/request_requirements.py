@@ -2193,28 +2193,32 @@ def _source_operation_forbidden(original, operand, *, input_only, set_operand=No
     """Fold literal source limits and their explicit revisions in original order."""
     from data_agent.agent.request_language import affirmative_operation, operation_segments
 
-    action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析)'
+    action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析|交付|报告|展示|尝试)'
     operation = r'(?P<actions>' + action + r'(?:\s*(?:或|和|及|与)\s*' + action + r')*)\s*'
     pattern = re.compile(operation + operand, re.IGNORECASE)
     set_pattern = re.compile(r'(?P<prefix>.*?)' + operation + set_operand, re.IGNORECASE) if set_operand else None
-    applicable = r'读取|读|使用|用|' + (r'加载|载入|导入' if input_only else r'计算|统计|分析')
+    applicable = r'读取|读|使用|用|' + (r'加载|载入|导入' if input_only else r'计算|统计|分析|交付|报告|展示|尝试')
     bare = re.compile(r'(?:不要|不得|禁止|别|不)\s*' + operand, re.IGNORECASE)
     set_bare = re.compile(_REQUEST + r'(?:不要|不得|禁止|别|不)\s*' + set_operand, re.IGNORECASE) if set_operand else None
-    standby = re.compile(operand + r'\s*(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用)', re.IGNORECASE)
+    standby = re.compile(operand + r'\s*(?P<role>(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用))', re.IGNORECASE)
     only_verbs = applicable if input_only else applicable + r'|报告'
     only_other = [re.compile(_REQUEST + r'(?:仅|只)(?:' + only_verbs + r'|采用)?\s*' + other,
                             re.IGNORECASE) for other in other_operands]
     groups = {'读取':'read','读':'read','使用':'use','用':'use',
-              '加载':'load','载入':'load','导入':'load','计算':'calculate','统计':'calculate','分析':'analyze'}
+              '加载':'load','载入':'load','导入':'load','计算':'calculate','统计':'calculate','分析':'analyze',
+              '交付':'deliver','报告':'report','展示':'display','尝试':'attempt'}
     blocked = set()
     reference_only = exclusive_other = False
-    for part in _DIRECTIVE_CLAUSES.finditer(original):
-        clause = part[0].strip()
+    # Literal identities may contain punctuation or negative-looking words.
+    # Both source and other-source operands remain opaque to polarity.
+    protected = r'(?:' + '|'.join([operand, *other_operands,
+        _ATTACHMENT_PREFIX + r'\s*的\s*' + _FILE_TOKEN]) + r')'
+    for first, last in operation_segments(original, literal_operand=protected, clause_boundaries=True):
+        clause = original[first:last].strip(' ，,。；;！？!?\r\n')
         correction = bool(re.match(r'更正\s*[:：]', clause))
         # Preserve literal/quoted identities while scoping a negation to its
         # own coordinated operation. A correction cannot clear another source
         # or another explicitly prohibited operation.
-        protected = r'(?:' + operand + r'|' + _ATTACHMENT_PREFIX + r'\s*的\s*' + _FILE_TOKEN + r')'
         for start, end in operation_segments(clause, literal_operand=protected):
             current = clause[start:end]
             events = [(m.start(), 'bare', m) for m in bare.finditer(current)]
@@ -2230,10 +2234,11 @@ def _source_operation_forbidden(original, operand, *, input_only, set_operand=No
                     events.append((match.start(), 'only_other', match))
             for _, kind, match in sorted(events, key=lambda event: event[0]):
                 prefix = match['prefix'] if kind == 'set' else current[:match.start()]
+                prefix = re.sub(protected, ' ', prefix, flags=re.IGNORECASE)
                 if kind == 'bare':
                     blocked.update(groups.values())
                 elif kind in {'standby', 'only_other'}:
-                    positive = affirmative_operation(prefix, match[0])
+                    positive = kind == 'only_other' or affirmative_operation(prefix, match['role'])
                     if kind == 'standby':
                         if positive or correction:
                             reference_only = positive
@@ -2282,7 +2287,8 @@ def _analysis_source_excluded(original, name, intake, aliases, *, identity=None,
         generic=(r'(?:(?:'+_ATTACHMENT+r')|(?:(?:本轮|本次|当前)\s*)?(?:上传)?(?:文件|附件)|上传(?:的)?数据)'
                  +_UNNAMED_ATTACHMENT_END)
         operand=r'(?:'+operand+'|'+generic+')'
-    others = [_source_operand(other) for other in {*intake, *[alias for _, alias, _ in aliases]}
+    others = [_attachment_operand(_source_operand(other)) for other in
+              {*intake, *[upload['filename'] for upload in intake.values()], *[alias for _, alias, _ in aliases]}
               if other not in linked]
     return _source_operation_forbidden(original, operand, input_only=input_only,
         set_operand=_upload_set_operand(intake) if sources else None, other_operands=others)
@@ -2339,10 +2345,6 @@ def original_analysis_clauses(root, name, *, request_text=None):
     declared_set = _declared_upload_set(original, intake)
     if (declared_set is False or not declared_set
             and not _owned_request_context._upload_reference_lines(intake) <= set(root['original_text'].splitlines())):
-        return []
-    group_denial = re.compile(_REQUEST + r'(?:不要|不得|禁止|别|不)\s*'
-        r'(?:读取|读|使用|用|计算|统计|分析|交付|报告|展示|尝试)\s*(?:' + current_set + '|' + collective + ')')
-    if any(group_denial.match(part[0].strip()) for part in _DIRECTIVE_CLAUSES.finditer(original)):
         return []
     if any(re.search(_source_operand(upload['filename']), clause, re.IGNORECASE) for clause in clauses):
         return []  # A separate file mention must be resolved by its own clause.

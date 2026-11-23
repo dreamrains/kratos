@@ -129,18 +129,17 @@ class EvidenceStore:
         return self._record_from_row(row_to_dict(row))
 
     def _record_from_row(self, row: dict[str, Any]) -> EvidenceRecord:
-        content = self._content_for_ref(row['content_ref'], expected_session_id=row['session_id'])
         return EvidenceRecord(
             id=row["id"],
             session_id=row["session_id"],
             project_id=row["project_id"],
             kind=EvidenceKind(row["kind"]),
             content_ref=row["content_ref"],
-            summary=content[:300],
+            summary=row["summary"],
             embedding_ref=row["embedding_ref"],
             created_at=row["created_at"],
             tags=self._json_list(row["tags"]),
-            content=content,
+            content=self._content_for_ref(row["content_ref"], expected_session_id=row["session_id"]),
         )
 
     def _content_for_ref(self, content_ref: str, expected_session_id: str = "") -> str:

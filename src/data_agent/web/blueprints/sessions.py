@@ -117,7 +117,8 @@ def _get_rounds(messages: list[dict]) -> list[dict]:
     rounds = []
     current = []
     for msg in messages:
-        if msg.get("role") == "user" and current:
+        control = bool(msg.get('confirmation_request_id') or isinstance(msg.get('confirmation_display'),dict))
+        if msg.get("role") == "user" and not control and current:
             rounds.append(current)
             current = [msg]
         else:
@@ -143,7 +144,7 @@ def rewind_info(session_id: str):
         assistant_summary = ""
         for msg in rnd:
             role = msg.get("role", "")
-            if role == "user":
+            if role == "user" and not (msg.get("confirmation_request_id") or isinstance(msg.get("confirmation_display"),dict)):
                 content = msg.get("content", "")
                 user_text = content[:100] if isinstance(content, str) else "(non-text)"
             elif role == "assistant" and not assistant_summary:
@@ -210,7 +211,7 @@ def _rewind_idle_session(session_id, round_num, loop, *, runs=None):
     from datetime import datetime
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.public_messages import _expanded_public_history
-    from data_agent.utils.atomic_files import rollback_atomic_writes, write_text_atomic
+    from data_agent.utils.atomic_files import rollback_atomic_writes, write_text_atomic, write_bytes_atomic
 
     snapshot = load_canonical_history(session_id)
     if not snapshot.message_count:
@@ -230,6 +231,14 @@ def _rewind_idle_session(session_id, round_num, loop, *, runs=None):
     ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     path = _session_dir(session_id) / 'rewind_snapshots' / f'rewind_{ts}.json'
     path.parent.mkdir(parents=True, exist_ok=True)
+    import hashlib
+    history_originals = {}
+    for name in ('conversation.json','conversation.jsonl','meta.json'):
+        original_path = _session_dir(session_id) / name
+        if original_path.exists():
+            raw = original_path.read_bytes()
+            archived = path.parent / (path.stem + '-' + name)
+            history_originals[name] = (archived, raw, 'sha256:'+hashlib.sha256(raw).hexdigest())
     loop_before = dict(vars(loop)) if loop is not None else None
     context_before = ({key:getattr(loop.context,key) for key in
         ('analysis_state','turn_state','publication_read','turn_receipt_ids','turn_requirement_ids','requirement_revision')}
@@ -237,7 +246,13 @@ def _rewind_idle_session(session_id, round_num, loop, *, runs=None):
     scope_before = getattr(loop.context, 'workspace_scope', None) if loop is not None else None
     try:
         with rollback_atomic_writes():
+            for archived,raw,sha in history_originals.values():
+                write_bytes_atomic(archived,raw)
+                if archived.read_bytes()!=raw:
+                    raise OSError('Original canonical history could not be archived exactly')
             write_text_atomic(path, json.dumps({'messages':snapshot.messages, 'analysis_state':previous,
+                'history_originals':{name:{'path':'rewind_snapshots/'+value[0].name,'sha256':value[2]}
+                    for name,value in history_originals.items()},
                 'history_revision':snapshot.revision, 'history_sha256':snapshot.sha256,
                 'run_state':previous_run, 'rewound_at':ts}, ensure_ascii=False, indent=2))
             save_session(truncated, session_id, merge_protect=False,
@@ -265,6 +280,8 @@ def _rewind_idle_session(session_id, round_num, loop, *, runs=None):
                     loop._current_uploads = {}
                     loop._publication_request_source = {}
                     loop._publication_request_view = {}
+                    loop._publication_terminal_products = {}
+                    loop._publication_terminal_requirements = []
                     from data_agent.agent.compact import CompactState
                     loop._compact_state = CompactState()
                 loop._last_jsonl_idx = len(written.messages)

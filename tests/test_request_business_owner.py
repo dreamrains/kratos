@@ -1914,6 +1914,8 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
     ('不要读取两表。更正：读取A。不要读取A。', set()),
     ('不要统计两表。更正：读取A。', set()),
     ('不要统计两表。更正：统计A。', {'A'}),
+    ('不要报告两表。更正：报告A。', {'A'}),
+    ('不要报告两表。更正：读取A。', set()),
 ])
 def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_order(limit, expected):
     from data_agent.agent.request_requirements import original_analysis_clauses, upload_input_requested
@@ -1924,6 +1926,22 @@ def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_or
     if '不要统计两表' in limit:
         assert all(upload_input_requested(root,name,'load_data',name) for name in ['A','B'])
     assert root['original_text'] == original
+
+
+@pytest.mark.parametrize('limit,excluded', [
+    ('“不要读取,而.csv”仅备用。', True),
+    ('不要把“不要读取,而.csv”只作为参考。', False),
+    ('“不要读取,而.csv”仅备用。更正：读取“不要读取,而.csv”。', False),
+    ('不要读取“不要读取,而.csv”。更正：读取“不要读取,而.csv”。', False),
+    ('不要读取“不要读取,而.csv”。读取“不要读取,而.csv”。', True),
+    ('仅读取附件“b,而.csv”。', True),
+    ('不要仅读取附件“b,而.csv”。', False),
+])
+def test_source_restrictions_keep_literal_filename_words_and_delimiters_opaque(limit, excluded):
+    from data_agent.agent.request_requirements import _analysis_source_excluded
+    uploads={'A':{'filename':'不要读取,而.csv'},'B':{'filename':'b,而.csv'}}
+    assert _analysis_source_excluded(limit,'A',uploads,[]) is excluded
+    assert _analysis_source_excluded(limit,'不要读取,而.csv',uploads,[]) is excluded
 
 
 def test_rewind_removed_continuation_does_not_block_new_original(engine):
@@ -1979,3 +1997,117 @@ def test_rewind_removed_continuation_does_not_block_new_original(engine):
     assert answer['source_snapshot']['requirements'][0]['source_request'] == new_original
     assert any(claim['value'] == 180 for claim in answer['source_snapshot']['claims'])
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
+
+
+@pytest.mark.parametrize('change', ['withdraw','replace','independent_business','first_round'])
+def test_rewind_restores_only_the_affected_business_or_explicitly_clears_first_round(engine, change):
+    import json
+    import hashlib
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data, read_original_frame
+    from tests.test_necessary_scope import scope_request
+    from tests.test_canonical_history_compaction import _sessions_app
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.history import load_canonical_history
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.publication.products import collect_products
+
+    loop, _ = engine
+    persist_original_data(loop,'backup',pd.DataFrame({'amount':[99.,101.]}))
+    loop, cfg, _, _, _ = scope_request(engine,content='分析orders，计算原表真实记录数。')
+    owner = deepcopy(current_request_root(loop.context.analysis_state,loop.messages))
+    kept_rows = deepcopy(loop.context.analysis_state.answer_requirements)
+    source_frame = read_original_frame(loop,'orders').copy()
+    metadata_path = cfg.sessions_resolved / loop.session_id / 'workspace_meta.json'
+    metadata_bytes = metadata_path.read_bytes()
+    if change == 'first_round':
+        target = 1
+    else:
+        if change == 'withdraw':
+            original = '撤回原orders分析。'
+            tool, arguments = 'withdraw_current_analysis', {'scope':None}
+        elif change == 'replace':
+            original = '原orders分析改用backup来源，保留原历史。'
+            tool, arguments = 'replace_current_analysis_source', {'data':'orders','replacement':'backup'}
+        else:
+            original = '独立分析backup的真实记录数。'
+            tool, arguments = 'start_analysis', {'datasets':['backup']}
+        root = native_operation_request(loop,original,[tool])
+        if change in {'withdraw','replace'}:
+            datasets = ['orders','backup'] if change=='replace' else ['orders']
+            authorize_existing_request(loop,permitted=(tool,),proposed=[ToolCall('business_change',tool,arguments)],
+                business_scope={'decision':'allow','businesses':[owner['id']],'datasets':datasets,
+                    'operations':['business_change'],'parameter_limits':[],
+                    'allow_derived_datasets':False,'files':[],
+                    'method_limits':[{'operation':'business_change','methods':[tool]}]})
+        rid, result = native_tool_receipt(loop,'registry',tool,arguments)
+        assert rid and result['status'] in {'withdrawn','source_replaced','started'},result
+        users = [m for m in load_canonical_history(loop.session_id).messages if m.get('role')=='user']
+        target = next(i+1 for i,m in enumerate(users) if m.get('request_id')==root['source_message_ref'])
+    # Use the actual owning state path; the immutable archive must retain bytes.
+    from data_agent.agent.analysis_state import _state_path
+    state_path = _state_path(loop.session_id)
+    before_bytes = state_path.read_bytes()
+    response = _sessions_app(loop).test_client().post(
+        f'/api/sessions/{loop.session_id}/rewind',json={'round':target})
+    assert response.status_code==200,response.json
+    cold = load_analysis_state(loop.session_id)
+    if change == 'first_round':
+        assert not cold.answer_requirements and not cold.tool_receipts and not cold.accepted_answers
+        assert not cold.active_business_requirement_id and not loop.messages
+    else:
+        assert cold.answer_requirements==kept_rows
+        assert next(r for r in cold.answer_requirements if r['id']==owner['id'])==owner
+        assert cold.active_business_requirement_id==owner['id']
+        # Kept original operations still validate their unrelated-owner hashes.
+        assert collect_products(cold,loop.session_id)[4]
+    archived = state_path.parent / 'archives' / ('analysis-state-'+hashlib.sha256(before_bytes).hexdigest()+'.json')
+    assert archived.read_bytes()==before_bytes
+    assert metadata_path.read_bytes()==metadata_bytes
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),source_frame)
+
+
+@pytest.mark.parametrize('tool,field',[('record_data_requirement','data_requirements'),
+    ('record_analysis_spec','analysis_spec'),('record_evidence_record','evidence_records')])
+@pytest.mark.parametrize('has_preimage',[True,False])
+def test_rewind_research_records_retains_prior_values_and_exact_saved_originals(engine,monkeypatch,tool,field,has_preimage):
+    from data_agent.agent import operation_effects
+    from data_agent.agent.analysis_state import load_analysis_state
+    from tests.support.publication_records import _planning_payload,_planning_args,_evidence_record_payload
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.test_canonical_history_compaction import _sessions_app
+    loop,cfg=engine
+    def args(identity):
+        if tool=='record_evidence_record':
+            payload=_evidence_record_payload('upsert');payload['id']=identity
+            return {'record_json':payload}
+        return _planning_args(tool,_planning_payload(tool,identity))
+    native_operation_request(loop,'保存保留轮次的研究记录，不把备注当作已核事实。',[tool])
+    kept_id,kept=native_tool_receipt(loop,'registry',tool,args('kept_record'))
+    assert kept_id and 'error' not in kept,kept
+    before=deepcopy(getattr(loop.context.analysis_state,field))
+    root=native_operation_request(loop,'保存本轮新增研究记录，不代替原计算证据。',[tool])
+    if not has_preimage:
+        # An old dispatch original lacks a predecessor. Construct it before
+        # sealing; never rewrite a persisted original or waive its digest.
+        original=operation_effects.capture_execution_binding
+        def old_original(*a,**kw):
+            binding=original(*a,**kw)
+            binding['operation_binding'].pop('analysis_preimage',None)
+            return binding
+        monkeypatch.setattr(operation_effects,'capture_execution_binding',old_original)
+    removed_id,removed=native_tool_receipt(loop,'registry',tool,args('removed_record'))
+    assert removed_id and 'error' not in removed,removed
+    paths={cfg.sessions_resolved/loop.session_id/value['saved'].split('sessions/'+loop.session_id+'/',1)[1]:None
+           for value in (kept,removed)}
+    raw={path:path.read_bytes() for path in paths}
+    response=_sessions_app(loop).test_client().post(f'/api/sessions/{loop.session_id}/rewind',json={'round':2})
+    assert response.status_code==200,response.json
+    cold=load_analysis_state(loop.session_id)
+    assert getattr(cold,field)==before
+    assert all(r['id']!=root['id'] for r in cold.answer_requirements)
+    assert {r['id'] for r in cold.tool_receipts}=={kept_id}
+    assert all(path.read_bytes()==content for path,content in raw.items())
