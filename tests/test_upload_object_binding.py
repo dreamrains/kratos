@@ -17,7 +17,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import _NativeProductModel, kernel_request_frame, native_tool_receipt
 
 
-def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, build_card=True, filename=None):
+def binding_case(engine, tmp_path, upload_count=1, permitted=("ask_user_question", "reload_data", "replace_current_analysis_source"), user=None, build_card=True, filename=None):
     """Real old objects/answers and HTTP-uploaded tickets; no supplied success proof."""
     from data_agent.web.app import create_app
     from data_agent.session.uploads import (bind_uploads_to_session, build_upload_object_binding_candidate,
@@ -133,9 +133,8 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
         tickets[0].path.write_bytes(tickets[0].path.read_bytes() + b'\n')
         assert not validate_upload_object_binding_candidate(loop.context, card)
     elif fault == 'target_version':
-        loop.context.workspace.add('other', pd.DataFrame({'amount': [999]}))
-        loop.context.workspace.persist_dataset(loop.session_id, 'other')
-        loop.context.workspace.save_meta(loop.session_id)
+        from tests.support.source_units import external_source_write
+        external_source_write(loop, 'other', pd.DataFrame({'amount': [999]}))
         assert not validate_upload_object_binding_candidate(loop.context, card)
     else:
         from data_agent.agent.confirmation.models import ConfirmationAnswerError
@@ -169,7 +168,7 @@ def test_object_card_rejects_real_changed_originals_and_nonoption_answers(engine
 def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(engine, tmp_path, monkeypatch):
     from data_agent.session.uploads import validate_upload_object_binding_candidate
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2, filename='same-replacement.csv')
+    loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2, filename='same-replacement.csv', permitted=None)
     assert len(tickets) == 2 and tickets[0].filename == tickets[1].filename == 'same-replacement.csv'
     assert tickets[0].upload_id != tickets[1].upload_id and tickets[0].sha256 != tickets[1].sha256
     offered = json.loads(frame.view_json)['current_uploads']['uploads']
@@ -247,7 +246,7 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     from data_agent.session.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
     from data_agent.agent.publication.contracts import ContractError, digest
     from data_agent.agent.publication.turns import bind_turn_owner
-    permitted = ('tool_search', 'ask_user_question', 'replace_current_analysis_source') if boundary == 'denied_action' else None
+    permitted = ('tool_search', 'ask_user_question', 'replace_current_analysis_source') if boundary == 'denied_action' else ('ask_user_question', 'reload_data', 'replace_current_analysis_source')
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, permitted=permitted)
     if boundary == 'pending':
         confirmation_runtime.confirmation_service(loop).request(candidate)
@@ -345,7 +344,7 @@ def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence
 @pytest.mark.parametrize('ticket_changed', [False, True], ids=['valid', 'changed-ticket'])
 def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine, tmp_path, ticket_changed):
     from contextvars import Context
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_inputs import load_original_input
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from tests.test_n2_multiturn_context import B, ReturnAuthor, fixed_client
@@ -355,7 +354,8 @@ def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine,
     for name, amount in [('old_left', 10), ('old_right', 20)]:
         path = tmp_path / f'{name}.csv'
         path.write_text(f'amount\n{amount}\n', encoding='utf-8')
-        assert json.loads(load_data(str(path), name))['status'] == 'loaded'
+        receipt, loaded = load_original_input(loop, path, name)
+        assert receipt and loaded['status'] == 'loaded', loaded
     model = _UploadObjectsOnlyModel('', None, None, None, [], [],
         terminal_content=[{'purpose': 'limitation', 'text': '已记录原对象选择。'}],
         authorization_permissions=('tool_search', 'ask_user_question', 'reload_data'))
@@ -416,7 +416,7 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
     # unresolved. Loading alone must never decide that separate relation.
     user = ('请将本轮附件载入 m06_promo_v2，并将 m06_promo 业务改用这个新对象。' if explicit else
             '请将本轮附件加载为 fresh_alias；新附件对应的旧对象尚未明确，请先选择分别替换哪个旧对象，再继续原请求。')
-    loop, _, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False)
+    loop, _, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False, permitted=None)
     before = deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
     owner_id = loop.context.analysis_state.active_business_requirement_id
     replacement = (json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset'] if preloaded
@@ -454,7 +454,7 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
     filename = 'm06_promo-v2.csv'
     user = ('请将 ' + filename + ' 作为同一业务对象新版载入并更新其业务来源。'
             '请先将本轮附件加载为 fresh_alias，旧对象尚未选择。')
-    loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, filename=filename, user=user, build_card=False)
+    loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, filename=filename, user=user, build_card=False, permitted=None)
     authorize_existing_request(loop,
         permitted=('tool_search', 'ask_user_question', 'load_data', 'reload_data', 'replace_current_analysis_source'),
         proposed=[ToolCall('new_input', 'load_data', {'source': 'upload:' + tickets[0].upload_id, 'name': 'fresh_alias'}),
@@ -504,7 +504,7 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
 def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(engine,tmp_path,original):
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
-    loop,cfg,_,_,tickets=binding_case(engine,tmp_path,user=original,build_card=False)
+    loop,cfg,_,_,tickets=binding_case(engine,tmp_path,user=original,build_card=False, permitted=None)
     state=loop.context.analysis_state
     owner_id=state.active_business_requirement_id
     owner=deepcopy(next(r for r in state.answer_requirements if r['id']==owner_id))
@@ -1031,7 +1031,9 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
             assert all(path.read_bytes() == raw for path, raw in originals.items())
             fourth = _single_business_upload(cold, 400, 'version-four.csv')
             originals[fourth.path] = fourth.path.read_bytes()
-            assert json.loads(fourth.record_path.read_text(encoding='utf-8'))['status'] == 'loaded'
+            assert json.loads(fourth.record_path.read_bytes())['status'] == 'claimed'
+            assert not any(r.get('operation_binding',{}).get('input_file',{}).get('sha256') == fourth.sha256
+                           for r in cold.context.analysis_state.tool_receipts)
             frame = _single_business_probe(cold, fourth)
             from data_agent.session.uploads import build_upload_object_binding_candidate
             from data_agent.agent.publication.contracts import ContractError
@@ -1478,7 +1480,7 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
     user = '请将本轮附件替换 m06_promo，再继续报告原合计。'
-    loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False)
+    loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False, permitted=None)
     alias = json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset']
     assert alias not in {'m06_promo', 'other'}
     state = loop.context.analysis_state

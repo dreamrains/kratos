@@ -309,36 +309,32 @@ def test_chat_rejects_a_forged_ticket_without_starting_the_model_turn(isolated_s
     assert started is False
 
 
-def test_list_files_skips_a_transient_entry_instead_of_failing_the_whole_listing(
-    isolated_storage,
-    monkeypatch,
-):
-    from data_agent.tools.file_ops import list_files
-    import json
-
-    root = isolated_storage.workspace_resolved
-    stable = root / "inbox" / "stable.csv"
-    transient = root / "knowledge" / "knowledge.sqlite3-shm"
-    stable.parent.mkdir(parents=True, exist_ok=True)
-    transient.parent.mkdir(parents=True, exist_ok=True)
-    stable.write_text("a\n1\n", encoding="utf-8")
+def test_list_files_skips_a_transient_entry_instead_of_failing_the_whole_listing(isolated_storage, monkeypatch):
+    import hashlib
+    from data_agent.agent.loop import AgentLoop
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    root=isolated_storage.workspace_resolved
+    stable=root/"inbox"/"stable.csv"
+    transient=root/"knowledge"/"knowledge.sqlite3-shm"
+    stable.parent.mkdir(parents=True,exist_ok=True)
+    transient.parent.mkdir(parents=True,exist_ok=True)
+    stable.write_bytes(b"a\n1\n")
     transient.write_bytes(b"temporary")
-
-    original_stat = Path.stat
-
-    def flaky_stat(path, *args, **kwargs):
-        if path == transient:
-            raise FileNotFoundError(2, "transient file disappeared", str(path))
-        return original_stat(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "stat", flaky_stat)
-    result = list_files("**/*")
-
-    assert "inbox\\stable.csv" in result or "inbox/stable.csv" in result
-    catalogue = json.loads(result)
-    assert catalogue["skipped_entries"] == 1 and catalogue["status"] == "partial"
-    assert any(entry["path"] == "inbox/stable.csv" for entry in catalogue["entries"])
-    assert "Error" not in result
+    loop=AgentLoop(client=object(),session_id="transient_listing")
+    native_operation_request(loop,"列出本轮明确选择的 stable.csv 与临时原件，不扫描其他路径。",["list_files"])
+    author=authorize_existing_request(loop,permitted=["list_files"],files=[
+        {"path":str(path),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()}
+        for path in (stable,transient)])
+    original_stat=Path.stat
+    def flaky_stat(path,*args,**kwargs):
+        if path==transient:raise FileNotFoundError(2,"transient file disappeared",str(path))
+        return original_stat(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"stat",flaky_stat)
+    receipt,catalogue=native_tool_receipt(loop,"registry","list_files",{"pattern":"**/*"})
+    assert receipt and catalogue["skipped_entries"]==1 and catalogue["status"]=="partial",catalogue
+    assert any(entry["canonical_path"]==str(stable.resolve()) for entry in catalogue["entries"])
+    assert len(author.requests)==1
 
 
 def test_frontend_sends_structured_uploads_and_blocks_send_while_uploading():
@@ -375,8 +371,7 @@ def _upload_native_request(loop, user, *, proposed=(), permissions=("tool_search
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
     from tests.support.execution_authorization import authorize_existing_request
     prepare_original_request(loop,user)
-    if proposed:
-        authorize_existing_request(loop,permitted=permissions,proposed=proposed)
+    authorize_existing_request(loop,permitted=permissions,proposed=proposed)
     kernel_request_frame(loop,permissions)
     _publication_owner.publication_prompt(loop)
     return kernel_request_frame(loop,permissions)
@@ -453,14 +448,15 @@ def test_upload_mapping_failure_cannot_replace_data_or_ticket(isolated_storage,m
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads,build_upload_object_binding_candidate
     from data_agent.session.workspace import workspace
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_inputs import load_original_input
     from tests.support.publication_runtime import native_tool_receipt
     loop=AgentLoop(client=object(),session_id="reject_object_binding")
     with use_agent_context(loop.context):
         for name,value in [("business",10),("other",30)]:
             path=isolated_storage.workspace_resolved/(name+".csv");path.parent.mkdir(parents=True,exist_ok=True)
             path.write_text("amount\n"+str(value)+"\n",encoding="utf-8")
-            assert json.loads(load_data(str(path),name))["status"]=="loaded"
+            receipt,loaded=load_original_input(loop,path,name)
+            assert receipt and loaded["status"]=="loaded",loaded
         with create_app().test_client() as client:
             ticket=_upload(client,"source.csv",b"amount\n20\n")
             bound=bind_uploads_to_session(loop.session_id,[ticket]);stage_bound_uploads(loop,bound)
@@ -473,106 +469,111 @@ def test_upload_mapping_failure_cannot_replace_data_or_ticket(isolated_storage,m
         if fault=="repeat_ticket":proposal["relations"].append(deepcopy(row))
         if fault=="changed_bytes":bound[0].path.write_bytes(b"amount\n999\n")
         record=bound[0].record_path.read_bytes()
-        identities={n:workspace.get_data_identity(n) for n in workspace.list_datasets()}
+        identities=deepcopy(loop.context.workspace._publication_source_identities())
         if fault=="invalid_path":
             # The original real producer owns dataset path validity. No old
             # semantic-binding callback is recreated to reject this for it.
-            result=json.loads(load_data("upload:"+ticket["upload_id"],"../business"))
+            failed,result=native_tool_receipt(loop,"registry","load_data",{"source":"upload:"+ticket["upload_id"],"name":"../business"})
+            assert not failed
             assert result["error_type"]=="data_load_error" and "invalid dataset alias" in result["error"]
         elif fault=="ambiguous_replace":
             candidate=build_upload_object_binding_candidate(loop,frame,proposal,turn_id="unanswered_card")
             confirmation_runtime.confirmation_service(loop).request(candidate)
-            from data_agent.agent.publication.turns import bind_turn_owner
-            from data_agent.tools.data_io import reload_data
-            with bind_turn_owner(loop,frame):
-                result=json.loads(reload_data("upload:"+ticket["upload_id"],"business"))
+            failed,result=native_tool_receipt(loop,"registry","reload_data",{"source":"upload:"+ticket["upload_id"],"name":"business"})
+            assert not failed
             assert result.get("code")=="upload_object_selection",result
         else:
             expected="upload_object_shape" if fault=="repeat_ticket" else "upload_object_ticket" if fault=="changed_bytes" else "upload_object_candidates"
             with pytest.raises(ContractError) as failure:
                 build_upload_object_binding_candidate(loop,frame,proposal,turn_id="bad_original_proposal")
             assert failure.value.code==expected
-        assert identities=={n:workspace.get_data_identity(n) for n in workspace.list_datasets()}
+        assert identities==loop.context.workspace._publication_source_identities()
         assert record==bound[0].record_path.read_bytes()
 
 
 @pytest.mark.parametrize("fault",["ticket","workspace_meta","analysis_state"])
 def test_object_mapping_persistence_failure_restores_exact_namespace_metadata_and_tickets(isolated_storage,monkeypatch,fault):
-    import pandas as pd
     from copy import deepcopy
     from data_agent.agent.loop import AgentLoop
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.turns import admit_native_call,bind_turn_owner
     from data_agent.web.app import create_app
     from data_agent.session import uploads as adapter
-    from data_agent.session.history import _session_dir
-    from data_agent.session.workspace import workspace,Workspace
-    from data_agent.tools.registry import registry
+    from data_agent.session.workspace import Workspace
+    from data_agent.tools import data_io
+    from tests.support.publication_inputs import load_original_input, read_original_frame
+    from tests.support.publication_runtime import native_tool_receipt
     from data_agent.llm.client import ToolCall
+
     loop=AgentLoop(client=object(),session_id="object_atomic_failure")
-    with use_agent_context(loop.context):
-        source=isolated_storage.workspace_resolved/"original.csv";source.parent.mkdir(parents=True,exist_ok=True)
-        source.write_text("amount\n10\n",encoding="utf-8")
-        from data_agent.tools.data_io import load_data
-        assert json.loads(load_data(str(source),"business"))["status"]=="loaded"
-        with create_app().test_client() as client:
-            ticket=_upload(client,"replacement.csv",b"amount\n20\n")
-            bound=adapter.bind_uploads_to_session(loop.session_id,[ticket]);adapter.stage_bound_uploads(loop,bound)
-        args={"source":"upload:"+ticket["upload_id"],"name":"business"}
-        frame=_upload_native_request(loop,"用 replacement.csv 替换 business，保留其他对象与历史。",
-            proposed=[ToolCall('actual-atomic-input','reload_data',args)])
-        # Freeze at the real last input write boundary after its typed native
-        # admission. Pending request obligations remain legitimate history.
-        call=ToolCall("real_input_write_failure","reload_data",args)
-        admit_native_call(loop,frame,call,registry.get("reload_data"),args)
-        meta=_session_dir(loop.session_id)/"workspace_meta.json"
-        before_meta=meta.read_bytes();before_ticket=bound[0].record_path.read_bytes()
-        state_path=_session_dir(loop.session_id)/"analysis_state.json"
-        before_state=state_path.read_bytes();before_contracts=deepcopy(loop.context.analysis_state.dataset_contracts)
-        before=deepcopy(workspace.list_datasets());log=deepcopy(workspace.get_transform_log())
-        fired=[];ticket_writes=[]
-        def retired_ticket_writer(*args,**kwargs):
-            ticket_writes.append(True)
-            raise AssertionError("New C19 input must not rewrite its original ticket")
-        monkeypatch.setattr(adapter,"_write_json_atomic",retired_ticket_writer)
-        if fault=="ticket":
-            # The replaced ticket-rewrite site is retired. Challenge the real
-            # replacement snapshot write, while proving zero ticket writes.
-            original=Workspace.persist_dataset
-            def failing(self,*args,**kwargs):
-                result=original(self,*args,**kwargs)
-                if args[1]=="business" and not fired:
-                    fired.append("actual_input_snapshot")
-                    raise OSError("after actual replacement snapshot write")
-                return result
-            monkeypatch.setattr(Workspace,"persist_dataset",failing)
-        elif fault=="workspace_meta":
-            original=Workspace.save_meta
-            def failing(self,*args,**kwargs):
-                result=original(self,*args,**kwargs)
-                if not fired:
-                    fired.append("actual_workspace_meta")
-                    raise OSError("after actual metadata write")
-                return result
-            monkeypatch.setattr(Workspace,"save_meta",failing)
-        else:
-            original=loop.context.analysis_state.save
-            def failing(*args,**kwargs):
-                result=original(*args,**kwargs)
-                if loop.context.analysis_state.dataset_contracts!=before_contracts and not fired:
-                    fired.append("actual_analysis_state")
-                    raise OSError("after actual analysis state write")
-                return result
-            monkeypatch.setattr(loop.context.analysis_state,"save",failing)
-        with bind_turn_owner(loop,frame):
-            result=registry.execute("reload_data",args)
-        data=result.data or json.loads(result.summary)
-        assert data["error_type"]=="data_load_error" and len(fired)==1,data
-        assert not ticket_writes
-        assert workspace.list_datasets()==before and workspace.get_transform_log()==log
-        assert meta.read_bytes()==before_meta and bound[0].record_path.read_bytes()==before_ticket
-        assert state_path.read_bytes()==before_state
-        assert loop.context.analysis_state.dataset_contracts==before_contracts
+    source=isolated_storage.workspace_resolved/"original.csv"
+    source.parent.mkdir(parents=True,exist_ok=True)
+    source.write_bytes(b"amount\n10\n")
+    receipt,loaded=load_original_input(loop,source,"business")
+    assert receipt and loaded["status"]=="loaded",loaded
+    with create_app().test_client() as client:
+        ticket=_upload(client,"replacement.csv",b"amount\n20\n")
+        bound=adapter.bind_uploads_to_session(loop.session_id,[ticket])
+        adapter.stage_bound_uploads(loop,bound)
+    args={"source":"upload:"+ticket["upload_id"],"name":"business"}
+    _upload_native_request(loop,"用 replacement.csv 替换 business，保留其他对象与历史。",
+        proposed=[ToolCall('actual-atomic-input','reload_data',args)])
+    directory=isolated_storage.sessions_resolved/loop.session_id
+    meta=directory/"workspace_meta.json"
+    state_path=directory/"analysis_state.json"
+    before_contracts=deepcopy(loop.context.analysis_state.dataset_contracts)
+    before_identities=deepcopy(loop.context.workspace._publication_source_identities())
+    originals={p:p.read_bytes() for p in (directory/"data").glob("*") if p.is_file()}
+    snapshots={};fired=[];ticket_writes=[]
+    def before_execute():
+        # Only after real C14/admission/sealed dispatch, immediately before the producer.
+        snapshots.update(meta=meta.read_bytes(),state=state_path.read_bytes(),ticket=bound[0].record_path.read_bytes())
+    real_load=data_io._load_data
+    def observe_producer(*args,**kwargs):
+        result=real_load(*args,**kwargs)
+        snapshots['state_after_producer']=state_path.read_bytes()
+        return result
+    monkeypatch.setattr(data_io,"_load_data",observe_producer)
+    def retired_ticket_writer(*args,**kwargs):
+        ticket_writes.append(True)
+        raise AssertionError("New C19 input must not rewrite its original ticket")
+    monkeypatch.setattr(adapter,"_write_json_atomic",retired_ticket_writer)
+    if fault=="ticket":
+        original=Workspace.persist_dataset
+        def failing(self,*args,**kwargs):
+            result=original(self,*args,**kwargs)
+            if args[1]=="business" and not fired:
+                fired.append("actual_input_snapshot")
+                raise OSError("after actual replacement snapshot write")
+            return result
+        monkeypatch.setattr(Workspace,"persist_dataset",failing)
+    elif fault=="workspace_meta":
+        original=Workspace.save_meta
+        def failing(self,*args,**kwargs):
+            result=original(self,*args,**kwargs)
+            if not fired:
+                fired.append("actual_workspace_meta")
+                raise OSError("after actual metadata write")
+            return result
+        monkeypatch.setattr(Workspace,"save_meta",failing)
+    else:
+        original=loop.context.analysis_state.save
+        def failing(*args,**kwargs):
+            result=original(*args,**kwargs)
+            if loop.context.analysis_state.dataset_contracts!=before_contracts and not fired:
+                fired.append("actual_analysis_state")
+                raise OSError("after actual analysis state write")
+            return result
+        monkeypatch.setattr(loop.context.analysis_state,"save",failing)
+    failed,data=native_tool_receipt(loop,"registry","reload_data",args,before_execute=before_execute)
+    assert not failed and data["error_type"]=="data_load_error" and len(fired)==1,data
+    # Producer rollback preserves the exact persisted state. The outer request
+    # may separately record the real failed attempt; it cannot grant a result.
+    assert snapshots and snapshots['state_after_producer']==snapshots['state']
+    assert not ticket_writes and meta.read_bytes()==snapshots['meta']
+    assert bound[0].record_path.read_bytes()==snapshots['ticket']
+    assert loop.context.workspace._publication_source_identities()==before_identities
+    assert loop.context.analysis_state.dataset_contracts==before_contracts
+    assert {p:p.read_bytes() for p in (directory/"data").glob("*") if p.is_file()}==originals
+    assert read_original_frame(loop,"business")["amount"].tolist()==[10]
 
 
 @pytest.mark.parametrize("fault", [None, "foreign_span", "missing_span", "unmentioned_object"])
