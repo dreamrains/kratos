@@ -1,6 +1,8 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+from tests.support.publication_inputs import load_original_input,read_original_frame
+from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from tests.support.publication_runtime import declare_review_original
 
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -409,7 +411,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     loop,cfg=engine;sid=loop.session_id;root=cfg.sessions_resolved/sid
-    path=cfg.workspace_resolved/'inbox/orders.csv';path.parent.mkdir(parents=True,exist_ok=True);loop.context.workspace.get('orders').to_csv(path,index=False);loop.context.workspace.remove('orders');load_data(str(path),'orders')
+    path=cfg.workspace_resolved/'inbox/orders.csv';path.parent.mkdir(parents=True,exist_ok=True);read_original_frame(loop,'orders').to_csv(path,index=False);loaded,result=load_original_input(loop,path,'orders',action='reload_data');assert loaded and result['status']=='loaded'
     content='报告orders原文件amount合计；不推断总体。';timeline=[]
     class Model(_NativeProductModel):
         finals=0

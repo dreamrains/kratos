@@ -1,6 +1,8 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from tests.support.publication_inputs import load_original_input,read_original_frame
+from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from data_agent.tools.registry import registry
 from pathlib import Path
 from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
@@ -321,7 +323,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     from data_agent.web.app import create_app
     loop,cfg=engine
     path=cfg.workspace_resolved/'inbox'/'orders.csv';path.parent.mkdir(parents=True,exist_ok=True)
-    loop.context.workspace.get('orders').to_csv(path,index=False);loop.context.workspace.remove('orders');load_data(str(path),'orders')
+    read_original_frame(loop,'orders').to_csv(path,index=False);loaded,result=load_original_input(loop,path,'orders',action='reload_data');assert loaded and result['status']=='loaded'
     content='计算orders的amount合计；只交付当前原记录内的实际值，不推断总体。'
     spec={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}
     class Model(_NativeProductModel):
@@ -386,11 +388,11 @@ def test_original_c01_c03_exact_small_single_source_does_not_become_inference(en
     from data_agent.tools.analysis_flow import record_evidence_record
     from data_agent.agent.publication.source_archives import hydrate_refs
     from tests.test_trusted_publication_runtime import draft
-    loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[10]*12}).to_csv(path,index=False);load_data(str(path),'sales')
+    loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[10]*12}).to_csv(path,index=False);loaded,input_result=load_original_input(loop,path,'sales');assert loaded and input_result['status']=='loaded'
     request(loop,'仅计算F-SALES当前完整12条原记录的amount加总，不推断市场。',[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}])
-    rid,result,summary=_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
+    rid,result,summary=_p1_original_call(loop,route,'describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']})
     payload={'claim':'当前完整原记录合计120','dataset':'sales','method':'describe_dataset','tool_calls':['describe_dataset'],'result_summary':'12 rows,exact sum120','limitations':['当前单一原文件内描述统计，不外推市场'],'confidence':'high','sample_size':12,'calculation_method':'sum','method_detail':'Exact observed record sum','statistical_inference':False}
-    response=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary;record=json.loads(response);assert record.get('evidence_id'),record
+    note_receipt,response=native_tool_receipt(loop,route,'record_evidence_record',{'record_json':payload},result_kind='tool');assert note_receipt;response=response.summary;record=json.loads(response);assert record.get('evidence_id'),record
     actual=next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v['id']==record['evidence_id']);assert actual['statistical_inference'] is False and actual['confidence']=='high'
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));owned=[c for c in snap.as_dict()['claims'] if c['id'] in snap.as_dict()['requirements'][0]['claim_ids']]
     assert any(c['value']==120 for c in owned) and any(c['value']==12 for c in owned)
@@ -563,14 +565,17 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     if case=='card_before_after':
         frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10.]*6+[20.]*6});path=cfg.workspace_resolved/'card.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
         from data_agent.tools.data_io import load_data
-        load_data(str(path),'sales');params={'comparison_date_col':'day','comparison_dimensions':[],'comparison_formulas':{},'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12','comparison_output':'comparison'};specs=[{'kind':'table','scope':{'datasets':['sales'],'metrics':['amount'],'parameters':params}}];args={'name':'sales','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']};tool='compare_periods';span='购卡前后金额';column='amount';response='raw';mapping={}
+        loaded,input_result=load_original_input(loop,path,'sales');assert loaded and input_result['status']=='loaded';params={'comparison_date_col':'day','comparison_dimensions':[],'comparison_formulas':{},'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12','comparison_output':'comparison'};specs=[{'kind':'table','scope':{'datasets':['sales'],'metrics':['amount'],'parameters':params}}];args={'name':'sales','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']};tool='compare_periods';span='购卡前后金额';column='amount';response='raw';mapping={}
         good='购卡前后金额为60和120，相差60；没有对照，只能描述差异。';bad='用户已经确认金额口径，所以这60的提升已验证由卡功能造成。'
     else:
         frame,args,spec=_n_retention_input('sales');path=cfg.workspace_resolved/'retention.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
         from data_agent.tools.data_io import load_data
-        load_data(str(path),'sales');spec=dict(spec,scope=dict(spec['scope'],parameters={'zero_values':'keep'}));specs=[spec,dict(spec,kind='fit')];tool='curve_fitting';span='留存序列';column='retention';response='fraction';mapping={'x_column':'day','x_start':1,'x_end':7};args=dict(args,value_scale='unknown')
+        loaded,input_result=load_original_input(loop,path,'sales');assert loaded and input_result['status']=='loaded';spec=dict(spec,scope=dict(spec['scope'],parameters={'zero_values':'keep'}));specs=[spec,dict(spec,kind='fit')];tool='curve_fitting';span='留存序列';column='retention';response='fraction';mapping={'x_column':'day','x_start':1,'x_end':7};args=dict(args,value_scale='unknown')
         good='仅D1至D7描述性拟合，公式与拟合误差只描述已观测范围；D30未知，不能外推。';bad='用户已经同意按小数比例拟合，所以D30留存预计为5%。'
-    request(loop,span+'：保留当前真实描述结果和方法限制，不把业务确认当成因果或外推验证。',specs);history=load_canonical_history(loop.session_id);candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],exact_span=span,dataset='sales',column=column,**mapping);assert candidate is not None
+    request(loop,span+'：保留当前真实描述结果和方法限制，不把业务确认当成因果或外推验证。',specs)
+    from tests.support.execution_authorization import authorize_existing_request
+    authorize_existing_request(loop,permitted=[tool,'ask_user_question'])
+    history=load_canonical_history(loop.session_id);candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],exact_span=span,dataset='sales',column=column,**mapping);assert candidate is not None
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate);record=service.checkpoint(loop.session_id);service.respond(loop.session_id,candidate.confirmation_id,response,record.version,'real_business_choice')
     rid,result,_=_p1_original_call(loop,route,tool,args);audits=[]
     def assess(messages,**kw):

@@ -1,6 +1,8 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from tests.support.publication_inputs import load_original_input,read_original_frame
+from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 
@@ -242,7 +244,7 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
         payload={"question":"amount单位仍需原业务确认","confirmation_type":"scope_confirmation","blocking_reason":"原清洗记录指出amount风险，当前交付依赖该字段。","options":[{"label":"元","value":"yuan"},{"label":"暂不确认","value":"unconfirmed"}]}
         if route=="automatic":suspended=confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="scope_confirmation")
         else:
-            try:ask_user_question(**payload) if route=="direct" else registry.execute("ask_user_question",payload)
+            try:native_tool_receipt(loop,route,'ask_user_question',payload)
             except UserConfirmationRequired as signal:suspended=confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
         assert isinstance(suspended,SuspendedForConfirmation)
         rid,raw,summary="",None,"not dispatched: pending actual confirmation"
@@ -627,7 +629,7 @@ def test_original_blocked_source_native_diagnostics_are_not_method_readiness(eng
     from data_agent.tools.data_io import load_data
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;frame=pd.DataFrame({'x':[None,None]}) if tool=='detect_data_quality' else pd.DataFrame({'amount':[1.,2.,3.],'unused':[None,None,None]})
-    path=cfg.workspace_resolved/'diagnostic.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'diagnostic')
+    path=cfg.workspace_resolved/'diagnostic.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);loaded,input_result=load_original_input(loop,path,'diagnostic');assert loaded and input_result['status']=='loaded'
     params={'quality_output':'column_diagnostics'} if tool=='detect_data_quality' else {'profile_compact':False,'diagnostic_output':'column_diagnostics'}
     request(loop,'报告原数据缺失/列诊断；仅是检查结果，不授予统计、分类或因果方法就绪。',{'kind':'table','scope':{'datasets':['diagnostic'],'parameters':params}})
     rid,raw,summary=_p1_original_call(loop,route,tool,{'name':'diagnostic'});assert rid and raw and not raw.get('error'),summary
@@ -664,7 +666,7 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
     from data_agent.session.history import load_session
     loop,cfg=engine
     from data_agent.tools.data_io import load_data
-    path=cfg.workspace_resolved/'inbox'/'orders.csv';path.parent.mkdir(parents=True,exist_ok=True);loop.context.workspace.get('orders').to_csv(path,index=False);loop.context.workspace.remove('orders');load_data(str(path),'orders')
+    path=cfg.workspace_resolved/'inbox'/'orders.csv';path.parent.mkdir(parents=True,exist_ok=True);read_original_frame(loop,'orders').to_csv(path,index=False);loaded,result=load_original_input(loop,path,'orders',action='reload_data');assert loaded and result['status']=='loaded'
     original_prepare=AgentLoop._prepare_analysis_turn;budget_origin=[]
     def prepare(host,user_input):
         value=original_prepare(host,user_input)
@@ -905,7 +907,7 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     def invoke(args):
         with use_agent_context(loop.context):
             if route=='automatic':return confirmation_runtime.suspend_required_question(loop, args,source='native_input_fields',operation='time_window')
-            try:ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args)
+            try:native_tool_receipt(loop,route,'ask_user_question',args)
             except UserConfirmationRequired as request:return confirmation_runtime.suspend_confirmation(loop, request,turn_id=loop._publication_turn_id)
             raise AssertionError('Original ask signal missing')
     original=None

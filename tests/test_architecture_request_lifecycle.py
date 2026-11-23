@@ -8,6 +8,9 @@ from types import SimpleNamespace as NS
 import pytest
 
 from data_agent.llm.client import LLMClient
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+from tests.support.publication_inputs import persist_original_data
 
 
 def test_provider_request_has_a_host_wall_clock_deadline_without_retrying_inflight_work():
@@ -39,11 +42,13 @@ def test_default_silent_truncation_is_one_request_not_a_budget_upgrade():
     assert len(calls) == 1 and calls[0]["max_tokens"] == 2000 and calls[0]["num_retries"] == 0
 
 
-def test_evidence_nested_parameter_errors_precede_missing_receipts():
-    from data_agent.tools.analysis_flow import record_evidence_record
+def test_evidence_nested_parameter_errors_precede_missing_receipts(engine):
+    loop,_=engine
+    native_operation_request(loop,"保存fit注解；真实嵌套tool_calls和confidence错误应先准确拒绝，不虚构回执。",["record_evidence_record"])
     payload = dict(claim="fit", dataset="retention", method="power", tool_calls="curve_fitting, run_python",
                    result_summary="fit", limitations=[], confidence="高")
-    result = json.loads(record_evidence_record(payload))
+    receipt,result=native_tool_receipt(loop,'automatic','record_evidence_record',{'record_json':payload})
+    assert not receipt and not loop.context.analysis_state.evidence_records
     assert result["error_type"] == "invalid_evidence_arguments"
     assert {item["path"] for item in result["details"]} == {"record_json.tool_calls", "record_json.confidence"}
 
@@ -147,15 +152,14 @@ def test_curve_chart_uses_receipted_values_and_rejects_modified_details(tmp_path
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.config import get_config
-    from data_agent.tools.curve_fitting import curve_fitting
     from data_agent.tools.result_reference import load_result_reference
     monkeypatch.setattr(get_config(), "sessions_dir", tmp_path / "sessions")
     loop = AgentLoop(client=object(), session_id="curve-result")
-    loop.context.workspace.add("retention", pd.DataFrame({"x": range(1, 7), "y": [0.5, 0.3, 0.24, 0.18, 0.15, 0.14]}))
+    persist_original_data(loop,"retention",pd.DataFrame({"x":range(1,7),"y":[.5,.3,.24,.18,.15,.14]}))
     with use_agent_context(loop.context):
-        result = curve_fitting("retention", x_col="x", y_col="y")
-        ref = loop._compact_tool_output(result, NS(id="curve"))
-        loop._record_turn_tool_result("curve_fitting", ref, {"name": "retention"}, "curve", result.data)
+        native_operation_request(loop,'拟合retention原x/y六观测并核原拟合曲线；不借事后手建回执授方法。',['curve_fitting'])
+        rid,result=native_tool_receipt(loop,'registry','curve_fitting',{'name':'retention','x_col':'x','y_col':'y'},result_kind='tool')
+        assert rid
         reference = loop.context.analysis_state.tool_receipts[-1]["detail_ref"]["path"]
         payload, binding = load_result_reference(reference)
         assert payload["chart_data"][0]["actual"] == 0.5

@@ -1,4 +1,6 @@
 import json
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt
 from pathlib import Path
 
 
@@ -67,15 +69,17 @@ def test_retired_remote_tools_and_management_have_no_runtime_surface():
         assert '/api/mcp/servers' not in client.get('/api/capabilities').get_json()['endpoints']
 
 
-def test_static_method_directory_and_exact_read_have_no_management_state():
+def test_static_method_directory_and_exact_read_have_no_management_state(engine):
     from data_agent.skills.catalogue import method_catalogue, method_path
-    from data_agent.tools.skill_tools import list_skills
     import hashlib
     rows, originals = method_catalogue()
     assert {r['name'] for r in rows} == {'full_report','ecommerce_promotion'}
     assert all(set(r) == {'name','description','version','path','sha256'} for r in rows)
     assert all(r['description'] for r in rows)
-    assert json.loads(list_skills())['skills'] == rows
+    loop,_=engine
+    native_operation_request(loop,'列出当前受版本控制的只读方法材料，保真实文件身份和目录；不启用、安装或注入技能。',['list_skills'])
+    receipt,result=native_tool_receipt(loop,'registry','list_skills',{})
+    assert receipt and result['skills']==rows
     for r in rows:
         assert 'sha256:' + hashlib.sha256(method_path(r['path']).read_bytes()).hexdigest() == r['sha256']
     with pytest.raises(ValueError): method_path('methods/../../config.py')

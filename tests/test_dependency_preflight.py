@@ -7,11 +7,13 @@ import pandas as pd
 import pytest
 
 import data_agent.config as config_module
-from data_agent.agent.context import AgentContext, reset_current_context, set_current_context
+from data_agent.agent.context import use_agent_context
+from data_agent.agent.loop import AgentLoop
+from tests.support.publication_inputs import load_original_input,read_original_frame
 from data_agent.config import AgentConfig
 from data_agent.file_formats import SUPPORTED_DATA_EXTENSIONS
 from data_agent.session.workspace import Workspace
-from data_agent.tools.data_io import _detect_format, load_data
+from data_agent.tools.data_io import _detect_format
 from data_agent.session.uploads import ALLOWED_EXTENSIONS
 from scripts.testing.dependency_preflight import dependency_preflight
 
@@ -23,12 +25,10 @@ def isolated_context(tmp_path, monkeypatch):
         SESSIONS_DIR=tmp_path / "sessions",
     )
     monkeypatch.setattr(config_module, "_config", config)
-    context = AgentContext(session_id="format-contract", workspace=Workspace())
-    token = set_current_context(context)
-    try:
-        yield context
-    finally:
-        reset_current_context(token)
+    from data_agent.tools import discover_tools
+    discover_tools();loop=AgentLoop(client=object(),session_id='format-contract')
+    loop.context.workspace=Workspace()
+    with use_agent_context(loop.context):yield loop
 
 
 def test_dependency_preflight_has_no_false_optional_format_claims():
@@ -71,5 +71,7 @@ def test_supported_text_formats_are_actually_loadable(tmp_path, isolated_context
     frame.to_json(jsonl_path, orient="records", lines=True, force_ascii=False)
 
     for path in (csv_path, tsv_path, json_path, jsonl_path):
-        result = load_data(str(path), name=path.suffix.removeprefix(".") or "data")
-        assert "Error" not in result, result
+        name=path.suffix.removeprefix('.') or 'data'
+        receipt,result=load_original_input(isolated_context,path,name)
+        assert receipt and result['status']=='loaded',result
+        pd.testing.assert_frame_equal(read_original_frame(isolated_context,name),frame)
