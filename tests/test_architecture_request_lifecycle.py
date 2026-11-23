@@ -74,9 +74,7 @@ def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
     runs = run_state.RunStates()
     runs.begin("one", "turn")
     saved = []
-    finished = []
-    loop = NS(session_id="one", messages=[], _auto_save=lambda: saved.append(True),
-              _finish_execution=finished.append)
+    loop = NS(session_id="one", messages=[], _auto_save=lambda: saved.append(True))
     eq = EventQueue()
     chat._feed_events(eq, loop, "turn", iter([{"type": "error", "message": "Provider failed"}]), runs)
     text = "".join(eq.iter())
@@ -86,7 +84,6 @@ def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
     assert "Provider failed" not in loop.messages[-1]["content"]
     assert loop.messages[-2]["execution_error"]["messages"] == ["Provider failed"]
     assert saved
-    assert finished == ['failed']
 
 
 def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):

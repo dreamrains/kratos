@@ -16,6 +16,10 @@ class SessionBusy(RuntimeError):
     pass
 
 
+class StaleRun(RuntimeError):
+    pass
+
+
 class RunStates:
     def __init__(self):
         self._lock = threading.RLock()
@@ -78,11 +82,19 @@ class RunStates:
             if state and state.get('turn_id')==turn_id and state.get('status')=='running':
                 state['progress_message'] = message
 
-    def finish(self, sid, turn_id, status, **details):
+    def finish(self, sid, turn_id, status, *, finalize=None, **details):
         with self._lock:
-            state = self._active.get(sid)
-            if state and state["turn_id"] != turn_id:
-                raise RuntimeError("stale turn cannot finish the current run")
+            active = self._active.get(sid)
+            state = active or self._read(sid)
+            if state.get('turn_id') != turn_id:
+                raise StaleRun("stale turn cannot finish the current run")
+            if active is None:
+                if finalize is None and state.get('status') == status and status not in ACTIVE:
+                    return dict(state)
+                raise StaleRun('a terminal or orphaned run cannot be finished again')
+            if finalize is not None:
+                status, settled = finalize()
+                details.update(settled)
             final = self._write(sid, {"turn_id": turn_id, "status": status, **details})
             self._active.pop(sid, None)
             return final

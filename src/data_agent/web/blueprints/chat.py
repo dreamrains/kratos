@@ -35,6 +35,7 @@ def _restore_execution_workspace(manager, loop, turn_id, runs):
 
 def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
     """Drain a stream_turn/resume generator into the EventQueue (runs in background thread)."""
+    from data_agent.web.run_state import StaleRun
     def _pct_payload():
         tu = _token_usage(loop)
         return tu if tu else {}
@@ -44,52 +45,71 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
     replay_reply_id = ""
 
     def finish(terminal_status):
-        from data_agent.llm.request_policy import close_stream
-        close_stream(gen)
         notice = ""
-        if terminal_status == "failed":
-            notice = "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE
-            if errors:
-                # Keep originals in the same canonical history for auditing,
-                # separate from model content and every public projection.
-                loop.messages.append({"role": "system", "content": "本轮执行失败，内部诊断已记录。",
-                    "execution_internal": True, "execution_error": {"turn_id": turn_id, "messages": list(errors)}})
-        elif terminal_status == "cancelled":
-            notice = "**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。"
-        if notice:
-            # One canonical message feeds live UI, history and exports. Keep
-            # lifecycle metadata out of provider-specific message schemas.
-            messages = loop.messages
-            if not messages or messages[-1].get("content") != notice:
-                messages.append({"role": "assistant", "content": notice})
-        post_notice = getattr(loop, "_post_commit_export_notice", "")
-        if post_notice:
-            if getattr(loop, "_post_commit_export_failed", False):
-                # A failed export does not replace its accepted answer owner.
-                owner = next((m for m in reversed(loop.messages) if m.get("role") == "assistant"), None)
-                if owner is not None:
-                    owner["execution_error"] = {"turn_id": turn_id, "messages": [post_notice]}
-                notice = "；".join(filter(None, [notice, "原分析答案已保存，所请求的导出未完成；内部诊断已记录。" ]))
-                if terminal_status == "completed":
-                    terminal_status = "failed"
-            else:
-                notice = "；".join(filter(None, [notice, post_notice]))
-        loop._auto_save()
-        from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
-        from data_agent.session.history import load_session
-        snapshot = load_session(loop.session_id) or {}
-        replies = assistant_replies(snapshot.get("messages", []), loop.session_id)
-        saved_messages = snapshot.get("messages", [])
-        last_user = max((i for i, msg in enumerate(saved_messages) if msg.get("role") == "user"), default=-1)
-        has_current_reply = any(msg.get("role") == "assistant" for msg in saved_messages[last_user + 1:])
-        reply = replies[-1] if replies and has_current_reply else {}
-        if terminal_status == "completed" and replay_reply_id:
-            owners = [item for item in replies if item["reply_id"] == replay_reply_id]
-            if len(owners) != 1:
-                raise ValueError("Replayed accepted reply identity is not unique")
-            reply = owners[0]
-        reply_artifacts = accepted_chart_artifacts(reply, loop.session_id) if reply.get("answer_ref") else None
-        state = runs.finish(loop.session_id, turn_id, terminal_status, notice=notice) if runs is not None else {}
+        reply = {}
+        reply_artifacts = None
+        def settle():
+            nonlocal terminal_status, notice, reply, reply_artifacts
+            from data_agent.llm.request_policy import close_stream
+            close_stream(gen)
+            notice = ""
+            if terminal_status == "failed":
+                notice = "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE
+                if errors:
+                    # Keep originals in the same canonical history for auditing,
+                    # separate from model content and every public projection.
+                    loop.messages.append({"role": "system", "content": "本轮执行失败，内部诊断已记录。",
+                        "execution_internal": True, "execution_error": {"turn_id": turn_id, "messages": list(errors)}})
+            elif terminal_status == "cancelled":
+                notice = "**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。"
+            if notice:
+                # One canonical message feeds live UI, history and exports. Keep
+                # lifecycle metadata out of provider-specific message schemas.
+                messages = loop.messages
+                if not messages or messages[-1].get("content") != notice:
+                    messages.append({"role": "assistant", "content": notice})
+            post_notice = getattr(loop, "_post_commit_export_notice", "")
+            if post_notice:
+                if getattr(loop, "_post_commit_export_failed", False):
+                    # A failed export does not replace its accepted answer owner.
+                    owner = next((m for m in reversed(loop.messages) if m.get("role") == "assistant"), None)
+                    if owner is not None:
+                        owner["execution_error"] = {"turn_id": turn_id, "messages": [post_notice]}
+                    notice = "；".join(filter(None, [notice, "原分析答案已保存，所请求的导出未完成；内部诊断已记录。" ]))
+                    if terminal_status == "completed":
+                        terminal_status = "failed"
+                else:
+                    notice = "；".join(filter(None, [notice, post_notice]))
+            loop._auto_save()
+            from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
+            from data_agent.session.history import load_session
+            snapshot = load_session(loop.session_id) or {}
+            replies = assistant_replies(snapshot.get("messages", []), loop.session_id)
+            saved_messages = snapshot.get("messages", [])
+            last_user = max((i for i, msg in enumerate(saved_messages) if msg.get("role") == "user"), default=-1)
+            has_current_reply = any(msg.get("role") == "assistant" for msg in saved_messages[last_user + 1:])
+            reply = replies[-1] if replies and has_current_reply else {}
+            accepted = getattr(loop, '_accepted_answer', None)
+            analysis = getattr(getattr(loop, 'context', None), 'analysis_state', None)
+            committed = [ref for ref in getattr(analysis, 'accepted_answers', ())
+                         if accepted and ref.get('answer_id') == accepted['answer_id']]
+            if committed:
+                owners = [item for item in replies if item.get('answer_id') == accepted['answer_id']]
+                if len(committed) != 1 or len(owners) != 1 or owners[0]['content'] != accepted['body']:
+                    raise ValueError('The committed answer has no unique canonical public reply')
+                reply = owners[0]
+            if terminal_status == "completed" and replay_reply_id:
+                owners = [item for item in replies if item["reply_id"] == replay_reply_id]
+                if len(owners) != 1:
+                    raise ValueError("Replayed accepted reply identity is not unique")
+                reply = owners[0]
+            reply_artifacts = accepted_chart_artifacts(reply, loop.session_id) if reply.get("answer_ref") else None
+            return terminal_status, {"notice": notice}
+        if runs is not None:
+            state = runs.finish(loop.session_id, turn_id, terminal_status, finalize=settle)
+        else:
+            settle()
+            state = {}
         eq.put(SSEEvent("turn_end", {
             "session_id": loop.session_id, "turn_id": turn_id,
             "reply_id": reply.get("reply_id"), "reply_content": reply.get("content"),
@@ -167,6 +187,10 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         if getattr(loop, "_interrupt_event", None) is not None and loop._interrupt_event.is_set():
             status = "cancelled"
         finish(status)
+    except StaleRun:
+        # This queue belongs to the old run. It cannot finalize history or
+        # replace a later durable state. The original stream is closed below.
+        return
     except Exception as exc:
         eq.put(SSEEvent("error", {"message": _PUBLIC_EXECUTION_FAILURE}))
         errors.append(str(exc))
@@ -176,7 +200,10 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             # Persistence/teardown failure is not proof of a durable terminal.
             notice = "执行状态无法完整保存，请勿将本轮视为分析完成。"
             if runs is not None:
-                runs.finish(loop.session_id, turn_id, "unknown", reason=type(exc).__name__, notice=notice)
+                try:
+                    runs.finish(loop.session_id, turn_id, "unknown", reason=type(exc).__name__, notice=notice)
+                except StaleRun:
+                    return
             eq.put(SSEEvent("turn_end", {
                 "session_id": loop.session_id, "turn_id": turn_id, "status": "unknown",
                 "execution_notice": notice,
