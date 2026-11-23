@@ -4,7 +4,7 @@
 
 用户已认可核心收敛方向、普通计算取消完整计划／任务图强制依赖，以及证据、竞争假设和建议作为核心保留。实施按唯一计划与当前用户授权持续推进；不做兼容。用户进一步明确外围具体删除按本建议执行，§6 已给出确定的删除／保留范围，实施无需再逐项请求同一范围确认。旧设计与实现状态不能覆盖本文；2026-11-22 前的本文件和唯一计划完整前像保留在 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 及既有冻结原件，不复制平行实施台账。
 
-2026-11-24 用户已批准进一步重构开放语义裁决职责：退出以原问句式／词表重新裁决来源、统计量、范围、图表、读回和修订的运行路径。§3.3–3.5为本次具体替代合同、删除闭包和消费者设计；优先于此前“合并重复解释”中可能被理解为继续扩写正则的实现方式。产品范围、原96项、方法／权限／审核政策不变，不做兼容；状态和实施顺序仍只归唯一计划。
+2026-11-24 用户已批准进一步重构开放语义裁决职责：退出以原问句式／词表重新裁决来源、统计量、范围、图表、读回和修订的运行路径。§3.3–3.5为本次具体替代合同、删除闭包和消费者设计；优先于此前“合并重复解释”中可能被理解为继续扩写正则的实现方式。产品范围、原96项、方法／权限／审核政策不变，不做兼容；状态和实施顺序仍只归唯一计划。用户随后确认补齐分句极性、源尺度声明、图标题尺度和质量相似度四项遗漏，逐函数闭包见§3.4.1，实际全部消费者见§3.5；本轮仍只改文档，不恢复实施。
 
 ## 1. 诊断、需求依据与取舍
 
@@ -110,6 +110,12 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 | 历史读回／改写／累计：原answer_source、continuation_view、turns | 使用同一C14的answer_refs及现有typed动作／终稿提议定位准确AA和正式成员；确有单项读回时readback统一为answer_ref、product_refs、source_ref，替换旧quantity／metric／source_text统计语法。宿主从原成员取统计量／方法／范围，不要求模型重抄数值 | 唯一目标自动供本轮所需材料；真实多解仍用原卡。累计成员由明确提议与许可核，不因“都／累计／平均值”等词命中决定。成员未发布、过期、跨会话或范围不符不得用；普通表达改写不强制调用读回工具，不新增prepare／分页握手 |
 | 执行证据与正式交付：Registry／Loop、facts／native／products、审核／AA | 不可变派发保本次新许可引用、实际effective参数、全部输入／父源、执行范围和真实回执；生产者声明实际结果／效果和粒度。审核仍一次，核完整原问、有效修订、HYP／REC及实际保留内容 | 宿主负责数值／来源／方法事实、范围／证据定位及段绑定；不让模型再证明已核事实。审核不能补执行许可。最终正文、图表、工作台、保存／刷新／冷读／导出读同一AA；缺原件／未知／失败具名保留 |
 
+源尺度声明沿现有measurement_mapping／确认属主直接替换声明分支，当前声明原件切为canonical_source_scale.v2，不另建声明服务。它保存request_id、规范source_ref（消息／连续offset／原文SHA／revision）、dataset／column／data_identity、scale（fraction／percentage_points／raw／unconfirmed）和origin（explicit_source_declaration或confirmation_response）；声明与真实卡回复的出处不得互换。当前实际需要该声明的curve_fitting在原一次工具提议内增加可选source_declaration元信息（复用measurement_mapping的出处／列／scale结构；输入只给source_ref与scale，dataset／column取实际name／y_col，身份／revision／origin由宿主绑定），不另调ask_user_question／强制start或新增登记工具。真实curve_fitting签名／公开SDK／Registry／execution_scope／RequestFrame及method_parameters封存同时承接该元信息；它只影响绑定的显示声明，不改变拟合计算或授执行权。主模型沿此现有动作表达声明意义，宿主只绑定准确原文、对象、字段、版本和有限尺度值；C14只核本次真实动作与来源／方法权限，既不证明声明来自事实，也不新增一次尺度授权。声明的开放含义（是否为当前来源、引用／假设／否定、适用范围）交原一次发布审核对完整原问处理，不能靠出处存在获得具证豁免。审核前仅为绑定的声明提议，原始数值／方法仍可计算和留证，不以未核意义做百分比结论；审核确认其确为用户声明后，正式成员仍标“源单位未独立核定”，不升级为经验验证。缺声明／有冲突或真实多解时沿原卡／raw／unconfirmed处理，已明确声明不额外强问一次。原真实卡、skip／cancel、幂等与源版失效政策保留；不伪造用户响应、覆盖已存在的真实选择或重算方法。旧canonical_source_scale.v1及从中文fullmatch重建response的运行读者同包退出，旧记录只保原字节数据，不恢复新请求单位资格。
+
+图尺度沿现有create_chart的实际scale_mode、数值转换、原值、基准点／基准值、方法参数及图元信息封闭核；标题是原问／主模型的开放表达，不能反推或改写scale_mode。原一次发布审核须看实际标题与这些元信息，一并核正文／图／图注的尺度含义；已知数值或元信息矛盾仍由宿主拒绝，不让审核追认错误转换。没有额外标题审核调用、词表或自动改成index100的恢复分支。
+
+质量工具继续是测量链。现有evaluate_answer直接改用真实AA／正式段及product／receipt／证据绑定、独立样本oracle和原验证结果；可机械证明的错误／缺失具名，缺少判据或原件为未评估，不能以空集通过。evaluate_fatal的文本相似支持判断和生产式gate别名退出；golden_quality_results直接升v2，报告按checked／failed／not_evaluated分列证据诊断与原soft维度，不以global_publish_gate／claim_delivery_ready或“fatal通过”授发布／整包验收权。已有judge_absolute／judge_pairwise的开放质量维度和既有调用政策保留，不能把其偏好分当数值／证据真值，也不为替代相似度增加裁判调用。analysis_quality_rubric.score_analysis_quality保留显式独立输入的诊断职责，不再接收文本相似度推导的supported；受影响消费者直接切新报告，旧报告原字节留档，不双读旧新运行协议。
+
 授权不要求预知尚未载入文件的schema或全部后继参数。source_ref可先绑定真实票据；未受用户显式字段／窗口限制的分析由C14明确允许本域范围，实际字段及方法在真实schema出现后核定。已有明确限制但物理列／范围尚未可核时保留受限／未决条件，不能以null代未知放权；只执行已明确获准的读入／有界发现，沿原字段映射／真实原卡核必要业务多解，不新增C14重试或强迫用户复述标准语句。新业务意义／权限变化仍按有效修订处理，不冒充技术修正。输出的封闭粒度／字段约束由真实产品核，开放披露表达沿原一次发布审核核完整原问，不用输出词表反过来禁止计算。
 
 许可来源不得由主模型自报checked、文件名提及、词表命中或工具输出反向生成。主模型的提议和C14独立决定沿既有两种职责保留；真实业务歧义沿原确认服务，不增第二语义授权、C14重试、发布审核次数或调用额度。无动作咨询不为生成这些结构制造调用。
@@ -118,7 +124,7 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 
 | 需退出的语义决定／当前符号 | 保留职责 | 替代与必须同时迁移的消费者 | 完成反证与用户链判据 |
 | --- | --- | --- | --- |
-| 来源“备用／只用／禁读／更正”句式裁决：_source_operation_forbidden、_analysis_source_excluded、_positive_source_clause及肯定句判断 | 票据／别名准确身份、真实原文出处、显式来源限制执行 | 原一次C14 sources＋有效具名修订；uploads、Registry／Loop、local_analysis_permission、source_archives、业务登记／换源共读，不再逐动作重读中文裁权 | 等价语序／否定／修订不改变同义范围；备用B零读取，错票／跨会话／越界仍拒；输出禁止不扩大为计算禁止 |
+| 来源“备用／只用／禁读／更正”句式裁决：_source_operation_forbidden、_analysis_source_excluded、_positive_source_clause及request_language.operation_segments／affirmative_operation／affirmative_directive | 票据／别名准确身份、真实原文出处、显式来源限制执行 | 原一次C14 sources＋有效具名修订；uploads、Registry／Loop、local_analysis_permission、source_archives、业务登记／换源共读，不再逐动作重读中文裁权 | 等价语序／否定／修订不改变同义范围；备用B零读取，错票／跨会话／越界仍拒；输出禁止不扩大为计算禁止 |
 | 以加载／命名固定句式判授权：upload_input_requested、_named_upload_alias_clauses、_positional_alias_binding、_declared_upload_set的授权用途 | 上传顺序、准确upload_id／原文件与新别名绑定、冲突／覆盖／版本防护 | selected source_ref＋实际load/reload参数及原操作回执；纯字面名称／序号定位可留作无权提示，不能决定许可或缺授权时放行 | 同／异名及位置选择正确，文件名含否定／标点仍按真实票据；加载失败保旧；不能凭相同字节换源 |
 | 统计量／限制语法：_measurement_atom、_literal_measurement、_verify_source_measurements、_implicit_order_measurements、_loaded_request_measurements及续办同类解释 | 实际字段类型、统计定义、计数／均值／求和、过滤范围／方法与样本核验 | 原kind／scope结果提议＋C14 sources／工具真实参数；local许可、native、deliveries、snapshots、presentation_scope、业务／确认消费者直接接新合同 | 均数／平均值／average同义提议资格一致，非同义sum／mean仍区分；未知列／错误窗／全表冒充子范围仍失败 |
 | 固定日期句式／amount推断与逐源图专线：original_comparison_windows、_comparison_chart_scope、bound_comparison_charts／preview及金额字段特例 | 原双窗／逐源义务、真实比较结果、图源／参数／SHA与正式图资格 | 现有结果scope及compare_periods实际列／窗口／result_ref；visualization、deliveries、snapshots、图元信息／AA reader共用真实产品，不保M03专用问题语法 | 原六源六图完整；合法revenue或中文列不靠amount识别，等价日期表达不漏图；错窗／邻图／伪原件仍拒 |
@@ -133,6 +139,26 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 
 旧local_analysis_sources／local_analysis_binding／local_analysis_binding_version、业务续办measurement_binding中由这些语法生成的权威字段、旧readback语法和M03专用binding及所有运行loader／转发在消费者迁完的同包删除。实际执行source_scope、filter proof、原卡scope、来源版本、原回执及方法事实不是退休对象，迁到上表现有属主继续核。历史原件／AA原字节保留为数据，不以旧授权／旧字段恢复新请求执行。
 
+### 3.4.1 四项遗漏的逐函数交付边界
+
+本表以87452015源码为反向调用基线，补足§3.4的概括，不新开功能或阶段。全部是原96项内待实施内容；不能因函数只返回offset、标为measurement-only或没有直接测试，就忽略其实际决定权。相反，也不将质量测量误报为已在线裁决发布。
+
+| 函数／原任务 | 必须退出的职责及保留边界 | 直接替代合同、属主及全部消费者 | 独立正反例／退出标准 |
+| --- | --- | --- | --- |
+| request_language.operation_segments／P1-04、P1-12 | 退出以连接词、标点、引号和operand分段给动作判肯定／否定的依据。返回offset本身不证明授权。原文完整性、连续定位仍由request_source_view／source_ref负责 | _source_operation_forbidden的外／内两层调用及全部local_analysis_permission读取改sources／operations／fields／row_scope与有效修订。迁完后删除此无剩余必要消费者的函数，不保“预处理”备用 | “不要只读取A，还要读取B”与“读取A和B”同一有效许可下都能真实读A／B；真禁读B零读取。文件名／引用中的“但／不要”不裁权；错出处／SHA仍拒 |
+| request_language.affirmative_operation／P1-04、P1-12 | 退出按prefix和“不”尾缀裁动作极性，保真实工具类型／effect核定 | _source_operation_forbidden的role／actions两处分支直接消费上述范围合同；同包删函数及其调用，无同义新helper | 并列／转折／多重否定不再改同义许可；变成真实禁止后仍在读取前拒绝，不能以删检查裸放行 |
+| request_language.affirmative_directive／P1-04、P1-12、P4-02、P4-03 | 退出否定词命中裁来源、图范围、义务、缺源及差值必答；保无权候选导航，不能复用函数名藏新parser | 迁missing_source_clauses→check_missing_source_proposal、_comparison_chart_scope→bound_comparison_charts／preview、_affirmative_clause_span→_implicit_order_measurements／_declared_business_obligations、_positive_source_clause／_named_upload_alias_clauses→upload_input_requested、_sole_difference_scope及original_analysis_clauses的导入／下游；最终由新许可、typed结果／修订、真实产品和一次审核核。无必要剩余调用即删函数；仅删除实际无必要剩余消费者的_NEGATION等专属常量 | 缺源不会因同义改写伪造成用户缺数据；图／差值／原义务不被否定词误删。逐条反向查正常、直接、失败、冷读和测试作者，不能只改来源一个调用点 |
+| declared_measurements.declaration_proof／P1-15、P2-02、P4-04 | 删除“是／为／is／uses”fullmatch、固定尺度词和否定／示例词表生成response／已确认资格的职责。保规范出处、原对象／列／源版／SHA及真实数值定义 | 同一measurement_mapping属主接typed声明，直接切canonical_source_scale.v2；意义由主模型提议及原一次发布审核核，宿主不再从原文重建意义。receipt_declaration、candidate构造、service、Workspace facade及native全部直切 | “该列按0到1记比例，0.10就是10%”与等价声明同资格；引用／假设／否定、数值看似0.1、只设value_scale都不自证源尺度；错列／源／版／span拒 |
+| declared_measurements.receipt_declaration、native._confirmed_curve_scale／P2-02、P4-04 | 退出receipt／读取时重新跑声明语法或把声明混作真实卡回复；保回执实际name／y_col／x_col、版、冲突及原值／方法事实 | receipt_declaration只读当前绑定声明与实际回执相等性；_confirmed_curve_scale分辨声明／真实选择／未核单位，原一次审核前不把提议升百分比事实；_measurement_candidates／source_units／facts／products／快照及全部AA reader迁同一出处和等级 | .10按fraction可显示10%但保原值及源单位未独立核定；percentage_points为0.10%，raw／unconfirmed不强换算；声明与真卡冲突、换源或旧版不可静默沿用；冷热读同等级 |
+| declared_measurements.bind_receipt_declaration、Loop._record_turn_tool_result中的接线／P1-15、P2-02 | 删除成功回执触发全文重解并自动造卡／代答的桥；保成功回执与当前声明绑定、失败不写入、一次效果 | Loop沿现有curve_fitting.source_declaration／回执记录直接关联已核身份的typed声明，不调用_respond冒充用户回复。bind_receipt_declaration若无独立机械职责即删；不得留同名转发／退休入口 | 原问已明确声明不多一次卡或模型；有既存raw／skip／真实选择不被桥覆盖，失败回执不造确认、重复回执不重复记录 |
+| declared_measurements.build_measurement_mapping_candidate的source_declaration分支、ConfirmationService.bind_source_declaration／P1-15、P4-04 | 删除调用declaration_proof重解原文、request＋_respond伪造确认的分支；真实必要卡的选项、成本公式、schema、范围、版本和幂等保留 | 当前typed声明由原确认属主保存origin及绑定，不进入用户卡待答／代答流程；build_measurement_mapping_candidate保真正提问的构造，service仅保必要的机械声明写入，否则删旧方法。同步runtime许可／适用性、models／policy／store／actions、Workspace._publication_measurement_candidate／publication_measurement、native._measurement_candidates及持久读者 | 真卡选择仍只恢复一次、skip／取消不放权，M06五问三卡和原公式不变。声明不能覆盖选择、不能取得执行权；暖／冷／undo／版本变更和坏存储都到真实边界 |
+| visualization.create_chart的标题尺度分支／P4-03、P5-17 | 删除“首日／首个／第一／first／base…100”判index100及recovery_options强改尺度；保raw／normalize／index100实际算法、原值、元信息、格式可用性和数值负例 | 正常／直接create_chart、_save_chart及图元信息、native图资格、deliveries／snapshots、一次review供料、AA／renderer／workbench／report／导出同迁。开放标题核原一次审核，宿主核实际scale_mode及数组 | raw标题“第一季度订单金额超过100元的分布”不误拒／不改scale；真的“首日=100”却raw／normalize不得作为一致正式图发布。保index100数组、基准、零／缺失基准及原所有图模式oracle，不能只删除旧测试 |
+| answer_quality.extract_material_claims／P5-28 | 退出_MATERIAL_HINTS命中即证明重要陈述完整性的用途；可保纯分句供诊断，但其未命中不等于无义务或无实质陈述 | 实质陈述范围来自原问／AA正式成员／独立场景判据，evaluate_fatal／golden evaluate_answer不再用词表覆盖分母。quality_judge维度常量不受此退出影响 | 不含关键词的必要结论仍进入检查；相同词面、否定／因果及漏答分别可检，空evidence不是通过 |
+| answer_quality._char_bigrams、is_supported_by_evidence／P5-28 | 删除>=0.4字面重叠生成supported真值的函数／接线；_char_bigrams若无真实必要消费者同包删，不为可能用途保工具 | evaluate_fatal及golden runner、直接测试改用当前正式证据绑定＋独立数值／方法oracle；开放质量沿既有judge，文本相似不授事实／验收权 | “收入增长20%”／“收入下降20%”以及“增长20%”／“增长50%”词近仍须可拒；同义但词远的正确事实可核；真反证、错源／窗、无原件为失败或未评估而非相似支持 |
+| answer_quality.evaluate_fatal、build_judge_context、golden_answer_runner.evaluate_answer／P5-28 | evaluate_fatal的旧相似支持及空证据默认ready退出，旧函数无剩余职责则删；build_judge_context保问题／数据brief，并供当前所需真实成员和证据；不新增模型层 | evaluate_answer／run_golden_manifest、scripts/run_golden_answer_quality.py、golden_quality_results.v2写入／读取／摘要、tests/real_data/test_golden_answer_quality全部直接迁；score_analysis_quality只收独立已核输入，judge_absolute／pairwise保原软维度；删除旧gate输出／旧schema运行reader | checked／failed／not_evaluated有独立原因与出处，无证据不签通过，真验证失败不丢；新报告不能变生产发布许可或原96完成。模型裁判成本与调用不增，旧测量原件保字节不拼当前资格 |
+
+本表所有退出以实际正常入口、直接调用、失败／恢复、持久读者和测试作者都不再用旧意义为准，不能只以grep无符号签完成。相似度当前只发现测量调用，不据此新增生产门禁。§3.5给出受影响程序的具名基线，实施发现的间接／动态消费者必须回填原任务并在同包切换。
+
 ### 3.5 全消费者迁移边界
 
 | 现有消费者组 | 必须实际核的正常／直接／失败／恢复及持久路径 |
@@ -140,13 +166,16 @@ C14 不需要预测所有后继参数、候选 ID、图表数和工具顺序。�
 | request_context、request_requirements、request_language、analysis_state | 规范源／出处、可选义务、业务修订／确认投影、request slots、回退前像、冷load；删除开放语义分支及无消费者helper，保机械生命周期 |
 | authorization_contracts、execution_authorization、local_analysis_permission、Registry、Loop、RequestFrame | C14真实SDK schema／原始回包／持久许可、参数正规化、工具发现／主SDK与直接工具、逐次守卫、分轮／技术修正、预算／停止、冷恢复与未知拒绝 |
 | uploads、data_io、Workspace／execution_scope、SQL／sandbox、多源／transform | 上传只stage、选定票据、真实load／reload、全部实际输入／父源、字段／行范围及子对象包含；输入事务／失败保旧、Python真实读取／回放和synthesis只消费证据 |
-| tools.analysis_flow、tools.interaction、confirmation runtime／decision／service／actions／store | start／continue可选；必要范围／measurement mapping／成本公式／具名变更、原卡question／reason／options、真实业务变更、skip／cancel／expire、幂等与冷热恢复 |
+| tools.analysis_flow、tools.interaction、confirmation runtime／decision／service／actions／store／models／policy、declared_measurements | start／continue可选；必要范围／measurement mapping／typed源尺度声明及origin（curve_fitting源声明元信息→Registry／RequestFrame／Loop→当前原件）／成本公式／具名变更、原卡question／reason／options、真实业务变更、skip／cancel／expire、幂等与冷热恢复 |
 | publication.turns、requirements、deliveries、presentation_scope、snapshots、runtime、service／renderer | 原问→提议／实际产物→资格→全组成→一次审核；普通／B／容量／审核不可用／提交失败共用，不能保旧parser备用作者或从产品倒造义务 |
 | publication.facts、native、products、source_archives、source_units；研究记录／hypotheses／evidence_statistics | 执行前许可／请求／参数／实际读写证明、方法适用、来源档案／单位、H完整命题与正反证据；原件／冷恢复／依赖失效，不让语义提议变事实 |
 | tools.visualization、图输入／元信息、结果引用与报告图读取 | compare实际列／窗／结果与图的来源及正式目的；一般列名、全部保留图模式、准确图／邻图反例、写入／回读失败及冷读 |
 | publication.answer_source、continuation_view、accepted_answers、history／public_messages、workbench／trust_view、report | 精确AA／正式成员、单项／累计／改写、有效旧事实与未决义务；规范历史／压缩／冷读／当前报告及原MD／HTML／PDF／数据导出，旧答不改字节 |
 | Web agent_manager／chat／sessions／commands／artifacts／SSE、RunStates、CLI／REPL | 同一请求／实际结果／原卡／回退与undo／偏好恢复；暖缓存／并发／停止／刷新／分支／真实下载及桌面键盘，父答不自动授分支事实 |
+| answer_quality、golden_answer_runner、quality_judge、analysis_quality_rubric及测量CLI | evaluate_fatal／相似度旧接线退出；evaluate_answer／run_golden_manifest、build_judge_context、scripts/run_golden_answer_quality.py及golden_quality_results.v2运行报告直切；真实证据诊断与soft偏好分列，不接生产许可或替代独立验收 |
 | 现有测试／fixed authors／真实回放脚本／文档 | 所有导入退休符号／读取旧字段／直接裸调／构造授权与审核的程序直接迁新合同；保独立原问、数值、模式、权限、原件与故障可检出性，不保旧新双helper |
+
+四项遗漏的具名验证消费者基线（不代表已运行）：来源／分句覆盖test_request_business_owner、test_execution_authorization、test_upload_object_binding、test_n2c_s4_host_inclusion及原图／必要义务族；声明直接构造／读取覆盖test_p4_declared_measurements、test_authority_mutex_and_unit_binding、test_n2c_structured_source_veto、test_publication_runtime_modes、test_publication_runtime_statistics、test_publication_synthesis_observation_bounds、test_publication_synthesis_terminal、test_r2_measurement_confirmation、test_r3_aggregate_business_confirmation、test_r3_aggregate_host_claims、test_slice3_inference_limits、test_slice3_method_tools、test_trusted_publication_runtime、test_value_preservation_p7_boundaries。声明／确认还核scripts/testing/p08_scenario_audit.py、run_p7_browser_rehearsal.py与其原固定作者；图标题覆盖test_artifact_publication_contracts、原index100／normalize／raw方法及正式图族；质量覆盖tests/real_data/test_golden_answer_quality、原multifile_analysis_quality／multifile_real_data_scenarios及run_multifile_quality_scenarios的独立判据。这些既有文件只有受影响的作者／断言需迁，不能按文件名批量删或把未受影响rubric重写成另一平台。
 
 这是当前代码反向引用的迁移基线。新增实际到达的间接／动态消费者直接补到唯一计划对应原行，不延期到另一个包；§3.4每项都须交付生产者、公开合同及本表全部受影响读者的退出证据。实施顺序与原96项具体剩余只见唯一计划§3.8／§5；用户链独立判据见用户链设计§6。
 
