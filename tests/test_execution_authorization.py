@@ -625,24 +625,52 @@ def test_cancellation_while_authorization_inflight_has_no_late_authority(engine,
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])
-def test_source_version_change_while_authorization_inflight_has_no_late_authority(engine,route):
-    loop,_=engine
+@pytest.mark.parametrize('question',[CONCEPT,ANALYSIS],ids=['independent-knowledge','requested-count'])
+def test_source_version_change_while_authorization_inflight_has_no_late_authority(engine,route,question):
+    import hashlib
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.source_units import external_source_write
+    loop,cfg=engine
     arguments = {'name':'orders','record_count':True}
-    author=PermissionClient(permitted='all', bad=('describe_dataset', arguments))
+    source_limit='本次orders来源版本已在许可期间变化，原版本许可不能用于新版本；当前记录数未计算。'
+    class Author(PermissionClient):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            if question==ANALYSIS:
+                for call in response.tool_calls:
+                    if call.name=='submit_answer':
+                        call.arguments={'content':[{'purpose':'limitation','text':source_limit}],'products':[]}
+            return response
+    author=Author(request=question,permitted='all',bad=('describe_dataset',arguments))
+    author.review.review_texts.add(source_limit)
     install(loop,author,route)
-    original=loop.context.workspace.get('orders').copy(deep=True)
-    author.after_authorization=lambda:loop.context.workspace.add('orders',original.iloc[:-1].copy())
-    _, events = run(loop,CONCEPT,True)
+    original=read_original_frame(loop,'orders')
+    identity=loop.context.workspace._publication_data_identity('orders')
+    def change_source():
+        external_source_write(loop,'orders',original.iloc[:-1].copy())
+        assert len(read_original_frame(loop,'orders'))==11
+        assert not loop.context.workspace._receipt_identity_matches('orders',identity)
+    author.after_authorization=change_source
+    body,events=run(loop,question,True)
     authorization, = author.authorizations
     proposal, = authorization['proposed_actions'].values()
     assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
     assert proposal['action']['arguments']['record_count'] is True
-    assert len(author.main_views) == 1 and not loop.context.analysis_state.tool_receipts
-    assert [e['code'] for e in events if e['type']=='error'] == ['stale_execution_authorization']
-    assert not loop.context.analysis_state.accepted_answers and not author.review.audit_requests
+    assert len(author.main_views)==2 and not loop.context.analysis_state.tool_receipts
+    assert [e['issue']['code'] for e in events if e['type']=='tool_issue']==['stale_request_source']
+    assert not any(m.get('permission_refusal') for m in loop.messages)
+    assert loop.context.turn_state.tool_calls==0 and len(author.review.audit_requests)==1
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert root['execution_authorization']['status'] == 'unavailable'
-    assert root['execution_authorization'].get('business_scope') is None or root['execution_authorization']['business_scope']['decision']!='allow'
+    record=root['execution_authorization']
+    assert record['status']=='decided' and record['business_scope']['decision']=='allow'
+    raw=(cfg.sessions_resolved/loop.session_id/record['request_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==record['request_ref']['sha256']
+    assert json.loads(raw)['source_identities_original']['orders']==identity
+    answer=accepted(loop)
+    assert body==answer['body'] and not answer['source_snapshot']['claims']
+    assert (EXPLANATION in body) is (question==CONCEPT)
+    assert (source_limit in body) is (question==ANALYSIS)
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes']) is (question==CONCEPT)
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])

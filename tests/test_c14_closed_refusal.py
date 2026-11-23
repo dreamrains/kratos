@@ -35,12 +35,11 @@ def test_stable_closed_nonpermission_reaches_original_answer_without_execution(e
 
 
 @pytest.mark.parametrize('fault', ['description', 'callable', 'code_filename', 'declare', 'input_fields',
-                                  'origin', 'response_sha', 'source', 'history', 'rules', 'permission_owner', 'scope_guard', 'frame_guard', 'inspector'])
+                                  'origin', 'response_sha', 'history', 'rules', 'permission_owner', 'scope_guard', 'frame_guard', 'inspector'])
 def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(engine, monkeypatch, fault):
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.turns import RequestFrame
     from data_agent.session.history import push_messages
-    import pandas as pd
     loop, cfg = engine
     physical = []
     author = PermissionClient(bad=('describe_dataset', {'name': 'orders'}))
@@ -63,8 +62,6 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
                 root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization'))
                 p = cfg.sessions_resolved / loop.session_id / root['execution_authorization']['response_ref']['path']
                 p.write_bytes(p.read_bytes() + b' ')
-            elif fault == 'source':
-                loop.context.workspace.add('orders', pd.DataFrame({'amount': [999]}))
             elif fault == 'history':
                 push_messages(loop.session_id, [{'role': 'user', 'content': 'different original', 'request_id': 'foreign'}])
             elif fault == 'rules':
@@ -84,6 +81,40 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
     assert not author.review.audit_requests and len(author.main_views) == 1
     assert EXPLANATION not in body and not loop.context.analysis_state.accepted_answers
     assert not any(m.get('permission_refusal') for m in loop.messages)
+
+
+def test_declined_source_change_keeps_independent_knowledge_without_data_execution(engine,monkeypatch):
+    import pandas as pd
+    from data_agent.tools.registry import registry
+    from tests.support.source_units import external_source_write
+    from tests.support.publication_inputs import read_original_frame
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,_=engine
+    physical=[];changed=[]
+    author=PermissionClient(bad=('describe_dataset',{'name':'orders'}))
+    original=author.chat
+    identity=loop.context.workspace._publication_data_identity('orders')
+    def chat(messages,system='',**kwargs):
+        response=original(messages,system=system,**kwargs)
+        if response.tool_calls and response.tool_calls[0].name=='describe_dataset' and not changed:
+            external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
+            assert read_original_frame(loop,'orders')['amount'].tolist()==[999]
+            assert not loop.context.workspace._receipt_identity_matches('orders',identity)
+            changed.append(True)
+        return response
+    monkeypatch.setattr(author,'chat',chat)
+    monkeypatch.setattr(registry,'execute',lambda *args:physical.append(args))
+    install(loop,author,'direct')
+    body,events=run(loop,CONCEPT,True)
+    assert changed and EXPLANATION in body and not physical and not loop.context.analysis_state.tool_receipts
+    assert len(author.main_views)==2 and len(author.authorizations)==len(author.review.audit_requests)==1
+    message,=[row for row in loop.messages if row.get('permission_refusal')]
+    assert message['permission_refusal']['status']=='closed_nonpermission'
+    assert not any(event['type'] in {'error','suspended'} for event in events)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert answer['body']==body and not answer['source_snapshot']['claims']
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+    assert loop.context.turn_state.tool_calls==0
 
 
 def _kernel(loop, monkeypatch, tools, permitted):

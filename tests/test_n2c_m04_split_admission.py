@@ -205,6 +205,28 @@ def test_m04_split_candidates_round_n_tests_round_n_plus_1_still_one_c14(tmp_pat
     assert names.index('propose_hypotheses') < names.index('describe_dataset')
     assert max(names.index('propose_hypotheses'), names.index('describe_dataset')) < min(
         index for index, name in enumerate(names) if name == 'compare_periods')
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    from tests.support.publication_inputs import verified_dispatch_original
+    loop=run['loop']
+    expected={(call.arguments['period_a'],call.arguments['period_b']):values
+              for call,values in zip([*TESTS[1:],*LATE],[(10,20,10),(20,20,0),(10,20,10),(30,20,-10)])}
+    comparisons={}
+    with use_agent_context(loop.context):
+        for receipt in receipts:
+            binding,_=verified_dispatch_original(loop,receipt)
+            _,_,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+            assert binding['method_parameters']==receipt['method_parameters']
+            if receipt['tool_name']=='describe_dataset':
+                assert result['shape']['rows']==3
+                assert next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==50
+            elif receipt['tool_name']=='compare_periods':
+                values=result['metrics']['amount']['exact_aggregates']
+                key=tuple(binding['method_parameters'][key] for key in ('period_a','period_b'))
+                assert key not in comparisons
+                comparisons[key]=tuple(values[key] for key in ('period_a','period_b','diff'))
+    assert comparisons==expected
+    assert len(author.reviews)==1
 
     # Same business result as the sealed replay: 10/20/20 with the original relations.
     assert run['durable']['status'] == 'completed'
@@ -224,15 +246,18 @@ def test_m04_duplicate_candidate_proposal_reuses_one_original_without_second_per
     actions = list(request['proposed_actions'].values())
     assert [row['name'] for row in actions]==['load_data']
     receipts=_receipts(run['loop'],'propose_hypotheses')
-    # Two physical calls remain auditable, with one immutable candidate set
-    # and artifact. Repeating its declaration never creates another permission.
-    assert len(receipts)==2
+    # The second proposal is visible, but the same current action has only one
+    # physical execution/receipt and one immutable candidate set.
+    assert len(receipts)==1
+    duplicate,=[value for kind,value in events if kind=='tool_result'
+                and value.get('tool_call_id')=='retry_candidate']
+    assert duplicate['web']['status']=='already_executed'
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.facts import load_receipt_result
     with use_agent_context(run['loop'].context):
         results=[load_receipt_result(session_id=run['loop'].session_id,receipt_id=r['id'])[2] for r in receipts]
-    assert results[0]['hypothesis_set']==results[1]['hypothesis_set']
-    assert results[0]['reference']==results[1]['reference']
+    assert len(results[0]['hypothesis_set']['hypotheses'])==4
+    assert results[0]['reference']['id']==results[0]['hypothesis_set']['id']
     assert len(run['loop'].context.analysis_state.hypothesis_sets)==1
     assert not _issues(events),events
     assert run['durable']['status'] == 'completed'
