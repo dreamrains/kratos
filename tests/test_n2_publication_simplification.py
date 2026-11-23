@@ -194,7 +194,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
 
 
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
-                 review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence'):
+                 review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence', explicit_selection=True):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -401,7 +401,8 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert fit['data_identities'] == answer['source_snapshot']['data_identities']
         assert fit['data_identities'][dataset]['version_id'] == wire['source_identities'][dataset]['version_id']
     elapsed = time.monotonic()-started
-    assert len(main.submissions) == 1 and main.submissions[0]['products']
+    assert len(main.submissions) == 1
+    assert bool(main.submissions[0].get('products')) is explicit_selection
     defaults = [row for row in main.views[-1]['product_slots'].values() if row['included_by_default']]
     if scenario == 'M03' and chart_purpose == 'evidence':
         assert {row['ref'] for row in defaults if row['kind'] == 'artifact'} >= set(published_refs(answer, 'artifact'))
@@ -676,6 +677,50 @@ def test_unselected_seven_points_are_host_included_from_the_original_duty(engine
     assert points['id'] in selected
     assert [(p['x'],p['y']) for p in points['value']] == list(zip(range(1,8),[.55,.42,.31,.24,.18,.13,.1]))
     assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+
+
+@pytest.mark.parametrize('selection', ['omitted', 'empty', 'null_then_repair'])
+def test_original_six_required_charts_survive_missing_model_selections_and_one_repair(engine, tmp_path, monkeypatch, selection):
+    from data_agent.llm.client import Response, ToolCall
+    from plotly.graph_objects import Figure
+    original_chat = ReceiptAuthor.chat
+    repairs = []
+
+    def submit_without_selection(author, messages, system='', tools=None, **kwargs):
+        if getattr(author, '_sent_null_selection', False):
+            feedback = json.loads(messages[-1]['content'])
+            assert not repairs and feedback['code']=='typed_terminal_schema'
+            assert any(row['path']==['products'] for row in feedback['repair']['errors'])
+            assert [tool['name'] for tool in tools]==['submit_answer']
+            assert 'products' in tools[0]['parameters']['properties']
+            repaired = {'content':deepcopy(author.terminal_content), 'products':[]}
+            repairs.append({'feedback':feedback, 'arguments':deepcopy(repaired)})
+            return Response(tool_calls=[ToolCall('original_scope_repair', 'submit_answer', repaired)])
+        response = original_chat(author, messages, system=system, tools=tools, **kwargs)
+        for call in response.tool_calls:
+            if call.name != 'submit_answer':
+                continue
+            if selection=='omitted':
+                call.arguments.pop('products')
+            else:
+                call.arguments['products'] = None if selection=='null_then_repair' else []
+                author._sent_null_selection = selection=='null_then_repair'
+            author.submissions[-1] = deepcopy(call.arguments)
+        return response
+
+    monkeypatch.setattr(ReceiptAuthor, 'chat', submit_without_selection)
+    monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('Optional PNG')))
+    _, _, answer, main, review = run_original(engine, tmp_path, 'M03', explicit_selection=False)
+    assert len(review.wire)==1 and len(repairs)==(1 if selection=='null_then_repair' else 0)
+    assert len(answer['artifact_refs'])==6 and len(published_refs(answer, 'claim'))==6
+    assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes'])
+    assert len({artifact['target']['dataset'] for artifact in answer['artifact_refs']})==6
+    assert all(artifact['target']['chart_binding']['publication_level']=='result_bound'
+               for artifact in answer['artifact_refs'])
+    assert all(not submission.get('products') for submission in main.submissions)
+    (tmp_path/'original-scope-without-selection.json').write_text(json.dumps({
+        'selection':selection, 'submissions':main.submissions, 'repair':repairs,
+        'review':review.wire, 'answer':answer}, ensure_ascii=False), encoding='utf-8')
 
 
 @pytest.mark.parametrize('scenario', ['M01','M02','M03'])

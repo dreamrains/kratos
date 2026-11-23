@@ -321,10 +321,7 @@ def comparison_chart_input(context, root, arguments, *, producer_id=None):
                         any(metric['observation'][key]['source_rows'] != 1 or
                             metric['observation'][key]['effective_rows'] != 1 for key in periods)):
                     continue
-                try:
-                    claims, _ = read_products(state, receipt)
-                except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
-                    continue  # A same-response result still needs current proof.
+                claims, _ = read_products(state, receipt)
                 table, = [c for c in claims if c['basis_refs'][0]['result_path'] == ['metrics']
                           and c['target']['business_product']['kind'] == 'table']
                 parameters = table['target']['business_product']['parameters']
@@ -393,7 +390,10 @@ def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
                     and receipt.get('tool_call_id') in completed
                     and receipt.get('tool_name') == 'compare_periods'
                     and receipt.get('arguments', {}).get('name') == dataset):
-                claims, _ = read_products(state, receipt)
+                try:
+                    claims, _ = read_products(state, receipt)
+                except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
+                    continue  # A same-response result still needs current proof.
                 for claim in claims:
                     originals.setdefault(claim['id'], claim)
     identity = workspace.get_data_identity(dataset)
