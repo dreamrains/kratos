@@ -651,8 +651,8 @@ def _load_data(
     name="load_data",
     declare=lambda context,arguments:operation_deliveries(context,arguments,'load_data'),
     description=(
-        "加载数据文件到工作空间，自动执行类型清洗、数据概览和洞察扫描。"
-        "使用场景：分析流程的起点，所有数据必须先加载后才能分析。"
+        "将本轮获准的选定数据文件解析到工作空间，保来源身份、schema和必要类型反馈。"
+        "使用场景：实际读取尚未载入的文件数据；已有准确来源版本无需重复载入，封闭算术不以载入文件为前置。"
         "不适用场景：数据库数据（用 load_sql）、已有工作空间数据（用 list_data 查看）。"
         "参数说明：source 为文件路径（支持 CSV/TSV/XLSX/JSON/JSONL），也可为本会话当前已展示票据的 upload:<upload_id>；同名附件使用该引用准确选择。name 为数据集别名。"
         "加载仅执行必要类型解析、来源身份、schema 与基础质量反馈；profile、业务解释及跨表分析按实际问题调用相应工具。"
