@@ -2338,12 +2338,19 @@ class AgentLoop:
         from data_agent.agent.execution_authorization import canonical_action_arguments as _canonical_args
         from data_agent.agent.publication.contracts import encode as _encode
 
-        def _call_identity(call):
+        def _action_identity(name, arguments):
+            proposed = arguments
             try:
-                arguments = _canonical_args(self, call.name, call.arguments)
+                arguments = _canonical_args(self, name, arguments)
+                definition = registry.get(name)
+                if definition is not None:
+                    arguments = definition.effective_arguments(arguments)
             except Exception:
-                arguments = call.arguments
-            return call.name, _encode(arguments)
+                arguments = proposed  # Invalid proposals reach ordinary admission.
+            return name, _encode(arguments)
+
+        def _call_identity(call):
+            return _action_identity(call.name, call.arguments)
 
         executed = set()
         # Earlier receipts of this same request are the real executed identity.
@@ -2364,7 +2371,10 @@ class AgentLoop:
                 identities = receipt.get('data_identities') or {}
                 if any(sources.get(name) != identity for name, identity in identities.items()):
                     continue  # A changed source version is a new action.
-                result.add((receipt['tool_name'], _encode(receipt['arguments'])))
+                parameters = receipt.get('method_parameters')
+                if not isinstance(parameters, dict):
+                    continue  # Historical wire arguments are not a current dispatch.
+                result.add(_action_identity(receipt['tool_name'], parameters))
             return result
         executed.update(receipt_identities())
         from data_agent.agent.operation_contracts import INPUT_OPERATIONS, DATASET_OPERATIONS

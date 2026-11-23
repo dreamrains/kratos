@@ -990,3 +990,58 @@ def test_changed_dispatch_original_rejects_before_native_reads(engine,monkeypatc
         {'name':'orders','record_count':True,'sum_columns':[]})
     assert changed and not rid and result['error_type']=='execution_dispatch_binding',result
     assert loop.context.analysis_state.tool_receipts==before
+
+
+@pytest.mark.parametrize('batch', [True, False])
+@pytest.mark.parametrize('tool,base,explicit,original', [
+    ('preview_data', {'name': 'orders'}, {'n': 10}, '仅预览orders最多10条原记录，不扩大行数。'),
+    ('export_data', {'name': 'orders', 'path': 'output/once.csv'}, {'fmt': 'csv'},
+     '将orders原值以CSV导出到output/once.csv，同一作用只执行一次。'),
+])
+def test_same_effect_uses_signature_defaults_across_batch_and_rounds(engine, monkeypatch, batch,
+                                                                  tool, base, explicit, original):
+    from functools import wraps
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.facts import load_receipt_result
+    from tests.support.publication_runtime import kernel_response, native_operation_request
+    loop, _ = engine
+    definition = registry.get(tool)
+    producer = definition.func
+    entered = []
+    @wraps(producer)
+    def observe(*args, **kwargs):
+        entered.append(deepcopy(kwargs))
+        return producer(*args, **kwargs)
+    monkeypatch.setattr(definition, 'func', observe)
+    root = native_operation_request(loop, original, [tool])
+    calls = [ToolCall('omitted_default', tool, deepcopy(base)),
+             ToolCall('explicit_default_new_sdk_id', tool, dict(base, **explicit))]
+    groups = [calls] if batch else [[calls[0]], [calls[1]]]
+    observed = []
+    original_permission = None
+    for round_number, group in enumerate(groups):
+        response = kernel_response(loop, group)
+        permission = root['execution_authorization']['request_ref']
+        if original_permission is None:
+            original_permission = deepcopy(permission)
+        assert permission == original_permission
+        loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
+            {'id': call.id, 'type': 'function', 'function': {
+                'name': call.name, 'arguments': json.dumps(call.arguments)}} for call in group]})
+        observed.extend(loop._process_tool_calls(response, round_number))
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool]
+    assert len(entered) == len(receipts) == 1
+    receipt = receipts[0]
+    assert receipt['tool_call_id'] == 'omitted_default' and receipt['arguments'] == base
+    assert all(receipt['method_parameters'][key] == value for key, value in explicit.items())
+    duplicate = [e for e in observed if e['type'] == 'tool_result'
+                 and e.get('web', {}).get('status') == 'already_executed']
+    assert len(duplicate) == 1 and duplicate[0]['tool_call_id'] == 'explicit_default_new_sdk_id'
+    _, _, actual, binding = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
+    assert binding['method_parameters'] == receipt['method_parameters']
+    if tool == 'preview_data':
+        assert actual['rows'] == 10
+    else:
+        import pandas as pd
+        assert pd.read_csv(actual['destination'])['amount'].tolist() == [10] * 6 + [20] * 6
