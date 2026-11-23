@@ -1,4 +1,5 @@
 """Unique named-delta guards; original v2, numerical and app matrices remain."""
+from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.request_requirements as _owner_data_agent_agent_request_requirements
 from data_agent.agent.publication import runtime as _publication_owner
@@ -58,7 +59,6 @@ def _setup(engine):
 
 
 def _suspend(loop,frame,proposal):
-    from data_agent.tools.registry import registry
     with pytest.raises(UserConfirmationRequired) as raised:
         registry.execute('ask_user_question',{'question':'只确认原公开引用的本次具名变更',
             'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
@@ -255,7 +255,7 @@ def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_
         raw=path.read_bytes()
         assert ref['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
         value=json.loads(raw)
-        assert value['method']==receipt['tool_name'] and value['method_parameters']==receipt['arguments']
+        assert value['method']==receipt['tool_name'] and value['method_parameters']==registry.get(value['method']).effective_arguments(receipt['arguments'])
         originals.append((path,raw))
     assert originals and len(originals)==len(original_receipts)
     native_operation_request(loop,'只撤回orders的amount均值（2026-09-07至2026-09-12）；保留orders的amount均值（2026-09-01至2026-09-06）及原解释义务。',

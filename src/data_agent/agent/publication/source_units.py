@@ -51,7 +51,7 @@ def _unit_declarations(state, receipt, name, versions):
 
 def source_unit_binding(state, receipt, *, live=False):
     """Reuse remains bound to the original unit declarations, not only bytes."""
-    name = receipt.get('arguments', {}).get('name')
+    name = receipt.get('method_parameters', {}).get('name')
     identity = receipt.get('data_identities', {}).get(name) or {}
     versions = {v for v in [*identity.get('ancestor_version_ids', []), identity.get('version_id')] if v}
     from data_agent.agent.request_requirements import business_receipt_current
@@ -63,7 +63,7 @@ def source_unit_binding(state, receipt, *, live=False):
 
 
 def apply_source_units(context,receipt,result,facts):
-    state=context.analysis_state;rid=receipt['id'];name=receipt.get('arguments',{}).get('name')
+    state=context.analysis_state;rid=receipt['id'];name=receipt.get('method_parameters',{}).get('name')
     identity=receipt.get('data_identities',{}).get(name)
     versions={v for v in [*(identity or {}).get('ancestor_version_ids',[]),(identity or {}).get('version_id')] if v}
     # A shared execution step does not merge independent objects' unit fields.

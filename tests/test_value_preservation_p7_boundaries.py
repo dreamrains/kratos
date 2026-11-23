@@ -16,9 +16,6 @@ import json
 import pytest
 
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.hypotheses import (
-    update_hypotheses_from_evidence,
-)
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
 from data_agent.agent.publication.service import PublicationService
@@ -27,10 +24,11 @@ import pandas as pd
 
 
 def _p7_actual(loop,include_b):
-    loop.context.workspace.add("channel_A",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,"channel_A",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
     specs=[{'kind':'series','scope':{'datasets':['channel_A'],'metrics':['retention']}}]
     if include_b:
-        loop.context.workspace.add("channel_B",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
+        persist_original_data(loop,"channel_B",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
         specs.append({'kind':'series','scope':{'datasets':['channel_B'],'metrics':['retention']}})
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
     from data_agent.session.history import save_session
@@ -139,51 +137,34 @@ def test_p7_prediction_is_bound_to_its_source(engine,include_b,text,should_rejec
     pytest.param("revenue", 10, "refutes", "not_refuted", id="P7-H-change-cannot-refute-change"),
     pytest.param("orders", 10, "supports", "not_supported", id="P7-H-wrong-metric"),
 ])
-def test_p7_relation_must_satisfy_target_predicate(metric, delta, relation, expected, record_property):
-    state = AnalysisSessionState(session_id="p7_hypothesis_oracle", data_state="data_loaded")
-    state.dataset_contracts = [{
-        "dataset": "sales",
-        "field_roles": {"date": ["date"], "metrics": ["revenue", "orders"]},
-    }]
-    hypothesis_set = declared_revenue_candidates(state)
-    target = hypothesis_set["hypotheses"][0]
-    assert target["claim"] == "revenue changed between the compared periods in sales."
-    observed = "increased" if delta > 0 else "flat"
-    evidence = {
-        "id": "ev_p7", "dataset": "sales", "business_requirement_id":"component_original_business",
-        "claim": f"{metric} delta is {delta} in the compared periods.",
-        "result_summary": f"{metric}: before=100, after={100 + delta}",
-        "method": "compare_periods",
-        "measurements": [{"metric": metric, "delta": delta, "value": 100 + delta}],
-        "competing_hypotheses": [{
-            "hypothesis_id": target["id"], "relation": relation,
-            "metric": metric, "observed": observed,
-        }],
-    }
-    # This is the pure predicate oracle. Receipt identity/value verification
-    # is exercised separately; model measurements alone no longer authorize a
-    # supported/refuted status.
-    verified = {"ev_p7": {metric: {
-        "value": delta, "direction": observed, "receipt_id": "tr_host_verified_for_predicate_test",
-    }}}
-    updated = update_hypotheses_from_evidence(
-        hypothesis_set, [evidence], verified_measurements=verified,
-    )
-    actual = updated["hypotheses"][0]
-    record_property("hypothesis", json.dumps(target, ensure_ascii=False))
-    record_property("evidence", json.dumps(evidence, ensure_ascii=False))
-    record_property("actual", json.dumps(actual, ensure_ascii=False))
-    if expected.startswith("not_"):
-        assert actual["status"] != expected[4:], (
-            "The relation label is a model proposal; the host must check the "
-            f"target metric and predicate, not just direction. Actual: {actual}"
-        )
-    else:
-        assert actual["status"] == "inconclusive"
-    assert actual["evidence_relations"] == []
-    assert actual["supporting_evidence_ids"] == actual["conflicting_evidence_ids"] == []
-    assert actual["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
-    assert hypothesis_set["hypotheses"][0] == target
+def test_p7_relation_must_satisfy_target_predicate(engine,metric,delta,relation,expected,record_property):
+    from tests.support.hypothesis_cases import revenue_candidates,publish_original_candidate
+    loop,_=engine
+    candidates=revenue_candidates();target=candidates[0]
+    assert target['statement']=='revenue changed between the compared periods in sales.'
+    observed='increased' if delta>0 else 'flat'
+    verdict=expected if not expected.startswith('not_') else 'unresolved'
+    note={'claim':f'{metric} delta is {delta} in the compared periods.',
+        'result_summary':f'{metric}: before=100, after={100+delta}',
+        'measurements':[{'metric':metric,'delta':delta,'value':100+delta}],
+        'competing_hypotheses':[{'candidate_index':0,'relation':relation,'metric':metric,'observed':observed}]}
+    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),
+        'revenue':[100,100+delta/2,100+delta],'orders':[100,100+delta/2,100+delta],
+        'channel':['A','B','A']})
+    actual=publish_original_candidate(loop,frame,original='核sales的revenue在九月一日和三日是否变化，比较原测量和完整命题。',
+        candidates=candidates,action='compare_periods',arguments={'name':'sales','date_col':'day','metrics':metric,
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'},note=note,
+        reviewed_relations={c['statement']:verdict if i==0 else 'unresolved' for i,c in enumerate(candidates)})
+    assert actual['result']['metrics'][metric]['diff']==delta
+    hid=actual['hypothesis_set']['hypotheses'][0]['id']
+    trace=next(t for t in actual['answer']['render_trace'] if t['kind']=='hypothesis' and t['ref']==hid)
+    record_property('hypothesis',json.dumps(actual['hypothesis_set']['hypotheses'][0],ensure_ascii=False))
+    record_property('evidence',json.dumps(actual['annotation'],ensure_ascii=False))
+    record_property('actual',json.dumps(trace,ensure_ascii=False))
+    assert trace['relation']==verdict and trace['semantic_reviewed']
+    if verdict!='unresolved':assert trace['evidence_refs']
+    assert actual['annotation']['measurements']==note['measurements']
+    assert not actual['hypothesis_set']['hypotheses'][0]['evidence_relations']
 
 
 # ── P7/R1+R2 补充反例（修复后新增；保持与上方 oracle 同一判定链） ──
@@ -225,89 +206,37 @@ def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):
     assert any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
 
 
-def _p7_relation_state():
-    state = AnalysisSessionState(session_id="p7r2_predicates", data_state="data_loaded")
-    state.dataset_contracts = [{
-        "dataset": "sales",
-        "field_roles": {"date": ["date"], "metrics": ["revenue", "orders"]},
-    }]
-    hypothesis_set = declared_revenue_candidates(state)
-    return hypothesis_set
+@pytest.mark.parametrize('delta',[float('nan'),float('inf')],ids=['nan','infinite'])
+def test_nonfinite_proposed_measurement_cannot_supply_a_derived_fact(delta):
+    from tests.test_stage3c0b_evidence_contracts import _measurement
+    from data_agent.agent.evidence_contracts import validate_measurement,validate_evidence_arithmetic
+    measurement=dict(_measurement('revenue',delta,'currency'),delta=delta)
+    # Reach the actual finite-arithmetic owner after the full canonical shape,
+    # rather than failing at an unrelated absent field or hypothesis helper.
+    assert validate_measurement(measurement).ok
+    result=validate_evidence_arithmetic({'measurements':[measurement],
+        'derived_measurements':[{'id':'p7_nonfinite','operation':'sum','operand_refs':['revenue'],
+            'result':delta,'unit':'currency','scale':1,'rounding':'none','scope_ref':'sales_current'}]})
+    assert not result.ok and result.error_type=='invalid_derived_operand'
 
 
-def _p7_relation_evidence(target_id, metric, delta, relation, observed, *, method="compare_periods"):
-    return {
-        "id": "ev_p7r2", "dataset": "sales", "business_requirement_id":"component_original_business",
-        "claim": f"{metric} delta is {delta}.",
-        "result_summary": f"{metric}: {delta}",
-        "method": method,
-        "measurements": [{"metric": metric, "delta": delta, "value": abs(delta)}],
-        "competing_hypotheses": [{
-            "hypothesis_id": target_id, "relation": relation,
-            "metric": metric, "observed": observed,
-        }],
-    }
-
-
-class TestP7R2SupplementaryPredicates:
-
-    def test_nan_delta_cannot_decide(self):
-        hypothesis_set = _p7_relation_state()
-        target = hypothesis_set["hypotheses"][0]
-        evidence = _p7_relation_evidence(
-            target["id"], "revenue", float("nan"), "supports", "increased",
-        )
-        updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
-        hypothesis = updated["hypotheses"][0]
-        assert hypothesis["status"] not in {"supported", "refuted", "contested"}
-        assert hypothesis["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
-        assert hypothesis["evidence_relations"] == [] and hypothesis["supporting_evidence_ids"] == []
-        assert "reason" not in evidence["competing_hypotheses"][0]
-
-    def test_infinite_delta_cannot_decide(self):
-        hypothesis_set = _p7_relation_state()
-        target = hypothesis_set["hypotheses"][0]
-        evidence = _p7_relation_evidence(
-            target["id"], "revenue", float("inf"), "supports", "increased",
-        )
-        updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
-        assert updated["hypotheses"][0]["status"] not in {"supported", "refuted", "contested"}
-
-    def test_rejected_proposal_retained_with_reason(self):
-        hypothesis_set = _p7_relation_state()
-        target = hypothesis_set["hypotheses"][0]
-        evidence = _p7_relation_evidence(
-            target["id"], "orders", 10, "supports", "increased",
-        )
-        updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
-        hypothesis = updated["hypotheses"][0]
-        assert hypothesis["status"] not in {"supported", "refuted"}
-        assert hypothesis["relation_candidates"]
-        assert hypothesis["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
-        assert hypothesis["evidence_relations"] == [] and hypothesis["supporting_evidence_ids"] == []
-        assert "reason" not in evidence["competing_hypotheses"][0]
-
-    def test_predicate_mismatch_reason_is_stable(self):
-        hypothesis_set = _p7_relation_state()
-        target = hypothesis_set["hypotheses"][0]
-        evidence = _p7_relation_evidence(
-            target["id"], "revenue", 0, "supports", "flat",
-        )
-        updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
-        hypothesis = updated["hypotheses"][0]
-        assert hypothesis["status"] not in {"supported", "refuted"}
-        assert hypothesis["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
-        assert hypothesis["evidence_relations"] == [] and hypothesis["supporting_evidence_ids"] == []
-        assert "reason" not in evidence["competing_hypotheses"][0]
-
-    def test_causal_insufficiency_reason(self):
-        hypothesis_set = _p7_relation_state()
-        causal = hypothesis_set["hypotheses"][1]
-        evidence = _p7_relation_evidence(
-            causal["id"], "orders", 10, "supports", "increased",
-            method="compare_periods",
-        )
-        updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
-        hypothesis = updated["hypotheses"][1]
-        assert hypothesis["status"] not in {"supported", "refuted"}
-        assert hypothesis["relation_candidates"]
+@pytest.mark.parametrize('metric,delta,relation,causal',[
+    ('orders',10,'supports',False),('revenue',0,'supports',False),('orders',10,'supports',True)])
+def test_p7_supplementary_proposals_preserve_identity_and_leave_semantics_for_one_review(engine,metric,delta,relation,causal):
+    from tests.support.hypothesis_cases import revenue_candidates,publish_original_candidate
+    loop,_=engine;candidates=revenue_candidates();index=1 if causal else 0
+    note={'claim':f'{metric} delta is {delta}.','result_summary':f'{metric}: {delta}',
+        'measurements':[{'metric':metric,'delta':delta,'value':abs(delta)}],
+        'competing_hypotheses':[{'candidate_index':index,'relation':relation,'metric':metric,
+            'observed':'increased' if delta else 'flat'}]}
+    actual=publish_original_candidate(loop,pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),
+        'revenue':[100,100+delta/2,100+delta],'orders':[100,100+delta/2,100+delta],'channel':['A','B','A']}),
+        original='检验sales收入变化与竞争解释，不能把建议的关系当作已核结论。',candidates=candidates,
+        action='compare_periods',arguments={'name':'sales','date_col':'day','metrics':metric,
+            'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'},note=note)
+    assert actual['result']['metrics'][metric]['diff']==delta
+    proposal=actual['annotation']['competing_hypotheses'][0]
+    assert proposal=={'hypothesis_id':actual['hypothesis_set']['hypotheses'][index]['id'],
+        'relation':relation,'metric':metric,'observed':'increased' if delta else 'flat'}
+    assert 'reason' not in proposal
+    assert all(t['relation']=='unresolved' for t in actual['answer']['render_trace'] if t['kind']=='hypothesis')

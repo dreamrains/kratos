@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
 from data_agent.agent import operation_effects
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -17,7 +18,6 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
-from data_agent.tools.registry import registry
 
 from tests.support.chart_publication import (
     _chart_aggregation_args,
@@ -212,7 +212,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
   detail=root/curve_receipt['detail_ref']['path'];detail_raw=detail.read_bytes()
   assert json.loads(detail_raw)==curve and 'sha256:'+hashlib.sha256(detail_raw).hexdigest()==curve_receipt['detail_ref']['sha256']
   assert model.args['result_ref']==curve_receipt['detail_ref']['path']
-  assert curve_dispatch['method']=='curve_fitting' and curve_dispatch['method_parameters']==curve_receipt['arguments']
+  assert curve_dispatch['method']=='curve_fitting' and curve_dispatch['method_parameters']==registry.get(curve_dispatch['method']).effective_arguments(curve_receipt['arguments'])
   before_curve,=[c['predispatch'] for c in producer_calls if c['tool']=='curve_fitting']
   assert before_curve['binding']==curve_dispatch and before_curve['sha256']==curve_receipt['execution_binding_ref']['sha256']
   assert curve['parameters']['zero_values']==curve_receipt['arguments']['zero_values']=='keep'
@@ -263,7 +263,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
    assert html_data==meta['figure']['data']
    accepted,=[a for a in answer['artifact_refs'] if a['path'].endswith('/'+chart.name)]
    assert accepted['sha256']=='sha256:'+hashlib.sha256(html_raw).hexdigest()
-   assert accepted['target']['receipt_id']==chart_receipt['id'] and accepted['target']['parameters']==chart_receipt['arguments']
+   assert accepted['target']['receipt_id']==chart_receipt['id'] and accepted['target']['parameters']==registry.get(accepted['target']['tool']).effective_arguments(chart_receipt['arguments'])
    assert accepted['target']['data_identities']==chart_receipt['data_identities']
    spans=[t for t in answer['render_trace'] if t['kind']=='artifact' and t['ref']==accepted['id'] and t['disposition']=='accepted']
    assert spans and all(answer['body'][t['start']:t['end']]==t['rendered_text'] and chart.name in t['rendered_text'] for t in spans)

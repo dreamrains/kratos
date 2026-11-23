@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original,observed_dispatch_original
 """Publication of contribution arithmetic and factor estimates with original scope."""
 
@@ -122,8 +123,8 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     if variant=="daily":assert values["daily_normalized"]==dict(daily_avg_a=20.,daily_avg_b=17.5,daily_change=-2.5,daily_change_pct=-12.5,note="Daily averages account for different period lengths")
     assert receipt["arguments"]==args and receipt["execution_binding_ref"]
     with use_agent_context(loop.context):original_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
-    assert original_dispatch['method_parameters']==args
-    assert original_dispatch["method"]=="contribute_decomposition" and original_dispatch["method_parameters"]==args
+    assert original_dispatch['method_parameters']==registry.get(original_dispatch['method']).effective_arguments(args)
+    assert original_dispatch["method"]=="contribute_decomposition" and original_dispatch["method_parameters"]==registry.get(original_dispatch['method']).effective_arguments(args)
     assert sum(r["tool_name"]=="contribute_decomposition" for r in loop.context.analysis_state.tool_receipts)==1 and model.calls.count("contribute_decomposition")==1
     assert any(o.get("file_sha256")==ticket["sha256"] for o in receipt["data_identities"]["experiment"].get("source_origins",[]))
     required_outputs={spec["scope"]["parameters"]["decomposition_output"] for spec in specs}
@@ -304,8 +305,8 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
         assert values["bivariate_associations"]==expected_associations
     assert receipt["arguments"]==args and receipt["execution_binding_ref"]
     with use_agent_context(loop.context):original_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
-    assert original_dispatch['method_parameters']==args
-    assert original_dispatch["method"]=="attribution_analysis" and original_dispatch["method_parameters"]==args
+    assert original_dispatch['method_parameters']==registry.get(original_dispatch['method']).effective_arguments(args)
+    assert original_dispatch["method"]=="attribution_analysis" and original_dispatch["method_parameters"]==registry.get(original_dispatch['method']).effective_arguments(args)
     assert sum(r["tool_name"]=="attribution_analysis" for r in loop.context.analysis_state.tool_receipts)==1 and model.calls.count("attribution_analysis")==1
     assert any(o.get("file_sha256")==ticket["sha256"] for o in receipt["data_identities"]["experiment"].get("source_origins",[]))
     visible_products=[];observed_outputs=set()
@@ -373,7 +374,6 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     from data_agent.agent.context import get_current_context,use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
-    from data_agent.tools.registry import registry
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;frame=_factor_frame()
     args={"name":"experiment","target_col":"amount","features":""}

@@ -281,7 +281,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         if not rid or receipt_ids is not None and rid not in receipt_ids: continue
         try:
             action = receipt["tool_name"]
-            operation = operation_requested(action, receipt.get("arguments", {}))
+            operation = operation_requested(action, receipt.get("method_parameters", {}))
             original = (receipt_originals[rid] if receipt_originals is not None and rid in receipt_originals else
                         load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation))
             effect = None
@@ -289,7 +289,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                 effect = _operation_effect(*original)
                 if effect is not None:
                     effects.append(effect)
-                if action not in {"transform_data", "top_n", "synthesize_time_series", "run_python"} or not receipt['arguments'].get('inputs', True):
+                if action not in {"transform_data", "top_n", "synthesize_time_series", "run_python"} or not receipt['method_parameters'].get('inputs', True):
                     continue
             _, _, result, binding = original
             if isinstance(result, dict) and result.get('artifact_path'):

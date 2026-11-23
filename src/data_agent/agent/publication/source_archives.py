@@ -89,7 +89,7 @@ def verified_route_archive(context, dataset, old_identity, current_identity):
         # physical reload occurrences in reverse receipt order. An unproved
         # occurrence breaks the chain even if an older receipt has the same version.
         for receipt in reversed(context.analysis_state.tool_receipts):
-            if receipt.get('tool_name') != 'reload_data' or receipt.get('arguments', {}).get('name') != dataset:
+            if receipt.get('tool_name') != 'reload_data' or receipt.get('method_parameters', {}).get('name') != dataset:
                 continue
             (owner, change), = changes.get(receipt['id'], ())
             if change['new_identity'] != identity or _source(history, owner['source_message_ref']) != owner['original_text']:
@@ -133,7 +133,7 @@ def load_filter_historical_basis(claim, receipt_id):
         session_id=proof['session_id'], receipt_id=receipt_id, operation=True)
     if (not path.resolve().is_relative_to((get_config().sessions_resolved / proof['session_id'] / 'tool_outputs').resolve())
             or receipt['detail_ref'] != proof['producer_detail_ref']
-            or receipt.get('tool_name') != 'transform_data' or receipt.get('arguments', {}).get('operation') != 'filter'
+            or receipt.get('tool_name') != 'transform_data' or receipt.get('method_parameters', {}).get('operation') != 'filter'
             or not isinstance(step, dict) or step.get('method') != 'transform_data'):
         raise ContractError('filter_historical_basis', '历史筛选来源没有精确原计划、回执或本会话原件。')
     payload = json.loads(raw)
@@ -145,7 +145,7 @@ def load_filter_historical_basis(claim, receipt_id):
     identities = receipt['data_identities']
     source = proof['source_dataset']
     before = receipt.get('operation_binding', {})
-    spec = operation_spec('transform_data', receipt['arguments'])
+    spec = operation_spec('transform_data', receipt['method_parameters'])
     declared = [d for d in step.get('execution_deliveries', [])
                 if d.get('id') in receipt.get('required_delivery_ids', []) and d.get('kind') == 'operation'
                 and d.get('scope', {}).get('operation') == spec]
@@ -190,7 +190,7 @@ def revalidate_filter_source_scope(claim):
         raise ContractError('filter_scope_current', '筛选证明没有本次真实会话上下文。')
     receipts = [r for r in context.analysis_state.tool_receipts if r.get('id') == claim['basis_refs'][0]['receipt_id']]
     if (len(receipts) != 1 or receipts[0].get('tool_name') != 'describe_dataset'
-            or receipts[0].get('arguments') != claim['target']['parameters']):
+            or receipts[0].get('method_parameters') != claim['target']['parameters']):
         raise ContractError('filter_scope_current', '描述原回执不再唯一可核。')
     _, _, _, binding = load_receipt_result(session_id=context.session_id, receipt_id=receipts[0]['id'])
     if (binding['data_identities'].get(proof['child_dataset']) != proof['child_data_identity']
@@ -754,7 +754,7 @@ def verify_publication_source_trust(state, rows, *, metadata_selection):
 
 
 
-from data_agent.agent.publication.contracts import digest
+from data_agent.agent.publication.contracts import digest, encode
 from data_agent.agent.request_requirements import upload_input_requested
 from data_agent.agent.request_requirements import _upload_origins
 
@@ -783,7 +783,7 @@ def _create_recorded_source_reader():
                     or receipt.get('request_requirement_id') != root['id']
                     or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')):
                 return False
-            action = operation_spec(name, receipt['arguments'])
+            action = operation_spec(name, receipt['method_parameters'])
             before = receipt.get('operation_binding', {})
             if before.get('session_id') != context.session_id or before.get('operation') != action:
                 return False
@@ -814,7 +814,7 @@ def _create_recorded_source_reader():
             if len(rows)!=1:return False
             contract=rows[0]['contract'];domain=contract['execution_domain']
             if domain not in scope['operations'] or any(limit['operation']==domain and receipt['tool_name'] not in limit['methods'] for limit in scope.get('method_limits',[])):return False
-            args={**contract['defaults'],**dispatch['method_parameters']}
+            args=dispatch['method_parameters']
             if args.get('task_id') not in (None,root['id']) and args['task_id'] not in scope['businesses']:
                 return False
             for limit in scope['parameter_limits']:

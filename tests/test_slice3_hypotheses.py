@@ -1,6 +1,7 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
+from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -18,7 +19,6 @@ import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as _CURRENT_ANSWER_SCHEMA
 from data_agent.agent.publication.contracts import encode
-from data_agent.tools.registry import registry
 
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
 from tests.support.slice3_original_inputs import declare_hypothesis_duties
@@ -31,8 +31,8 @@ from tests.test_trusted_publication_semantics import engine
 def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engine,tmp_path,route,source):
     from data_agent.agent.hypotheses import persist_hypothesis_set,hydrate_hypothesis_refs
     from tests.support.source_units import unit_request as request
-    from data_agent.tools.data_io import load_data
-    loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');load_data(str(path),'sales');assert loop.context.workspace.exists('sales')
+    from tests.support.publication_inputs import load_original_input
+    loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');loaded,result=load_original_input(loop,path,'sales');assert loaded,result;assert loop.context.workspace.exists('sales')
     state=loop.context.analysis_state;content='请提出并检验至少两种竞争性假设，分析sales的amount描述性趋势；没有对照时原因保持未决。'
     request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
     _h_bind_original_business(loop,route,['sales'],content,proposals=[
@@ -351,12 +351,11 @@ def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持�
 @pytest.mark.parametrize('case',['support','refute','conflict','reverse','negated_text','claimed_proven','wrong_dataset','wrong_business','changed_version','english'])
 def test_original_h_real_producer_predicate_scope_and_dependency_joint_conditions(engine,tmp_path,route,case):
     from copy import deepcopy
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_inputs import load_original_input
     from tests.support.source_units import unit_request as request
-    from data_agent.agent.hypotheses import update_hypotheses_from_evidence,receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     from data_agent.agent.workbench_view import build_workbench_view
-    loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]});path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'sales')
+    loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]});path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);loaded,result=load_original_input(loop,path,'sales');assert loaded,result
     content='检验sales的amount是否变化；同时保留竞争原因的未决边界。'
     request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
     steps=[] if case in ['negated_text','claimed_proven'] else ([('compare_periods',{'name':'sales','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'})] if case=='refute' else [('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
@@ -382,10 +381,10 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     if case=='changed_version':
         from tests.support.source_units import external_source_write
         external_source_write(loop,'sales',frame.assign(amount=[9.,8.,7.,6.]))
-    updated=update_hypotheses_from_evidence(before,records,verified_measurements=receipt_verified_hypothesis_measurements(state,records),verified_directions=receipt_verified_descriptive_directions(state,records));item=next(h for h in updated['hypotheses'] if h['id']==hid)
     claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
-    assert not claims and gaps and all(h['status'] not in ['supported','refuted','contested'] for h in updated['hypotheses'])
-    assert not item['supporting_evidence_ids'] and not item['conflicting_evidence_ids']
+    assert not claims and gaps
+    assert hs==before
+    assert all(h['status']=='proposed' and not h['supporting_evidence_ids'] and not h['conflicting_evidence_ids'] for h in hs['hypotheses'])
     snap,answer,review=_h_publish_original_once(loop,content)
     traces={p['ref']:p for p in answer['render_trace'] if p['kind']=='hypothesis'}
     expected='refuted' if case in ['refute','conflict','reverse'] else 'unresolved'
@@ -412,7 +411,7 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     if case in ['wrong_dataset','wrong_business']:
         assert records[0]['dataset']=='other' if case=='wrong_dataset' else records[0]['business_requirement_id']=='other_business'
         assert originals and any(c['basis_refs'][0]['receipt_id']==originals[0]['receipt'] for c in answer['source_snapshot']['claims'])
-    (tmp_path/'h-original-joint.json').write_text(json.dumps(dict(route=route,case=case,hypotheses=hs,records=records,originals=originals,updated=updated,claims=claims,gaps=gaps,expected=expected,answer=answer,review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path/'h-original-joint.json').write_text(json.dumps(dict(route=route,case=case,hypotheses=hs,records=records,originals=originals,candidates=hs,claims=claims,gaps=gaps,expected=expected,answer=answer,review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine,tmp_path):
@@ -531,16 +530,15 @@ def _h_scope_record(loop,route,dataset,claim,hids,rid,delta):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['other_object','other_business','current_control'])
 def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_path,route,case):
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_inputs import load_original_input
     from tests.support.source_units import unit_request as request
-    from data_agent.agent.hypotheses import update_hypotheses_from_evidence,receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     from data_agent.agent.publication.facts import load_execution_binding
     loop,cfg=engine
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.]})
     for name in ['sales','other']:
         path=cfg.workspace_resolved/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True)
-        frame.to_csv(path,index=False);load_data(str(path),name)
+        frame.to_csv(path,index=False);loaded,result=load_original_input(loop,path,name);assert loaded,result
     content='检验当前sales和other的amount变化，各自核原证据，不继承其他对象或其他业务的证据。'
     request(loop,content)
     owner=_h_bind_original_business(loop,route,['sales','other'],content)
@@ -568,9 +566,8 @@ def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_pat
         assert owner['id'] in receipt['requirement_ids']
     records=[record]
     claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=target,evidence_records=records)
-    updated=update_hypotheses_from_evidence(target,records,verified_measurements=receipt_verified_hypothesis_measurements(state,records),verified_directions=receipt_verified_descriptive_directions(state,records))
-    primary=updated['hypotheses'][0]
-    assert not claims and gaps and primary['status'] not in ['supported','refuted','contested']
+    primary=target['hypotheses'][0]
+    assert not claims and gaps and primary['status']=='proposed'
     assert not primary['supporting_evidence_ids'] and not primary['conflicting_evidence_ids']
     snap,answer,review=_h_publish_original_once(loop,content,review_proposals=[dict(kind='hypothesis',scope=dict(datasets=[name],metrics=['amount'])) for name in ['sales','other']])
     traces={part['ref']:part for part in answer['render_trace'] if part['kind']=='hypothesis'}
@@ -1059,7 +1056,7 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
         dispatch=load_execution_binding(loop.context,receipt)
         _,_,original,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
     assert original['metrics']['amount']['exact_aggregates']==dict(period_a=3.,period_b=7.,diff=4.)
-    assert dispatch['method']=='compare_periods' and dispatch['method_parameters']==receipt['arguments']
+    assert dispatch['method']=='compare_periods' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(receipt['arguments'])
     reference=deepcopy(next(ref for ref in state.accepted_answers if ref['answer_id']==answer['answer_id']))
     phases=[]
     def observe(label,current):

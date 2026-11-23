@@ -5,37 +5,43 @@ import json
 
 import pandas as pd
 
-from tests.test_artifact_publication_contracts import context
+import pytest
+from copy import deepcopy
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_operation_request,native_tool_receipt
 
 
-def _receipt(context, receipt_id, tool, result, arguments, dataset="analysis"):
-    identity = context.workspace.get_data_identity(dataset)
-    return {
-        "id": receipt_id,
-        "tool_call_id": receipt_id,
-        "tool_name": tool,
-        "structured_result_sha256": "sha256:validated",
-        "arguments": arguments,
-        "dataset_refs": [dataset],
-        "data_identities": {dataset: identity},
-    }, result
+def _bound_source(loop, frame):
+    persist_original_data(loop,'analysis',frame)
+    native_operation_request(loop,'核对analysis的实际来源、统计及观测窗口。',['describe_dataset'])
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'analysis'})
+    assert rid,result
+    return next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
 
 
-def test_time_series_shape_projects_complete_evidence(context, monkeypatch):
+
+def _shape_result(receipt_id,tool,result,arguments):
+    # Original synthetic shapes are projection oracles, not fabricated successful
+    # receipts. They never enter native products, the state or an AcceptedAnswer.
+    return (tool,result,{'receipt_id':receipt_id},arguments)
+
+
+def test_time_series_shape_projects_complete_evidence(engine):
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
-    from data_agent.tools.evidence_statistics import bind_computed_statistics
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
 
-    context.workspace.add("analysis", pd.DataFrame({
+    loop,_=engine
+    source=_bound_source(loop,pd.DataFrame({
         "date": pd.date_range("2021-03-01", periods=248, freq="D"),
         "video": range(248),
         "iap": range(1000, 1248),
         "banner": range(2000, 2248),
     }))
-    receipts, results = [], {}
+    projections = []
     for index, value_col in enumerate(("video", "iap", "banner"), start=1):
         receipt_id = f"r{index}"
-        receipt, result = _receipt(
-            context,
+        projection = _shape_result(
             receipt_id,
             "analyze_time_series",
             {
@@ -49,16 +55,9 @@ def test_time_series_shape_projects_complete_evidence(context, monkeypatch):
             },
             {"name": "analysis", "date_col": "date", "value_col": value_col},
         )
-        receipts.append(receipt)
-        results[receipt_id] = result
-    monkeypatch.setattr(
-        "data_agent.tools.result_reference.load_result_reference",
-        lambda ref: (results[ref.split("/")[-1].split("_")[0]],
-                     {"receipt_id": ref.split("/")[-1].split("_")[0]}),
-    )
-
+        projections.append(projection)
     payload = {}
-    bind_computed_statistics(payload, receipts)
+    _project_computed_statistics(payload, projections, [source])
     _mark_statistical_detail_status(payload)
 
     assert payload["statistical_detail_status"] == "complete"
@@ -72,38 +71,30 @@ def test_time_series_shape_projects_complete_evidence(context, monkeypatch):
     assert len(payload["metrics"]) == 3
 
 
-def test_run_python_shape_uses_current_receipt_bound_dataset_window(context, monkeypatch):
+def test_run_python_shape_uses_current_receipt_bound_dataset_window(engine):
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
-    from data_agent.tools.evidence_statistics import bind_computed_statistics
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
 
-    context.workspace.add("analysis", pd.DataFrame({
+    loop,_=engine
+    source=_bound_source(loop,pd.DataFrame({
         "日期": pd.to_datetime(["2020-01-16", "2020-01-17", "2020-01-19"]),
         "公司": ["内部游戏", "外部游戏", "外部游戏"],
         "卖量收入": [100.0, None, 50.0],
     }))
-    run_receipt, run_result = _receipt(
-        context,
+    run_projection = _shape_result(
         "run",
         "run_python",
-        {"result": "{'rows': 3, 'missing_rows': 1, 'observable_revenue': 150.0}"},
+        {"result_data_status":"available","result_data":{'rows': 3, 'missing_rows': 1, 'observable_revenue': 150.0}},
         {"code": 'df = get_dataset("analysis")\nresult = {"rows": len(df)}'},
     )
-    transform_receipt, transform_result = _receipt(
-        context,
+    transform_projection = _shape_result(
         "transform",
         "transform_data",
         {"rows": 2},
         {"source": "analysis", "operation": "group_aggregate"},
     )
-    results = {"run": run_result, "transform": transform_result}
-    monkeypatch.setattr(
-        "data_agent.tools.result_reference.load_result_reference",
-        lambda ref: (results[ref.split("/")[-1].split("_")[0]],
-                     {"receipt_id": ref.split("/")[-1].split("_")[0]}),
-    )
-
     payload = {}
-    bind_computed_statistics(payload, [run_receipt, transform_receipt])
+    _project_computed_statistics(payload, [run_projection, transform_projection], [source])
     _mark_statistical_detail_status(payload)
 
     assert payload["statistical_detail_status"] == "complete"
@@ -113,19 +104,19 @@ def test_run_python_shape_uses_current_receipt_bound_dataset_window(context, mon
     assert window["column"] == "日期"
     assert window["start"].startswith("2020-01-16")
     assert window["end"].startswith("2020-01-19")
-    assert window["version_id"] == context.workspace.get_data_identity("analysis")["version_id"]
+    assert window["version_id"] == source["data_identities"]["analysis"]["version_id"]
 
 
-def test_supplemental_untyped_sandbox_output_does_not_erase_native_metrics(context, monkeypatch):
+def test_supplemental_untyped_sandbox_output_does_not_erase_native_metrics(engine):
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
-    from data_agent.tools.evidence_statistics import bind_computed_statistics
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
 
-    context.workspace.add("analysis", pd.DataFrame({
+    loop,_=engine
+    source=_bound_source(loop,pd.DataFrame({
         "日期": pd.date_range("2020-07-01", periods=3),
         "D1": [0.17, 0.16, 0.15],
     }))
-    native, native_result = _receipt(
-        context,
+    native = _shape_result(
         "native",
         "curve_fitting",
         {
@@ -135,8 +126,7 @@ def test_supplemental_untyped_sandbox_output_does_not_erase_native_metrics(conte
         },
         {"name": "analysis", "series_columns": "D1"},
     )
-    supplemental, supplemental_result = _receipt(
-        context,
+    supplemental = _shape_result(
         "supplemental",
         "run_python",
         {
@@ -145,15 +135,8 @@ def test_supplemental_untyped_sandbox_output_does_not_erase_native_metrics(conte
         },
         {"code": 'df = get_dataset("analysis")\nprint(len(df))'},
     )
-    values = {"native": native_result, "supplemental": supplemental_result}
-    monkeypatch.setattr(
-        "data_agent.tools.result_reference.load_result_reference",
-        lambda ref: (values[ref.split("/")[-1].split("_")[0]],
-                     {"receipt_id": ref.split("/")[-1].split("_")[0]}),
-    )
-
     payload = {}
-    bind_computed_statistics(payload, [native, supplemental])
+    _project_computed_statistics(payload, [native, supplemental], [source])
     _mark_statistical_detail_status(payload)
 
     assert payload["statistical_detail_status"] == "complete"
@@ -175,3 +158,41 @@ def test_rejected_publication_message_is_internal_to_provider_history():
     assert len(replies) == 1
     assert replies[0]["content"] == "零值含义未知。"
     assert "未观测" not in json.dumps(replies, ensure_ascii=False)
+
+
+@pytest.mark.parametrize('fault',['missing_detail','missing_digest','old_call_id_path','changed_bytes','changed_method','changed_parameters'])
+def test_statistics_reader_requires_the_current_exact_result_original(engine,fault):
+    from data_agent.tools.evidence_statistics import bind_computed_statistics
+    from data_agent.config import get_config
+    loop,_=engine
+    source=_bound_source(loop,pd.DataFrame({'date':pd.date_range('2020-01-16',periods=3),'revenue':[100.,None,50.]}))
+    receipt=deepcopy(source)
+    original=get_config().sessions_resolved/loop.session_id/source['detail_ref']['path']
+    raw=original.read_bytes()
+    if fault=='missing_detail':receipt.pop('detail_ref')
+    elif fault=='missing_digest':receipt.pop('structured_result_sha256')
+    elif fault=='old_call_id_path':receipt['detail_ref']['path']='tool_outputs/'+receipt['tool_call_id']+'_detail.json'
+    elif fault=='changed_method':receipt['tool_name']='analyze_time_series'
+    elif fault=='changed_parameters':receipt['method_parameters']['record_count']=True
+    else:original.write_bytes(raw+b' ')
+    with pytest.raises((ValueError,OSError)):
+        bind_computed_statistics({'metrics':{'invented':999}},[receipt])
+    assert loop.context.analysis_state.tool_receipts[-1]==source
+    assert original.read_bytes()==(raw+b' ' if fault=='changed_bytes' else raw)
+
+
+def test_statistics_reader_projects_actual_dispatch_without_a_research_registration(engine):
+    from data_agent.tools.evidence_statistics import bind_computed_statistics
+    from data_agent.tools.analysis_flow import _mark_statistical_detail_status
+    from tests.support.publication_inputs import verified_dispatch_original
+    loop,_=engine
+    source=_bound_source(loop,pd.DataFrame({'日期':pd.to_datetime(['2020-01-16','2020-01-17','2020-01-19']),
+        '公司':['内部游戏','外部游戏','外部游戏'],'卖量收入':[100.,None,50.]}))
+    binding,_=verified_dispatch_original(loop,source)
+    payload={'statistical_details':{'sample_size':999,'significance':'p<0.01'}}
+    bind_computed_statistics(payload,[source]);_mark_statistical_detail_status(payload)
+    assert payload['sample_size']==3
+    assert payload['reported_statistical_details']=={'sample_size':999,'significance':'p<0.01'}
+    assert payload['method_detail'][0]['arguments']==binding['method_parameters']
+    assert payload['statistical_detail_status']=='complete'
+    assert not loop.context.analysis_state.evidence_records

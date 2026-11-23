@@ -27,44 +27,37 @@ def context(tmp_path, monkeypatch):
         yield ctx
 
 
-def test_stdout_dictionary_and_nested_details_do_not_require_inference(context, monkeypatch):
-    from data_agent.tools.evidence_statistics import bind_computed_statistics
+def test_stdout_dictionary_and_nested_details_remain_annotations_without_a_typed_result():
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
-    values = {
-        "r1": {"output": "{'rows': np.int64(71), 'total': np.float64(1818.0)}\n"},
-        "r2": {"shape": [71, 7], "quality": {"missing": 0}},
-    }
-    def load(ref):
-        rid = ref.split("/")[-1].split("_")[0]
-        return values[rid], {"receipt_id": rid, "result_ref": ref}
-    monkeypatch.setattr("data_agent.tools.result_reference.load_result_reference", load)
-    receipts = [{"id": rid, "tool_call_id": rid, "tool_name": tool,
-                 "structured_result_sha256": "validated", "arguments": args}
-                for rid, tool, args in [("r1", "run_python", {"code": "print(result)"}),
-                                        ("r2", "quick_profile", {"name": "orders"})]]
-    payload = {"statistical_details": {"sample_size": 999, "significance": "p<0.01"}}
-    bind_computed_statistics(payload, receipts)
+    # Keep the original NumPy repr and numbers. Stdout is retained verbatim,
+    # never parsed into a typed result or a proof of these measurements.
+    stdout = "{'rows': np.int64(71), 'total': np.float64(1818.0)}\n"
+    values = [('run_python', {'output':stdout}, {'receipt_id':'r1'}, {'code':'print(result)'}),
+              ('quick_profile', {'shape':[71,7],'quality':{'missing':0}}, {'receipt_id':'r2'}, {'name':'orders'})]
+    payload = {'statistical_details':{'sample_size':999,'significance':'p<0.01'}}
+    _project_computed_statistics(payload,values,[])
     _mark_statistical_detail_status(payload)
-    assert payload["metrics"]["run_python"]["rows"] == 71
-    assert "significance" not in payload["statistical_detail_required_fields"]
-    assert payload.get("significance") != "p<0.01"
-    assert "statistical_details" not in payload
-    assert payload.get("sample_size") != 999
-    assert payload["statistical_inference"] is False
+    assert 'run_python' not in payload['metrics']
+    assert payload['metrics']['quick_profile']['shape']==[71,7]
+    assert payload['reported_statistical_details']=={'sample_size':999,'significance':'p<0.01'}
+    assert 'significance' not in payload['statistical_detail_required_fields']
+    assert payload.get('sample_size')!=999
+    assert payload['statistical_inference'] is False
+    assert payload['statistical_detail_status']=='missing'
+    assert values[0][1]['output']==stdout
 
 
-def test_untyped_stdout_stays_unverified_with_actionable_detail(context, monkeypatch):
-    from data_agent.tools.evidence_statistics import bind_computed_statistics
+def test_untyped_stdout_stays_unverified_with_actionable_detail():
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
-    monkeypatch.setattr("data_agent.tools.result_reference.load_result_reference",
-                        lambda ref: ({"output": "rows=71\ntotal=1818\n"}, {"receipt_id": "r"}))
-    payload = {"metrics": {"invented": 999}, "statistical_details": {"metrics": {"invented": 999}}}
-    bind_computed_statistics(payload, [{"id": "r", "tool_call_id": "r", "tool_name": "run_python",
-                                      "structured_result_sha256": "validated", "arguments": {"code": "print('rows=71')"}}])
+    payload = {'metrics':{'invented':999},'statistical_details':{'metrics':{'invented':999}}}
+    _project_computed_statistics(payload,[('run_python',{'output':'rows=71\ntotal=1818\n'},
+        {'receipt_id':'r'},{'code':"print('rows=71')"})],[])
     _mark_statistical_detail_status(payload)
-    assert payload["statistical_detail_status"] == "missing"
-    assert not payload.get("metrics")
-    assert payload["statistical_projection_gaps"][0]["reason"] == "untyped_sandbox_output"
+    assert payload['statistical_detail_status']=='missing'
+    assert not payload.get('metrics')
+    assert payload['statistical_projection_gaps'][0]['reason']=='untyped_sandbox_output'
 
 
 def test_evidence_paths_are_immutable_and_registration_is_atomic(context, monkeypatch):

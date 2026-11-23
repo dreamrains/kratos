@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -16,33 +17,42 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_artifact_publication_contracts import context
 
 
-def test_quality_results_carry_observed_dates_not_collection_cutoff(context, monkeypatch):
-    from data_agent.tools.data_understand import describe_dataset, detect_data_quality
+def test_quality_results_carry_observed_dates_not_collection_cutoff(engine):
     from data_agent.tools.evidence_statistics import bind_computed_statistics
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
-    context.workspace.add('retention', pd.DataFrame({'date':pd.to_datetime(['2020-07-01','2020-08-31']), 'D30':[.02,0.]}))
-    results = {'r1':json.loads(describe_dataset('retention')), 'r2':json.loads(detect_data_quality('retention'))}
-    scope = results['r1']['observation_window']
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,_=engine
+    persist_original_data(loop,'retention',pd.DataFrame({'date':pd.to_datetime(['2020-07-01','2020-08-31']),'D30':[.02,0.]}))
+    native_operation_request(loop,'描述retention的实际观测日期及数据质量。',['describe_dataset','detect_data_quality'])
+    receipts=[];results={}
+    for tool in ('describe_dataset','detect_data_quality'):
+        rid,result=native_tool_receipt(loop,'registry',tool,{'name':'retention'})
+        assert rid,result
+        receipts.append(next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid));results[tool]=result
+    scope=results['describe_dataset']['observation_window']
     assert scope['columns']['date']['min'].startswith('2020-07-01')
     assert scope['columns']['date']['max'].startswith('2020-08-31')
-    assert scope['collection_cutoff'] == 'unknown'
-    assert results['r1']['field_statistics'][0]['datetime_range']['span_days'] == 61
-    monkeypatch.setattr('data_agent.tools.result_reference.load_result_reference',
-                        lambda ref: (results[ref.split('/')[-1].split('_')[0]], {'receipt_id':ref.split('/')[-1].split('_')[0]}))
-    payload = {'time_scope':'invented collection date'}
-    bind_computed_statistics(payload, [{'id':r, 'tool_call_id':r, 'tool_name':t, 'arguments':{'name':'retention'}, 'structured_result_sha256':'validated'}
-                                     for r,t in [('r1','describe_dataset'),('r2','detect_data_quality')]])
-    _mark_statistical_detail_status(payload)
-    assert payload['time_scope'] == scope
-    assert payload['statistical_detail_status'] == 'complete'
-    assert payload['metrics']['detect_data_quality']['total_issues'] == 0
-    assert payload['sample_size'] == 2
+    assert scope['collection_cutoff']=='unknown'
+    assert results['describe_dataset']['field_statistics'][0]['datetime_range']['span_days']==61
+    payload={'time_scope':'invented collection date'}
+    bind_computed_statistics(payload,receipts);_mark_statistical_detail_status(payload)
+    assert payload['time_scope']==scope
+    assert payload['reported_statistical_details']['time_scope']=='invented collection date'
+    assert payload['statistical_detail_status']=='complete'
+    assert payload['metrics']['detect_data_quality']['total_issues']==0
+    assert payload['sample_size']==2
 
 
-def test_date_like_strings_do_not_invent_a_time_window(context):
-    from data_agent.tools.data_understand import describe_dataset
-    context.workspace.add('text', pd.DataFrame({'label':['2020-01','unknown']}))
-    assert not json.loads(describe_dataset('text')).get('observation_window')
+def test_date_like_strings_do_not_invent_a_time_window(engine):
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,_=engine
+    persist_original_data(loop,'text',pd.DataFrame({'label':['2020-01','unknown']}))
+    native_operation_request(loop,'描述text的原值，不推断日期窗口。',['describe_dataset'])
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'text'})
+    assert rid,result
+    assert not result.get('observation_window')
 
 
 def test_static_failure_is_receipted_once_and_exported_as_partial(context, monkeypatch):
@@ -329,7 +339,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
                 and c['target'].get('business_product', {}).get('quantity') == 'difference']
             assert selected, 'The original difference has no retained public measurement.'
             for current in selected:
-                assert current['target']['parameters'] == arguments and current['value'] == 60
+                assert current['target']['parameters'] == registry.get(current['target']['tool']).effective_arguments(arguments) and current['value'] == 60
                 assert json.loads(current['scope']['time_scope']) == windows
                 assert not current['target'].get('completion_gap')
             self.original_measurement_ids=[c['id'] for c in selected]
@@ -465,7 +475,7 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
                 target=claim.get('target',{}); product=target.get('business_product',{})
                 if (claim['id'] in part['support_refs'] and target.get('tool')=='curve_fitting'
                         and target.get('dataset')=='curve_readable' and product.get('kind') in products):
-                    assert target['parameters']==arguments and product['parameters']==params
+                    assert target['parameters']==registry.get(target['tool']).effective_arguments(arguments) and product['parameters']==params
                     assert product['metrics']==['retention'] and not target.get('completion_gap')
                     products[product['kind']].append(claim)
             assert all(products.values()), 'The original observation, fit or unvalidated scenario is not retained.'
@@ -572,7 +582,7 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
             cells=Cells();cells.feed(mistune.create_markdown(plugins=['table'])(shown))
             assert all(value in cells.cells for value in leaves(claim['value']))
         assert claim['target']['tool']=='curve_fitting' and claim['target']['dataset']=='curve_readable'
-        assert claim['target']['parameters']==arguments and not claim['target'].get('completion_gap')
+        assert claim['target']['parameters']==registry.get(claim['target']['tool']).effective_arguments(arguments) and not claim['target'].get('completion_gap')
         final_products.append({'claim_id':claim['id'],'path':claim['basis_refs'][0]['result_path'],'traces':traces})
     answer_raw=(cfg.sessions_resolved/loop.session_id/owner['answer_ref']['path']).read_bytes()
     assert 'sha256:'+hashlib.sha256(answer_raw).hexdigest()==owner['answer_ref']['sha256'] and json.loads(answer_raw)==answer

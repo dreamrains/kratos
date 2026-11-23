@@ -91,8 +91,8 @@ def _operation_effect(context, receipt, result, binding):
     if action in _owner_data_agent_agent_operation_contracts.INPUT_OPERATIONS | _owner_data_agent_agent_operation_contracts.DATASET_OPERATIONS:
         from data_agent.agent.publication.facts import _source_operation_effect
         return _source_operation_effect(context, receipt, result, binding)
-    if not _owner_data_agent_agent_operation_contracts.operation_requested(action,receipt["arguments"]):return None
-    spec = _owner_data_agent_agent_operation_contracts.operation_spec(action, receipt['arguments'])
+    if not _owner_data_agent_agent_operation_contracts.operation_requested(action,receipt["method_parameters"]):return None
+    spec = _owner_data_agent_agent_operation_contracts.operation_spec(action, receipt['method_parameters'])
     before = _owned_facts._operation_origin(context, receipt, spec)
     if not isinstance(result,dict):raise ContractError("operation_result","操作结果必须结构化。")
     args=spec["arguments"];extra={}
@@ -265,21 +265,23 @@ def _resolve_conversation_effect(session_id,args,before,result):
     return {"kind":"file","name":main["path"],"identity":{"exists":True,"sha256":main["sha256"],"format":main["format"]}},extra
 
 
-def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None = None, *, capture_operation: bool = True, admission: dict | None = None) -> dict:
+def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_operation: bool = True, admission: dict | None = None) -> dict:
     """Capture actual method, inputs and controlled effects before dispatch."""
     from data_agent.tools.registry import registry
     from data_agent.agent.execution_scope import dataset_arguments_for_tool
     from data_agent.agent.execution_authorization import permission_identity
     scope=loop.context.workspace_scope
     state=loop.context.analysis_state
-    args=arguments or {}
+    definition=registry.get(tool_name)
+    if definition is None:raise ContractError('execution_dispatch_binding','实际派发没有当前真实工具定义。')
+    args=definition.effective_arguments(arguments)
     names=set(dataset_arguments_for_tool(registry,tool_name,args))
     names.update(_owner_data_agent_agent_operation_contracts.operation_sources(tool_name,args))
     if tool_name=='run_python':names.update(args.get('inputs',()))
     if tool_name=='list_data':names.update(loop.context.workspace.list_datasets())
     catalog = loop.context.workspace._publication_catalog_result() if tool_name == "list_data" else None
     from data_agent.tools.file_ops import _capture_file_binding
-    file_binding=_capture_file_binding(loop.context,tool_name,arguments or {}) if tool_name in {"read_file","list_files"} else None
+    file_binding=_capture_file_binding(loop.context,tool_name,args) if tool_name in {"read_file","list_files"} else None
     from data_agent.tools.skill_tools import _capture_skills_binding
     skills_binding=_capture_skills_binding(loop.context) if tool_name=="list_skills" else None
     inputs = {name: identity for name in names
@@ -297,7 +299,7 @@ def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None 
             original = current_request_message(loop.session_id, load_canonical_history(loop.session_id).messages)
         capture_options['request_origin'] = {'source_message_ref': original['request_id'],
                                             'source_request_sha256': digest(original['content'])}
-    operation=capture_operation_binding(loop.context,tool_name,arguments or {},**capture_options) if capture_operation else None
+    operation=capture_operation_binding(loop.context,tool_name,args,**capture_options) if capture_operation else None
     if operation is not None and tool_name=='withdraw_current_analysis':
         from data_agent.tools.analysis_flow import _withdrawal
         frame=loop._active_request_frame
@@ -305,7 +307,7 @@ def capture_execution_binding(loop, tool_name: str = "", arguments: dict | None 
         owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
         operation['withdrawal']=_withdrawal(loop,frame,owner,(arguments or {}).get('scope'))[1]
     offered=admission if isinstance(admission,dict) else {}
-    if offered and (offered.get('method')!=tool_name or offered.get('method_parameters')!=args):
+    if offered and (offered.get('method')!=tool_name or definition.effective_arguments(offered.get('method_parameters',{}))!=args):
         raise ContractError('execution_dispatch_binding','实际派发与准入的方法和参数不一致。')
     permission=permission_identity(loop)
     binding=deepcopy({

@@ -631,7 +631,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     if tool.name=='read_file' and arguments.get('view')=='accepted_answer':
         qualify_read(loop,frame,arguments,fresh=True)
     if tool.declare is None:return False
-    declarations=tool.declare(loop.context,arguments)
+    effective=tool.effective_arguments(arguments)
+    declarations=tool.declare(loop.context,effective)
     root=_owned_request_context.ensure_request_root(loop)
     state=loop.context.analysis_state
     if tool.name=='start_analysis':bind_start_obligations(loop,frame,arguments)
@@ -714,7 +715,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         raise
     binding={'requirement_ids':list(dict.fromkeys([root['id'],business_id])),
         'required_delivery_ids':[d['id'] for d in outputs],'execution_deliveries':outputs,
-        'method':tool.name,'method_parameters':deepcopy(arguments),'input_data_identities':identities}
+        'method':tool.name,'method_parameters':deepcopy(effective),'input_data_identities':identities}
     frame.accept_admission(loop,{**binding,'_business_continuation':continuation})
     loop._prompt_cache_dirty=True
     return binding

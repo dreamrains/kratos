@@ -6,68 +6,43 @@ from data_agent.agent.loop import AgentLoop
 from tests.test_trusted_publication_semantics import engine
 
 
-def _loop_with(tools_used):
-    loop = AgentLoop(client=None, session_id="quality_guard_scope")
-    loop._turn_tools_used = list(tools_used)
-    return loop
+def test_current_hypothesis_view_excludes_prior_business_ids(engine):
+    import pandas as pd
+    from tests.support.hypothesis_cases import amount_candidates,publish_original_candidate
+    loop,_=engine
+    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[100.,105.,110.]})
+    previous=publish_original_candidate(loop,frame,original='旧业务：检验旧版本解释。',
+        candidates=amount_candidates(statement='旧版本解释'),action='analyze_time_series',
+        arguments={'name':'sales','date_col':'day','value_col':'amount'})
+    current=publish_original_candidate(loop,frame,original='独立新业务：检验销售额发生变化，不承接旧版本解释。',
+        candidates=amount_candidates(statement='销售额发生变化'),action='analyze_time_series',
+        arguments={'name':'sales','date_col':'day','value_col':'amount'})
+    old={h['id'] for h in previous['hypothesis_set']['hypotheses']}
+    now={h['id'] for h in current['hypothesis_set']['hypotheses']}
+    supplied={h['hypothesis_id'] for h in current['snapshot'].as_dict()['hypotheses']}
+    assert now<=supplied and not old.intersection(supplied)
+    assert '销售额发生变化' in current['answer']['body']
+    assert previous['answer']['body']!=current['answer']['body']
 
 
-def _current_hypothesis_audit(loop, *, hypothesis_id="set_plan_1_h1", delta=10):
-    loop.context.analysis_state.active_business_requirement_id="business_1"
-    loop.context.analysis_state.hypothesis_sets = [{
-        "id": "set_plan_1", "business_requirement_id":"business_1", "dataset": "sales",
-        "hypotheses": [{
-            "id": "set_plan_1_h1", "claim": "销售额发生变化",
-            "claim_type": "descriptive", "verification_level": "verifiable",
-            "decision_rule": {"metrics": ["amount"], "predicate": "changed"},
-        }],
-    }]
-    loop.context.analysis_state.evidence_records = [{
-        "id": "ev_1", "business_requirement_id":"business_1", "dataset": "sales",
-        "measurements": [{"metric": "amount", "delta": delta}],
-        "competing_hypotheses": [{
-            "hypothesis_id": hypothesis_id, "relation": "supports",
-            "metric": "amount", "observed": "increased",
-        }],
-    }]
-
-
-def test_hypothesis_brief_excludes_prior_business_ids():
-    loop = _loop_with(["propose_hypotheses", "record_evidence_record"])
-    _current_hypothesis_audit(loop)
-    loop.context.analysis_state.hypothesis_sets.insert(0, {
-        "id": "set_old", "business_requirement_id":"old_business", "dataset": "sales",
-        "hypotheses": [{"id": "old_h1", "claim": "旧版本解释", "status": "supported"}],
-    })
-
-    from data_agent.agent.hypotheses import hypotheses_prompt_brief
-    state=loop.context.analysis_state
-    brief = hypotheses_prompt_brief(state,hydrated=[s for s in state.hypothesis_sets if s['business_requirement_id']==state.active_business_requirement_id])
-    assert "id=set_plan_1_h1" in brief
-    assert "old_h1" not in brief
-
-
-def test_relation_guard_exposes_current_measurement_identity_mismatch():
-    """R3 M04 got a generic retry despite a precise rejected relation."""
-    loop = _loop_with(["propose_hypotheses", "record_evidence_record"])
-    _current_hypothesis_audit(loop)
-    hypothesis = loop.context.analysis_state.hypothesis_sets[0]["hypotheses"][0]
-    hypothesis["status"] = "inconclusive"
-    hypothesis["relation_candidates"] = [{
-        "evidence_id": "ev_1", "metric": "amount", "observed": "flat",
-        "relation": "refutes", "reason": "metric_missing_in_evidence",
-    }]
-    loop.context.analysis_state.evidence_records[0]["measurements"] = [
-        {"metric": "trend_slope", "delta": 0},
-    ]
-
-    from data_agent.agent.hypotheses import hypotheses_prompt_brief
-    state=loop.context.analysis_state
-    brief = hypotheses_prompt_brief(state,hydrated=[s for s in state.hypothesis_sets if s['business_requirement_id']==state.active_business_requirement_id])
-
-    assert "metric_missing_in_evidence" in brief
-    assert "trend_slope" in brief
-    assert "inconclusive" in brief
+def test_current_measurement_identity_and_proposed_mismatch_remain_separate(engine):
+    import pandas as pd
+    from tests.support.hypothesis_cases import amount_candidates,publish_original_candidate
+    loop,_=engine
+    note={'measurements':[{'metric':'trend_slope','delta':0}],
+        'competing_hypotheses':[{'candidate_index':0,'metric':'amount','observed':'flat','relation':'refutes'}]}
+    actual=publish_original_candidate(loop,pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[100.,105.,110.]}),
+        original='核销售额发生变化；趋势斜率注解不能替代amount的实际测量身份。',
+        candidates=amount_candidates(statement='销售额发生变化'),action='analyze_time_series',
+        arguments={'name':'sales','date_col':'day','value_col':'amount'},note=note)
+    assert actual['result']['trend']['slope']==5
+    assert actual['annotation']['measurements']==[{'metric':'trend_slope','delta':0}]
+    candidate=actual['snapshot'].as_dict()['hypotheses'][0]
+    assert candidate['text']=='销售额发生变化' and candidate['decision_rule']['metrics']==['amount']
+    assert any(r['measurements']==note['measurements'] for r in candidate['evidence_records'])
+    assert candidate['claim_refs']
+    trace=next(t for t in actual['answer']['render_trace'] if t['kind']=='hypothesis' and t['ref']==candidate['hypothesis_id'])
+    assert trace['relation']=='unresolved' and trace['semantic_reviewed']
 
 
 def _wrap_up_count(loop):

@@ -756,7 +756,7 @@ def _hypothesis_execution_context(context, hypothesis_set, measured, *, metadata
             if rid not in execution:
                 load_execution_binding(context,receipt)
                 execution[rid]=dict(receipt_id=rid,execution_binding_ref=deepcopy(receipt['execution_binding_ref']),
-                    method=receipt['tool_name'],arguments=deepcopy(receipt['arguments']),
+                    method=receipt['tool_name'],arguments=deepcopy(receipt['method_parameters']),
                     result_sha256=receipt['structured_result_sha256'],data_identities=deepcopy(receipt['data_identities']))
             bindings.append(dict(receipt_id=rid, result_path=deepcopy(basis['result_path'])))
         if not bindings:
@@ -1383,11 +1383,11 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             actual_sources={**receipt.get('input_data_identities',{}),
                 **receipt.get('data_identities',{}),**expected}
             if (not receipt.get('execution_deliveries') and receipt['tool_name']=='describe_dataset'
-                    and receipt['arguments'].get('sum_columns') is None):
+                    and receipt['method_parameters'].get('sum_columns') is None):
                 # A real full profile has no mandatory output declaration.
                 # Preserve its proved original products without registration or
                 # a second model selection. Existing narrow originals still bind.
-                name=receipt['arguments']['name']
+                name=receipt['method_parameters']['name']
                 direct=set(req.get('direct_product_refs',()))
                 for row in primary_rows.get(receipt['id'],()):
                     if row['data_identities']!={name:actual_sources.get(name)}:continue

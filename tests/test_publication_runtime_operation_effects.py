@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original
 """App publication of file, skill, allocation, and data transformation effects."""
 
@@ -55,7 +56,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
                 and c["target"].get("business_product", {}).get("kind") == "scenario"]
             assert len(candidates) == 1
             candidate = candidates[0]
-            assert candidate["target"]["dataset"] == "experiment" and candidate["target"]["parameters"] == args
+            assert candidate["target"]["dataset"] == "experiment" and candidate["target"]["parameters"] == registry.get(candidate["target"]['tool']).effective_arguments(args)
             assert candidate["target"]["business_product"]["parameters"] == {
                 "simulation_mode": "optimize", "goal_pct": 100 if case == "optimize_not_found" else 10,
                 "allocation_constraints": {"A": {"max": 5}} if case == "optimize_not_found" else {}}
@@ -168,7 +169,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         def inspect_product(claim,path,expected,result_receipt):
             basis=claim["basis_refs"][0]
             assert basis["receipt_id"]==result_receipt["id"] and basis["result_path"]==[path] and basis["data_identities"]==result_receipt["data_identities"]
-            assert claim["target"]["dataset"]=="experiment" and claim["target"]["parameters"]==result_receipt["arguments"]
+            assert claim["target"]["dataset"]=="experiment" and claim["target"]["parameters"]==registry.get(claim["target"]['tool']).effective_arguments(result_receipt["arguments"])
             assert claim["value"]==expected and claim["id"] in set(req.get("claim_ids",[]))|set(req.get("product_claim_ids",[]))
             traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
             assert traces

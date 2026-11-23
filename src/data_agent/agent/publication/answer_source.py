@@ -341,7 +341,7 @@ def complete_reads(loop, request_id):
     for receipt in receipts:
         try:
             candidates = pages.get(receipt['tool_call_id'], ())
-            if not candidates or not receipt['arguments'].get('expected_sha256'):
+            if not candidates or not receipt['method_parameters'].get('expected_sha256'):
                 continue
             _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
             if encode(result) not in candidates:

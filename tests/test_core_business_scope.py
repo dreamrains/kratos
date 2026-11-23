@@ -608,3 +608,26 @@ def test_load_is_basic_and_actual_interpretation_owns_rich_metadata(engine, tmp_
     cold=load_analysis_state(loop.session_id)
     assert [r for r in cold.dataset_contracts if r['dataset']=='selected']==[current]
     assert old_path.read_bytes()==old_raw
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('explicit',[False,True])
+def test_actual_dispatch_defaults_and_explicit_parameters_share_the_real_registry_owner(engine,route,explicit):
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.publication_inputs import verified_dispatch_original
+    loop,_=engine
+    native_operation_request(loop,'预览orders最前十条真实记录。',['preview_data'])
+    args={'name':'orders',**({'n':10} if explicit else {})}
+    receipt_id,result=native_tool_receipt(loop,route,'preview_data',args)
+    assert receipt_id,result
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==receipt_id)
+    binding,_=verified_dispatch_original(loop,receipt)
+    assert receipt['arguments']==args
+    assert binding['method_parameters']=={'name':'orders','n':10}
+    assert len(result['data'])==10
+
+    from data_agent.agent.publication.native import resolve_native_products
+    claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=receipt_id)
+    data=next(c for c in claims if c['basis_refs'][0]['result_path']==['data'])
+    assert data['target']['parameters']=={'name':'orders','n':10}
+    assert data['value']==result['data']

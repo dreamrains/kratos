@@ -85,7 +85,7 @@ def _admit(loop, family):
     name,args=_method(family);args=dict(args)
     frame=kernel_request_frame(loop,[name]);definition=registry.get(name)
     admitted=admit_native_call(loop,frame,ToolCall('original_code_proof',name,args),definition,args)
-    assert admitted['method']==definition.name and admitted['method_parameters']==args,admitted
+    assert admitted['method']==definition.name and admitted['method_parameters']==definition.effective_arguments(args),admitted
     raw=definition.input_fields(loop.context,args)
     proofs=[atom for values in raw['experiment'].values() for atom in values
             if type(atom) is CodedMathematicalDimensionUse]

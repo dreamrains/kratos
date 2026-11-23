@@ -326,7 +326,8 @@ def test_actual_dispatch_keeps_its_source_method_and_upstream_receipt(engine,mon
         return
     receipt,=measured
     binding=load_execution_binding(loop.context,receipt)
-    assert binding['method']=='describe_dataset' and binding['method_parameters']==args
+    assert binding['method']=='describe_dataset'
+    assert binding['method_parameters']=={**args,'source_unit_columns':None}
     assert binding['input_data_identities']['sales']==observed[0][2]
     assert all(key not in receipt for key in ('plan_id','step_id','task_id','plan_sha256'))
     products=resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])[0]

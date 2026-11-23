@@ -259,7 +259,8 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     receipts=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     originals=[verified_dispatch_original(loop,r) for r in receipts]
     assert len({r['execution_binding_ref']['path'] for r in receipts})==expected
-    assert all(binding['method_parameters']==receipt['arguments']
+    from data_agent.tools.registry import registry
+    assert all(binding['method_parameters']==registry.get('describe_dataset').effective_arguments(receipt['arguments'])
                for receipt,(binding,_) in zip(receipts,originals))
     assert len(transport.authorization_requests)==2
     assert sum(r['current_request']['text']==original for r in transport.authorization_requests)==1
@@ -353,7 +354,9 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     receipt=next(r for r in state.tool_receipts if r['tool_name']==tool)
     assert receipt['required_delivery_ids']
     binding,_=verified_dispatch_original(loop,receipt)
-    assert binding['method']==tool and binding['method_parameters']==receipt['arguments']
+    from data_agent.tools.registry import registry
+    assert binding['method']==tool
+    assert binding['method_parameters']==registry.get(tool).effective_arguments(receipt['arguments'])
     assert 'record_analysis_plan' not in model.calls
     claims=[c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['receipt_id']==receipt['id']]
     values=[c['value'] for c in claims]

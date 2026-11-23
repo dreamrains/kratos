@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -58,7 +59,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
         proof,=point['basis_refs']
         assert proof['session_id']==loop.session_id and proof['receipt_id']==rid
         assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
-        assert point['target']['tool']=='curve_fitting' and point['target']['parameters']==receipt['arguments']
+        assert point['target']['tool']=='curve_fitting' and point['target']['parameters']==registry.get(point['target']['tool']).effective_arguments(receipt['arguments'])
         traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==point['id'] and t['disposition']=='accepted']
         assert traces
         assert all(answer['body'][t['start']:t['end']]==t['rendered_text'] and t['rendered_text'] for t in traces)
@@ -138,7 +139,7 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
         assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
         assert point['value']==row['value']==expected[index] and row.get('unit')==point['unit'] is None
         assert row['coordinate']['x']==result['points'][index]['x']==index+1
-        assert point['target']['parameters']==args
+        assert point['target']['parameters']==registry.get(point['target']['tool']).effective_arguments(args)
     traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==series['id'] and t['disposition']=='accepted']
     assert traces and all(answer['body'][t['start']:t['end']]==t['rendered_text'] for t in traces)
     from tests.support.rendered_text import has_record
@@ -160,7 +161,6 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
 
 @pytest.mark.parametrize("method",["simple","prophet"])
 def test_s1_forecast_rejects_retired_algorithm_aliases(engine,method):
-    from data_agent.tools.registry import registry
     loop,_=engine
     result=native_method_result(loop, "forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3,"method":method})
     assert result.data and "error" in result.data,result

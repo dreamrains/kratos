@@ -1,6 +1,7 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from data_agent.tools.registry import registry
 from pathlib import Path
 from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
 from tests.support.source_units import unit_request as request,external_source_write
@@ -20,7 +21,6 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as _CURRENT_ANSWER_SCHEMA
-from data_agent.tools.registry import registry
 
 from tests.support.publication_runtime import public_request_original, is_publication_review
 from tests.support.rendered_text import has_record
@@ -447,7 +447,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
                     and claim['target'].get('business_product',{}).get('kind')=='series']
                 assert len(selected)==1
                 current=selected[0];target=current['target'];product=target['business_product']
-                assert current['scope']['dataset']=='sales' and target['parameters']==args
+                assert current['scope']['dataset']=='sales' and target['parameters']==registry.get(target['tool']).effective_arguments(args)
                 assert product['metrics']==['retention'] and product['parameters']=={'zero_values':'keep'}
                 assert current['value']==expected_points and current['unit'] is None and not target.get('completion_gap')
                 assert any('成熟度未知' in note for note in current['limitations'])
@@ -511,7 +511,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         assert loaded==receipt and receipt['arguments']==args and len(precalls)==1 and precalls[0]['arguments']==args
         original=precalls[0]['dispatch']
         assert dispatch==original['binding']
-        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==args
+        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(args)
         assert receipt['execution_binding_ref']['sha256']==original['sha256']
         assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
         dispatch_originals=[original]
@@ -531,7 +531,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         assert actual_series['value']==expected and any(c['id']==actual_series['id'] and c['value']==actual_series['value'] and c['basis_refs']==actual_series['basis_refs'] and c['target']==actual_series['target'] for c in available)
         proof,=actual_series['basis_refs']
         assert proof['receipt_id']==receipt['id'] and proof['session_id']==sid and proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
-        assert actual_series['target']['dataset']=='sales' and actual_series['target']['tool']=='curve_fitting' and actual_series['target']['parameters']==args
+        assert actual_series['target']['dataset']=='sales' and actual_series['target']['tool']=='curve_fitting' and actual_series['target']['parameters']==registry.get(actual_series['target']['tool']).effective_arguments(args)
         assert actual_series['target']['business_product']['parameters']['zero_values']=='keep' and not actual_series['target'].get('completion_gap')
         assert actual_series['id'] in set(request_root.get('claim_ids',[]))|set(request_root.get('product_claim_ids',[]))
         traces=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==actual_series['id'] and t.get('disposition')=='accepted'];assert traces

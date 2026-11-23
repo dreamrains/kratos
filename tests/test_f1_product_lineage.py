@@ -5,6 +5,7 @@ No saved successful state, synthetic receipt, patched guard, or cached proof is
 used. The separate coupon HTTP witness retains joint nine-metric publication;
 the lifecycle witness retains cold/rewrite/source-replacement continuity.
 """
+from data_agent.tools.registry import registry
 from copy import deepcopy
 import hashlib
 import json
@@ -121,7 +122,6 @@ def _origins(identity):
 
 
 def _call(loop, cfg, name, arguments):
-    from data_agent.tools.registry import registry
     definition = registry.get(name)
     assert definition is not None and not definition.argument_errors(arguments)
     rid, result = native_tool_receipt(loop, 'registry', name, deepcopy(arguments))
@@ -214,7 +214,7 @@ def test_original_f1_product_values_parameters_and_actual_native_lineage(engine,
             assert table['basis_refs'][0]['receipt_id'] == receipt['id']
             assert table['basis_refs'][0]['tool_name'] == 'preview_data'
             assert table['target']['dataset'] == table['scope']['dataset'] == target
-            assert table['target']['parameters'] == preview_args
+            assert table['target']['parameters'] == registry.get(table['target']['tool']).effective_arguments(preview_args)
             assert table['target']['deliverable'] is True and not table['target'].get('completion_gap')
             assert table['target']['business_product'] == {
                 'kind': 'table', 'metrics': [], 'parameters': {

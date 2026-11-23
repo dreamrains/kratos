@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.source_units import unit_request as native_request,external_source_write
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import declare_review_original
@@ -600,7 +601,6 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
 
 @pytest.mark.parametrize("fault",["none","missing","conflict","unknown","tampered"])
 def test_python_business_parameters_bind_before_execution_without_method_authority(engine,fault):
-    from data_agent.tools.registry import registry
     from data_agent.agent.publication.native import resolve_native_products
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine
@@ -626,7 +626,7 @@ def test_python_business_parameters_bind_before_execution_without_method_authori
     req=snap.as_dict()['requirements'][0]
     products=[c for c in snap.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid]
     assert len(products)==1 and products[0]['value']==80
-    assert products[0]['target']['parameters']==args
+    assert products[0]['target']['parameters']==registry.get(products[0]['target']['tool']).effective_arguments(args)
     assert products[0]['target']['business_product']['parameters']==dict(args.get('business_parameters',{}),python_output='income')
     assert products[0]['target']['completion_gap']['status']=='evidence_insufficient'
     assert not req['claim_ids'] and loop._accepted_answer['requirement_outcomes'][0]['status']!='answered'
@@ -837,7 +837,7 @@ def test_ordinary_formal_mean_uses_actual_method_without_plan(engine,tool):
     receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']==tool)
     raw=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
     assert (raw['amount']['mean'] if tool=='distribution_analysis' else raw['result_data']['formal_mean'])==15
-    assert load_execution_binding(loop.context,receipt)['method_parameters']==args
+    assert load_execution_binding(loop.context,receipt)['method_parameters']==registry.get(receipt['tool_name']).effective_arguments(args)
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert any(c['value']==15 for c in answer['source_snapshot']['claims'])
     assert not hasattr(state,'analysis_plan') and 'start_analysis' not in model.calls
@@ -1035,7 +1035,7 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
     assert len(receipts)==1 and receipts[0]["required_delivery_ids"]
     from tests.support.publication_inputs import verified_dispatch_original
     dispatch,_=verified_dispatch_original(loop,receipts[0])
-    assert dispatch["method_parameters"]==receipts[0]["arguments"]
+    assert dispatch["method_parameters"]==registry.get(dispatch['method']).effective_arguments(receipts[0]["arguments"])
     assert all(p["receipt_id"]==receipts[0]["id"] for c in facts.values() for p in c["basis_refs"])
     outcomes={r["requirement_id"]:r["status"] for r in accepted["requirement_outcomes"]}
     assert len(accepted["requirement_outcomes"])==1
@@ -1136,7 +1136,7 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
     assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['result_path']==['points']
     assert proof['data_identities']==receipt['data_identities']
     assert series['target']['tool']=='curve_fitting' and series['target']['dataset']=='observations'
-    assert series['target']['parameters']==receipt['arguments'] and series['value']==result['points']
+    assert series['target']['parameters']==registry.get(series['target']['tool']).effective_arguments(receipt['arguments']) and series['value']==result['points']
     assert series['target']['business_product']['parameters']['zero_values']==policy
     assert not series['target'].get('completion_gap') and series['unit'] is None
     traces=[t for t in accepted['render_trace'] if t['kind']=='claim' and t['ref']==series['id'] and t['disposition']=='accepted']
@@ -1162,7 +1162,6 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
 def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault,monkeypatch):
     import pandas as pd
     from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
-    from data_agent.tools.registry import registry
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine
     loop.context.workspace.add("observations",pd.DataFrame({"day":[i for i in range(1,8) for _ in range(2)],"retention":[v for y in [.55,.42,.31,.24,.18,.13,.10] for v in (y,0)]}))

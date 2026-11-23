@@ -3,6 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.facts as _owner_data_agent_agent_publication_facts
@@ -250,7 +251,7 @@ def test_actual_filter_describe_has_one_symmetric_child_and_parent_window_fact(e
     assert not matches(_delivery(_scope('original', wrong)), row, parent, explicit=True)
     selected = project_filter_claim_subject(mean, _scope('original', WINDOW), parent)
     assert selected['id'] == mean['id'] and selected['value'] == mean['value']
-    assert selected['basis_refs'] == mean['basis_refs'] and selected['target']['parameters'] == mean['target']['parameters']
+    assert selected['basis_refs'] == mean['basis_refs'] and selected['target']['parameters'] == registry.get(selected['target']['tool']).effective_arguments(mean['target']['parameters'])
     assert selected['target']['dataset'] == selected['scope']['dataset'] == 'original'
     assert selected['target']['business_product']['parameters'] == WINDOW
     assert project_filter_claim_subject(selected, _scope('original', WINDOW), parent) == selected
@@ -263,7 +264,7 @@ def test_actual_filter_describe_has_one_symmetric_child_and_parent_window_fact(e
     assert restored['id'] == selected['id'] and restored['value'] == 30
     assert restored['target']['dataset'] == restored['scope']['dataset'] == 'native_child'
     assert restored['target']['business_product']['parameters'] == {}
-    assert restored['target']['parameters'] == mean['target']['parameters']
+    assert restored['target']['parameters'] == registry.get(restored['target']['tool']).effective_arguments(mean['target']['parameters'])
     assert revalidate_filter_source_scope(restored) is None
     assert revalidate_filter_source_scope(selected) == proof
     missing = deepcopy(mean)
@@ -760,7 +761,6 @@ def _confirm_real_product_scope(loop, scope, observations):
     from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
-    from data_agent.tools.registry import registry
     from tests.support.publication_runtime import kernel_request_frame
     frame = kernel_request_frame(loop, ['ask_user_question'])
     original = json.loads(frame.request_source_json)['message_ref']

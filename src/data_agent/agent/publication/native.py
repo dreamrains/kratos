@@ -80,7 +80,7 @@ def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),de
     metadata = {key: deepcopy(binding[key])} if isinstance(binding.get(key), dict) else {}
     dataset = None
     if not metadata:
-        dataset = receipt.get('arguments', {}).get('name') or next(iter(binding['data_identities']), None)
+        dataset = receipt.get('method_parameters', {}).get('name') or next(iter(binding['data_identities']), None)
         if not isinstance(dataset, str) or dataset not in binding['data_identities']:
             raise ContractError('native_dataset', '原生测量没有绑定唯一执行数据集。')
     encode(value)
@@ -90,7 +90,7 @@ def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),de
         "basis_refs":[{"receipt_id":receipt["id"],"session_id":binding["session_id"],"tool_name":receipt["tool_name"],
             "result_sha256":binding["result_sha256"],"data_identities":deepcopy(binding["data_identities"]),"result_path":list(path),
             **metadata}]}
-    result["target"]={"dataset":dataset,"tool":receipt["tool_name"],"parameters":deepcopy(receipt.get("arguments",{}))}
+    result["target"]={"dataset":dataset,"tool":receipt["tool_name"],"parameters":deepcopy(receipt.get("method_parameters",{}))}
     if receipt["tool_name"]=="run_python":
         # Every dependency was read by the actual execution and revalidated.
         # An input anchor does not claim that a derived field came from only it.
@@ -111,7 +111,7 @@ def native_dependencies(context, receipt, result, binding, *, check_filter=True)
     from data_agent.agent.publication.facts import _input_binding
     from data_agent.agent.publication.source_units import source_unit_binding
 
-    tool, args = receipt['tool_name'], receipt['arguments']
+    tool, args = receipt['tool_name'], receipt['method_parameters']
     state = context.analysis_state
     return (source_unit_binding(state, receipt, live=True),
             _input_binding(context, receipt),
@@ -153,7 +153,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     def add(path,value,label,unit=None,scope="",derivation=None):
         facts.append(_claim(receipt,binding,path,value,label,unit,scope,derivation=derivation))
     if receipt["tool_name"] in {"read_file","list_files"}:
-        if receipt['tool_name'] == 'read_file' and receipt['arguments'].get('view') == 'accepted_answer':
+        if receipt['tool_name'] == 'read_file' and receipt['method_parameters'].get('view') == 'accepted_answer':
             return [], []  # source handoff never becomes an extra analysis result
         fb=binding["file_binding"]
         key="content" if receipt["tool_name"]=="read_file" else "entries"
@@ -174,7 +174,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             facts[-1]["scope"].update(population="当前回执授权可见对象集合",grain="目录元数据")
             facts[-1]["limitations"] = ["仅当前回执绑定的授权可见范围；空集合不表示不可见范围为空，也不包含原始记录值。"]
     elif tool in _DIAGNOSTIC_REASONS:
-        args = receipt['arguments']
+        args = receipt['method_parameters']
         if tool == 'interpret_dataset':
             args = dict(args, _bound_reads=list(binding['data_identities']))
         actual = context.workspace._publication_diagnostic_result(tool, args)
@@ -204,9 +204,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim['limitations'] = list(result['limitations'])
     elif receipt["tool_name"] == "describe_dataset":
         from data_agent.tools.data_understand import describe_selection
-        selection = describe_selection(receipt['arguments'],
-            context.workspace._native_input_schema(receipt['arguments']['name']))
-        if result.get("dataset") != receipt["arguments"]["name"]:
+        selection = describe_selection(receipt['method_parameters'],
+            context.workspace._native_input_schema(receipt['method_parameters']['name']))
+        if result.get("dataset") != receipt["method_parameters"]["name"]:
             raise ContractError("native_dataset", "描述结果与执行数据集不一致。")
         rows=result.get("shape",{}).get("rows")
         if type(rows) is not int or rows<0: raise ContractError("native_rows", "记录数无效。")
@@ -236,7 +236,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             fact['limitations'] = list(result.get('limitations', fact['limitations']))
             fact['scope']['time_scope'] = encode(result['observation_window']) if result.get('observation_window') else ''
     elif receipt["tool_name"] == "compare_periods":
-        actual = context.workspace._publication_period_comparison_result(receipt["arguments"])
+        actual = context.workspace._publication_period_comparison_result(receipt["method_parameters"])
         if actual is None:
             raise ContractError("result_contract_mismatch", "时段比较的真实来源不可核。")
         if (encode(actual.get("combined")) != encode(result.get("combined"))
@@ -316,14 +316,14 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         if selected is None:
             raise ContractError("native_unsupported", "该工具没有公开测量适配；原产物仍可保留，不能自动提升任意字段。")
         if result.get("method_contract"):
-            dataset=receipt.get("arguments",{}).get("name")
+            dataset=receipt.get("method_parameters",{}).get("name")
             if result.get("data_identity") is not None and result.get("data_identity")!=binding["data_identities"].get(dataset):
                 raise ContractError("native_method_identity", "方法产物的原数据身份不匹配。")
         limits=list(result.get("limitations") or [])+["原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推"]
         if receipt["tool_name"]=="run_python":
             if result.get("result_data_status")!="available" or not result.get("dataset_reads"):
                 raise ContractError("native_python", "Python 没有结构化执行值与实际读取身份；stdout 不作为事实。")
-            parameters=receipt.get("arguments",{}).get("business_parameters") or {}
+            parameters=receipt.get("method_parameters",{}).get("business_parameters") or {}
             if result.get("business_parameters",{})!=parameters:
                 raise ContractError("native_python_parameters","Python 执行参数与前置回执不一致。")
             limits += ["探索性 Python 计算，尚未授予推断或预测验证强度", "业务参数为执行前声明，不证明方法正确或预测有效"]
@@ -382,9 +382,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 facts[-1]["limitations"].extend(row["limitations"])
                 if scope_gap:facts[-1]["target"]["completion_gap"]=deepcopy(scope_gap)
                 elif value is None:facts[-1]["target"]["completion_gap"]={"status":"evidence_insufficient","reason":column+" 没有可用有限观测；"+statistic+" 未知。"}
-    if receipt['tool_name']=='run_python' and receipt['arguments'].get('outputs'):
+    if receipt['tool_name']=='run_python' and receipt['method_parameters'].get('outputs'):
         facts=[]
-        if result.get('outputs')!=receipt['arguments']['outputs'] or result.get('inputs')!=receipt['arguments']['inputs']:
+        if result.get('outputs')!=receipt['method_parameters']['outputs'] or result.get('inputs')!=receipt['method_parameters']['inputs']:
             raise ContractError('native_python_contract','Python原输入/输出声明与回执不符。')
         if set(result.get('dataset_reads',[]))!=set(result['inputs']):
             raise ContractError('native_python_reads','Python实际读取集合与原声明不符。')
@@ -503,7 +503,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"]["deliverable"]=True
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"总量为零且目标非零，等比例反推及比例未知；基线、目标和缺口仍可计算。"}
     if receipt["tool_name"]=="transform_data":
-        if result.get("source_dataset")!=receipt["arguments"]["name"] or result.get("dataset") not in binding["data_identities"]:
+        if result.get("source_dataset")!=receipt["method_parameters"]["name"] or result.get("dataset") not in binding["data_identities"]:
             raise ContractError("native_transform_scope", "派生结果未绑定原执行来源和派生身份。")
         # The produced table and the read sources are different subjects.
         # Receipt ancestry proves provenance, never an equal row count.
@@ -517,7 +517,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     result["dataset"]: deepcopy(binding["data_identities"][result["dataset"]])}
         observed=result.get("source_observation")
         if "aggregate_measurements" in result:
-            actual = context.workspace._publication_group_aggregate_result(receipt["arguments"])
+            actual = context.workspace._publication_group_aggregate_result(receipt["method_parameters"])
             if (actual is None or actual["measurements"] != result["aggregate_measurements"]
                     or actual["source_rows"] != (observed or {}).get("rows")):
                 raise ContractError("native_aggregate_result", "聚合测量与原参数、实际全部来源范围或回放结果不一致。")
@@ -547,14 +547,14 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 add(path,_days(window["min"],window["max"]),"源观测日期含首尾日数","天",window["min"]+"/"+window["max"],
                     {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
         if result["operation"]=="resample":
-            details = effect if effect is not None else _owner_data_agent_agent_publication_facts._resample_effect_details(context, receipt["arguments"], result)
+            details = effect if effect is not None else _owner_data_agent_agent_publication_facts._resample_effect_details(context, receipt["method_parameters"], result)
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"] in (["measurement_records"],["resample_audit"]):
                     claim["limitations"].append("空日期桶或全缺失 sum 为未知；真实观测零保留为零。")
                     if "completion_gap" in details:claim["target"]["completion_gap"]=deepcopy(details["completion_gap"])
         facts.extend(_confirmed_aggregate_claims(receipt,binding,result,aggregate_inputs))
     if receipt["tool_name"]=="curve_fitting":
-        args=receipt["arguments"]
+        args=receipt["method_parameters"]
         if args.get("compare_weights"):
             expected=context.workspace._publication_curve_sensitivity(args)
             if expected is None or encode(result.get("sensitivity"))!=encode(expected):
@@ -570,9 +570,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         for index,point in enumerate(result.get("points",[])):
             _number(point["x"]);_number(point["y"])
             add(["points",index,"y"],point["y"],"观测点 "+str(point["x"]),unit)
-            facts[-1]["target"]["metric"]=receipt["arguments"].get("y_col",point.get("column", ""))
+            facts[-1]["target"]["metric"]=(receipt["method_parameters"].get("y_col") or point.get("column", ""))
     for claim in facts:
-        params=receipt.get("arguments",{})
+        params=receipt.get("method_parameters",{})
         metric=params.get("value_col") or params.get("target_col") or params.get("y_col")
         if metric: claim["target"].setdefault("metric",metric)
     for claim in facts:
@@ -600,7 +600,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     from data_agent.agent.publication.source_units import apply_source_units
     facts, unit_gaps = apply_source_units(context,receipt,result,facts)
     if filtered:
-        child = receipt['arguments']['name']
+        child = receipt['method_parameters']['name']
         proof = filter_proof
         # A filtered child's own full-table statistics remain valid. Its
         # ancestry alone cannot fulfill the unbounded original parent.
@@ -622,7 +622,7 @@ def _validate_model_scenario(receipt,result,binding):
     import json
     from data_agent.tools.ml import _model_key
     def reject(message):raise ContractError("result_contract_mismatch",message)
-    args=receipt["arguments"];identity=result.get("model_identity",{});changes=json.loads(args["feature_changes"])
+    args=receipt["method_parameters"];identity=result.get("model_identity",{});changes=json.loads(args["feature_changes"])
     if args.get("mode")!="predict" or result.get("target_col")!=args["target_col"] or identity.get("target_col")!=args["target_col"] or identity.get("kind")!="regression" or identity.get("model_key")!=_model_key(args["name"],"regression",args["target_col"]) or identity.get("data_identity")!=binding["data_identities"].get(args["name"]):reject("模型情景没有绑定本会话当前来源的回归目标。")
     if result.get("claim_ceiling")!="model_scenario" or result.get("model_reused") is not True or not isinstance(changes,dict) or not changes or changes!=result.get("feature_changes") or set(changes)-set(identity.get("feature_cols",[])):reject("模型情景改变量或模型复用合同不一致。")
     for value in changes.values():_number(value)
@@ -638,7 +638,7 @@ def _validate_model_scenario(receipt,result,binding):
 
 def _validate_sensitivity_result(receipt,result):
     def reject(message):raise ContractError("result_contract_mismatch",message)
-    args=receipt["arguments"];reverse=bool(args.get("target_value"));mode="sensitivity_reverse" if reverse else "sensitivity"
+    args=receipt["method_parameters"];reverse=bool(args.get("target_value"));mode="sensitivity_reverse" if reverse else "sensitivity"
     params={"simulation_mode":mode,"simulation_dimension":args["dimension"]}
     if args.get("mode","sensitivity")!="sensitivity" or result.get("mode")!=mode or result.get("metric")!=args["metric"] or result.get("dimension")!=args["dimension"] or result.get("claim_ceiling")!="arithmetic_scenario":reject("算术情景方法、指标、维度或结论边界不匹配。")
     basis=result.get("basis_by_dimension",{});rows=result.get("breakdown",[])
@@ -675,7 +675,7 @@ def _validate_sensitivity_result(receipt,result):
 def _validate_allocation_result(receipt,result):
     import json
     def reject(reason):raise ContractError("result_contract_mismatch",reason)
-    args=receipt["arguments"]
+    args=receipt["method_parameters"]
     constraints=json.loads(args.get("constraints") or "{}") if isinstance(args.get("constraints",""),str) else args["constraints"]
     if result.get("method")!="share_allocation_sequential_clipping" or result.get("goal_pct")!=args.get("goal_pct",0) or result.get("constraints")!=constraints or result.get("dimension")!=args.get("dimension") or result.get("metric")!=(args.get("target_metric") or args.get("metric")) or result.get("default_bounds")!={"min":-100,"max":100}:reject("分配的实际方法、目标或约束与原派发不同。")
     basis=result.get("basis_by_dimension",{})
@@ -703,7 +703,7 @@ def _validate_allocation_result(receipt,result):
 def _validate_supervised_result(receipt,result,binding):
     """Verify declared algorithm and metrics from the original holdout predictions."""
     def reject(message):raise ContractError("result_contract_mismatch",message)
-    args=receipt["arguments"];tool=receipt["tool_name"];requested=args.get("method","auto")
+    args=receipt["method_parameters"];tool=receipt["tool_name"];requested=args.get("method","auto")
     algorithms={"classification":{"auto":"GradientBoostingClassifier","logistic":"LogisticRegression","rf":"RandomForestClassifier"},
                 "regression_analysis":{"auto":"GradientBoostingRegressor","gbrt":"GradientBoostingRegressor","rf":"RandomForestRegressor","linear":"ElasticNet"}}
     if result.get("requested_method")!=requested or result.get("method")!=algorithms[tool].get(requested) or result.get("target_col")!=args["target_col"]:
@@ -754,11 +754,11 @@ def _validate_shap_result(receipt,result,binding):
     def reject(message):raise ContractError("result_contract_mismatch",message)
     from data_agent.tools.ml import _model_key
     model=result.get("model_identity",{});features=model.get("feature_cols",[]);kind=model.get("kind")
-    args=receipt["arguments"]
+    args=receipt["method_parameters"]
     if result.get("method_contract")!="analysis_method_result.v1" or result.get("data_identity")!=binding["data_identities"].get(args["name"]) or model.get("model_key")!=_model_key(args["name"],kind,args["target_col"]):reject("SHAP模型不是本会话原派发的当前数据版本。")
     if type(result.get("n_observations")) is not int or result["n_observations"]<1:reject("SHAP实际解释观测数无效。")
-    if result.get("target")!=receipt["arguments"]["target_col"] or model.get("target_col")!=result.get("target") or kind not in {"classification","regression"} or not features or result.get("n_features")!=len(features):reject("SHAP目标、模型或特征不匹配。")
-    if receipt["arguments"].get("model_kind","auto") not in {"auto",kind}:reject("SHAP原模型类型与显式选择不同。")
+    if result.get("target")!=receipt["method_parameters"]["target_col"] or model.get("target_col")!=result.get("target") or kind not in {"classification","regression"} or not features or result.get("n_features")!=len(features):reject("SHAP目标、模型或特征不匹配。")
+    if receipt["method_parameters"].get("model_kind","auto") not in {"auto",kind}:reject("SHAP原模型类型与显式选择不同。")
     def vector(rows):
         if not isinstance(rows,list) or len(rows)!=len(features) or {r.get("feature") for r in rows}!=set(features):reject("SHAP重要性遗漏原特征。")
         values={}
@@ -789,7 +789,7 @@ def _validate_shap_result(receipt,result,binding):
 def _validate_ab_result(receipt,result):
     """Bind the actual design and check original group arithmetic before delivery."""
     def reject(message):raise ContractError("result_contract_mismatch",message)
-    args=receipt["arguments"];requested=args.get("method","auto")
+    args=receipt["method_parameters"];requested=args.get("method","auto")
     if result.get("requested_method")!=requested or any(result.get(k)!=args[k] for k in ("group_col","metric_col")):
         reject("A/B指标、组或请求方法与派发参数不同。")
     design=result.get("design");method=result.get("method")
@@ -857,7 +857,7 @@ def _validate_ab_result(receipt,result):
 def _validate_did_result(receipt,result):
     """Verify four-cell arithmetic and preserve missing inference as a local gap."""
     def reject(reason): raise ContractError("result_contract_mismatch",reason)
-    args=receipt["arguments"];outcome=args.get("target_col") or args.get("outcome_col")
+    args=receipt["method_parameters"];outcome=args.get("target_col") or args.get("outcome_col")
     if result.get("method")!="DID" or args.get("method","did")!="did" or any(result.get(key)!=value for key,value in {"outcome_col":outcome,"treatment_col":args["treatment_col"],"time_col":args["time_col"]}.items()):
         reject("DID原方法或指标/组/期次列与派发参数不同。")
     keys={f"treatment={t}_period={p}" for t in (0,1) for p in (0,1)}
@@ -894,7 +894,7 @@ def _validate_did_result(receipt,result):
 
 
 def _validate_distribution_result(context,receipt,result):
-    actual=context.workspace._publication_distribution_audit(receipt["arguments"]["name"],receipt["arguments"].get("columns",""))
+    actual=context.workspace._publication_distribution_audit(receipt["method_parameters"]["name"],receipt["method_parameters"].get("columns",""))
     def reject():raise ContractError("result_contract_mismatch","分布列、有限观测范围或正态性边界与原派发不一致。")
     if actual is None or set(result)-{"_suggested_next"}!=set(actual):reject()
     for column,audit in actual.items():
@@ -921,7 +921,7 @@ def _validate_distribution_result(context,receipt,result):
 def _validate_correlation_result(receipt,result):
     """Validate only this producer's declared matrix, not generic object shapes."""
     def reject(reason): raise ContractError("result_contract_mismatch",reason)
-    args=receipt["arguments"];columns=result.get("columns_analyzed")
+    args=receipt["method_parameters"];columns=result.get("columns_analyzed")
     if result.get("method")!=args.get("method","pearson") or result.get("method") not in {"pearson","spearman","kendall"}:
         reject("相关方法与派发参数不一致。")
     if not isinstance(columns,list) or not columns or any(not isinstance(c,str) or not c for c in columns) or len(set(columns))!=len(columns):
@@ -973,10 +973,10 @@ def _minimal_business_product(claim,receipt,result):
         elif claim.get('derivation',{}).get('operator') in {'confirmed_business_sum','confirmed_sum_difference'}:
             kind='measurement';quantity='value';parameters['transform_output']='confirmed_measurement'
     elif tool=='run_python':
-        item=next((o for o in receipt['arguments'].get('outputs',[]) if path==['result_data',o['key']]),None)
+        item=next((o for o in receipt['method_parameters'].get('outputs',[]) if path==['result_data',o['key']]),None)
         if item:
             kind=item['kind'];metrics=[];quantity='value'
-            parameters=dict(receipt['arguments'].get('business_parameters') or {},python_output=item['key'])
+            parameters=dict(receipt['method_parameters'].get('business_parameters') or {},python_output=item['key'])
     elif tool=="what_if_simulation":
         if result["mode"]=="optimize":
             if path==["breakdown"]:
@@ -1017,8 +1017,8 @@ def _minimal_business_product(claim,receipt,result):
             parameters={"quality_output":path[0]}
     elif tool in {"quick_profile","assess_readiness"}:
         kind="table";metrics=list(result["column_diagnostics"]);parameters={"diagnostic_output":path[0]}
-        if tool=="quick_profile":parameters["profile_compact"]=receipt["arguments"].get("compact",False)
-        else:parameters["readiness_intent"]=receipt["arguments"].get("intent","")
+        if tool=="quick_profile":parameters["profile_compact"]=receipt["method_parameters"].get("compact",False)
+        else:parameters["readiness_intent"]=receipt["method_parameters"].get("intent","")
     elif tool in METADATA_RECEIPT_BINDINGS:
         if len(path) == 1 and path[0] in _owned_delivery_contracts.RESULT_FIELDS[tool]:
             kind = 'table'
@@ -1030,10 +1030,10 @@ def _minimal_business_product(claim,receipt,result):
         # Date derivations retain their separate original operand proof.
         if claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
             _owned_delivery_contracts.validate_producer_scope(_owned_delivery_contracts.MINIMAL_PRODUCT_CONTRACTS[tool], kind,
-                {'datasets':[receipt['arguments']['name']], 'metrics':metrics,
+                {'datasets':[receipt['method_parameters']['name']], 'metrics':metrics,
                  'quantity':quantity, 'parameters':parameters})
     elif tool in {"classification","regression_analysis"}:
-        key=path[0];parameters={"classification_method" if tool=="classification" else "regression_method":result["requested_method"],"cv_folds":receipt["arguments"].get("cv_folds",0),"model_algorithm":result["method"]}
+        key=path[0];parameters={"classification_method" if tool=="classification" else "regression_method":result["requested_method"],"cv_folds":receipt["method_parameters"].get("cv_folds",0),"model_algorithm":result["method"]}
         if len(path)==1 and key in {"metrics","feature_importance","class_metrics","confusion_matrix","coefficients_by_class","coefficients","cv"}:
             kind="fit";parameters["model_output"]=key;metrics=[result["target_col"]]
             if key in {"feature_importance","coefficients","coefficients_by_class"}:metrics+=result["feature_cols"]
@@ -1116,7 +1116,7 @@ def _minimal_business_product(claim,receipt,result):
         parameters={"forecast_periods":result["periods"],"forecast_date_col":result["date_col"],"forecast_method":result["parameters"]["requested_method"]}
         if kind:parameters["forecast_output"]=path[0]
     elif tool=="curve_fitting":
-        args=receipt["arguments"]
+        args=receipt["method_parameters"]
         from data_agent.tools.curve_fitting import curve_business_parameters
         parameters=curve_business_parameters(args)
         for argument,business,default in (("value_scale","curve_value_scale","unknown"),("compare_weights","curve_compare_weights",False)):
@@ -1148,7 +1148,7 @@ def _confirmed_curve_scale(context, receipt):
     from data_agent.agent.confirmation.declared_measurements import receipt_declaration
     from data_agent.agent.request_requirements import resolve_confirmation
 
-    args = receipt['arguments']
+    args = receipt['method_parameters']
     choices = []
     for mapping, candidate, records in _measurement_candidates(context, lambda mapping: (
             mapping.get('dataset') == args.get('name') and mapping.get('column') == args.get('y_col')
@@ -1375,7 +1375,7 @@ def _preserved_column_proof(session_id, receipt, binding, dataset, columns):
     alone cannot authorize a formula on an arbitrary derived dataset.
     """
     from data_agent.agent.context import get_current_context
-    current=receipt["arguments"]["name"]
+    current=receipt["method_parameters"]["name"]
     if current == dataset:
         return []
     ctx=get_current_context()
@@ -1412,7 +1412,7 @@ def _confirmed_aggregate_inputs(context, receipt, result, binding):
     from data_agent.tools.data_transform import _transform_parameters
     from data_agent.agent.request_requirements import resolve_confirmation
 
-    args = receipt['arguments']
+    args = receipt['method_parameters']
     if (args.get('operation') != 'group_aggregate' or not isinstance(result, dict)
             or result.get('operation') != 'group_aggregate' or result.get('source_dataset') != args.get('name')
             or not isinstance(result.get('measurement_records'), list) or not result['measurement_records']):
@@ -1457,7 +1457,7 @@ def _confirmed_aggregate_claims(receipt, binding, result, inputs):
             if formula is None:
                 column, = columns
                 key, = keys
-                groups = _transform_parameters(receipt['arguments']).get('group_by', [])
+                groups = _transform_parameters(receipt['method_parameters']).get('group_by', [])
                 if isinstance(groups, str):
                     groups = [groups]
                 values, proofs = [], []

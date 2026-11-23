@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
@@ -221,7 +222,7 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
     assert proof['result_path']==['scenarios'] and proof['receipt_id']==rid and proof['session_id']==loop.session_id
     assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
     assert product['target']['tool']=='curve_fitting' and product['target']['dataset']=='retention'
-    assert product['target']['parameters']==receipt['arguments'] and product['value']==result['scenarios']
+    assert product['target']['parameters']==registry.get(product['target']['tool']).effective_arguments(receipt['arguments']) and product['value']==result['scenarios']
     assert not product['target'].get('completion_gap')
     traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==product['id'] and t['disposition']=='accepted']
     assert traces

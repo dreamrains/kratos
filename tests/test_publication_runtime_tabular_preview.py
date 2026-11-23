@@ -1,4 +1,5 @@
 """Original data previews, diagnostics, and the boundary of method readiness."""
+from data_agent.tools.registry import registry
 from tests.support.component_drafts import component_snapshot
 
 import hashlib
@@ -62,7 +63,6 @@ def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_e
 @pytest.mark.parametrize("n", [-1, 0, 51, 100, True, 1.5, "10", None])
 def test_preview_rejects_unsupported_requested_row_count_before_reading(engine, monkeypatch, n):
     from data_agent.tools import data_understand
-    from data_agent.tools.registry import registry
     called = []
     monkeypatch.setattr(data_understand, "get_df", lambda name: called.append(name))
     result = registry.execute("preview_data", {"name": "orders", "n": n})
@@ -73,7 +73,6 @@ def test_preview_rejects_unsupported_requested_row_count_before_reading(engine, 
 @pytest.mark.parametrize("case,n,total,expected", [("default", None, 60, 10), ("one", 1, 60, 1), ("ten", 10, 60, 10), ("limit", 50, 60, 50), ("short", 50, 3, 3), ("empty", 10, 0, 0)])
 def test_preview_original_values_order_and_explicit_requested_returned_source_scope(engine, case, n, total, expected):
     import pandas as pd
-    from data_agent.tools.registry import registry
     loop, _ = engine
     frame = pd.DataFrame({"row_id": range(total), "amount": [0.423456789012345] * total})
     loop.context.workspace.add("preview_source", frame)
@@ -114,7 +113,6 @@ def test_preview_closed_adapter_rejects_changed_records_or_scope(engine, monkeyp
 @pytest.mark.parametrize("phase", ["planning", "synthesis", "error"])
 def test_preview_cannot_read_record_values_in_forbidden_scope(engine, phase):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
-    from data_agent.tools.registry import registry
     loop, _ = engine
     with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase=phase)):
         result = registry.execute("preview_data", {"name": "orders", "n": 2})
@@ -160,7 +158,7 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
                 products = [c for c in previews if c["target"].get("business_product", {}).get("kind") == "table"]
                 assert len(products) == 2
                 values = {c["target"]["business_product"]["parameters"]["preview_output"]: c["value"] for c in products}
-                assert all(c["target"]["dataset"] == "experiment" and c["target"]["parameters"] == args
+                assert all(c["target"]["dataset"] == "experiment" and c["target"]["parameters"] == registry.get(c["target"]['tool']).effective_arguments(args)
                     and c["target"]["business_product"]["parameters"]["preview_n"] == n for c in products)
                 assert values["data"] == [{"row_id": i, "amount": i} for i in range(expected)]
                 assert values["observation"] == {"preview_limit": 50, "requested_rows": n, "returned_rows": expected,

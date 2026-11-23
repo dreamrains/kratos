@@ -35,15 +35,19 @@ def _original_business(loop):
         'allow_derived_datasets':True,'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']}],
         'method_limits':[{'operation':domain,'methods':sorted(n for n in methods if EXECUTION_DOMAINS[n]==domain)}
             for domain in sorted({EXECUTION_DOMAINS[n] for n in methods})]}
+    author=authorize_existing_request(loop,permitted='all',
+        proposed=[ToolCall('actual_input','load_data',args)],business_scope=scope)
+    loaded,result=native_tool_receipt(loop,'registry','load_data',args)
+    assert loaded and result['status']=='loaded',result
+    assert len(author.requests)==1
     from tests.support.publication_inputs import read_original_frame
     source=read_original_frame(loop,'M01-sales')
     assert len(source)==12 and source['amount'].sum()==120
     arguments={'name':'M01-sales','record_count':True,'sum_columns':['amount']}
     call=ToolCall('actual_native_admission','describe_dataset',arguments)
-    authorize_existing_request(loop,permitted='all',proposed=[call],business_scope=scope)
     frame=kernel_request_frame(loop,['describe_dataset'])
     admitted=admit_native_call(loop,frame,call,registry.get(call.name),arguments)
-    assert admitted['method_parameters']==arguments and set(admitted['input_data_identities'])=={'M01-sales'}
+    assert admitted['method_parameters']==registry.get('describe_dataset').effective_arguments(arguments) and set(admitted['input_data_identities'])=={'M01-sales'}
 
 
 def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):

@@ -261,14 +261,9 @@ def matches(delivery, row, expected, *, explicit=False):
 def delivery_receipt_signature(receipt):
     """Identify a proven execution by its effective arguments and result."""
     from data_agent.agent.publication.contracts import encode
-    from data_agent.tools.registry import registry
-
-    if not receipt.get('structured_result_sha256'):
+    if not receipt.get('structured_result_sha256') or not isinstance(receipt.get('method_parameters'),dict):
         return receipt.get('id')
-    tool = registry.get(receipt.get('tool_name'))
-    arguments = receipt.get('arguments')
-    if tool is not None and isinstance(arguments, dict) and not tool.argument_errors(arguments):
-        arguments = tool.effective_arguments(arguments)
+    arguments=receipt['method_parameters']
     return encode([receipt.get('tool_name'), arguments, receipt.get('data_identities'),
                    receipt['structured_result_sha256']])
 
@@ -665,7 +660,7 @@ def project_comparison_charts(root, artifacts, receipts):
             continue
         if producer not in receipts:
             continue
-        if comparison_chart_input(context, root, receipt['arguments'], producer_id=producer) is None:
+        if comparison_chart_input(context, root, receipt['method_parameters'], producer_id=producer) is None:
             continue
         qualified.setdefault(name, []).append(artifact['id'])
     # A main-model proposal supplies chart inputs and unique produced members;

@@ -779,7 +779,7 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
     for registered in list(state.tool_receipts):
         if (registered.get('tool_name')!='export_conversation'
                 or registered.get('request_requirement_id')!=req['id']
-                or registered.get('arguments',{}).get('reply_target')!='current_answer'):
+                or registered.get('method_parameters',{}).get('reply_target')!='current_answer'):
             continue
         try:
             _,receipt,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=registered['id'],operation=True)
@@ -788,7 +788,7 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
             loop._post_commit_export_notice='报告导出失败；原分析答案已保存，延后导出请求原件不可核。'
             continue
         if result.get('status')!='deferred' or result.get('reply_target')!='current_answer':continue
-        spec=operation_spec('export_conversation',receipt['arguments'])
+        spec=operation_spec('export_conversation',receipt['method_parameters'])
         for d in receipt.get('execution_deliveries',[]):
             if (d.get('kind')=='operation' and d.get('scope',{}).get('operation')==spec
                     and d['id'] in receipt.get('required_delivery_ids',[])
@@ -816,7 +816,7 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
         before_requirements=deepcopy(state.answer_requirements)
         before_turn_receipts=list(loop.context.turn_receipt_ids)
         binding=operation_effects.capture_execution_binding(loop, "export_conversation",args,admission=accepted)
-        for key in ('execution_deliveries','method','method_parameters','input_data_identities'):
+        for key in ('execution_deliveries','input_data_identities'):
             if key in accepted:binding[key]=deepcopy(accepted[key])
         binding.update(request_requirement_id=req['id'],requirement_ids=[req["id"]],required_delivery_ids=[delivery["id"]])
         binding["operation_binding"]["source_reply"]=deepcopy(source)

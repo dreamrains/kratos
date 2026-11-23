@@ -1,6 +1,7 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+from data_agent.tools.registry import registry
 
 from data_agent.agent import operation_effects
 
@@ -27,7 +28,6 @@ import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as _CURRENT_ANSWER_SCHEMA
 from data_agent.agent.publication.contracts import encode, PreparedDraft, ContractError
-from data_agent.tools.registry import registry
 
 from tests.support.publication_runtime import audit_reasons
 from tests.support.publication_runtime import is_publication_review
@@ -45,21 +45,21 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     loop,cfg=engine;args={"title":"Current complete analysis","format":"markdown","include_charts":False,"reply_target":"current_answer"}
     from data_agent.tools.data_io import load_data
     import hashlib
-    # Original engine initialization: replace only its in-memory seed with the
-    # same typed frame through the real file loader before any request exists.
-    assert loop.context.workspace_scope.phase=='legacy' and not loop.messages
-    assert not loop.context.analysis_state.accepted_answers
-    original_frame=loop.context.workspace.get('orders').copy(deep=True)
+    # Replace this test author's pre-request seed with the same exact source
+    # through the current input transaction. No model receives a legacy scope.
+    from data_agent.session.workspace import Workspace
+    from tests.support.publication_inputs import read_original_frame,load_original_input
+    assert not loop.messages and not loop.context.analysis_state.accepted_answers
+    original_frame=read_original_frame(loop,'orders')
     assert list(original_frame.columns)==['day','amount'] and len(original_frame)==12
     assert original_frame['amount'].tolist()==[10]*6+[20]*6
     source_path=cfg.workspace_resolved/'inbox'/'i02-orders.csv'
     source_path.parent.mkdir(parents=True,exist_ok=True)
-    source_bytes=original_frame.to_csv(index=False).encode('utf-8')
-    source_path.write_bytes(source_bytes)
-    loop.context.workspace.remove('orders')
-    initial_load=load_data(str(source_path),'orders')
-    assert loop.context.workspace.exists('orders'),initial_load
-    pd.testing.assert_frame_equal(loop.context.workspace.get('orders'),original_frame,check_dtype=True,check_exact=True)
+    source_bytes=original_frame.to_csv(index=False).encode('utf-8');source_path.write_bytes(source_bytes)
+    loop._reset_turn_tracking();loop.context.workspace=Workspace()
+    loaded,initial_load=load_original_input(loop,source_path,'orders')
+    assert loaded,initial_load
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original_frame,check_dtype=True,check_exact=True)
     assert source_path.read_bytes()==source_bytes
     identity=loop.context.workspace._publication_data_identity('orders')
     assert identity['source_origins']==[{'kind':'file_input',
@@ -95,7 +95,7 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     assert described['arguments']==describe_args
     assert described['data_identities']['orders']==identity and described['request_requirement_id']==started['business_requirement_id']
     dispatch,_=verified_dispatch_original(loop,described)
-    assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==describe_args
+    assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(describe_args)
     assert dispatch['input_data_identities']==described['data_identities']
     rid,result=native_tool_receipt(loop,route,'export_conversation',args)
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
@@ -121,16 +121,15 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
 
 
 def _p4_load(loop,cfg,name='sales',values=(1.,2.,3.,4.)):
-    from data_agent.tools.data_io import load_data
-    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=len(values)),'amount':values});path=cfg.workspace_resolved/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),name)
+    from tests.support.publication_inputs import load_original_input
+    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=len(values)),'amount':values});path=cfg.workspace_resolved/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);loaded,result=load_original_input(loop,path,name);assert loaded,result
     return frame
 
 
 def _p4_record(loop,route,tool,claim='原真实工具结果'):
-    from data_agent.tools.analysis_flow import record_evidence_record
     from data_agent.agent.publication.source_archives import hydrate_refs
     payload={'claim':claim,'dataset':'sales','method':tool,'tool_calls':[tool],'result_summary':'Actual original receipt;prose grants no verification','limitations':['当前原文件内描述量'],'confidence':'medium'}
-    result=record_evidence_record(payload) if route=='direct' else registry.execute('record_evidence_record',{'record_json':payload}).summary;parsed=json.loads(result);assert parsed.get('evidence_id'),parsed
+    _,parsed,_=_p1_original_call(loop,route,'record_evidence_record',{'record_json':payload});assert parsed.get('evidence_id'),parsed
     return next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v.get('id')==parsed['evidence_id'])
 
 
@@ -395,7 +394,7 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.data_io import load_data,reload_data
+    from tests.support.publication_inputs import load_original_input
     loop,cfg=engine;_p4_load(loop,cfg);old=None;foreign=None;bad_refs=[]
     specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}}]
     if case=='v2_foreign_joint':
@@ -404,7 +403,7 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
         path=cfg.workspace_resolved/'sales_v2.csv';pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'version_marker':['v2']*4}).to_csv(path,index=False);external_source_write(loop,'sales',pd.read_csv(path,parse_dates=['day']))
         other=AgentLoop(client=object(),session_id='foreign_same_sales')
         with use_agent_context(other.context):
-            path=cfg.workspace_resolved/'foreign'/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[1.,2.,3.,4.]}).to_csv(path,index=False);load_data(str(path),'sales');request(other,'另会话sales真实net_total',specs[1]);rid,result,_=_p1_original_call(other,route,'describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']});s=component_snapshot(other);body,error=component_candidate(other,snapshot=s,sections=_component_json.loads(draft(s)).get('sections', []));assert error is None and persist_component_answer(other,{'role': 'assistant'},body) is None;foreign=deepcopy(other.context.analysis_state.tool_receipts[-1]);foreign_answer=deepcopy(other._accepted_answer);assert next(c for c in result['field_statistics'] if c['name']=='amount')['stats']['sum']==10.;bad_refs += [c['id'] for c in foreign_answer['source_snapshot']['claims']]
+            path=cfg.workspace_resolved/'foreign'/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[1.,2.,3.,4.]}).to_csv(path,index=False);load_original_input(other,path,'sales');request(other,'另会话sales真实net_total',specs[1]);rid,result,_=_p1_original_call(other,route,'describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']});s=component_snapshot(other);body,error=component_candidate(other,snapshot=s,sections=_component_json.loads(draft(s)).get('sections', []));assert error is None and persist_component_answer(other,{'role': 'assistant'},body) is None;foreign=deepcopy(other.context.analysis_state.tool_receipts[-1]);foreign_answer=deepcopy(other._accepted_answer);assert next(c for c in result['field_statistics'] if c['name']=='amount')['stats']['sum']==10.;bad_refs += [c['id'] for c in foreign_answer['source_snapshot']['claims']]
         loop.context.analysis_state.tool_receipts.append(deepcopy(foreign));loop.context.turn_receipt_ids.append(foreign['id'])
     request(loop,'当前独立orders记录数与sales的net_total分别交付；任务状态或同值旧答案不能代签。',specs);_p1_original_call(loop,route,'describe_dataset',{'name':'orders'})
     if case!='v2_foreign_joint':
@@ -419,7 +418,7 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
     if case!='current':parts += [{'kind':'claim','ref':cid} for cid in bad_refs or [c['id'] for c in host['claims'] if c.get('target',{}).get('metric') in ['net_total','paid_total']]]
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps({'schema': _CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]})).get('sections', []));assert error is None
     answer=loop._accepted_answer;owned=[c for c in host['claims'] if c['id'] in req['claim_ids']]
-    (tmp_path/'joint-source-task.json').write_text(json.dumps(dict(route=route,case=case,old=old,foreign=foreign,host=host,answer=answer,completed_task=task,Provider=0,scope='Actual sources/versions/sessions;foreign receipt injection is adversarial,not permitted migration'),ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path/'joint-source-task.json').write_text(json.dumps(dict(route=route,case=case,old=old,foreign=foreign,host=host,answer=answer,actual_receipt_ids=[r['id'] for r in loop.context.analysis_state.tool_receipts],Provider=0,scope='Actual sources/versions/sessions;foreign receipt injection is adversarial,not permitted migration'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert any(c['value']==12 for c in owned)
     outcome=next(x for x in answer['requirement_outcomes'] if x['requirement_id']==req['id'])
     assert outcome['status']==('answered' if case=='current' else 'partial')

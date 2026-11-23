@@ -216,7 +216,7 @@ def _verify_file_binding(context,receipt,result):
     from data_agent.agent.publication.source_scope import validate_file_binding
     from data_agent.agent.publication.contracts import digest, encode
     binding=receipt.get("file_binding");validate_file_binding(binding,context.session_id)
-    tool=receipt["tool_name"];args=_file_arguments(tool,receipt["arguments"])
+    tool=receipt["tool_name"];args=_file_arguments(tool,receipt["method_parameters"])
     if binding["tool"]!=tool or binding["arguments"]!=args or binding["permission_scope"]!=_file_permissions(context.session_id) or receipt.get("data_identities") or receipt.get("dataset_refs"):
         raise ValueError("File session, permission or exact invocation changed")
     params=_file_parameters(tool,args)

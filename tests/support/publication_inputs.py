@@ -56,7 +56,9 @@ def verified_dispatch_original(loop,receipt):
     raw=path.read_bytes()
     assert reference['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
     assert json.loads(raw)==binding
-    assert binding['method']==receipt['tool_name'] and binding['method_parameters']==receipt['arguments']
+    from data_agent.tools.registry import registry
+    assert binding['method']==receipt['tool_name']
+    assert binding['method_parameters']==registry.get(receipt['tool_name']).effective_arguments(receipt['arguments'])
     assert set(binding['input_data_identities'])<=set(receipt['data_identities'])
     assert all(receipt['data_identities'][n]==identity for n,identity in binding['input_data_identities'].items())
     return binding,{'reference':reference,'path':str(path),'bytes_hex':raw.hex()}
@@ -67,6 +69,7 @@ def observed_dispatch_original(context,method,arguments):
     import hashlib,json
     from data_agent.config import get_config
     from data_agent.agent.request_context import current_request_root
+    from data_agent.tools.registry import registry
     from data_agent.session.history import load_canonical_history
     root=current_request_root(context.analysis_state,load_canonical_history(context.session_id).messages)
     assert root is not None
@@ -74,7 +77,7 @@ def observed_dispatch_original(context,method,arguments):
     candidates=[]
     for path in (get_config().sessions_resolved/context.session_id/'tool_outputs').glob('dispatch_*_detail.json'):
         raw=path.read_bytes();binding=json.loads(raw)
-        if (binding.get('method')==method and binding.get('method_parameters')==arguments
+        if (binding.get('method')==method and registry.get(method).effective_arguments(binding.get('method_parameters',{}))==registry.get(method).effective_arguments(arguments)
                 and binding.get('request_requirement_id')==root['id']
                 and all(sources.get(n)==identity for n,identity in binding.get('input_data_identities',{}).items())):
             candidates.append({'path':str(path),'raw_hex':raw.hex(),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest(),

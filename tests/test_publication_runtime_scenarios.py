@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original
 """App publication of sensitivity and model scenarios with their original inputs and limitations."""
 
@@ -41,7 +42,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     def inspect_product(claim,path,expected,result_receipt):
         basis=claim["basis_refs"][0]
         assert basis["receipt_id"]==result_receipt["id"] and basis["result_path"]==[path] and basis["data_identities"]==result_receipt["data_identities"]
-        assert claim["target"]["dataset"]=="experiment" and claim["target"]["parameters"]==result_receipt["arguments"]
+        assert claim["target"]["dataset"]=="experiment" and claim["target"]["parameters"]==registry.get(claim["target"]['tool']).effective_arguments(result_receipt["arguments"])
         assert claim["value"]==expected and claim["id"] in set(req.get("claim_ids",[]))|set(req.get("product_claim_ids",[]))
         traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
         assert traces
@@ -178,7 +179,6 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     from functools import wraps
     from sklearn.ensemble import RandomForestRegressor
     from data_agent.tools import ml
-    from data_agent.tools.registry import registry
     from data_agent.agent.context import get_current_context
     _,cfg=engine
     dispatch_originals=[]
@@ -195,7 +195,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     def inspect_product(claim,path,expected,result_receipt):
         basis=claim["basis_refs"][0]
         assert basis["receipt_id"]==result_receipt["id"] and basis["result_path"]==[path] and basis["data_identities"]==result_receipt["data_identities"]
-        assert claim["target"]["dataset"]=="experiment" and claim["target"]["parameters"]==result_receipt["arguments"]
+        assert claim["target"]["dataset"]=="experiment" and claim["target"]["parameters"]==registry.get(claim["target"]['tool']).effective_arguments(result_receipt["arguments"])
         assert claim["value"]==expected and claim["id"] in set(req.get("claim_ids",[]))|set(req.get("product_claim_ids",[]))
         traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
         assert traces

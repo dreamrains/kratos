@@ -1,4 +1,5 @@
 """Verified retention curve claims, original unit evidence, and bound chart rendering."""
+from data_agent.tools.registry import registry
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
@@ -33,7 +34,7 @@ def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
     points=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['points'])
     assert points['value']==result['points'] and [p['x'] for p in points['value']]==[1.,2.,3.]
     assert [p['y'] for p in points['value']]==[10.,20.,20.]
-    assert points['target']['tool']=='curve_fitting' and points['target']['parameters']==receipt['arguments']
+    assert points['target']['tool']=='curve_fitting' and points['target']['parameters']==registry.get(points['target']['tool']).effective_arguments(receipt['arguments'])
     proof,=points['basis_refs']
     assert proof['session_id']==loop.session_id and proof['result_sha256']==receipt['structured_result_sha256']
     assert proof['data_identities']==receipt['data_identities']

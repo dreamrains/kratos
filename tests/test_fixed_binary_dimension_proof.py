@@ -59,7 +59,7 @@ def _admit(loop, arguments=ARGS):
     definition = registry.get('causal_analysis')
     admitted = admit_native_call(loop, frame, ToolCall('fixed_binary_declare', 'causal_analysis', dict(arguments)),
                                  definition, dict(arguments))
-    assert admitted['method']==definition.name and admitted['method_parameters']==dict(arguments),admitted
+    assert admitted['method']==definition.name and admitted['method_parameters']==definition.effective_arguments(arguments),admitted
     raw = definition.input_fields(loop.context, dict(arguments))
     assert any(type(atom) is FixedBinaryDimensionUse
                for values in raw['experiment'].values() for atom in values)

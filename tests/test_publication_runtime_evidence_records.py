@@ -163,12 +163,11 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence,_measurement
     from tests.support.slice3_original_inputs import _h_scope_formal_plan
     from tests.support.slice3_publication import _p1_original_call
-    from data_agent.tools.data_io import load_data
-    from data_agent.agent.hypotheses import persist_hypothesis_set,receipt_verified_hypothesis_measurements
+    from tests.support.publication_inputs import load_original_input
     from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.agent.publication.native import resolve_hypothesis_claims
     from tests.support.publication_runtime import draft
-    loop,cfg=engine;path=tmp_path/'canonical.csv';pd.DataFrame(dict(day=pd.date_range('2026-09-01',periods=4),amount=[1.,2.,3.,4.])).to_csv(path,index=False);load_data(str(path),'sales')
+    loop,cfg=engine;path=tmp_path/'canonical.csv';pd.DataFrame(dict(day=pd.date_range('2026-09-01',periods=4),amount=[1.,2.,3.,4.])).to_csv(path,index=False);loaded,result=load_original_input(loop,path,'sales');assert loaded,result
     content='核当前sales原趋势及竞争假设；模型数值或算术自洽不能替代原测量。'
     request(loop,content)
     from tests.test_slice3_hypotheses import _h_bind_original_business
@@ -181,7 +180,7 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     payload['derived_measurements']=[dict(id='derived_amount',operation='sum',operand_refs=['amount'],result=999. if case=='wrong_arithmetic' else value,unit='amount/day',scale=1,rounding='none',scope_ref='sales_current')]
     if case=='cross_scope':payload['measurements'].append(dict(_measurement('other',1.,'amount/day'),population_scope='another population'));payload['derived_measurements'][0].update(operand_refs=['amount','other'],result=2.)
     root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());disk=_evidence_record_disk(root);result=_evidence_record_invoke(payload,route);records=hydrate_refs(state.evidence_records);claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
-    (tmp_path/'canonical-original.json').write_text(json.dumps(dict(route=route,case=case,payload=payload,result=result,claims=claims,gaps=gaps,verified=receipt_verified_hypothesis_measurements(state,records),Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path/'canonical-original.json').write_text(json.dumps(dict(route=route,case=case,payload=payload,result=result,claims=claims,gaps=gaps,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if case in {'wrong_arithmetic','cross_scope'}:
         assert result.get('error_type')==('derived_result_mismatch' if case=='wrong_arithmetic' else 'derived_scope_mismatch')
         assert state.to_dict()==before and _evidence_record_disk(root)==disk
@@ -189,12 +188,15 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
         assert result.get('saved') and len(records)==1,result
         assert records[0]['measurements'][0]['value']==value and __import__('decimal').Decimal(records[0]['derived_measurements'][0]['result'])==__import__('decimal').Decimal(str(value))
         assert not claims
-        verified=receipt_verified_hypothesis_measurements(state,records)
-        if case=='current':assert __import__('decimal').Decimal(verified[records[0]['id']]['amount']['value'])==1
-        else:assert not verified
-        from data_agent.agent.hypotheses import update_hypotheses_from_evidence
-        checked=update_hypotheses_from_evidence(hs,records,verified_measurements=verified)['hypotheses'][0]
-        assert checked['status']=='inconclusive' and checked['evidence_relations']==[]
+        # The annotated 1/999 stays separate from the actual slope of 1.
+        # Current native measurements are bound to the full statement and sent
+        # to the existing one review, never to a second relation helper.
+        assert raw['trend']['slope']==1.
+        from data_agent.agent.publication.native import resolve_native_products
+        actual_claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+        assert any(c['basis_refs'][0]['result_path']==['trend'] and c['value']['slope']==1.
+                   for c in actual_claims)
+        assert hs['hypotheses'][0]['status']=='proposed'
     assert not claims and gaps
     proposed=next(g['semantic_part'] for g in gaps if g['hypothesis_id']==hid)
     assert proposed['hypothesis_id']==hid and proposed['text']==hs['hypotheses'][0]['claim']

@@ -44,9 +44,13 @@ def load_execution_binding(context, receipt):
     if 'sha256:'+hashlib.sha256(raw).hexdigest()!=ref['sha256']:
         raise ContractError('execution_dispatch_binding','实际派发原件已变化。')
     original=json.loads(raw)
+    from data_agent.tools.registry import registry
+    definition=registry.get(receipt.get('tool_name'))
+    try:actual=definition.effective_arguments(receipt.get('arguments')) if definition is not None else None
+    except (ValueError,TypeError):actual=None
     if (not isinstance(original,dict) or original.get('session_id')!=context.session_id
             or original.get('method')!=receipt.get('tool_name')
-            or original.get('method_parameters')!=receipt.get('arguments')
+            or actual is None or original.get('method_parameters')!=actual
             or any(encode(receipt.get(key))!=encode(value) for key,value in original.items())):
         raise ContractError('execution_parameter_binding','原回执与实际派发方法、参数、来源或权限不一致。')
     return original
@@ -174,7 +178,7 @@ def artifact_identity_matches(session_id,reference):
 def _input_binding(context, receipt):
     if receipt['tool_name'] != 'compare_periods':
         return None
-    name = receipt['arguments']['name']
+    name = receipt['method_parameters']['name']
     return context.workspace._publication_comparison_input_binding(
         name, receipt['data_identities'][name])
 
@@ -219,7 +223,7 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
                 metadata.get('dataset'), identity, metadata.get('result_binding'))
                 for p in records.get(ref, {}).get('result_bindings', [])) for ref in ids):
             raise ContractError('chart_evidence_binding_mismatch', '正式图的原证据与当前来源或结果失配。')
-    args=receipt.get('arguments',{})
+    args=receipt.get('method_parameters',{})
     # Preserve the existing raw nonmissing-column count proof in the original
     # chart verifier. A generic quality flag must not decide whether it runs.
     if (metadata.get('aggregation_audit',{}).get('method')=='count'
@@ -236,7 +240,7 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
                               "publication_level": level}}
 
 def _artifact_target(session_id, receipt, result, binding, *, producer_products=None):
-    args = receipt.get('arguments', {})
+    args = receipt.get('method_parameters', {})
     return {'dataset': args.get('name') or next(iter(binding['data_identities'])),
             'tool': receipt['tool_name'], 'parameters': deepcopy(args),
             'data_identities': deepcopy(binding['data_identities']), 'receipt_id': receipt['id'],
@@ -404,7 +408,7 @@ def _operation_origin(context, receipt, spec):
     session_id = context.session_id
     action=receipt["tool_name"]
     before=receipt.get("operation_binding")
-    domain_only=_owner_data_agent_agent_operation_contracts.direct_operation(action,receipt['arguments'])
+    domain_only=_owner_data_agent_agent_operation_contracts.direct_operation(action,receipt['method_parameters'])
     dispatch=load_execution_binding(context,receipt)
     from data_agent.agent.delivery_contracts import normalize_delivery
     outputs=dispatch['execution_deliveries']
@@ -424,7 +428,7 @@ def historical_source_operation(context, receipt, raw):
     if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
             or structured_result_digest(result) != receipt.get('structured_result_sha256')):
         raise ContractError('archive_receipt', '原换版工具结果不可核。')
-    spec = _owner_data_agent_agent_operation_contracts.operation_spec(receipt['tool_name'], receipt['arguments'])
+    spec = _owner_data_agent_agent_operation_contracts.operation_spec(receipt['tool_name'], receipt['method_parameters'])
     return result, _operation_origin(context, receipt, spec), spec
 
 def _resample_effect_details(context,args,result):
@@ -508,7 +512,7 @@ _EXACT_WORKSPACE_RESULTS = {
 def _validate_workspace_result(context, receipt, result):
     tool = receipt["tool_name"]
     owner, reason = _EXACT_WORKSPACE_RESULTS[tool]
-    actual = getattr(context.workspace, owner)(receipt["arguments"])
+    actual = getattr(context.workspace, owner)(receipt["method_parameters"])
     if tool == "funnel_analysis":
         result = {key: value for key, value in result.items() if key != "_suggested_next"}
     if actual is None or result != actual or (tool == "cohort_analysis" and "error" in actual):
@@ -521,9 +525,9 @@ def _source_operation_effect(context, receipt, result, binding):
     action = receipt['tool_name']
     if action not in source_contracts.INPUT_OPERATIONS | source_contracts.DATASET_OPERATIONS:
         return None
-    if not source_contracts.operation_requested(action, receipt['arguments']):
+    if not source_contracts.operation_requested(action, receipt['method_parameters']):
         return None
-    spec = source_contracts.operation_spec(action, receipt['arguments'])
+    spec = source_contracts.operation_spec(action, receipt['method_parameters'])
     before = _operation_origin(context, receipt, spec)
     if not isinstance(result, dict):
         raise ContractError('operation_result', '操作结果不是结构对象。')

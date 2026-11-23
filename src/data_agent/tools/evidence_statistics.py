@@ -1,59 +1,10 @@
 """Project statistical detail from the already-validated result receipts."""
 from __future__ import annotations
 
-import ast
-import json
-import math
-
-
 DESCRIPTIVE_TOOLS = {"curve_fitting", "compare_periods", "cohort_analysis", "synthesize_time_series",
-                     "analyze_time_series",
-                     "detect_data_quality", "apply_type_conversion", "transform_data", "top_n",
+                     "analyze_time_series", "detect_data_quality", "apply_type_conversion", "transform_data", "top_n",
                      "quick_profile", "describe_dataset"}
 SUPPORT_TOOLS = {"create_chart", "read_file", "list_files", "preview_data", "list_data"}
-
-
-def literal_result(text):
-    """Decode literals, including NumPy scalar repr, without executing calls.
-
-    Arbitrary stdout/prose is deliberately not interpreted as measurements.
-    """
-    if not isinstance(text, str) or len(text) > 100_000:
-        return None
-    try:
-        tree = ast.parse(text.strip(), mode="eval")
-        nodes = list(ast.walk(tree))
-        if len(nodes) > 20_000:
-            return None
-        for node in nodes:
-            if isinstance(node, ast.Call):
-                if not (isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
-                        and node.func.value.id == "np" and node.func.attr in {
-                            "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
-                            "float16", "float32", "float64", "bool_"}
-                        and len(node.args) == 1 and not node.keywords):
-                    return None
-                value = ast.literal_eval(node.args[0])
-                if not isinstance(value, (int, float, bool)) or not math.isfinite(value):
-                    return None
-        class Scalars(ast.NodeTransformer):
-            def visit_Call(self, node):
-                return ast.copy_location(ast.Constant(ast.literal_eval(node.args[0])), node)
-        value = ast.literal_eval(Scalars().visit(tree))
-        # Reject non-finite/unsupported values, not silently stringifying them.
-        json.dumps(value, allow_nan=False)
-        return value if isinstance(value, (dict, list)) else None
-    except (ValueError, SyntaxError, TypeError, RecursionError, OverflowError):
-        return None
-
-
-def sandbox_values(result):
-    value = literal_result(result.get("result"))
-    if value is not None:
-        return value
-    # Whole dictionary stdout is common in A02. Mixed prose is not a typed
-    # result; reading a few numeric fragments would silently lose the scope.
-    return literal_result(result.get("output"))
 
 
 def _bound_dataset_time_scope(receipts: list[dict]) -> dict | None:
@@ -71,7 +22,7 @@ def _bound_dataset_time_scope(receipts: list[dict]) -> dict | None:
     windows = []
     seen = set()
     for receipt in receipts:
-        arguments = receipt.get("arguments") or {}
+        arguments = receipt.get("method_parameters") or {}
         explicit = str(arguments.get("date_col") or "").strip()
         identities = receipt.get("data_identities") or {}
         for name in receipt.get("dataset_refs") or []:
@@ -113,42 +64,42 @@ def _bound_dataset_time_scope(receipts: list[dict]) -> dict | None:
 
 
 def bind_computed_statistics(payload: dict, receipts: list[dict]) -> None:
-    from data_agent.tools.result_reference import load_result_reference
-    from data_agent.tools._utils import sanitize_filename
-
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    context=get_current_context()
+    if context is None:raise ValueError('Statistical projection requires the current session original owner')
     results = []
     for receipt in receipts:
-        if not receipt.get("structured_result_sha256"):
-            continue  # Legacy receipts remain subject to their existing checks.
-        reference = str((receipt.get("detail_ref") or {}).get("path") or "")
-        if reference:
-            result, binding = load_result_reference(
-                reference,
-                expected_receipt_id=receipt["id"],
-            )
-        else:
-            reference = "tool_outputs/" + sanitize_filename(receipt["tool_call_id"]) + "_detail.json"
-            # Legacy receipts predate receipt-specific detail references.
-            # Preserve their existing digest/path lookup contract.
-            result, binding = load_result_reference(reference)
-        if binding["receipt_id"] != receipt["id"]:
-            raise ValueError("Statistical detail does not match selected receipt")
-        results.append((receipt["tool_name"], result, binding, receipt.get("arguments", {})))
-    if not results:
-        return
+        detail = receipt.get('detail_ref')
+        if (not receipt.get('structured_result_sha256') or not isinstance(detail, dict)
+                or not detail.get('path') or not detail.get('sha256')):
+            raise ValueError('Selected receipt has no exact immutable statistical result')
+        _, original, result, binding = load_receipt_result(session_id=context.session_id,receipt_id=receipt['id'])
+        if original != receipt or binding['receipt_id'] != receipt['id']:
+            raise ValueError('Statistical detail does not match selected receipt')
+        results.append((receipt['tool_name'], result, binding, receipt.get('method_parameters', {})))
 
+    _project_computed_statistics(payload, results, receipts)
+
+
+def _project_computed_statistics(payload, results, receipts):
+    """Project values already supplied by the exact result reader.
+
+    This formatting boundary grants no native fact or publication authority.
+    """
     payload["computed_statistics_sources"] = [binding for _, _, binding, _ in results]
     # Model-reported nested/top-level statistics are annotations, not an
     # alternative authority when a current result receipt is available.
     reported = dict(payload.pop("statistical_details", {}) or {})
-    for key in ("metrics", "sample_size", "significance", "correlation", "confidence_interval"):
+    for key in ("metrics", "sample_size", "significance", "correlation", "confidence_interval",
+                "time_scope", "calculation_method", "method_detail"):
         if key in payload:
             reported.setdefault(key, payload.pop(key))
     if reported:
         payload["reported_statistical_details"] = reported
     required = {"metrics", "time_scope", "calculation_method", "method_detail"}
     metrics = {}
-    gaps = []
+    gaps = [] if results else [{'reason':'missing_statistical_result'}]
     methods = []
     details = []
     inference = False
@@ -212,7 +163,8 @@ def bind_computed_statistics(payload: dict, receipts: list[dict]) -> None:
                 if count is not None:
                     payload["sample_size"] = count
         elif tool == "run_python":
-            projected = sandbox_values(result)
+            projected = result.get('result_data') if result.get('result_data_status') == 'available' else None
+            if not isinstance(projected, dict):projected = None
             if isinstance(projected, dict) and "sample_size" not in payload:
                 for count_key in ("sample_size", "rows", "left_rows", "voucher_rows"):
                     count = projected.get(count_key)

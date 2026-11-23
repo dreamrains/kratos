@@ -1,6 +1,7 @@
 """Real-data tool oracles and F2 curve, sensitivity, and forecast contracts."""
 
 from __future__ import annotations
+from data_agent.tools.registry import registry
 
 from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data
 from tests.support.source_units import unit_request as request,external_source_write
@@ -23,7 +24,6 @@ from data_agent.session.workspace import workspace
 from data_agent.tools.curve_fitting import curve_fitting
 from data_agent.tools.factor_analysis import factor_relationships
 from data_agent.tools.ml import forecast
-from data_agent.tools.registry import registry
 
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
 from tests.support.rendered_text import has_numeric_literal
@@ -291,7 +291,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
         assert loaded==actual_receipt and len(precalls)==1 and precalls[0]['arguments']==actual_receipt['arguments']
         original=precalls[0]['dispatch']
         assert dispatch==original['binding']
-        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==actual_receipt['arguments']
+        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(actual_receipt['arguments'])
         assert actual_receipt['execution_binding_ref']['sha256']==original['sha256']
         assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
         dispatch_originals=[original]
@@ -324,7 +324,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
             for key in path:value=value[key]
             assert claim['value']==value and any(c['id']==claim['id'] and c['value']==claim['value'] and c['basis_refs']==claim['basis_refs'] and c['target']==claim['target'] for c in available)
             assert claim['basis_refs'][0]['data_identities']==actual_receipt['data_identities']
-            assert claim['target']['dataset']=='f2' and claim['target']['parameters']==actual_receipt['arguments']
+            assert claim['target']['dataset']=='f2' and claim['target']['parameters']==registry.get(claim['target']['tool']).effective_arguments(actual_receipt['arguments'])
             assert claim['id'] in set(root.get('claim_ids',[]))|set(root.get('product_claim_ids',[]))
             spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
             assert spans
@@ -724,7 +724,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
         assert loaded==actual_receipt and len(precalls)==1 and precalls[0]['arguments']==actual_receipt['arguments']
         original=precalls[0]['dispatch']
         assert dispatch==original['binding']
-        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==actual_receipt['arguments']
+        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(actual_receipt['arguments'])
         assert actual_receipt['execution_binding_ref']['sha256']==original['sha256']
         assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
         dispatch_originals=[original]
@@ -757,7 +757,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
             for key in path:value=value[key]
             assert claim['value']==value and any(c['id']==claim['id'] and c['value']==claim['value'] and c['basis_refs']==claim['basis_refs'] and c['target']==claim['target'] for c in available)
             assert claim['basis_refs'][0]['data_identities']==actual_receipt['data_identities']
-            assert claim['target']['dataset']=='f2' and claim['target']['parameters']==actual_receipt['arguments']
+            assert claim['target']['dataset']=='f2' and claim['target']['parameters']==registry.get(claim['target']['tool']).effective_arguments(actual_receipt['arguments'])
             assert claim['id'] in set(root.get('claim_ids',[]))|set(root.get('product_claim_ids',[]))
             spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
             assert spans

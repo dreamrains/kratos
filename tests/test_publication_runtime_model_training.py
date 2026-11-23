@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original
 """Publication of trained models, held-out metrics, explanations, and original cross-validation."""
 
@@ -24,7 +25,6 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     from functools import wraps
     from copy import deepcopy
     from data_agent.tools import ml
-    from data_agent.tools.registry import registry
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.facts import load_execution_binding
     from data_agent.session.history import list_artifacts
@@ -198,7 +198,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
         training_detail=cfg.sessions_resolved/sid/trained["detail_ref"]["path"];training_bytes=training_detail.read_bytes()
         assert "sha256:"+hashlib.sha256(training_bytes).hexdigest()==trained["detail_ref"]["sha256"] and json.loads(training_bytes)==raw
         with use_agent_context(loop.context):training_dispatch,training_proof=verified_dispatch_original(loop,trained)
-        assert training_dispatch['method']==trainer and training_dispatch['method_parameters']==train_args
+        assert training_dispatch['method']==trainer and training_dispatch['method_parameters']==registry.get(training_dispatch['method']).effective_arguments(train_args)
         assert trained['required_delivery_ids']==[d['id'] for d in training_dispatch['execution_deliveries']]
         dispatch_originals=[training_proof]
         assert metric["basis_refs"][0]["receipt_id"]==trained["id"] and metric["basis_refs"][0]["data_identities"]==trained["data_identities"]
@@ -235,7 +235,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
                 shap_dispatch=load_execution_binding(loop.context,shap_receipt)
             shap_args={"name":"experiment","target_col":"target","model_kind":kind}
             assert shap_receipt["arguments"]==shap_args
-            assert shap_dispatch["method"]=="shap_analysis" and shap_dispatch["method_parameters"]==shap_args
+            assert shap_dispatch["method"]=="shap_analysis" and shap_dispatch["method_parameters"]==registry.get(shap_dispatch['method']).effective_arguments(shap_args)
             assert shap_receipt["required_delivery_ids"]==[d["id"] for d in shap_dispatch["execution_deliveries"]]
             assert shap_result["model_identity"]=={key:metadata.get(key) for key in ("model_key","kind","target_col","feature_cols","label_mapping")}
             assert shap_result["data_identity"]==metadata["data_identity"]==shap_binding["data_identities"]["experiment"]
@@ -291,7 +291,6 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
     from functools import wraps
     from copy import deepcopy
     from data_agent.tools import ml
-    from data_agent.tools.registry import registry
     from data_agent.agent.context import get_current_context,use_agent_context
     from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
     from data_agent.session.history import load_session,list_artifacts
@@ -393,7 +392,7 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
             _,loaded_receipt,raw,binding=load_receipt_result(session_id=sid,receipt_id=receipt["id"])
             loaded_dispatch,dispatch_proof=verified_dispatch_original(loop,receipt)
         checkpoint("raw",receipt=receipt,raw=raw,binding=binding,dispatch=loaded_dispatch,dispatch_proof=dispatch_proof)
-        assert loaded_receipt==receipt and loaded_dispatch['method']==trainer and loaded_dispatch['method_parameters']==train_args
+        assert loaded_receipt==receipt and loaded_dispatch['method']==trainer and loaded_dispatch['method_parameters']==registry.get(loaded_dispatch['method']).effective_arguments(train_args)
         assert all(precall[0]['source_identities'][n]==identity for n,identity in loaded_dispatch['input_data_identities'].items())
         assert raw["requested_method"]==method and raw["method"]==estimator_class.__name__ and raw["feature_cols"]==["x","z"]
         assert raw["data_identity"]==receipt["data_identities"]["experiment"]==binding["data_identities"]["experiment"]

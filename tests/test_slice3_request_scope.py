@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -21,7 +22,6 @@ import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as _CURRENT_ANSWER_SCHEMA
 from data_agent.agent.publication.contracts import encode
-from data_agent.tools.registry import registry
 
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
 from tests.support.publication_runtime import is_publication_review
@@ -899,7 +899,6 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
-    from data_agent.tools.registry import registry
     import logging
     caplog.set_level(logging.INFO,logger='data_agent');loop,_=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id='observable_'+route+'_'+case)
     payload=dict(question='本次orders合计采用哪个观测窗口？',confirmation_type='time_window',options=[dict(label='第一周',value='2026-10-01~2026-10-07'),dict(label='前两周',value='2026-10-01~2026-10-14')],blocking_reason='窗口实质影响当前合计。')
@@ -1002,7 +1001,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
     assert table_receipt['tool_name']=='top_n' and table_receipt['arguments']=={'name':'sales','sort_by':'count','n':n,'ascending':True,'columns':'name,count,revenue'}
     assert proof['session_id']==loop.session_id and proof['result_sha256']==table_receipt['structured_result_sha256'] and proof['data_identities']==table_receipt['data_identities']
     assert set(proof['data_identities'])=={'sales'} and proof['data_identities']['sales']==answer['source_snapshot']['data_identities']['sales']
-    assert table_claim['target']['dataset']=='sales' and table_claim['target']['parameters']==table_receipt['arguments']
+    assert table_claim['target']['dataset']=='sales' and table_claim['target']['parameters']==registry.get(table_claim['target']['tool']).effective_arguments(table_receipt['arguments'])
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
     assert table_claim['id'] in set(root.get('claim_ids',[]))|set(root.get('product_claim_ids',[]))
     table_spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==table_claim['id'] and t.get('disposition')=='accepted'];assert table_spans

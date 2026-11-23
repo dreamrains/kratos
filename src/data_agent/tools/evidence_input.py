@@ -45,7 +45,7 @@ EVIDENCE_INPUT_SCHEMA = {
         },
         "competing_hypotheses": {
             "description": (
-                "Optional host-validated relations to hypothesis IDs shown in <competing_hypotheses>. "
+                "Optional proposed relations to exact hypothesis IDs in the current publication view. "
                 "Use one entry per proposed support/refute relation."
             ),
             "type": "array",

@@ -5,16 +5,10 @@ from typing import Any
 
 import json
 import hashlib
-from collections import Counter
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from data_agent.agent.publication.source_archives import hydrate_refs
 from data_agent.config import get_config
-
-
-# Relation vocabulary for model-proposed, host-validated evidence relations.
-_RELATION_TYPES = ("supports", "refutes")
 
 
 def build_candidate_set(context, data, candidates, owner, source_message_ref):
@@ -124,198 +118,6 @@ def hydrate_hypothesis_refs(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return hydrate_refs(refs,metadata_selection=None)
 
 
-
-
-def _relation_proposals(record: dict[str, Any]) -> list[dict[str, Any]]:
-    proposals = []
-    for entry in record.get("competing_hypotheses") or []:
-        if (
-            isinstance(entry, dict)
-            and str(entry.get("hypothesis_id") or "") .strip()
-            and entry.get("relation") in _RELATION_TYPES
-        ):
-            proposals.append(entry)
-    return proposals
-
-
-def _finite_decimal(value: Any) -> Decimal | None:
-    if isinstance(value, bool):
-        return None
-    if len(str(value)) > 80:
-        return None
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-    return number if number.is_finite() else None
-
-
-def _current_bound_hypothesis_results(state: Any, evidence_records: list[dict[str, Any]]):
-    """Yield current result details only through exact EvidenceRecord bindings."""
-    from data_agent.agent.context import get_current_context
-    from data_agent.tools.result_reference import load_result_reference
-
-    context = get_current_context()
-    if context is None or getattr(context, "analysis_state", None) is not state:
-        return
-    receipts = {
-        str(receipt.get("id")): receipt for receipt in getattr(state, "tool_receipts", []) or []
-        if isinstance(receipt, dict) and receipt.get("id")
-    }
-    id_counts = Counter(str(record.get("id") or "") for record in evidence_records if isinstance(record, dict))
-    for record in evidence_records:
-        if not isinstance(record, dict):
-            continue
-        evidence_id = str(record.get("id") or "")
-        ids = record.get("tool_receipt_ids")
-        bindings = record.get("result_bindings")
-        if (not evidence_id or id_counts[evidence_id] != 1
-                or not isinstance(ids, list) or not ids
-                or any(not isinstance(item, str) for item in ids) or len(ids) != len(set(ids))
-                or not isinstance(bindings, list) or len(bindings) != len(ids)):
-            continue
-        binding_by_id = {
-            str(binding.get("receipt_id")): binding for binding in bindings
-            if isinstance(binding, dict) and binding.get("receipt_id")
-        }
-        if len(binding_by_id) != len(ids) or set(binding_by_id) != set(ids):
-            continue
-        for receipt_id in ids:
-            receipt = receipts.get(receipt_id)
-            if not receipt or receipt.get("tool_name") not in {"compare_periods", "analyze_time_series"}:
-                continue
-            from data_agent.agent.request_requirements import business_receipt_current
-            business=record.get('business_requirement_id')
-            if not isinstance(business,str) or not business or not business_receipt_current(state,receipt,business_id=business):continue
-            identity = receipt.get("structured_result_sha256")
-            binding = binding_by_id[receipt_id]
-            args = receipt.get("arguments")
-            if (not identity or binding.get("result_sha256") != identity
-                    or binding.get("data_identities") != receipt.get("data_identities")
-                    or not isinstance(args, dict) or args.get("name") != record.get("dataset")):
-                continue
-            reference = str((receipt.get("detail_ref") or {}).get("path") or "")
-            if not reference:
-                continue
-            try:
-                result, loaded = load_result_reference(reference, expected_receipt_id=receipt_id)
-                from data_agent.agent.publication.products import read_products
-                products,gaps=read_products(state,receipt)
-                if not products:
-                    continue
-            except (ValueError, OSError, KeyError, TypeError, json.JSONDecodeError):
-                continue
-            if (not isinstance(result, dict) or loaded.get("result_sha256") != identity
-                    or loaded.get("data_identities") != receipt.get("data_identities")):
-                continue
-            yield evidence_id, record, receipt, result
-
-
-def receipt_verified_hypothesis_measurements(
-    state: Any, evidence_records: list[dict[str, Any]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Verify model-filled measurement candidates against current tool results."""
-    verified: dict[str, dict[str, dict[str, Any]]] = {}
-    ambiguous_by_record: dict[str, set[str]] = {}
-    for evidence_id, record, receipt, result in _current_bound_hypothesis_results(state, evidence_records):
-        checked = verified.setdefault(evidence_id, {})
-        ambiguous = ambiguous_by_record.setdefault(evidence_id, set())
-        args = receipt["arguments"]
-        receipt_id = receipt["id"]
-        measurements = record.get("measurements")
-        if not isinstance(measurements, list):
-            continue
-        for measurement in measurements:
-            if not isinstance(measurement, dict):
-                continue
-            metric = measurement.get("metric")
-            if not isinstance(metric, str) or not metric or metric in ambiguous:
-                continue
-            value = None
-            direction = None
-            if receipt["tool_name"] == "compare_periods":
-                metrics = result.get("metrics")
-                item = metrics.get(metric) if isinstance(metrics, dict) else None
-                if isinstance(item, dict):
-                    a, b, diff = (_finite_decimal(item.get(key)) for key in ("period_a", "period_b", "diff"))
-                    if (a is not None and b is not None and diff is not None
-                            and abs(b - a - diff) <= Decimal("0.00015")):
-                        value = diff
-            else:
-                inferred = result.get("inferred_columns")
-                inferred_col = (inferred.get("value_col") if isinstance(inferred, dict) else None)
-                explicit_col = args.get("target_col") or args.get("value_col")
-                if explicit_col and inferred_col and explicit_col != inferred_col:
-                    continue
-                selected_col = inferred_col or explicit_col
-                trend = result.get("trend")
-                if metric == selected_col and isinstance(trend, dict):
-                    value = _finite_decimal(trend.get("slope"))
-                    direction = {"up": "increased", "down": "decreased", "flat": "flat"}.get(trend.get("direction"))
-            if value is None:
-                continue
-            inferred_direction = "increased" if value > 0 else "decreased" if value < 0 else "flat"
-            if direction is not None and direction != inferred_direction:
-                continue
-            direction = inferred_direction
-            reported = _finite_decimal(measurement.get("delta") if "delta" in measurement else measurement.get("value"))
-            if reported is None or abs(reported - value) > Decimal("0.00015"):
-                continue
-            if measurement.get("direction") not in (None, "", direction):
-                continue
-            if metric in checked:
-                ambiguous.add(metric)
-                checked.pop(metric, None)
-                continue
-            checked[metric] = {"value": str(value), "direction": direction, "receipt_id": receipt_id}
-    return {key: value for key, value in verified.items() if value}
-
-
-def receipt_verified_descriptive_directions(
-    state: Any, evidence_records: list[dict[str, Any]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Read a trend's target metric directly from a bound current receipt.
-
-    A descriptive `changed` hypothesis has a closed metric predicate. Its
-    direction is determined by the tool result, regardless of the model's
-    proposed measurement name or relation label. This grants no causal or
-    statistical relation.
-    """
-    verified: dict[str, dict[str, dict[str, Any]]] = {}
-    ambiguous_by_record: dict[str, set[str]] = {}
-    for evidence_id, _record, receipt, result in _current_bound_hypothesis_results(state, evidence_records):
-        if receipt.get("tool_name") != "analyze_time_series":
-            continue
-        args = receipt["arguments"]
-        inferred = result.get("inferred_columns")
-        inferred_metric = (inferred.get("value_col") if isinstance(inferred, dict) else None)
-        explicit_metric = args.get("target_col") or args.get("value_col")
-        # The tool may infer its numeric column when the caller passes only a
-        # dataset name. Its bound result, rather than model prose, records the
-        # column actually used. Conflicting explicit/inferred columns fail shut.
-        if (explicit_metric and inferred_metric and explicit_metric != inferred_metric):
-            continue
-        metric = inferred_metric or explicit_metric
-        trend = result.get("trend")
-        if not isinstance(metric, str) or not metric or not isinstance(trend, dict):
-            continue
-        slope = _finite_decimal(trend.get("slope"))
-        direction = {"up": "increased", "down": "decreased", "flat": "flat"}.get(trend.get("direction"))
-        if (slope is None or direction is None
-                or direction != ("increased" if slope > 0 else "decreased" if slope < 0 else "flat")):
-            continue
-        checked = verified.setdefault(evidence_id, {})
-        ambiguous = ambiguous_by_record.setdefault(evidence_id, set())
-        if metric in ambiguous:
-            continue
-        if metric in checked:
-            ambiguous.add(metric)
-            checked.pop(metric, None)
-            continue
-        checked[metric] = {"value": str(slope), "direction": direction, "receipt_id": receipt["id"]}
-    return {key: value for key, value in verified.items() if value}
-
-
 def candidate_execution_scope(state, candidate, execution_contexts):
     """Identity/currentness of already reviewed scope; never a relation oracle.
 
@@ -411,7 +213,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
             stored = [r for r in state.tool_receipts if r.get('id') == original['receipt_id']]
             if receipt is None or len(stored) != 1 or encode(stored[0]) != encode(receipt):
                 raise ContractError('hypothesis_execution_context','原回执没有同一持久及实际所有者。')
-            for field, key in [('tool_name','method'),('arguments','arguments'),
+            for field, key in [('tool_name','method'),('method_parameters','arguments'),
                                ('structured_result_sha256','result_sha256'),
                                ('data_identities','data_identities'),('execution_binding_ref','execution_binding_ref')]:
                 if encode(receipt.get(field)) != encode(original[key]):
@@ -458,106 +260,6 @@ def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
     return result
 
 
-def update_hypotheses_from_evidence(hypothesis_set, evidence_records, *,
-        verified_measurements=None, verified_directions=None, native_directions=None):
-    """Retain evidence annotations; complete free statements require one review.
-
-    Receipt-verified measurements do not establish semantic equivalence between
-    an arbitrary statement and a changed/trend predicate. The immutable accepted
-    answer owns the reviewed relation; this candidate projection never grants it.
-    """
-    from copy import deepcopy
-    updated = deepcopy(hypothesis_set)
-    scoped = [r for r in evidence_records if isinstance(r, dict)
-              and _evidence_in_scope(r, _text(hypothesis_set.get('business_requirement_id')), _text(hypothesis_set.get('dataset')))]
-    for item in updated.get('hypotheses', []):
-        item['related_evidence_ids'] = [r['id'] for r in scoped if r.get('id') and any(
-            p.get('hypothesis_id') == item['id'] for p in _relation_proposals(r))]
-        item['relation_candidates'] = [dict(p, evidence_id=r['id']) for r in scoped if r.get('id')
-            for p in _relation_proposals(r) if p.get('hypothesis_id') == item['id']]
-        item['evidence_relations'] = []
-        item['supporting_evidence_ids'] = []
-        item['conflicting_evidence_ids'] = []
-        if item.get('status') not in {'stale', 'unsupported_by_data'}:
-            item['status'] = 'inconclusive' if item['related_evidence_ids'] else 'proposed'
-    updated['status_summary'] = _status_summary(updated.get('hypotheses', []))
-    return updated
-
-
-_STATUS_LABELS = {
-    "supported": "已获结构化证据支持",
-    "refuted": "被结构化证据反驳",
-    "contested": "支持与反证冲突未决",
-    "inconclusive": "未决",
-    "proposed": "候选",
-    "stale": "失效（依赖证据不再存在）",
-    "unsupported_by_data": "当前数据不能检验",
-}
-
-
-def hypotheses_prompt_brief(state: Any, hydrated: list[dict[str, Any]] | None = None) -> str:
-    """Bounded competing-hypothesis brief for answer synthesis.
-
-    Each hypothesis carries its current status, its structured evidence, and
-    for undecided explanations the distinguishing evidence still required.
-    No entry may claim an exclusion that the statuses do not support.
-    """
-    if hydrated is None:
-        hydrated = hydrate_hypothesis_refs(_list_attr(state, "hypothesis_sets"))
-    lines: list[str] = []
-    for hypothesis_set in hydrated[:2]:
-        heading = _text(hypothesis_set.get("id")) or "hypotheses"
-        lines.append(f"- 假设集 {heading}（{_text(hypothesis_set.get('dataset'))}/{_text(hypothesis_set.get('route'))}）：")
-        for hypothesis in _list_items(hypothesis_set.get("hypotheses"))[:4]:
-            hypothesis_id = _text(hypothesis.get("id"))
-            status = _text(hypothesis.get("status")) or "proposed"
-            label = _STATUS_LABELS.get(status, status)
-            claim = _text(hypothesis.get("claim"))[:120]
-            detail = ""
-            if status in {"supported", "contested"}:
-                ids = ", ".join(_text_list(hypothesis.get("supporting_evidence_ids"))[:3])
-                detail = f"；支持证据: {ids or '-'}"
-            if status in {"refuted", "contested"}:
-                ids = ", ".join(_text_list(hypothesis.get("conflicting_evidence_ids"))[:3])
-                detail += f"；反证: {ids or '-'}"
-            if status in {"inconclusive", "proposed", "unsupported_by_data"}:
-                required_fields = [
-                    _text(requirement.get("field"))
-                    for requirement in _list_items(hypothesis.get("evidence_requirements"))
-                    if _text(requirement.get("field"))
-                ][:3]
-                required = ", ".join(required_fields)
-                detail = f"；未决，需区分性证据：{required or '按假设要求补齐字段/方法'}"
-                for candidate in _list_items(hypothesis.get("relation_candidates"))[:2]:
-                    if candidate.get("reason") != "metric_missing_in_evidence":
-                        continue
-                    record = next((
-                        record for record in _list_attr(state, "evidence_records")
-                        if isinstance(record, dict)
-                        and _text(record.get("id")) == _text(candidate.get("evidence_id"))
-                        and _text(record.get("business_requirement_id")) == _text(hypothesis_set.get("business_requirement_id"))
-                        and _text(record.get("dataset")) == _text(hypothesis_set.get("dataset"))
-                    ), None)
-                    if record is None:
-                        continue
-                    measured = sorted({
-                        _text(value.get("metric"))[:80]
-                        for value in _list_items(record.get("measurements"))
-                        if _text(value.get("metric"))
-                    })[:3]
-                    detail += (
-                        f"；metric_missing_in_evidence: proposal={_text(candidate.get('metric'))[:80]}, "
-                        f"evidence_metrics={','.join(measured) or '-'}；关系仍为未决"
-                    )
-            lines.append(f"  - id={hypothesis_id} [{label}|{status}] {claim}{detail}")
-    if not lines:
-        return ""
-    lines.append(
-        "  未决的解释必须如实标注并说明所需区分性证据；不得虚构排除结论。"
-    )
-    return "<competing_hypotheses>\n" + "\n".join(lines) + "\n</competing_hypotheses>"
-
-
 def hypothesis_distinguishing_step(hypothesis: dict[str, Any]) -> str:
     """Present a pending action from the registered host producer's roles.
 
@@ -598,37 +300,10 @@ def _artifact_path(session_id: str, hypothesis_set_id: str) -> Path:
     return get_config().sessions_resolved / session_id / "tool_outputs" / f"{hypothesis_set_id}.json"
 
 
-def _evidence_in_scope(record: dict[str, Any], business_id: str, set_dataset: str) -> bool:
-    """Evidence must belong to this hypothesis set's business and dataset.
-
-    Records from another business or dataset stay untouched by this set, even when
-    their text matches a hypothesis claim verbatim.
-    """
-    if business_id and _text(record.get("business_requirement_id")) != business_id:
-        return False
-    evidence_dataset = _text(record.get("dataset"))
-    if set_dataset and evidence_dataset and evidence_dataset != set_dataset:
-        return False
-    return True
-
-
-def _list_attr(state: Any, name: str) -> list[dict[str, Any]]:
-    value = getattr(state, name, None)
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
 def _list_items(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
-
-
-def _text_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [_text(item) for item in value if _text(item)]
 
 
 def _text(value: Any) -> str:

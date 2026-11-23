@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -430,7 +431,7 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     from data_agent.agent.publication.facts import load_execution_binding
     dispatch=load_execution_binding(loop.context,receipt)
-    assert dispatch['method']==receipt['tool_name'] and dispatch['method_parameters']==receipt['arguments']
+    assert dispatch['method']==receipt['tool_name'] and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(receipt['arguments'])
     assert declared['requirement_ids'][0] in receipt['requirement_ids']
     snapshot=component_snapshot(loop); req=snapshot.as_dict()["requirements"][0]
     assert req["gap"] is None,req
@@ -474,7 +475,6 @@ def test_actual_calculation_does_not_close_the_original_open_explanation(engine)
 @pytest.mark.parametrize("fault",["parameter","internal_contract","post_dispatch"])
 def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engine,monkeypatch,fault):
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.tools.registry import registry
     loop,_=engine
     persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
     spec={"kind":"forecast","scope":{"datasets":["orders"],"metrics":["amount"],"parameters":{"forecast_periods":3}}}

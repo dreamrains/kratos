@@ -50,15 +50,21 @@ def test_current_product_does_not_need_a_mandatory_delivery(engine):
         state.accepted_answers = saved_answers
 
 
-def test_verified_direction_does_not_prove_a_free_statement():
-    from data_agent.agent.hypotheses import update_hypotheses_from_evidence
-    candidate = {'id': 'set', 'plan_id': 'plan', 'dataset': 'orders', 'hypotheses': [{
-        'id': 'h1', 'claim': 'amount严格逐日增加', 'claim_type': 'descriptive',
-        'decision_rule': {'predicate': 'changed', 'metrics': ['amount']},
-        'verification_level': 'verifiable', 'status': 'proposed'}]}
-    result = update_hypotheses_from_evidence(candidate, [], native_directions={
-        'amount': [{'direction': 'increased', 'receipt_id': 'actual-trend'}]})
-    assert result['hypotheses'][0]['status'] not in {'supported', 'refuted', 'contested'}
+def test_verified_direction_does_not_prove_a_free_statement(engine):
+    import pandas as pd
+    from tests.support.hypothesis_cases import amount_candidates,publish_original_candidate
+    loop,_=engine
+    statement='amount严格逐日增加'
+    frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]})
+    assert (frame['amount'].diff().dropna()<0).any()
+    actual=publish_original_candidate(loop,frame,original='检验amount严格逐日增加这一完整命题，不能只凭总体方向。',
+        candidates=amount_candidates(statement=statement),action='analyze_time_series',
+        arguments={'name':'sales','date_col':'day','value_col':'amount'})
+    assert actual['result']['trend']['slope']==.4
+    hid=actual['hypothesis_set']['hypotheses'][0]['id']
+    trace=next(r for r in actual['answer']['render_trace'] if r['kind']=='hypothesis' and r['ref']==hid)
+    assert trace['relation']=='unresolved' and trace['semantic_reviewed']
+    assert trace['evidence_refs'] and statement in actual['answer']['body']
 
 
 def test_display_selection_keeps_auxiliary_profile_available_without_rendering_it(engine):

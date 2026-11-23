@@ -1,4 +1,5 @@
 """Original file and SQL sources, bound delivery, replacement, and restart."""
+from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent import operation_effects
 
@@ -270,7 +271,7 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
     assert {r["arguments"]["name"] for r in measurements} == {"orders", "stable"} and len(measurements) == 2
     for receipt in measurements:
         dispatch = load_execution_binding(loop.context, receipt)
-        assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==receipt['arguments']
+        assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(receipt['arguments'])
         assert set(dispatch['input_data_identities'])=={receipt['arguments']['name']}
         assert receipt["required_delivery_ids"] == [d["id"] for d in receipt["execution_deliveries"]]
         assert receipt["required_delivery_ids"] and receipt["request_requirement_id"] in receipt["requirement_ids"]
@@ -405,7 +406,6 @@ def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(engine, tmp_p
 
 @pytest.mark.parametrize("other_failed", [False, True])
 def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine, other_failed):
-    from data_agent.tools.registry import registry
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.requirements import project_requirements
     from data_agent.session.history import load_canonical_history

@@ -380,7 +380,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
                 admission=getattr(loop,'_native_admission_state',None)
                 offered=admission[2] if admission and len(admission)==3 and admission[0] is loop._active_request_frame else {}
                 declared=[d for d in offered.get('execution_deliveries',[])
-                    if offered.get('method')==tool_name and offered.get('method_parameters')==arguments
+                    if offered.get('method')==tool_name and tool_registry.get(tool_name).effective_arguments(offered.get('method_parameters',{}))==tool_registry.get(tool_name).effective_arguments(arguments)
                     and d['kind']=='operation' and d['scope'].get('operation')==spec]
                 if not declared:
                     return json_dumps({'error':'操作缺少本次派发的真实对象、参数和效果声明。','error_type':'operation_dispatch_binding'},ensure_ascii=False)
@@ -1312,7 +1312,7 @@ class AgentLoop:
             input_identities = binding.get("input_data_identities", {})
             args = dict(tool_args or {})
             dataset_refs, identities = operation_effects.receipt_data_provenance(
-                self.context, tool_name, args, structured_data, input_identities)
+                self.context, tool_name, binding.get('method_parameters',args), structured_data, input_identities)
             detail_ref: dict[str, str] = {}
             structured_result_sha256 = ""
             if structured_data is not None:
@@ -2199,7 +2199,7 @@ class AgentLoop:
                         return events + [self._suspended_event(suspension)]
                 binding=operation_effects.capture_execution_binding(self,tc.name,args,admission=admission)
                 if isinstance(admission, dict):
-                    binding.update(admission)
+                    binding.update({key:value for key,value in admission.items() if key not in {'method','method_parameters'}})
                 request=next(r for r in self.context.analysis_state.answer_requirements
                     if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
                 binding['request_requirement_id']=request['id']

@@ -1,3 +1,4 @@
+from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
@@ -452,7 +453,6 @@ def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
 @pytest.mark.parametrize("streaming",[False,True])
 @pytest.mark.parametrize("tool,args",[("describe_dataset",{"name":"orders"}),("run_python",{"code":"get_dataset('orders')['amount'].sum()"})])
 def test_pure_consultation_blocks_unrequested_execution_before_registry(engine,monkeypatch,streaming,tool,args):
-    from data_agent.tools.registry import registry
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
@@ -760,7 +760,6 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     if fault in {'other_session','traversal','missing_dataset'}:
-        from data_agent.tools.registry import registry
         args={'name':'missing' if fault=='missing_dataset' else 'orders',
             'path':'sessions/other/output/data.csv' if fault=='other_session' else '../escape.csv' if fault=='traversal' else 'output/current.csv'}
         result=registry.execute('export_data',args)
@@ -886,13 +885,12 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     discovery,=[r for r in receipts if r['tool_name']=='tool_search' and r['arguments']=={'keyword':'导出csv'}]
     discovered=json.loads((cfg.sessions_resolved/loop.session_id/discovery['detail_ref']['path']).read_text(encoding='utf-8'))
     offered_export=next((t.get('function') or t) for t in export_round['offered'] if (t.get('function') or t)['name']=='export_data')
-    from data_agent.tools.registry import registry
     assert offered_export['parameters']==registry.get('export_data').argument_schema()
     assert 'tool_parameters' not in next(t for t in discovered['tools'] if t['name']=='export_data')
     from tests.support.publication_inputs import verified_dispatch_original
     export_receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
     binding,_=verified_dispatch_original(loop,export_receipt)
-    assert binding['method']=='export_data' and binding['method_parameters']==export_receipt['arguments']
+    assert binding['method']=='export_data' and binding['method_parameters']==registry.get(binding['method']).effective_arguments(export_receipt['arguments'])
     assert loop.context.turn_state.tool_calls==5 and loop.context.turn_state.budget.max_tool_calls==130
     trace=[json.loads(line) for line in client.trace.path.read_text(encoding='utf-8').splitlines()]
     assert sum(row['event']=='scripted_execution_authorization' for row in trace)==sum(row['event']=='scripted_semantic_audit' for row in trace)==1

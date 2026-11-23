@@ -326,7 +326,7 @@ def repeated_calculation_scope(loop, frame, tool, arguments):
         if receipt['tool_name'] != tool.name or receipt.get('request_requirement_id') not in members:
             continue
         try:
-            earlier = parameters(receipt['arguments'])
+            earlier = parameters(receipt['method_parameters'])
         except (ValueError, TypeError):
             continue
         if earlier == expected or (wanted and earlier['name'] == expected['name']
