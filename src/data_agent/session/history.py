@@ -971,3 +971,187 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             state.accepted_answers, state.workbench_answers, state.updated_at = old_refs, old_scopes, old_updated
             raise
         return committed
+
+
+def conversation_rounds(messages: list[dict]) -> list[list[dict]]:
+    """Canonical original questions own their host confirmation controls."""
+    rounds,current=[],[]
+    has_original=False
+    for message in messages:
+        original=(message.get('role')=='user' and not (message.get('confirmation_request_id')
+            or isinstance(message.get('confirmation_display'),dict)))
+        if original and has_original:
+            rounds.append(current)
+            current=[]
+        has_original=has_original or original
+        current.append(message)
+    if has_original:rounds.append(current)
+    return rounds
+
+
+def _rewind_side_effect_identity(session_id):
+    """An undo edits history/state only; changed sources or cards forbid it."""
+    own = _session_dir(session_id)
+    paths = [own/'workspace_meta.json']
+    paths += [p for folder in ('data','confirmations') if (own/folder).exists()
+              for p in (own/folder).iterdir() if p.is_file()]
+    return {path.relative_to(own).as_posix():'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(paths) if path.exists()}
+
+
+def rewind_session(session_id, round_num=None, loop=None, *, undo=False, runs=None,
+                   expected_history_revision=None, expected_history_sha256=None):
+    """One host history/state/cache transaction shared by CLI and Web.
+
+    Undo restores only its exact unchanged post-rewind boundary; no original
+    tool or confirmation action is replayed and no previous frame is granted.
+    """
+    from contextlib import ExitStack
+    from copy import deepcopy
+    from data_agent.agent.analysis_state import load_analysis_state, AnalysisSessionState, _state_path
+    from data_agent.agent.confirmation.service import _session_lock
+    from data_agent.session.public_messages import _expanded_public_history
+    from data_agent.utils.atomic_files import rollback_atomic_writes,write_text_atomic,write_bytes_atomic
+    with ExitStack() as locks:
+        if runs is not None:
+            locks.enter_context(runs._lock)
+            if runs._read(session_id).get('status') in {'running','cancelling','unknown'}:
+                raise ValueError('会话仍在执行、停止中或运行状态未确定，未编辑历史。')
+        if loop is not None:
+            if loop.session_id != session_id:
+                raise ValueError('回退会话与活动会话不一致。')
+            if getattr(loop,'_tool_lock',None) is not None:
+                locks.enter_context(loop._tool_lock)
+        locks.enter_context(_session_lock(get_config().sessions_resolved,session_id))
+        locks.enter_context(_history_lock)
+        snapshot = load_canonical_history(session_id)
+        if (expected_history_revision is not None and snapshot.revision != expected_history_revision
+                or expected_history_sha256 is not None and snapshot.sha256 != expected_history_sha256):
+            raise CanonicalHistoryConflict('Canonical history changed after rewind selection')
+        state = load_analysis_state(session_id)
+        previous = deepcopy(state.to_dict())
+        previous_run = runs._read(session_id) if runs is not None else {}
+        if previous_run.get('status') in {'running','cancelling','unknown'}:
+            raise ValueError('会话运行状态已变化，未编辑历史。')
+        own = _session_dir(session_id)
+        state_path = _state_path(session_id)
+        state_raw = state_path.read_bytes() if state_path.exists() else None
+        original = None
+        if undo:
+            import re
+            candidates = sorted((own/'rewind_snapshots').glob('rewind_*.json'),reverse=True)
+            for candidate in candidates:
+                if re.fullmatch(r'rewind_\d{8}_\d{6}(?:_\d{6})?\.json',candidate.name):
+                    original = json.loads(candidate.read_bytes())
+                    break
+            if original is None:
+                raise ValueError('没有可恢复的完整回退快照。')
+            if (not isinstance(original.get('analysis_state'),dict)
+                    or original.get('after_history_revision') != snapshot.revision
+                    or original.get('after_history_sha256') != snapshot.sha256
+                    or original.get('after_analysis_state_sha256') != ('sha256:'+hashlib.sha256(state_raw).hexdigest() if state_raw else None)
+                    or original.get('side_effect_identity') != _rewind_side_effect_identity(session_id)):
+                raise CanonicalHistoryConflict('快照不含完整状态，或回退后历史、状态、来源、确认已有变化；未恢复。')
+            # Archive references are host-owned exact originals, never paths
+            # supplied by a model or a guessed predecessor reconstructed from results.
+            for reference in original.get('history_originals',{}).values():
+                path = (own/reference['path']).resolve()
+                if path.parent != (own/'rewind_snapshots').resolve() or 'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()!=reference['sha256']:
+                    raise ValueError('回退快照的历史原件不可核，未恢复。')
+            if ref := original.get('analysis_state_original'):
+                path = (own/ref['path']).resolve()
+                if path.parent != (own/'archives').resolve() or 'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()!=ref['sha256'] or AnalysisSessionState.from_dict(json.loads(path.read_bytes()),session_id).to_dict()!=original['analysis_state']:
+                    raise ValueError('回退快照的业务状态原件不可核，未恢复。')
+            replacement = original['messages']
+            state = AnalysisSessionState.from_dict(original['analysis_state'],session_id)
+            state.requirement_revision = max(state.requirement_revision,previous['requirement_revision'])+1
+            state.active_scope = AnalysisSessionState(session_id).active_scope
+            target,removed = '',0
+        else:
+            if type(round_num) is not int or round_num < 1:
+                raise IndexError('Invalid round number')
+            if not snapshot.message_count:
+                raise LookupError('Session not found')
+            messages = _expanded_public_history(snapshot.messages,session_id,strict=True)
+            rounds = conversation_rounds(messages)
+            if round_num > len(rounds):
+                raise IndexError(f'Round {round_num} exceeds total rounds ({len(rounds)})')
+            target = next((m.get('content','') for m in rounds[round_num-1] if m.get('role')=='user'), '')
+            replacement = messages[:sum(len(row) for row in rounds[:round_num-1])]
+            removed = len(messages)-len(replacement)
+            state.rewind_requests(replacement,messages)
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        action = 'undo' if undo else 'rewind'
+        path = own/'rewind_snapshots'/f'{action}_{ts}.json'
+        path.parent.mkdir(parents=True,exist_ok=True)
+        history_originals = {}
+        for name in ('conversation.json','conversation.jsonl','meta.json'):
+            source = own/name
+            if source.exists():
+                raw = source.read_bytes()
+                archived = path.parent/(path.stem+'-'+name)
+                history_originals[name]=(archived,raw,'sha256:'+hashlib.sha256(raw).hexdigest())
+        loop_before = dict(vars(loop)) if loop is not None else None
+        context_before = ({key:getattr(loop.context,key) for key in
+            ('analysis_state','turn_state','publication_read','turn_receipt_ids','turn_requirement_ids','requirement_revision')}
+            if loop is not None else None)
+        scope_before = getattr(loop.context,'workspace_scope',None) if loop is not None else None
+        try:
+            with rollback_atomic_writes():
+                for archived,raw,_ in history_originals.values():
+                    write_bytes_atomic(archived,raw)
+                    if archived.read_bytes()!=raw:
+                        raise OSError('Original canonical history could not be archived exactly')
+                save_session(replacement,session_id,merge_protect=False,
+                    expected_history_revision=snapshot.revision,expected_history_sha256=snapshot.sha256,
+                    index_evidence=False)
+                state.save(archive_current=True)
+                written=load_canonical_history(session_id)
+                if written.sha256 != _history_sha256(replacement):
+                    raise OSError('Edited canonical history differs from the selected prefix')
+                cold=load_analysis_state(session_id)
+                if cold.to_dict()!=state.to_dict():
+                    raise OSError('Edited business state differs after cold readback')
+                if runs is not None and previous_run:
+                    runs._write(session_id,{'turn_id':'','status':'idle','reason':'history_'+action,
+                        'history_revision':written.revision})
+                if loop is not None:
+                    loop.context.analysis_state=state
+                    loop.messages=written.messages
+                    if callable(getattr(loop,'_reset_turn_tracking',None)):
+                        loop._reset_turn_tracking()
+                        loop.context.turn_state=None
+                        loop.context.publication_read=None
+                        loop.context.requirement_revision=state.requirement_revision
+                        loop._current_uploads={}
+                        loop._publication_request_source={}
+                        loop._publication_request_view={}
+                        loop._publication_terminal_products={}
+                        loop._publication_terminal_requirements=[]
+                        from data_agent.agent.compact import CompactState
+                        loop._compact_state=CompactState()
+                    loop._last_jsonl_idx=len(written.messages)
+                    loop.invalidate_prompt_cache()
+                state_sha='sha256:'+hashlib.sha256(state_raw).hexdigest() if state_raw else None
+                write_text_atomic(path,json.dumps({'messages':snapshot.messages,'analysis_state':previous,
+                    'history_originals':{name:{'path':'rewind_snapshots/'+value[0].name,'sha256':value[2]}
+                        for name,value in history_originals.items()},
+                    'analysis_state_original':({'path':'archives/analysis-state-'+state_sha[7:]+'.json','sha256':state_sha}
+                        if state_raw is not None else None),
+                    'history_revision':snapshot.revision,'history_sha256':snapshot.sha256,
+                    'run_state':previous_run,'rewound_at':ts,
+                    'after_history_revision':written.revision,'after_history_sha256':written.sha256,
+                    'after_analysis_state_sha256':'sha256:'+hashlib.sha256(state_path.read_bytes()).hexdigest(),
+                    'side_effect_identity':_rewind_side_effect_identity(session_id)},ensure_ascii=False,indent=2))
+        except BaseException:
+            if loop is not None:
+                loop.__dict__.clear();loop.__dict__.update(loop_before)
+                for key,value in context_before.items():setattr(loop.context,key,value)
+                if scope_before is not None and callable(getattr(loop,'_AgentLoop__context_operation',None)):
+                    loop._AgentLoop__context_operation('bind_dispatch',scope_before)
+            raise
+        _try_index_session_evidence(session_id)
+        return {'message':('Restored the exact pre-rewind history and business state' if undo else
+                    f'Rewound to before round {round_num}, removed {removed} messages'),
+                'removed':removed,'round':round_num,'user_message':target if isinstance(target,str) else '',
+                'history_revision':written.revision}

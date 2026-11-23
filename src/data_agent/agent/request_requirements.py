@@ -2193,20 +2193,21 @@ def _source_operation_forbidden(original, operand, *, input_only, set_operand=No
     """Fold literal source limits and their explicit revisions in original order."""
     from data_agent.agent.request_language import affirmative_operation, operation_segments
 
-    action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析|交付|报告|展示|尝试)'
+    action = r'(?:读取|读|使用|用|加载|载入|导入|计算|统计|分析)'
     operation = r'(?P<actions>' + action + r'(?:\s*(?:或|和|及|与)\s*' + action + r')*)\s*'
     pattern = re.compile(operation + operand, re.IGNORECASE)
     set_pattern = re.compile(r'(?P<prefix>.*?)' + operation + set_operand, re.IGNORECASE) if set_operand else None
-    applicable = r'读取|读|使用|用|' + (r'加载|载入|导入' if input_only else r'计算|统计|分析|交付|报告|展示|尝试')
+    applicable = r'读取|读|使用|用|' + (r'加载|载入|导入' if input_only else r'计算|统计|分析')
     bare = re.compile(r'(?:不要|不得|禁止|别|不)\s*' + operand, re.IGNORECASE)
     set_bare = re.compile(_REQUEST + r'(?:不要|不得|禁止|别|不)\s*' + set_operand, re.IGNORECASE) if set_operand else None
     standby = re.compile(operand + r'\s*(?P<role>(?:仅|只)(?:作|供)?(?:为)?(?:参考|备用))', re.IGNORECASE)
-    only_verbs = applicable if input_only else applicable + r'|报告'
+    # Disclosure limits remain in the original publication request. They
+    # neither revoke an allowed calculation nor grant a source read.
+    only_verbs = applicable
     only_other = [re.compile(_REQUEST + r'(?:仅|只)(?:' + only_verbs + r'|采用)?\s*' + other,
                             re.IGNORECASE) for other in other_operands]
     groups = {'读取':'read','读':'read','使用':'use','用':'use',
-              '加载':'load','载入':'load','导入':'load','计算':'calculate','统计':'calculate','分析':'analyze',
-              '交付':'deliver','报告':'report','展示':'display','尝试':'attempt'}
+              '加载':'load','载入':'load','导入':'load','计算':'calculate','统计':'calculate','分析':'analyze'}
     blocked = set()
     reference_only = exclusive_other = False
     # Literal identities may contain punctuation or negative-looking words.

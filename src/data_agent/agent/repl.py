@@ -269,25 +269,6 @@ def _print_history(session_id: str = "") -> None:
     console.print(table)
 
 
-def _get_conversation_rounds(messages: list[dict]) -> list[list[dict]]:
-    """Group messages into conversation rounds.
-
-    Each round starts with a 'user' message and includes all subsequent
-    non-user messages until the next 'user' message.
-    """
-    rounds: list[list[dict]] = []
-    current: list[dict] = []
-    for msg in messages:
-        if msg.get("role") == "user" and current:
-            rounds.append(current)
-            current = [msg]
-        else:
-            current.append(msg)
-    if current:
-        rounds.append(current)
-    return rounds
-
-
 def _format_round_for_rewind(round_num: int, round_messages: list[dict]) -> str:
     """Format a conversation round for /rewind display."""
     user_text = ""
@@ -295,7 +276,7 @@ def _format_round_for_rewind(round_num: int, round_messages: list[dict]) -> str:
 
     for msg in round_messages:
         role = msg.get("role", "")
-        if role == "user":
+        if role == "user" and not (msg.get("confirmation_request_id") or isinstance(msg.get("confirmation_display"),dict)):
             content = msg.get("content", "")
             user_text = content[:80] if isinstance(content, str) else "(非文本内容)"
         elif role == "assistant" and not assistant_summary:
@@ -788,32 +769,33 @@ def run_repl() -> None:
     CMD.register("project",cmd_project,"空间新建、列表；select 在所选空间新建会话")
 
     def cmd_rewind(args: str):
-        if args.strip() == "undo":
-            # 恢复最近的 rewind 快照
-            from pathlib import Path
-            snapshots_dir = Path(get_config().sessions_resolved) / loop.session_id / "rewind_snapshots"
-            if not snapshots_dir.exists():
-                console.print("[dim]没有可恢复的快照[/dim]")
-                return None
-            snapshots = sorted(snapshots_dir.glob("rewind_*.json"), reverse=True)
-            if not snapshots:
-                console.print("[dim]没有可恢复的快照[/dim]")
-                return None
-            data = json.loads(snapshots[0].read_text(encoding="utf-8"))
-            loop.messages = data["messages"]
-            snapshots[0].unlink()
-            console.print(f"[green]已恢复到快照 {snapshots[0].name}[/green]")
+        from data_agent.session.history import rewind_session,load_canonical_history,conversation_rounds
+        from data_agent.session.public_messages import _expanded_public_history
+        from data_agent.web.run_state import RunStates,ACTIVE
+        runs=RunStates()
+        # A CLI reader must not heal or clear another runtime's in-flight file.
+        try:
+            status=runs._read(loop.session_id).get('status')
+        except (OSError,ValueError):
+            console.print('[red]会话运行状态不可核，未回退或恢复。[/red]')
             return None
-
-        if not loop.messages:
-            console.print("[dim]当前没有对话历史[/dim]")
+        if status in ACTIVE | {'unknown'}:
+            console.print('[red]会话仍在执行、停止中或运行状态未确定，未回退或恢复。[/red]')
             return None
-
-        rounds = _get_conversation_rounds(loop.messages)
+        if args.strip().lower() == 'undo':
+            try:
+                rewind_session(loop.session_id,loop=loop,undo=True,runs=runs)
+            except (OSError,ValueError) as error:
+                console.print(f'[red]未恢复：{error}[/red]')
+            else:
+                console.print('[green]已恢复准确的回退前对话与业务状态[/green]')
+            return None
+        snapshot=load_canonical_history(loop.session_id)
+        messages=_expanded_public_history(snapshot.messages,loop.session_id,strict=True)
+        rounds=conversation_rounds(messages)
         if not rounds:
-            console.print("[dim]当前没有对话历史[/dim]")
+            console.print('[dim]当前没有对话历史[/dim]')
             return None
-
         console.print("[bold]对话轮次：[/bold]")
         for i, r in enumerate(rounds):
             console.print(_format_round_for_rewind(i + 1, r))
@@ -848,7 +830,7 @@ def run_repl() -> None:
 
         # Keep rounds before the selected one
         messages_to_keep = sum(len(r) for r in rounds[: round_num - 1])
-        removed = len(loop.messages) - messages_to_keep
+        removed = len(messages) - messages_to_keep
 
         try:
             if removed > 0:
@@ -869,32 +851,20 @@ def run_repl() -> None:
             console.print("[dim]已取消[/dim]")
             return None
 
-        # 保存快照以便撤销
-        import json as _json
-        from pathlib import Path as _Path
-        from datetime import datetime as _dt
-        snapshots_dir = _Path(get_config().sessions_resolved) / loop.session_id / "rewind_snapshots"
-        snapshots_dir.mkdir(parents=True, exist_ok=True)
-        ts = _dt.now().strftime("%Y%m%d_%H%M%S")
-        snapshot_path = snapshots_dir / f"rewind_{ts}.json"
-        snapshot_path.write_text(
-            _json.dumps({"messages": loop.messages, "rewound_at": ts}, default=str, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
-        loop.messages = loop.messages[:messages_to_keep]
-        save_session(loop.messages, loop.session_id, data_file=loop._last_data_file, merge_protect=False)
-
-        console.print(
-            f"[green]已回退到 Round {round_num} 之前，"
-            f"删除了 {removed} 条消息[/green]"
-        )
-        console.print("[dim]快照已保存，可用 /rewind undo 恢复[/dim]")
+        try:
+            result=rewind_session(loop.session_id,round_num,loop,runs=runs,
+                expected_history_revision=snapshot.revision,expected_history_sha256=snapshot.sha256)
+        except (OSError,ValueError,LookupError) as error:
+            console.print(f'[red]未回退：{error}[/red]')
+            return None
+        user_msg_text=result['user_message']
+        console.print(f"[green]已回退到 Round {round_num} 之前，删除了 {result['removed']} 条消息[/green]")
+        console.print('[dim]完整快照已保存；若历史、来源和确认未变，可用 /rewind undo 恢复[/dim]')
 
         # Return the user message as chat input for re-editing
         if user_msg_text:
             console.print(f"\n[cyan]原始消息：[/cyan]{user_msg_text[:200]}")
-            console.print("[dim]按 Enter 直接发送，或修改后发送[/dim]")
+            console.print("[dim]修改后发送；留空返回命令行[/dim]")
             try:
                 edited = _repl_input("data-agent >> ").strip()
             except (EOFError, KeyboardInterrupt):

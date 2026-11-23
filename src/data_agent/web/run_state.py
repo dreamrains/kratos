@@ -48,7 +48,10 @@ class RunStates:
             return dict(state)
 
     def begin(self, sid, turn_id, *, prepare=None):
-        with self._lock:
+        from data_agent.agent.confirmation.service import _session_lock
+        # A new physical turn and a CLI/Web history edit share the existing
+        # session lock; neither may cross the other's idle-state check.
+        with self._lock, _session_lock(_session_dir(sid).parent, sid):
             if sid in self._active:
                 raise SessionBusy("该会话仍在执行或停止中，请等待执行结束。")
             if prepare is not None:

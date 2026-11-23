@@ -778,7 +778,43 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
             assert load_session(sid) == before_history
             assert (len(model.authorization_requests), len(model.audit_requests)) == before_requests
             assert original_path.read_bytes() == original_bytes
+    # The same normal producer must also restore an overwritten session
+    # preference after rewind, rather than leave its older row withdrawn.
+    later=[]
+    for text,audience in [('后续都用通俗表达。','plain'),('以后改为专业技术表达。','technical')]:
+        model.current=(text,audience,'session',audience)
+        manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+        app=create_app();app.config['agent_manager']=manager
+        with app.test_client() as http:
+            response=http.post('/api/chat',json={'session_id':sid,'message':text})
+            ends=[json.loads(block.split('\ndata: ',1)[1]) for block in response.get_data(as_text=True).split('\n\n')
+                  if block.startswith('event: turn_end\n')]
+            assert len(ends)==1 and ends[0]['status']=='completed'
+        saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'))
+        path=cfg.sessions_resolved/sid/saved['answer_ref']['path']
+        later.append((saved,path,path.read_bytes()))
+    from data_agent.session.history import load_canonical_history,conversation_rounds
+    target=len(conversation_rounds(load_canonical_history(sid).messages))
+    with app.test_client() as http:
+        response=http.post(f'/api/sessions/{sid}/rewind',json={'round':target})
+        assert response.status_code==200,response.json
+        assert response.json['user_message']=='以后改为专业技术表达。'
+        warm=http.get(f'/api/sessions/{sid}').json
+    retained,removed=later
+    assert any(m.get('answer_ref')==retained[0]['answer_ref'] for m in warm['messages'])
+    assert all(m.get('answer_ref')!=removed[0]['answer_ref'] for m in warm['messages'])
+    from data_agent.agent.analysis_state import load_analysis_state
+    assert current_presentation_style(load_analysis_state(sid).answer_requirements,'new_original')=='plain'
+    cold_manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
+    app.config['agent_manager']=cold_manager
+    with app.test_client() as http:
+        cold=http.get(f'/api/sessions/{sid}').json
+    assert cold['messages']==warm['messages']
+    assert current_presentation_style(load_analysis_state(sid).answer_requirements,'another_original')=='plain'
+    assert all(path.read_bytes()==raw for _,path,raw in later)
+    assert original_path.read_bytes()==original_bytes and model.calls==before_calls
     (tmp_path / "a08-normal-evidence.json").write_text(json.dumps(dict(turns=evidence, original=original, calls=model.calls,
+        rewind_styles={'retained':retained[0],'removed':removed[0],'warm':warm,'cold':cold,'restored_style':'plain'},
         Provider=0, remote_MCP=0, visual="unassessed", natural_semantics="unassessed;fixed public rewrite choice and audit"), ensure_ascii=False, indent=2), encoding="utf-8")
 
 

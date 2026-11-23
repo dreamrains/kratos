@@ -374,6 +374,27 @@ class AnalysisSessionState:
                     target.pop(key, None)
                 target.update(deepcopy(saved['fields']))
             self.active_business_requirement_id = preimage['active_business_requirement_id']
+        # Only register_rewrite_style's exact retirement can be reversed:
+        # it withdraws a formerly active style when the replacement is saved.
+        # Other withdrawals, a different scope, and retained replacements keep
+        # their authority. These rows confer presentation, never execution.
+        removed_styles = [row for row in self.answer_requirements
+            if row['id'] in removed_ids and row.get('presentation_role') == 'style'
+            and row.get('presentation_style') and row.get('semantic_kind') == 'presentation'
+            and row.get('source_start') == 0
+            and row.get('source_end') == len(originals.get(row.get('source_message_ref'), {}).get('content', ''))
+            and row.get('original_text') == originals.get(row.get('source_message_ref'), {}).get('content')]
+        for row in self.answer_requirements:
+            if (row['id'] in kept_ids and row.get('presentation_role') == 'style'
+                    and row.get('presentation_style') and row.get('lifecycle_status') == 'withdrawn'
+                    and any(row.get('retired_by') == {key:style[key] for key in
+                                ('source_message_ref','source_start','source_end')}
+                            and row.get('presentation_scope','session') == style.get('presentation_scope','session')
+                            and (style.get('presentation_scope','session') == 'session'
+                                 or row.get('source_message_ref') == style['source_message_ref'])
+                            for style in removed_styles)):
+                row['lifecycle_status'] = 'active'
+                row.pop('retired_by', None)
         self.answer_requirements = [row for row in self.answer_requirements if row['id'] in kept_ids]
         for row in self.answer_requirements:
             if 'continuation_refs' in row:

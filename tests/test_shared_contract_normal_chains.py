@@ -1177,3 +1177,28 @@ def test_rewind_same_name_source_change_keeps_actual_data_and_retires_unrestorab
     assert kept_path.read_bytes()==kept_bytes
     _write(tmp_path,'rewind-same-name-source',old_identity=original_identity,actual_identity=actual_identity,
         kept=kept_answer,removed=removed_answer,final=answer,cold=cold_result,Provider=0)
+
+
+@pytest.mark.parametrize('verb',['展示','报告','交付'])
+def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_and_cold_answer(engine,tmp_path,verb):
+    original=f'读取orders，计算orders的amount合计，不要{verb}orders的原始明细。'
+    main=_Main([('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+        [{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
+    reviewer=_Reviewer(original,[_claim('amount合计','orders','sum',180,metric='amount')],('tool_search','describe_dataset'))
+    app,manager=_app(main,reviewer)
+    sid=engine[0].session_id
+    with app.test_client() as http:
+        events=_events(http.post('/api/chat',json={'session_id':sid,'message':original}))
+        loop,saved,answer=_answer(http,manager,sid,events)
+        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
+        assert answer['source_snapshot']['requirements'][0]['source_request']==original
+        assert any(part.get('kind')=='request' and part.get('text')==original
+                   for part in reviewer.audit_requests[0]['parts'].values())
+        assert any(c['value']==180 and c.get('target',{}).get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
+        assert not any(row['tool_name']=='preview_data' for row in loop.context.analysis_state.tool_receipts)
+        # No selected native preview table can disclose individual records.
+        accepted_tables={row['ref'] for row in answer['render_trace'] if row.get('kind')=='table' and row.get('disposition')=='accepted'}
+        assert not any(table['id'] in accepted_tables and table.get('target',{}).get('tool')=='preview_data'
+                       for table in answer['source_snapshot']['tables'])
+    cold=_cold_refresh_export(engine[1],sid,saved,answer)
+    _write(tmp_path,'output-limit-'+verb,answer=answer,cold=cold,Provider=0)

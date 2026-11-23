@@ -1903,6 +1903,11 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
 @pytest.mark.parametrize('limit,expected', [
     ('A仅备用。更正：读取A。', {'A','B'}),
     ('不要把A只作为参考。', {'A','B'}),
+    ('不要展示A的原始明细。', {'A','B'}),
+    ('不要交付A的逐行数据。', {'A','B'}),
+    ('仅报告B的结果。', {'A','B'}),
+    ('不要读取A；不要展示B的明细。', {'B'}),
+    ('不要统计A；更正：仅报告A的结果。', {'B'}),
     ('A只作为参考。读取A。', {'B'}),
     ('A仅备用。更正：读取B。', {'B'}),
     ('A仅备用。更正：读取A并不要读取B。', {'A'}),
@@ -1914,8 +1919,8 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
     ('不要读取两表。更正：读取A。不要读取A。', set()),
     ('不要统计两表。更正：读取A。', set()),
     ('不要统计两表。更正：统计A。', {'A'}),
-    ('不要报告两表。更正：报告A。', {'A'}),
-    ('不要报告两表。更正：读取A。', set()),
+    ('不要报告两表。更正：报告A。', {'A','B'}),
+    ('不要报告两表。更正：读取A。', {'A','B'}),
 ])
 def test_source_roles_and_collective_revisions_keep_exact_object_polarity_and_order(limit, expected):
     from data_agent.agent.request_requirements import original_analysis_clauses, upload_input_requested
@@ -2111,3 +2116,63 @@ def test_rewind_research_records_retains_prior_values_and_exact_saved_originals(
     assert all(r['id']!=root['id'] for r in cold.answer_requirements)
     assert {r['id'] for r in cold.tool_receipts}=={kept_id}
     assert all(path.read_bytes()==content for path,content in raw.items())
+
+
+@pytest.mark.parametrize('case',['session','kept_replacement','two_removed','turn_scope','genuine_withdrawal'])
+def test_rewind_restores_only_the_style_withdrawn_by_a_removed_replacement(engine,case):
+    from data_agent.agent.request_requirements import register_rewrite_style
+    from data_agent.agent.publication.presentation_scope import current_presentation_style
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_canonical_history,rewind_session
+    from tests.support.publication_runtime import native_operation_request
+    loop,_=engine
+    # This component exercises the actual canonical registration producer;
+    # the normal A08 HTTP program separately binds real accepted answers.
+    def style(text,audience,scope='session'):
+        root=native_operation_request(loop,text,[])
+        root.update(source_answer_id='component_saved_answer',context_sources=[])
+        identity=register_rewrite_style(loop.context.analysis_state,load_canonical_history(loop.session_id),root,audience,scope)
+        loop.context.analysis_state.save()
+        return identity
+    first=style('后续都用通俗表达。','plain','turn' if case=='turn_scope' else 'session')
+    state=loop.context.analysis_state
+    row=next(r for r in state.answer_requirements if r['id']==first)
+    if case=='genuine_withdrawal':
+        row.update(lifecycle_status='withdrawn',retired_by={'reason':'explicit_user_withdrawal'})
+        state.save()
+    before=deepcopy(row)
+    second=style('后续改为专业技术表达。','technical')
+    if case=='kept_replacement':before=deepcopy(next(r for r in state.answer_requirements if r['id']==first))
+    if case in {'kept_replacement','two_removed'}:style('后续用业务表达。','business')
+    target=3 if case=='kept_replacement' else 2
+    rewind_session(loop.session_id,target,loop)
+    cold=load_analysis_state(loop.session_id)
+    restored=next(r for r in cold.answer_requirements if r['id']==first)
+    assert restored==before
+    expected='technical' if case=='kept_replacement' else None if case in {'turn_scope','genuine_withdrawal'} else 'plain'
+    assert current_presentation_style(cold.answer_requirements,'new_original')==expected
+    assert bool(any(r['id']==second for r in cold.answer_requirements))==(case=='kept_replacement')
+
+
+@pytest.mark.parametrize('limit,allowed',[('不要展示orders的原始明细。',True),
+    ('不要报告orders的逐行数据。',True),('不要交付orders的原始明细。',True),
+    ('不要读取orders。',False),('不要统计orders。',False)])
+def test_native_calculation_permission_does_not_confuse_disclosure_and_source_limits(engine,monkeypatch,limit,allowed):
+    from functools import wraps
+    from data_agent.tools.registry import registry
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,_=engine
+    original='读取orders，计算orders的amount合计；'+limit
+    root=native_operation_request(loop,original,['describe_dataset'])
+    definition=registry.get('describe_dataset');producer=definition.func;entered=[]
+    @wraps(producer)
+    def observed(*a,**kw):entered.append(kw);return producer(*a,**kw)
+    monkeypatch.setattr(definition,'func',observed)
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
+    assert bool(rid)==bool(entered)==allowed,result
+    if allowed:
+        amount=next(r for r in result['field_statistics'] if r['name']=='amount')
+        assert amount['stats']['sum']==180
+    else:
+        assert result['code']=='execution_not_authorized',result
+    assert root['original_text']==original

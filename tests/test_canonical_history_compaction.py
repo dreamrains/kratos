@@ -581,7 +581,6 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
 @pytest.mark.parametrize('fault', ['conflict','state_write','after_state_write','cold_read','warm_cache'])
 def test_rewind_state_transaction_keeps_every_original_on_conflict_or_storage_failure(tmp_path, monkeypatch, fault):
     from data_agent.agent import analysis_state as state_owner
-    from data_agent.web.blueprints import sessions as session_owner
     sessions = _use_session_root(monkeypatch, tmp_path)
     messages = [{'role':'user','content':'保留A','request_id':'kept_a'},
                 {'role':'assistant','content':'A原答'},
@@ -599,7 +598,7 @@ def test_rewind_state_transaction_keeps_every_original_on_conflict_or_storage_fa
     if fault == 'conflict':
         def conflict(*args, **kwargs):
             raise history.CanonicalHistoryConflict('new canonical identity')
-        monkeypatch.setattr(session_owner, 'save_session', conflict)
+        monkeypatch.setattr(history, 'save_session', conflict)
     elif fault in {'state_write','after_state_write'}:
         original_save = state_owner.AnalysisSessionState.save
         def fail_save(self, **kwargs):
@@ -671,3 +670,89 @@ def test_rewind_groups_host_confirmation_controls_with_their_original_question(t
     response = http.post('/api/sessions/control_rounds/rewind',json={'round':1})
     assert response.status_code==200 and response.json['user_message']=='原问题A'
     assert not history.load_canonical_history('control_rounds').messages
+
+
+@pytest.mark.parametrize('change',['history','state','source','card','old_message_snapshot','archive'])
+def test_rewind_undo_refuses_changed_or_incomplete_boundary_without_touching_originals(tmp_path,monkeypatch,change):
+    from data_agent.agent.analysis_state import load_analysis_state
+    sessions=_use_session_root(monkeypatch,tmp_path)
+    sid='undo_refusal_'+change
+    messages=[{'role':'user','request_id':'original_a','content':'A'},
+              {'role':'user','request_id':'original_b','content':'B'}]
+    history.save_session(messages,sid)
+    load_analysis_state(sid).save()
+    history.rewind_session(sid,2)
+    own=sessions/sid
+    if change=='history':history.save_session([*history.load_canonical_history(sid).messages,{'role':'user','request_id':'new','content':'新题'}],sid,merge_protect=False)
+    if change=='state':
+        state=load_analysis_state(sid);state.goal='真实后续变化';state.save()
+    if change=='source':(own/'workspace_meta.json').write_bytes(b'changed source original')
+    if change=='card':
+        path=own/'confirmations'/'events.jsonl';path.parent.mkdir(exist_ok=True);path.write_bytes(b'new original card event')
+    if change=='old_message_snapshot':
+        (own/'rewind_snapshots'/'rewind_99991231_235959.json').write_text(json.dumps({'messages':messages}),encoding='utf-8')
+    if change=='archive':
+        snapshot=json.loads(next(p for p in (own/'rewind_snapshots').glob('rewind_*.json') if '-conversation.' not in p.name and '-meta.' not in p.name).read_bytes())
+        (own/snapshot['history_originals']['conversation.json']['path']).write_bytes(b'corrupted archive')
+    original={p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
+    with pytest.raises((ValueError,OSError)):
+        history.rewind_session(sid,undo=True)
+    assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}==original
+
+
+@pytest.mark.parametrize('fault',['state_after_write','warm_cache'])
+def test_rewind_undo_storage_or_cache_failure_rolls_back_exact_boundary(tmp_path,monkeypatch,fault):
+    from data_agent.agent import analysis_state as owner
+    sessions=_use_session_root(monkeypatch,tmp_path)
+    sid='undo_atomic_'+fault
+    messages=[{'role':'user','request_id':'a','content':'A'},{'role':'user','request_id':'b','content':'B'}]
+    history.save_session(messages,sid)
+    owner.load_analysis_state(sid).save()
+    history.rewind_session(sid,2)
+    loop=_loop(history.load_canonical_history(sid).messages,MagicMock(),session_id=sid)
+    loop.context.analysis_state=owner.load_analysis_state(sid)
+    before_context=loop.context.analysis_state
+    from copy import deepcopy
+    before_messages=deepcopy(loop.messages)
+    own=sessions/sid
+    original={p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
+    if fault=='warm_cache':loop.invalidate_prompt_cache.side_effect=OSError('undo cache failed')
+    else:
+        save=owner.AnalysisSessionState.save
+        def fail(self,**kw):save(self,**kw);raise OSError('undo state failed after write')
+        monkeypatch.setattr(owner.AnalysisSessionState,'save',fail)
+    with pytest.raises(OSError):history.rewind_session(sid,loop=loop,undo=True)
+    assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}==original
+    assert loop.context.analysis_state is before_context and loop.messages==before_messages
+
+
+
+def test_new_web_turn_cannot_cross_the_shared_cli_history_transaction(tmp_path,monkeypatch):
+    import threading
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.web.run_state import RunStates
+    _use_session_root(monkeypatch,tmp_path)
+    sid='rewind_begin_lock'
+    messages=[{'role':'user','request_id':'a','content':'A'},{'role':'user','request_id':'b','content':'B'}]
+    history.save_session(messages,sid)
+    load_analysis_state(sid).save()
+    runs=RunStates();attempted=threading.Event();completed=threading.Event();threads=[];errors=[]
+    original=history._rewind_side_effect_identity
+    def identity(session_id):
+        result=original(session_id)
+        if not threads:
+            def begin():
+                attempted.set()
+                try:runs.begin(sid,'new_actual_turn')
+                except BaseException as error:errors.append(error)
+                finally:completed.set()
+            thread=threading.Thread(target=begin);threads.append(thread);thread.start()
+            assert attempted.wait(1)
+            assert not completed.wait(.1),'A physical begin crossed the still-open history transaction'
+        return result
+    monkeypatch.setattr(history,'_rewind_side_effect_identity',identity)
+    history.rewind_session(sid,2)
+    threads[0].join(2)
+    assert completed.is_set() and not errors
+    assert runs.snapshot(sid)['status']=='running'
+    assert [m['content'] for m in history.load_canonical_history(sid).messages]==['A']
