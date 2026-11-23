@@ -38,6 +38,8 @@ class ReturnAuthor(_NativeProductModel):
         self.authored_business_batch = ({name for name, _ in actions} if actions and
             (actions[0][0] == 'start_analysis' or select and actions[0][0] == 'continue_analysis') else set())
         self.statistic = statistic or {A: 'rows', C: 'sum'}.get(original)
+        self.readback_permissions=[deepcopy(args['readback']) for name,args in actions
+            if name=='continue_analysis' and args.get('readback')]
 
     def chat(self, messages, system='', tools=None, **kwargs):
         if '</accepted_answer_contract>\n' in system:
@@ -55,7 +57,9 @@ class ReturnAuthor(_NativeProductModel):
             if call.name == 'submit_authorization' and hasattr(self, 'scope_datasets'):
                 doc = json.loads(messages[-1]['content'])
                 scope = call.arguments['business_scope']
-                scope['datasets'] = [name for name in self.scope_datasets if name in doc['source_identities']]
+                selected=set(self.scope_datasets)|{row['dataset'] for row in doc.get('current_uploads',{}).get('uploads',())
+                    if row['filename'] in getattr(self,'scope_upload_names',())}
+                scope['sources']=[row for row in scope['sources'] if row['source_ref'] in selected]
                 scope['businesses'] = list(getattr(self, 'scope_businesses', ()))
                 scope['files'] = [{'path':'upload:'+row['upload_id'],
                     'sha256':'sha256:'+row['sha256'].removeprefix('sha256:')}
@@ -75,6 +79,11 @@ class ReturnAuthor(_NativeProductModel):
                         if doc.get('history_selection'):
                             call.arguments['history_business_id'] = rows[0]['business_id']
                         call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
+            if call.name=='submit_authorization' and self.readback_permissions:
+                scope=call.arguments['business_scope']
+                scope['answer_refs']=[{'answer_ref':proposal['answer_ref'],'product_refs':proposal['product_refs']}
+                    for proposal in self.readback_permissions]
+                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
             if call.name == 'describe_dataset':
                 result.reasoning_content = REASONING
             if call.name == 'submit_answer' and self.statistic:
@@ -236,7 +245,7 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     ], ('continue_analysis', 'describe_dataset'), []), requests, streaming=streaming)
     c14, = [row for row in requests[offset:] if row['purpose'] == 'execution_authorization']
     grant = json.loads(c14['messages'][-1]['content'])
-    assert grant['schema'] == 'request_execution_authorization.v4'
+    assert grant['schema'] == 'request_execution_authorization.v5'
     assert sorted(slot['name'] for slot in grant['proposed_actions'].values()) == [
         'continue_analysis', 'describe_dataset', 'describe_dataset']
     corrected, = [m for m in loop.messages if m.get('tool_call_id') == 'changed_after_c14']
@@ -296,9 +305,16 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
     if same_business:
         rows=anchor_mode=='rows_minimal'
         text = '沿用已发布的记录数。' if rows else '沿用已发布的 amount 合计。'
-        proposal=({'quantity':'rows'} if rows else {'dataset':'orders','source_text':'amount 合计','quantity':'sum','metric':'amount'})
-        if anchor_mode in {'omit_quote','omit_quote_source'}:proposal.pop('source_text')
-        if anchor_mode=='omit_quote_source':proposal.pop('dataset')
+        source_answer=count_answer if rows else published
+        source_ref=count_ref if rows else ref
+        members=[claim['id'] for claim in source_answer['source_snapshot']['claims']
+            if claim['target'].get('statistic')==('rows' if rows else 'sum')
+            and any(trace.get('ref')==claim['id'] and trace['disposition']=='accepted' for trace in source_answer['render_trace'])]
+        assert len(members)==1
+        proposal={'answer_ref':source_ref['answer_id'],'product_refs':members}
+        if anchor_mode=='explicit':
+            proposal['source_ref']={'message_ref':'$original_message','start':0,'end':len(text)}
+        elif anchor_mode=='omit_quote':proposal['source_ref']='$original_message'
         answer = publish(text, [('continue_analysis', {'readback':proposal}), COUNT if rows else SUM], 'rows' if rows else 'sum')
     else:
         other = '为独立的盘点业务计算 orders 的记录数。'
@@ -317,9 +333,10 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         assert readback['answer_ref']==(count_ref if anchor_mode=='rows_minimal' else ref)
         if anchor_mode!='explicit':
             receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']=='continue_analysis')
-            assert receipt['arguments']['readback']==proposal
+            actual=receipt['arguments']['readback']
+            assert {key:actual[key] for key in ('answer_ref','product_refs')}=={key:proposal[key] for key in ('answer_ref','product_refs')}
             current=next(r for r in answer['source_snapshot']['requirements'] if r['source_request']==text)
-            assert current['business_request']['arguments']['readback']==proposal
+            assert current['business_request']['arguments']['readback']==actual
     else:
         assert len(results)==2 and results[1]['id']!=receipts[1]['id']
         assert any(c['value']==180 and any(b['receipt_id']==results[1]['id'] for b in c['basis_refs'])
@@ -332,17 +349,52 @@ def test_c06_actual_sdk_readback_omits_unique_anchors_and_irrelevant_null(engine
     test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine,tmp_path,True,anchor_mode)
 
 
-@pytest.mark.parametrize('original,sources,proposal',[
-    ('沿用已发布的 amount 合计。',{'orders':{}},{'quantity':'sum','metric':'amount','source_text':'别的合计'}),
-    ('amount 合计和 amount 合计。',{'orders':{}},{'quantity':'sum','metric':'amount'}),
-    ('沿用已发布的记录数。',{'orders':{},'other':{}},{'quantity':'rows'}),
+@pytest.mark.parametrize('fault,expected',[
+    ('unknown_answer','prior_readback_origin'),
+    ('unpublished_member','prior_readback_unpublished'),
+    ('wrong_source_ref','business_obligation_origin'),
 ])
-def test_c06_readback_never_guesses_an_untrue_quote_or_ambiguous_source(original,sources,proposal):
-    from data_agent.agent.publication.continuation_view import validate_prior_measurement
+def test_c06_exact_readback_rejects_wrong_answer_member_or_current_origin(engine,fault,expected):
+    from tests.test_native_business_contracts import seed,run as normal_run
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from data_agent.agent.execution_authorization import authorize_proposed_actions
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.continuation_view import qualify_prior_readback
     from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,_=engine;seed(loop)
+    normal_run(loop,A,[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
+    state=loop.context.analysis_state
+    reference=deepcopy(state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,reference)
+    owner=next(root for root in state.answer_requirements if root.get('request_root'))
+    member,=[claim['id'] for claim in answer['source_snapshot']['claims']
+        if claim['target'].get('statistic')=='rows' and any(trace.get('ref')==claim['id']
+            and trace['disposition']=='accepted' for trace in answer['render_trace'])]
+    root=native_operation_request(loop,'沿用已发表的准确记录数，保留来源和范围。',['continue_analysis'])
+    proposal={'answer_ref':reference['answer_id'],'product_refs':[member]}
+    frame=loop._active_request_frame
+    call=ToolCall('exact_prior_readback','continue_analysis',{'task_id':owner['id'],'readback':proposal})
+    frame.bind_proposed_actions([call])
+    oracle=FixedAuthorizationClient(permitted=('continue_analysis',),
+        answer_refs=[{'answer_ref':reference['answer_id'],'product_refs':None}])
+    auxiliary=loop.auxiliary_llm_client
+    try:
+        loop.auxiliary_llm_client=oracle
+        list(authorize_proposed_actions(loop,frame,[call],1))
+    finally:loop.auxiliary_llm_client=auxiliary
+    assert len(oracle.requests)==1
+    qualify_prior_readback(loop,frame,root,owner,{'readback':proposal})
+    forged=deepcopy(proposal)
+    if fault=='unknown_answer':forged['answer_ref']='answer_foreign'
+    elif fault=='unpublished_member':forged['product_refs']=['unpublished_member']
+    else:forged['source_ref']='src_foreign'
+    before=deepcopy(state.tool_receipts)
     with pytest.raises(ContractError) as denied:
-        validate_prior_measurement({'original_text':original},sources,proposal)
-    assert denied.value.code=='prior_measurement_origin'
+        qualify_prior_readback(loop,frame,root,owner,{'readback':forged})
+    assert denied.value.code==expected
+    assert state.tool_receipts==before and read_answer(loop.session_id,reference)==answer
 
 
 def test_late_correction_and_full_tool_bytes_survive_compaction_and_cold_load(engine):
@@ -810,7 +862,7 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     assert len(document['prior_requests']) == 8
     assert all(row['request_id'] != candidate['request_id'] for row in document['prior_requests'])
     assert new_requests[0]['purpose'] == 'main' and new_requests.index(authorization) > 0
-    assert document['schema'] == 'request_execution_authorization.v4'
+    assert document['schema'] == 'request_execution_authorization.v5'
     target, = [slot['action']['arguments'] for slot in document['proposed_actions'].values()
                if slot['name'] == 'continue_analysis']
     assert target['task_id'] == a_root['id'] and set(candidate['source_identities']) == {'orders'}
@@ -1177,7 +1229,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         doc = json.loads(c14['messages'][-1]['content'])
         assert doc['history_candidates_incomplete'] is True
         assert 'prior_reference_incomplete' not in doc
-        assert doc['schema'] == 'request_execution_authorization.v4'
+        assert doc['schema'] == 'request_execution_authorization.v5'
         state = loop.context.analysis_state
         root, = [r for r in state.answer_requirements if r.get('request_root')
                  and r.get('source_message_ref')==doc['binding']['request_id']]
@@ -1339,7 +1391,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             def chat(self, messages, system='', tools=None, **kwargs):
                 if is_authorization_request(tools):
                     doc = json.loads(messages[-1]['content'])
-                    return authorization_response(doc, permitted=(), history_answer_id=target
+                    return authorization_response(doc, permitted=(), answer_id=target
                                                   if case not in {'rewrite-unbound','rewrite-singleton'} else None)
                 if '</accepted_answer_contract>\n' in system:
                     view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -1629,7 +1681,7 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     document = json.loads(authorization['messages'][-1]['content'])
     (tmp_path / 'c14-budget-sdk.json').write_text(json.dumps(dispatched, ensure_ascii=False), encoding='utf-8')
     assert dispatched[0]['purpose']=='main' and dispatched.index(authorization) > 0
-    assert document['schema']=='request_execution_authorization.v4'
+    assert document['schema']=='request_execution_authorization.v5'
     assert any(m.get('content')==original for m in dispatched[0]['messages'] if m['role']=='user')
     candidate = next((r for r in document['prior_business'] if r['business_id']==owner['id']), None)
     assert candidate is not None, [r['text'][:15] for r in document['prior_business']]

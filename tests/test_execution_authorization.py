@@ -72,11 +72,15 @@ def test_scoped_action_matches_executable_defaults_and_rejects_changed_argument(
     save_session(loop.messages, loop.session_id, merge_protect=False)
     ensure_request_root(loop)
     assert authorization_needed(loop)
-    author = FixedAuthorizationClient(permitted=('preview_data',),business_scope={
-        'decision':'allow','businesses':[],'datasets':['orders'],'operations':['inspection'],
+    author = FixedAuthorizationClient(permitted=('preview_data',),business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
+        'operations':['inspection'],
         'method_limits':[{'operation':'inspection','methods':['preview_data']}],
         'parameter_limits':[{'tool':'preview_data','parameter':'n','maximum':10}],
-        'allow_derived_datasets':False,'files':[]})
+        'files':[],
+        'answer_refs':[],
+        'output_limits':[]})
     loop.auxiliary_llm_client = author
     authorize_once(loop, proposed=[ToolCall('preview', 'preview_data', {'name': 'orders'})])
     assert author.requests[0]['proposed_actions']['proposal_0']['action']['arguments']['n'] == 10
@@ -116,10 +120,16 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
         batch_actions=True, authorization_permissions=tuple(name for name, _ in actions))
     author.coalesce_tools = set(author.authorization_permissions)
     import hashlib
-    author.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
-        'operations':['data_input','business_change','inspection'],'parameter_limits':[],
-        'allow_derived_datasets':False,'files':[{'path':str(source),
-        'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]}
+    author.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['data_input','business_change','inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
+        'operations':['data_input','business_change','inspection'],
+        'parameter_limits':[],
+        'files':[{'path':str(source),
+        'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop,original=content)
     events = list(loop.stream_turn(content))
@@ -209,8 +219,15 @@ class PermissionClient:
             if self.mode=='process_lost':raise LostAuthorizationCaller('Original caller lost after request dispatch')
             response=authorization_response(request,permitted=self.permitted,business_scope=getattr(self,'business_scope',None))
             if self.mode=='unknown':
-                response.tool_calls[0].arguments['business_scope']={'decision':'unknown','businesses':[],'datasets':[],
-                    'operations':[],'parameter_limits':[],'allow_derived_datasets':False,'files':[]}
+                response.tool_calls[0].arguments['business_scope']={'decision':'unknown',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':[],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
+        'operations':[],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             elif self.mode=='wrong_channel':response.tool_calls[0].name='submit_answer'
             elif self.mode=='raw_mismatch':
@@ -219,11 +236,14 @@ class PermissionClient:
                 raw=response.tool_calls[0].raw_arguments
                 response.tool_calls[0].raw_arguments=raw[:-1]+',"reason":"Duplicate original key"}'
             elif self.mode=='foreign_source':
-                response.tool_calls[0].arguments['business_scope']['datasets']=['another_request_source']
+                response.tool_calls[0].arguments['business_scope']['sources']=[{'source_ref':'another_request_source',
+                    'operations':response.tool_calls[0].arguments['business_scope']['operations'],
+                    'fields':None,'row_scope':None,'allow_derived':False}]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments)
             elif self.mode=='duplicate_source':
                 source=next(iter(request['source_identities']))
-                response.tool_calls[0].arguments['business_scope']['datasets']=[source,source]
+                grant=next(row for row in response.tool_calls[0].arguments['business_scope']['sources'] if row['source_ref']==source)
+                response.tool_calls[0].arguments['business_scope']['sources']=[grant,deepcopy(grant)]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             elif self.mode=='wrong_shape':
                 response.tool_calls[0].arguments={'reason':'current_request'}
@@ -1235,3 +1255,56 @@ def test_normal_dispatch_keeps_complete_output_when_summary_archive_fails(engine
     assert 'Full summary:' not in message['content'] and len(message['content'])>3000
     assert json.loads(message['content'])['output']=='original-diagnostic-'*400+'\n'
     assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+
+
+def test_same_c14_field_rights_follow_real_rename_and_cannot_authorize_a_hidden_column(engine):
+    from tests.support.publication_inputs import persist_original_data,read_original_frame
+    from tests.test_native_business_contracts import run,seed
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop,_=engine
+    frame=read_original_frame(loop,'orders').copy()
+    frame['secret']=777
+    persist_original_data(loop,'orders',frame)
+    seed(loop)
+    original='允许重命名列；只计算原amount列的合计，不读取secret的值。'
+    author,result=run(loop,original,[
+        ('transform_data',{'name':'orders','operation':'rename','rename_mapping':{'amount':'original_amount','secret':'amount'},'save_as':'renamed'}),
+        ('describe_dataset',{'name':'renamed','record_count':False,'sum_columns':['amount']}),
+        ('describe_dataset',{'name':'renamed','record_count':False,'sum_columns':['original_amount']}),
+    ],authorized_source_limits={'orders':{'fields':['amount']}})
+    receipts=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']
+    assert len(author.authorization_requests)==1
+    assert len(receipts)==1 and receipts[0]['arguments']['sum_columns']==['original_amount'],result
+    payload=load_receipt_result(session_id=loop.session_id,receipt_id=receipts[0]['id'])[2]
+    field,=[row for row in payload['field_statistics'] if row['name']=='original_amount']
+    assert field['stats']['sum']==180
+    assert any(message.get('tool_issue',{}).get('code')=='execution_not_authorized'
+        for message in loop.messages if message['role']=='tool')
+    assert not any(row['tool_name']=='describe_dataset' and row['arguments'].get('sum_columns')==['amount']
+        for row in loop.context.analysis_state.tool_receipts)
+
+
+@pytest.mark.parametrize('original,selected',[
+    ('读取A和B，分别报告真实记录数。',('A','B')),
+    ('不要只读取A，还要读取B；分别报告真实记录数。',('A','B')),
+    ('不要把A只作为参考；读取A和B并报告真实记录数。',('A','B')),
+    ('读取A并报告真实记录数，不要读取B。',('A',)),
+])
+def test_equivalent_source_proposals_use_one_typed_scope_and_true_ban_has_zero_effect(engine,original,selected):
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data
+    from tests.test_native_business_contracts import run
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop,_=engine
+    for name,value in [('A',10),('B',20)]:persist_original_data(loop,name,pd.DataFrame({'amount':[value]}))
+    author,result=run(loop,original,[
+        ('describe_dataset',{'name':'A','record_count':True,'sum_columns':[]}),
+        ('describe_dataset',{'name':'B','record_count':True,'sum_columns':[]}),
+    ],authorized_sources=selected)
+    receipts=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']
+    assert len(author.authorization_requests)==1
+    assert [row['arguments']['name'] for row in receipts]==list(selected),result
+    assert all(load_receipt_result(session_id=loop.session_id,receipt_id=row['id'])[2]['shape']['rows']==1 for row in receipts)
+    if selected==('A',):
+        assert any(message.get('tool_issue',{}).get('code')=='execution_not_authorized'
+            for message in loop.messages if message['role']=='tool')

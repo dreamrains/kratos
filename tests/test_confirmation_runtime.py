@@ -1142,9 +1142,15 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, da
         options={}
         if datasets is not None:
             domains=sorted({registry.get(name).execution_domain for name in tools})
-            options['business_scope']={'decision':'allow','businesses':[],'datasets':list(datasets),
-                'operations':domains,'parameter_limits':[],'allow_derived_datasets':False,'files':[],
-                'method_limits':[{'operation':domain,'methods':[name for name in tools if registry.get(name).execution_domain==domain]} for domain in domains]}
+            options['business_scope']={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(datasets)],
+        'operations':domains,
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[{'operation':domain,'methods':[name for name in tools if registry.get(name).execution_domain==domain]} for domain in domains],
+        'answer_refs':[],
+        'output_limits':[]}
         author=authorize_existing_request(reopened,permitted=tools,**options)
         assert len(author.requests)==1
         assert reopened._publication_turn_id==root['source_message_ref']

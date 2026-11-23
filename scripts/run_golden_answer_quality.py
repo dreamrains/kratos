@@ -45,6 +45,8 @@ def main() -> int:
         baseline_dir=args.baseline_dir if args.update_baseline else None,
     )
     run=json.loads(result_path.read_text(encoding='utf-8'))
+    if run.get('schema_version')!='golden_quality_results.v2':
+        raise ValueError('Current measurement reader requires golden_quality_results.v2')
     if args.update_baseline:
         manifest = load_golden_manifest(args.manifest)
         ids_present = {s["id"] for s in manifest["scenarios"]}
@@ -52,7 +54,8 @@ def main() -> int:
             if scenario.get("status") == "evaluated" and scenario["id"] in ids_present:
                 write_baseline(args.baseline_dir, scenario["id"], scenario["answer_text"])
     print(result_path.resolve())
-    return 0 if all(scenario['status']=='evaluated' for scenario in run['scenarios']) else 1
+    return 0 if all(scenario['status']=='evaluated'
+        and scenario['evaluation']['evidence']['status']=='checked' for scenario in run['scenarios']) else 1
 
 
 if __name__ == "__main__":

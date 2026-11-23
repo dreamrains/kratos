@@ -2,6 +2,46 @@
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode, digest, fields, text
 
+def row_scope_contains(container, actual, *, reference_date=None):
+    """Containment of producer-owned date ranges, without request-language parsing."""
+    if container is None:
+        return True
+    if not isinstance(container, dict) or not isinstance(actual, dict):
+        return False
+    import pandas as pd
+    def period(value):
+        if not isinstance(value,str): return None
+        if value.count('~') != 1:
+            if reference_date is None: return None
+            from data_agent.tools._utils import parse_period_range
+            return parse_period_range(value, pd.Timestamp(reference_date))
+        start,end=value.split('~')
+        return pd.Timestamp(start),pd.Timestamp(end)
+    def intervals(scope):
+        if 'period_a' in scope or 'period_b' in scope:
+            parsed=[period(scope[key]) for key in ('period_a','period_b') if key in scope]
+            return parsed if all(parsed) else None
+        if {'start_date','end_date'}.issubset(scope):
+            return [(pd.Timestamp(scope['start_date']), pd.Timestamp(scope['end_date']))]
+        return None
+    try:
+        allowed, wanted = intervals(container), intervals(actual)
+        if not allowed or not wanted or any(a is None or b is None or a > b for a,b in [*allowed,*wanted]):
+            return False
+        expected_column = container.get('filters', {}).get('date_column')
+        if expected_column and actual.get('filters', {}).get('date_column') != expected_column:
+            return False
+        # A union remains a union; a gap cannot be authorized by its endpoints.
+        merged=[]
+        for start,end in sorted(allowed):
+            if merged and start <= merged[-1][1] + pd.Timedelta(days=1):
+                merged[-1]=(merged[-1][0],max(merged[-1][1],end))
+            else:
+                merged.append((start,end))
+        return all(any(lo <= start <= end <= hi for lo,hi in merged) for start,end in wanted)
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return False
+
 def file_parameter_schema():
     """The same pure file-range parameter types for declarations and receipts."""
     bounded = {'type': 'string', 'minLength': 1, 'maxLength': 2048, 'pattern': r'\S'}

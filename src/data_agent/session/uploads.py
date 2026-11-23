@@ -1136,9 +1136,8 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
     offered = json.loads(frame.view_json).get("current_uploads", {})
     current = [u for u in offered.get("uploads", []) if _object_ticket(context, u["upload_id"])["source_id"] == input_file.get("source_id")]
     if not current:
-        from data_agent.agent.request_requirements import upload_input_requested
-        if records or any(upload_input_requested(root, name, tool_name, target)
-                          for name in root.get('request_upload_sources', {})):
+        selected = (root.get('execution_authorization', {}).get('business_scope') or {}).get('sources', [])
+        if records or any(grant['source_ref'] in root.get('request_upload_sources', {}) for grant in selected):
             raise _object_contract("upload_object_ticket", "不能用另一票据替代本次要求换版的附件。")
         # A historical file is not a current attachment. Retain only a proven
         # same-source reload or a newly explicit filename-to-object relation.

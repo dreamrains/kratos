@@ -60,9 +60,15 @@ def test_original_latest_and_comparison_requests_use_the_one_explicit_source_sco
         return producer(*args,**kwargs)
     monkeypatch.setattr(definition,'func',observe)
     native_operation_request(loop,original,['describe_dataset'])
-    scope={'decision':'allow','businesses':[],'datasets':list(allowed),
-        'operations':[EXECUTION_DOMAINS['describe_dataset']],'parameter_limits':[],
-        'allow_derived_datasets':False,'files':[]}
+    scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':[EXECUTION_DOMAINS['describe_dataset']],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(allowed)],
+        'operations':[EXECUTION_DOMAINS['describe_dataset']],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     author=authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope,
         proposed=[ToolCall('chosen-source','describe_dataset',{'name':'latest','record_count':True,'sum_columns':['amount']})])
     for name,total in [('latest',57),('orders',7)]:

@@ -1063,7 +1063,7 @@ class ScriptedClient:
             request = None
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         if is_authorization_request(tools):
-            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v4'
+            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v5'
             if self._authorization_oracle is not None:
                 permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
             else:
@@ -1080,7 +1080,7 @@ class ScriptedClient:
             proposed={'answer_id':rewrite.get('answer_ref',{}).get('answer_id'),
                       'audience':rewrite.get('audience'),'scope':rewrite.get('scope')}
             return authorization_response(request,permitted=permitted,budget_profile=profile,files=getattr(self,'authorization_files',()),
-                history_answer_id=(getattr(self,'_rewrite_pending_source',None) if
+                answer_id=(getattr(self,'_rewrite_pending_source',None) if
                     proposed==getattr(self,'_rewrite_pending_proposal',None) else None))
         if isinstance(request, dict) and request.get('protocol') == 'open_content_review.verdict.v2':
             return self._audit_response(request)

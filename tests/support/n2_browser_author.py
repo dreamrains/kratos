@@ -8,10 +8,7 @@ from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION, comp
 
 
 def missing_orders_action():
-    return 'start_analysis', {'datasets': ['missing_orders'], 'missing_source': {
-        'source_text': '请分析名为 missing_orders 的数据集',
-        'next_step_text': '并只给一个具体下一步动作',
-    }}
+    return 'start_analysis', {'datasets':['missing_orders']}
 
 
 class N2BrowserAuthor(ReceiptAuthor):
@@ -20,7 +17,7 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.trace=trace
         self.terminal_probe=terminal_probe
         self.configured=set()
-        self.coalesce_tools={'compare_periods','create_chart'}
+        self.coalesce_tools={'compare_periods'}
         self.matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']
         self.review_originals.update(prompt.partition('\n分析文件: ')[0]
             for name in ('M01','M02','M03') for prompt in self.matrix[name]['prompts'])

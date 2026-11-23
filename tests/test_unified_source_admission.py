@@ -171,10 +171,15 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         review = RemainingReview()
         review.authorization_permissions = 'all'
         ticket = _upload(http, 'M01-sales')
-        review.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
-            'operations':sorted({registry.get(name).execution_domain for name in ('load_data','start_analysis','preview_data')}),
-            'parameter_limits':[],'allow_derived_datasets':True,
-            'files':[{'path':'upload:'+ticket['upload_id'],'sha256':'sha256:'+ticket['sha256'].removeprefix('sha256:')}]}
+        review.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':sorted({registry.get(name).execution_domain for name in ('load_data','start_analysis','preview_data')}),'fields':None,'row_scope':None,'allow_derived':True} for _source_name in []],
+        'operations':sorted({registry.get(name).execution_domain for name in ('load_data','start_analysis','preview_data')}),
+        'parameter_limits':[],
+        'files':[{'path':'upload:'+ticket['upload_id'],'sha256':'sha256:'+ticket['sha256'].removeprefix('sha256:')}],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
         author.tickets = {'M01-sales': ticket}
         events, loop = _run(http, manager, sid, M05_PROMPT, author, review, [ticket])
         # The rejected preview leaves this turn's formal answer with named gaps.

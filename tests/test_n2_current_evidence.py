@@ -414,7 +414,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
             if is_authorization_request(tools):
                 request = json.loads(messages[-1]['content'])
                 self.authorizations.append(request)
-                return authorization_response(request, permitted=(), history_answer_id=selected['answer_id'])
+                return authorization_response(request, permitted=(), answer_id=selected['answer_id'])
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 if material := view.get('rewrite_material'):
@@ -558,7 +558,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
                 request = json.loads(messages[-1]['content'])
                 self.c14.append(request)
                 selected = None if self.case == 'ambiguous' else first_ref['answer_id']
-                return authorization_response(request, permitted=(), history_answer_id=selected)
+                return authorization_response(request, permitted=(), answer_id=selected)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 if self.c14:

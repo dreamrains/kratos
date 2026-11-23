@@ -781,6 +781,23 @@ def compare_periods(name: str,date_col: str="",metrics: str | list="",period_a: 
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
+def comparison_chart_data(result):
+    """Project exact window aggregates, preserving every metric and group."""
+    metrics = result['parameters']['metrics']
+    dimensions = result['parameters']['dimensions']
+    label = 'period'
+    while label in {*metrics, *dimensions}: label = '_' + label
+    rows = []
+    groups = [(group['dimension_values'],group) for group in result['comparisons']] if dimensions else [({},result['metrics'])]
+    for dimension_values, group in groups:
+        for index, period in enumerate(('period_a','period_b')):
+            key = ('a','b')[index] if dimensions else period
+            row = {**dimension_values, label:result[period]['label']}
+            for metric in metrics: row[metric] = group[metric]['exact_aggregates'][key]
+            rows.append(row)
+    return rows, {'x':label, 'metrics':list(metrics), 'dimensions':list(dimensions)}
+
+
 def _period_comparison_result(frame,arguments,algebra=None):
     name=arguments["name"];date_col=arguments.get("date_col","");metrics=arguments.get("metrics","");period_a=arguments.get("period_a","");period_b=arguments.get("period_b","");dimensions=arguments.get("dimensions","");metric_formulas=arguments.get("metric_formulas")
     if frame.columns.duplicated().any():raise ValueError("重名列不能确定比较输入。")
@@ -939,6 +956,7 @@ def _period_comparison_result(frame,arguments,algebra=None):
 
     result["observation"]={"source_rows":len(frame),"valid_date_rows":len(df),"date_excluded_rows":len(frame)-len(df),"missing_date":int(frame[date_col].isna().sum()),"invalid_date":int((frame[date_col].notna() & parsed.isna()).sum()),"outside_windows_rows":int((~(mask_a | mask_b)).sum()),"period_a_rows":len(df_a),"period_b_rows":len(df_b)}
     result["parameters"]={"date_col":date_col,"metrics":metric_cols,"dimensions":dim_cols,"period_a":period_a,"period_b":period_b,"metric_formulas":formulas}
+    result["chart_data"], result["chart_columns"] = comparison_chart_data(result)
     result["formula_selection"]={"selected":[m for m in metric_cols if m in formulas],
         "unselected":sorted(m for m in formulas if m not in metric_cols)}
     result["completion_gaps"]=[f"原范围{len(frame)}条中{len(frame)-len(df)}条缺失/坏日期无法归入时段，原范围未完整覆盖。"] if len(frame)!=len(df) else []

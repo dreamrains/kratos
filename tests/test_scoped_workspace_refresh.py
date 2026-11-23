@@ -12,9 +12,15 @@ def test_scope_guard_registry_failure_is_sanitized_and_recovers(engine,monkeypat
     from data_agent.tools.registry import registry
     loop,_=engine
     kernel_request_frame(loop,['preview_data'],'仅预览 orders 一行。')
-    permission={'decision':'allow','businesses':[],'datasets':['orders'],
-        'operations':['inspection'],'parameter_limits':[{'tool':'preview_data','parameter':'n','maximum':1}],
-        'allow_derived_datasets':False,'files':[]}
+    permission={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
+        'operations':['inspection'],
+        'parameter_limits':[{'tool':'preview_data','parameter':'n','maximum':1}],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     author=FixedAuthorizationClient(permitted='all',business_scope=permission)
     loop.auxiliary_llm_client=author
     args={'name':'orders','n':1}

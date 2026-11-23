@@ -15,7 +15,7 @@ import pytest
 from data_agent.agent.publication.accepted_answers import read_answer
 from data_agent.session.history import load_session
 from tests.support.publication_runtime import published_refs
-from tests.test_n2_publication_simplification import ReceiptAuthor, comparison
+from tests.test_n2_publication_simplification import ReceiptAuthor, comparison, comparison_registration
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
 
@@ -41,14 +41,8 @@ def source_bytes(name):
     return f'date,amount\r\n2026-09-01,{10 * number}\r\n2026-09-02,{11 * number}\r\n'.encode()
 
 
-def registration(proposal, wording='curve'):
-    arguments = {'datasets': SOURCES}
-    if proposal == 'object':
-        arguments['comparison_charts'] = {
-            'chart_text': CHART_WORDINGS[wording]}
-    elif proposal == 'null':
-        arguments['comparison_charts'] = None
-    return ('start_analysis', arguments)
+def registration(proposal,wording='curve'):
+    return comparison_registration(SOURCES,prompt(wording)) if proposal=='object' else ('start_analysis',{'datasets':SOURCES})
 
 
 def comparisons():
@@ -60,7 +54,7 @@ def comparisons():
 
 def charts():
     return [('create_chart', {
-        'data': name, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
+        'data': name, 'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+name,
         'purpose': 'evidence', 'scale_mode': 'raw', 'title': name,
     }) for name in SOURCES]
 
@@ -74,7 +68,7 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
     author = ReceiptAuthor(actions, chooser,
                            [{'purpose': 'limitation', 'text': '两日样本仅作描述性比较；单位未声明。'}])
     if with_charts:
-        author.coalesce_tools = {'compare_periods', 'create_chart'}
+        author.coalesce_tools = {'compare_periods'}
     expected_missing_charts = (tuple(SOURCES) if not with_charts and proposal in {'object','null','missing'}
                                else ()) if expected_missing_charts is None else tuple(expected_missing_charts)
     class OriginalChartReview(RemainingReview):
@@ -107,6 +101,7 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
     reviewer = OriginalChartReview(proposals=[proposal for _, arguments in actions
         for proposal in arguments.get('obligations', ()) if 'kind' in proposal])
     reviewer.authorization_permissions = 'all'
+    reviewer.review_titles.update(SOURCES)
     app, manager = _app(author, reviewer)
     sid = 'm03_charts_' + wording + '_' + str(proposal) + '_' + tmp_path.name.replace('.', '_')
     with app.test_client() as http:

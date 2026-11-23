@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.request_context import request_source_reference_schema
 from data_agent.tools._utils import get_df
 from data_agent.tools.method_contract import method_receipt
 from data_agent.tools.registry import ToolResult, registry
@@ -182,6 +183,11 @@ def _weight_sensitivity(points):
     output_contract=MINIMAL_PRODUCT_CONTRACTS["curve_fitting"],
     declare=curve_deliveries,
     schema_overrides={
+        "source_declaration": {"type": "object", "additionalProperties": False,
+            "required": ["source_ref", "scale"], "properties": {
+                "source_ref": request_source_reference_schema(),
+                "scale": {"type": "string", "enum": ["fraction", "percentage_points", "raw", "unconfirmed"]}},
+            "description": "可选的原问源尺度声明。引用当前request_source的准确位置；含义由原一次发布审核核，不冒充真实卡回复，不改拟合数值或授权。长表name/y_col绑定实际对象与列。"},
         "name": {"description": "数据集名称"},
         "series_columns": {"description": "宽表序列列，逗号分隔；列名中的数字作为 x"},
         "x_col": {"description": "长表 x 列（与 y_col 同时使用）"},
@@ -194,7 +200,7 @@ def _weight_sensitivity(points):
         "scenario_points": {"type":"array","items":{"type":"number","exclusiveMinimum":0},"maxItems":16,"uniqueItems":True,"description":"明确请求的未验证参数情景 x 点；省略不计算。不代表未来真实值，不升级为已验证预测。"},
     },
 )
-def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: str = "", zero_values: str = "exclude", scenario_points: list[float] | None = None, weight_col: str = "", mature_through_col: str = "", value_scale: str = "unknown", compare_weights: bool = False) -> ToolResult:
+def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: str = "", zero_values: str = "exclude", scenario_points: list[float] | None = None, weight_col: str = "", mature_through_col: str = "", value_scale: str = "unknown", compare_weights: bool = False, source_declaration: dict | None = None) -> ToolResult:
     df, error = get_df(name)
     if error:
         return ToolResult(summary=error, data={"error":error,"error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})

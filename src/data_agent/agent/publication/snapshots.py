@@ -81,7 +81,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if len(items) > limit:
             raise ContractError("manifest_size", "宿主清单超过上限。")
     for req in requirements:
-        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins"})
+        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","disclosure_excluded_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins"})
         origins=req.get('obligation_origins',[])
         if not isinstance(origins,list) or len(origins)>128:
             raise ContractError('business_obligations','原业务义务出处须有界。')
@@ -400,6 +400,10 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             refs(req['product_claim_ids'], limit=2048)
             if not req.get('request_root') or not set(req['product_claim_ids']).issubset(req.get('context_claim_ids', [])):
                 raise ContractError('display_product_ref', '展示产品越出原请求的当前已核事实。')
+        if 'disclosure_excluded_refs' in req:
+            excluded = refs(req['disclosure_excluded_refs'],limit=2048)
+            available={p['id'] for p in [*claims,*artifacts,*effects]}
+            if not set(excluded)<=available: raise ContractError('disclosure_product_ref','披露限制引用越出真实产品。')
         if 'display_product_refs' in req:
             display = refs(req['display_product_refs'], limit=2048)
             available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', [])) | set(req.get('product_effect_ids', []))
@@ -432,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -464,12 +468,28 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 raise ContractError("invalid_target", "交付标识必须为布尔值。")
             if 'curve_scale_binding' in claim['target']:
                 proof=claim['target']['curve_scale_binding']
-                fields(proof,{'unit','receipt_id','data_identities','mapping','confirmations'})
-                if (claim['target']['tool']!='curve_fitting' or proof['unit'] not in {'proportion','percent'}
-                        or not isinstance(proof['confirmations'],list) or not proof['confirmations']
+                fields(proof,{'unit','receipt_id','data_identities','mapping','confirmations'},
+                    {'declaration','declaration_display_allowed','origin','confirmed_source_scales'})
+                if (claim['target']['tool']!='curve_fitting' or proof['unit'] not in {None,'proportion','percent'}
+                        or not isinstance(proof['confirmations'],list) or proof['unit'] is not None and not proof['confirmations']
                         or not isinstance(proof['data_identities'],dict) or not isinstance(proof['mapping'],dict)
                         or proof['receipt_id'] not in {b['receipt_id'] for b in claim['basis_refs']}):
                     raise ContractError('curve_scale_binding','尺度证明未绑定真实曲线回执。')
+            if 'output_scope' in claim['target']:
+                output=claim['target']['output_scope']
+                fields(output,{'granularity','fields','row_scope'})
+                if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
+                    raise ContractError('product_output_scope','实际产品披露元信息无效。')
+            if 'source_scale_declaration' in claim['target']:
+                declaration = claim['target']['source_scale_declaration']
+                proof = claim['target'].get('curve_scale_binding', {})
+                if (declaration != proof.get('declaration') or proof.get('declaration_display_allowed') is not True
+                        or declaration.get('schema') != 'canonical_source_scale.v2'
+                        or declaration.get('origin') != 'explicit_source_declaration'
+                        or declaration.get('scale') not in {'fraction','percentage_points','raw','unconfirmed'}
+                        or declaration.get('dataset') != claim['target']['parameters'].get('name')
+                        or declaration.get('column') != claim['target']['parameters'].get('y_col')):
+                    raise ContractError('source_scale_binding', '尺度提议须绑定实际原回执并保留声明性质。')
             if "curve_display" in claim["target"]:
                 display=claim["target"]["curve_display"]
                 fields(display,{"value_scale","basis","source_unit_verified"})
@@ -580,8 +600,20 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             if artifact["target"].get("completion_gap"):
                 _validate_gap(artifact['target']['completion_gap'], '未知图表范围缺口。')
             if "chart_binding" in artifact["target"]:
-                proof=artifact["target"]["chart_binding"];fields(proof,{"metadata_ref","metadata_sha256","result_sha256"},{"publication_level"})
-                for value in proof.values():text(value)
+                proof=artifact["target"]["chart_binding"];fields(proof,{"metadata_ref","metadata_sha256","result_sha256"},{"publication_level","presentation","output_scope"})
+                for key,value in proof.items():
+                    if key not in {'presentation','output_scope'}:text(value)
+                if 'output_scope' in proof:
+                    output = proof['output_scope']
+                    fields(output,{'granularity','fields','row_scope'})
+                    if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
+                        raise ContractError('chart_output_scope','图表披露元信息无效。')
+                if 'presentation' in proof:
+                    presentation=proof['presentation']
+                    fields(presentation,{'title','scale_mode','scale_series'})
+                    if (not isinstance(presentation['title'],str) or presentation['scale_mode'] not in {'raw','normalize','index100'}
+                            or not isinstance(presentation['scale_series'],list)):
+                        raise ContractError('artifact_target','图标题必须关联真实尺度及数组元信息。')
                 if proof.get('publication_level', 'exploratory') not in {'exploratory', 'result_bound'}:
                     raise ContractError('artifact_target', '未知图表证据等级。')
             if not isinstance(artifact["target"]["parameters"], dict):
@@ -1028,13 +1060,12 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     # Select one actual subject view from the same proved claim. An original
     # parent window is chosen only by a real necessary delivery, never by a
     # model-selected alias or by dropping the target's range parameters.
-    from data_agent.agent.request_requirements import analysis_obligation_sources, scoped_analysis_deliveries
+    from data_agent.agent.request_requirements import business_delivery_proposals
     scopes = [(d['scope'], req.get('source_data_identities', {}), True)
               for req in scoped.answer_requirements for d in req.get('necessary_deliveries', [])
               if d['kind'] == 'measurement']
-    if local_scopes := scoped_analysis_deliveries(root):
-        local_sources = analysis_obligation_sources(root)
-        scopes.extend((scope, local_sources, False) for scope in local_scopes)
+    scopes.extend((delivery['scope'], root.get('source_data_identities',{}), False)
+        for delivery in business_delivery_proposals(root) if delivery['kind']=='measurement')
     subject_views = []
     for index, claim in enumerate(claims):
         proof = claim.get('target', {}).get('source_scope')
@@ -1062,15 +1093,11 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         rows = [replacements.get(row['id'], row) for row in rows]
     rows, delivery_projection = project_deliveries(scoped.answer_requirements, claims, artifacts,
         effects=effects, product_gaps=gaps, rows=rows, amendment_ownership=amendment_ownership,metadata_selection=metadata_selection)
-    from data_agent.agent.publication.continuation_view import bare_continuation_without_readback, explicit_cumulative_readback, partial_delivery_refs, prior_measurement_demand, prior_measurement_operand
-    requested_measurement = prior_measurement_operand(root)
-    missing_readback = (requested_measurement is None
-                        and bare_continuation_without_readback(root)
-                        and prior_measurement_demand(root)
-                        and not explicit_cumulative_readback(root))
+    from data_agent.agent.publication.continuation_view import partial_delivery_refs, selected_prior_readback
+    selected_readback = selected_prior_readback(root)
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
-        product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request,
-        allow_original_duties=not missing_readback,metadata_selection=metadata_selection)
+        product_gaps=gaps,catalogue_projection=(rows,delivery_projection),request_id=last_request,
+        metadata_selection=metadata_selection)
     source_status = {}
     identities = loop.context.workspace._publication_source_identities()
     for req in scoped.answer_requirements:
@@ -1243,42 +1270,28 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 raise ContractError('hypothesis_execution_context', '冻结前原执行适用性未核。')
     if execution_contexts and encode(state.tool_receipts) != execution_receipts:
         raise ContractError('hypothesis_execution_context', '冻结前实际执行回执已变化。')
-    from data_agent.agent.publication.continuation_view import bare_continuation_without_readback, explicit_cumulative_readback, partial_delivery_refs, prior_measurement_operand
     delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
                                reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
-    prior_deliveries = {} if missing_readback else partial_delivery_refs(
+    prior_deliveries = partial_delivery_refs(
         {'requirements': projected, 'claims': claims,
         'artifacts': artifacts, 'effects': effects, 'hypotheses': hypothesis_parts}, last_request,
         delivery_baselines,
-        rule_context=getattr(loop,'_effective_rule_context',{}), requested_measurement=requested_measurement,
+        rule_context=getattr(loop,'_effective_rule_context',{}), selected_readback=selected_readback,
         rewrite_origins=rewrite_origins_by_requirement)
-    from .requirements import continued_original_bindings
-    continued = continued_original_bindings(state, root, projected, delivery_baselines,
-        rows, delivery_projection, gaps, canonical)
-    for requirement in projected:
-        requirement.update(continued.get(requirement['id'], {}))
-    if missing_readback:
-        # No structured readback means no old member is read.  Keep a named
-        # gap with the legal shape instead of expanding the full prior
-        # projection and letting the review vote on unrelated deliveries.
-        current_turn = next((req for req in projected if req['id'] == root['id']), None)
-        if current_turn is not None and current_turn.get('gap') is None and not claims:
-            current_turn['gap'] = {'status': 'evidence_insufficient',
-                'reason': ('未提交 readback，未读取任何旧成员。请按 dataset、source_text、'
-                           'quantity、metric 提交要读回的精确统计。')}
-    if requested_measurement:
+    if selected_readback:
         projected = [req for req in projected if req['source_turn'] == last_request]
         current_ids = {req['id'] for req in projected}
-        carried = {ref for prior in prior_deliveries.get(root['id'], ()) for ref in prior['products']['claim']}
+        carried = {ref for prior in prior_deliveries.get(root['id'], ()) for members in prior['products'].values() for ref in members}
         claims = [claim for claim in claims if claim['id'] in carried]
-        artifacts = []
+        artifacts = [artifact for artifact in artifacts if artifact['id'] in carried]
+        effects = [effect for effect in effects if effect['id'] in carried]
         for req in projected:
             for key in ('claim_ids', 'product_claim_ids', 'context_claim_ids', 'display_product_refs',
                         'direct_product_refs', 'artifact_ids', 'product_artifact_ids'):
                 if key in req:
                     req[key] = [ref for ref in req[key] if ref in carried]
             if req['id'] == root['id'] and not carried and req['gap'] is None:
-                req['gap'] = {'status': 'evidence_insufficient', 'reason': '没有唯一适用的已发布统计结果。'}
+                req['gap'] = {'status': 'evidence_insufficient', 'reason': '所选原答的具名正式成员不完整、已失效或未发表。'}
         current_use_views = [row for row in current_use_views if row['requirement_id'] in current_ids
                              and row['ref'] in carried]
         delivery_projection = {need: row for need, row in delivery_projection.items()
@@ -1315,6 +1328,13 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                      if matched_products[kind].get(ref) == product
                      and (kind != 'claim' or product.get('target', {}).get('tool') != 'curve_fitting')}
         rows = catalogue(claims, artifacts, effects, state=state, reuse=rows, unchanged=unchanged)
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from .presentation_scope import disclosure_exclusions
+    output_scope = publication_output_scope(loop)
+    if output_scope is not None:
+        excluded = disclosure_exclusions(*output_scope, rows, claims, artifacts, effects)
+        if excluded:
+            for req in projected: req['disclosure_excluded_refs'] = sorted(excluded)
     confirmations = current_confirmation_refs(loop, records=confirmation_records, current_request=True,
                                               requirements=projected)
     snapshot=freeze_host_snapshot(session_id=loop.session_id,turn_id=getattr(loop,"_publication_turn_id","turn"),

@@ -677,7 +677,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
                     from tests.support.execution_authorization import authorization_response
                     request=json.loads(messages[-1]['content'])
                     self.authorization_requests.append(deepcopy(request))
-                    return authorization_response(request,permitted=(),history_answer_id=self.original_answer_id)
+                    return authorization_response(request,permitted=(),answer_id=self.original_answer_id)
                 self.authorization_permissions='all'
                 return super().chat(messages,system,tools,**kw)
             if is_publication_review(system):

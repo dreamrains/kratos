@@ -6,7 +6,7 @@ application owns receipt resolution, the one turn instance and durable commit.
 from copy import deepcopy
 from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
-from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest,
+from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, encode,
                         strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
@@ -230,7 +230,15 @@ class PublicationService:
         renderer = Renderer()
         renderer.bind_products(claim for cid, claim in claims.items() if ('claim', cid) in product_owners)
 
+        chart_verdicts = None
         def add_product(target, kind, ref, pid, owners):
+            if kind=='artifact' and chart_verdicts is not None and ref in chart_verdicts:
+                decision=chart_verdicts[ref]
+                if decision['disposition']!='accept':
+                    target.add(None,part_id=pid,kind=kind,ref=ref,requirement_ids=owners,
+                        disposition='unassessed' if decision['disposition']=='unassessed' else 'rejected',
+                        reason=decision['reason'])
+                    return
             target.add_product(kind, available_products[kind][ref], context=render_context,
                                part_id=pid, requirement_ids=owners)
 
@@ -330,10 +338,54 @@ class PublicationService:
             'requirement_ids':[rid],'claim_refs':[],
             'text':req['text'],'style':req['answer_style']}
             for rid,req in active.items() if req.get('answer_style')]
+        prior_charts={ref for members in prior_products.values() for ref in members.get('artifact',())}
+        chart_parts=[{'part_id':'chart:'+ref,'kind':'constraint','purpose':'chart_presentation',
+            'requirement_ids':list(owners),'claim_refs':[],
+            'text':artifacts[ref]['target']['chart_binding']['presentation']['title'],
+            'chart_presentation':deepcopy(artifacts[ref]['target']['chart_binding']['presentation']),
+            'chart_artifact':{'ref':ref,**{key:deepcopy(artifacts[ref]['target'][key]) for key in
+                ('dataset','parameters','data_identities')}}}
+            for (kind,ref),owners in product_owners.items() if kind=='artifact' and ref not in prior_charts
+            and artifacts[ref].get('target',{}).get('chart_binding',{}).get('presentation',{}).get('title')]
+        scale_groups = {}
+        for (kind, ref), owners in product_owners.items():
+            if kind != 'claim':
+                continue
+            declaration = claims[ref].get('target', {}).get('source_scale_declaration')
+            path = claims[ref]['basis_refs'][0]['result_path']
+            if declaration is None or not (path == ['points'] or len(path)==3 and path[0]=='points' and path[-1]=='y'):
+                continue
+            key = digest(encode(declaration))
+            group = scale_groups.setdefault(key, {'declaration': declaration, 'claims': [], 'owners': set()})
+            group['claims'].append(ref)
+            group['owners'].update(owners)
+        carried_scales = {encode(declaration): row['answer_id']
+            for row in self.prior_context.get('accepted_answers', ())
+            for declaration in row.get('accepted_source_scales', ())}
+        scale_parts, carried_scale_parts = [], []
+        for key, group in scale_groups.items():
+            declaration = group['declaration']
+            source = declaration['source_ref']
+            if encode(declaration) in carried_scales:
+                carried_scale_parts.append({'part_id': 'source_scale:'+key,
+                    'requirement_ids': sorted(group['owners']), 'claim_refs': group['claims'],
+                    'declaration': declaration, 'answer_id': carried_scales[encode(declaration)]})
+                continue
+            originals = {req.get('source_request', req['text']) for req in active.values()
+                if req['source_turn'] == source['message_ref']}
+            if len(originals) != 1:
+                raise ContractError('source_scale_origin', '尺度声明的完整规范原文未供本次审核。')
+            original = originals.pop()
+            if digest(original) != source['sha256']:
+                raise ContractError('source_scale_origin', '尺度声明原文摘要不一致。')
+            scale_parts.append({'part_id': 'source_scale:'+key, 'kind': 'constraint',
+                'purpose': 'source_scale_declaration', 'requirement_ids': sorted(group['owners']),
+                'claim_refs': group['claims'], 'source_scale_declaration': deepcopy(declaration),
+                'text': original[source['start']:source['end']]})
         # Facts required by an active owner are always rendered below, even if
         # the model omits their nodes. Context-only facts are not public support.
         carried_for_request = {}
-        for part in request_parts + constraint_parts + style_parts:
+        for part in request_parts + constraint_parts + style_parts + chart_parts + scale_parts:
             owners = set(part['requirement_ids'])
             for rid in part['requirement_ids']:
                 requirement = active[rid]
@@ -341,7 +393,6 @@ class PublicationService:
                 business = requirement.get('business_context', {}).get('owner_id')
                 if (part['kind'] == 'request' and business and transition.get('action') == 'continue_analysis'
                         and not transition.get('arguments', {}).get('obligations')
-                        and not requirement.get('business_continuation', {}).get('measurement_binding')
                         and not (prior_refs[rid] or requirement['claim_ids'] or requirement.get('pending_deliveries'))):
                     carried_for_request[part['part_id']] = {
                         ref for other, old in active.items()
@@ -434,7 +485,7 @@ class PublicationService:
                     'claim_refs':[ref for ref in duty.get('products',()) if ref in claims],
                     'support_refs':list(duty.get('products',())),
                     'business_obligation':{'kind':delivery['kind'],'scope':scope}})
-        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts
+        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts
         from .deliveries import catalogue
         hypothesis_catalogue = catalogue(list(claims.values())) if hypothesis_parts and not self.model_view_issue else []
         if not audit_parts:
@@ -539,6 +590,33 @@ class PublicationService:
         published = {kind: set() for kind in available_products}
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
+        chart_verdicts={part['part_id'][len('chart:'):]:decisions[part['part_id']] for part in chart_parts}
+        for part in chart_parts:
+            decision=decisions[part['part_id']]
+            if decision['disposition']!='accept':
+                for rid in part['requirement_ids']:coverage_gaps[rid].append(decision['reason'])
+            renderer.add(None,part_id=part['part_id'],kind='constraint',requirement_ids=part['requirement_ids'],
+                disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
+                reason=decision['reason'],semantic_reviewed=not bool(decision.get('issue')))
+        accepted_scales = [part['declaration'] for part in carried_scale_parts]
+        for part in carried_scale_parts:
+            renderer.add(None, part_id=part['part_id'], kind='constraint',
+                requirement_ids=part['requirement_ids'], purpose='source_scale_declaration',
+                claim_refs=part['claim_refs'], semantic_reviewed=True)
+            renderer.trace[-1].update(source_scale_declaration=deepcopy(part['declaration']),
+                source_answer_id=part['answer_id'])
+        for part in scale_parts:
+            decision = decisions[part['part_id']]
+            if decision['disposition'] == 'accept':
+                accepted_scales.append(part['source_scale_declaration'])
+            else:
+                for rid in part['requirement_ids']: coverage_gaps[rid].append(decision['reason'])
+            renderer.add(None, part_id=part['part_id'], kind='constraint',
+                requirement_ids=part['requirement_ids'], purpose='source_scale_declaration',
+                claim_refs=part['claim_refs'], disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
+                reason=decision['reason'], semantic_reviewed=not bool(decision.get('issue')))
+            renderer.trace[-1]['source_scale_declaration'] = deepcopy(part['source_scale_declaration'])
+        renderer.bind_reviewed_source_scales(accepted_scales)
         reviewed_missing_spans = {rid:[] for rid in active}
         reviewed_source_gaps = {rid:[] for rid in active}
         # The original business transaction fixes required state transitions.

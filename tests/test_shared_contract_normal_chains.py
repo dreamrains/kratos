@@ -309,7 +309,7 @@ class _WindowRewriteReviewer(_Reviewer):
             request=json.loads(messages[-1]['content'])
             self.authorization_requests.append(deepcopy(request))
             return authorization_response(request, permitted=self.permitted,
-                                          history_answer_id=self.baseline_id)
+                                          answer_id=self.baseline_id)
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
     def _decisions(self, request):

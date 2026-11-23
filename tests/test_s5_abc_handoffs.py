@@ -82,7 +82,7 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
             if is_authorization_request(tools):
                 from tests.support.execution_authorization import authorization_response
                 request=json.loads(messages[-1]['content']);self.authorization_requests.append(deepcopy(request))
-                return authorization_response(request,permitted=(),history_answer_id=self.source_answer_id)
+                return authorization_response(request,permitted=(),answer_id=self.source_answer_id)
             if is_publication_review(system):
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])

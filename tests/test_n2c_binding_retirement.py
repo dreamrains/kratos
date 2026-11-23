@@ -7,7 +7,6 @@ import json
 
 import pytest
 
-from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -18,21 +17,31 @@ CARD = {'question': 'amount代表销售金额还是退款金额？', 'confirmati
         'options': [{'label': '销售金额', 'value': 'sales'}, {'label': '退款金额', 'value': 'refunds'}]}
 
 
-@pytest.mark.parametrize('proposal,retired_version', [
-    pytest.param('sum', 4, id='sum'),
-    pytest.param('terminal', 4, id='terminal'),
+@pytest.mark.parametrize('proposal,retired_protocol', [
+    pytest.param('sum', 'request_execution_authorization.v4', id='sum-v4'),
+    pytest.param('terminal', 'request_execution_authorization.v4', id='terminal-v4'),
     pytest.param('current', None, id='current'),
-    pytest.param('sum', 5, id='sum-v5'),
-    pytest.param('terminal', 5, id='terminal-v5'),
+    pytest.param('sum', 'request_execution_authorization.v3', id='sum-v3'),
+    pytest.param('terminal', 'request_execution_authorization.v3', id='terminal-v3'),
 ])
-def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engine, tmp_path, proposal, retired_version):
+def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engine, tmp_path, proposal, retired_protocol):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel, published_refs
     from tests.test_shared_contract_normal_chains import _app, _events
 
     _, cfg = engine
-    first = _NativeProductModel(QUESTION, 'orders', 'ask_user_question', CARD, [],
+    class OriginalScopeModel(_NativeProductModel):
+        def chat(self,messages,system='',tools=None,**kwargs):
+            response=super().chat(messages,system,tools,**kwargs)
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(tools):
+                for source in response.tool_calls[0].arguments['business_scope']['sources']:
+                    source.update(fields=['date','amount'],row_scope={
+                        'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'date'}})
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
+            return response
+    first = OriginalScopeModel(QUESTION, 'orders', 'ask_user_question', CARD, [],
                                [('start_analysis', {'datasets': ['orders']})])
     reviewer = _NativeProductModel('', None, None, None, [], expected_result_available=False,review_original=QUESTION)
     app, manager = _app(first, reviewer)
@@ -46,14 +55,11 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     suspended, = [d for n, d in events if n == 'suspended']
     original = manager.get(sid)
     root = next(r for r in original.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert root['local_analysis_binding_version'] == LOCAL_ANALYSIS_BINDING_VERSION
+    assert root['execution_authorization']['schema']=='request_execution_authorization.v5'
     if proposal != 'current':
-        # Data-only adversarial persisted fixture: the old shared-tail defect
-        # stored one unbounded SUM beside a restricted count. No old parser.
-        root['local_analysis_binding_version'] = retired_version
-        root['local_analysis_binding']['orders']['measurements'] = [
-            {'quantity': 'sum', 'metrics': ['amount']},
-            {'quantity': 'rows', 'metrics': [], 'restriction': '只统计2026-09-01', 'day': '2026-09-01'}]
+        # The durable current execution record itself has a retired protocol;
+        # the immutable request/response originals are deliberately unchanged.
+        root['execution_authorization']['schema']=retired_protocol
         original.context.analysis_state.save()
     saved_root = deepcopy(root)
     state_path = cfg.sessions_resolved / sid / 'analysis_state.json'
@@ -102,7 +108,7 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     # An old completed binding is still data: refresh, cold read and both
     # downloads retain the exact accepted answer, without invoking a model.
     root = next(r for r in restored.context.analysis_state.answer_requirements if r.get('request_root'))
-    root['local_analysis_binding_version'] = 4
+    root['execution_authorization']['schema']='request_execution_authorization.v4'
     restored.context.analysis_state.save()
     ref, = restored.context.analysis_state.accepted_answers
     raw_path = cfg.sessions_resolved / sid / ref['path']
@@ -153,8 +159,8 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     Context().run(rewrite_historical)
 
 
-@pytest.mark.parametrize('version,expected_c14', [(4, 1), (5, 1), (LOCAL_ANALYSIS_BINDING_VERSION, 0)])
-def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine, version, expected_c14):
+@pytest.mark.parametrize('protocol', ['request_execution_authorization.v4','request_execution_authorization.v5'])
+def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine, protocol):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed, run
 
@@ -167,16 +173,15 @@ def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine
     ref = deepcopy(state.accepted_answers[-1])
     original = read_answer(loop.session_id, ref)
     owner = next(r for r in state.answer_requirements if r.get('request_root'))
-    assert owner['local_analysis_binding_version'] == LOCAL_ANALYSIS_BINDING_VERSION
-    assert owner['local_analysis_binding']['orders']['measurements'][0]['quantity'] == 'sum'
-    owner['local_analysis_binding_version'] = version
+    assert owner['execution_authorization']['schema']=='request_execution_authorization.v5'
+    owner['execution_authorization']['schema']=protocol
     state.save()
     raw_path = cfg.sessions_resolved / loop.session_id / ref['path']
     original_bytes = raw_path.read_bytes()
     scope = {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}
     author, result = run(loop, '只撤回orders的amount合计，保留历史结果。',
                          [('withdraw_current_analysis', {'scope': scope})])
-    assert len(author.authorization_requests) == expected_c14, result
+    assert len(author.authorization_requests) == 1, result
     assert read_answer(loop.session_id, ref) == original and raw_path.read_bytes() == original_bytes
     assert any(r['tool_name'] == 'withdraw_current_analysis' for r in state.tool_receipts), result
     assert any(r.get('request_root') and r['id'] != owner['id'] and r['original_text'].startswith('只撤回')

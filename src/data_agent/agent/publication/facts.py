@@ -196,6 +196,8 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
         return {}
     sha = result.get('chart_metadata_sha256')
     metadata, full = read_chart_metadata(session_id, ref, sha)
+    from data_agent.tools.chart_contract import validate_chart_scale_metadata
+    validate_chart_scale_metadata(metadata,receipt.get('method_parameters',{}))
     if any(metadata.get(key) != result.get(key) for key in ("correlation_audit", "observation_audit", "aggregation_audit", "completion_gap")):
         raise ContractError("chart_metadata", "图表范围与原回执不一致。")
     if result.get("artifact_path") != f"sessions/{session_id}/charts/{full.stem}.html":
@@ -239,9 +241,23 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
         if (context is None or context.session_id!=session_id or not source
                 or not context.workspace._publication_chart_count_matches(name,source,args,metadata)):
             raise ContractError('chart_count_contract','原计数图的分组、有效计数或实际图值与原输入不一致。')
+    output_scope = {'granularity':'aggregate' if args.get('aggregation') else 'records',
+        'fields':list(dict.fromkeys(column.strip() for key in ('x_col','y_col','color_col')
+            for column in args.get(key,'').split(',') if column.strip())), 'row_scope':None}
+    if result_source := metadata.get('result_binding'):
+        _, producer, payload, _ = load_receipt_result(session_id=session_id,receipt_id=result_source['receipt_id'])
+        if producer['tool_name'] in {'compare_periods','curve_fitting','synthesize_time_series'}:
+            output_scope['granularity']='aggregate'
+        if producer['tool_name']=='compare_periods':
+            output_scope['fields']=list(payload['parameters']['metrics'])+list(payload['parameters']['dimensions'])
+            output_scope['row_scope']={key:'~'.join(payload[key]['range']) for key in ('period_a','period_b')}
+            output_scope['row_scope']['filters']={'date_column':payload['parameters']['date_col']}
     return {"completion_gap": deepcopy(metadata.get("completion_gap")),
             "chart_binding": {"metadata_ref": ref, "metadata_sha256": sha, "result_sha256": binding["result_sha256"],
-                              "publication_level": level}}
+                              "publication_level": level, "output_scope":output_scope,
+                              "presentation":{'title':metadata.get('title',receipt.get('method_parameters',{}).get('title','Chart')),
+                                  'scale_mode':metadata.get('scale_mode') or 'raw',
+                                  'scale_series':deepcopy(metadata.get('scale_series',[]))}}}
 
 def _artifact_target(session_id, receipt, result, binding, *, producer_products=None):
     args = receipt.get('method_parameters', {})

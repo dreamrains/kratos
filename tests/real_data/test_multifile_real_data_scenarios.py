@@ -81,8 +81,8 @@ def test_scenario_runner_writes_report_without_modifying_source_files(tmp_path: 
     }
 
     assert result_path.is_file()
-    assert result["schema_version"] == "multifile_quality_results.v1"
-    assert result["global_publish_gate"] is None
+    assert result["schema_version"] == "multifile_quality_results.v2"
+    assert result["evidence_status"]=="not_evaluated"
     assert all(item["status"] == "ready_for_execution" for item in result["scenarios"])
     assert before == after
 

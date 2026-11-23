@@ -71,6 +71,7 @@ class PublicModel(_NativeProductModel):
         super().__init__('', 'orders', actions[-1][0], actions[-1][1], [], actions[:-1],
             expected_root_kind=root_kind or ('operation' if actions[-1][0]=='run_python' and not actions[-1][1].get('inputs') else None),batch_actions=batch_actions)
         self.partial = partial
+        self.constraint_verdicts={}
         from uuid import uuid4
         self.call_prefix=uuid4().hex[:12]
 
@@ -85,18 +86,21 @@ class PublicModel(_NativeProductModel):
         assert self.step<20, 'Public contract test model exhausted its finite decision script.'
         response = super().chat(messages, system, tools, **kw)
         for call in response.tool_calls:call.id=self.call_prefix+'_'+call.id
-        if self.partial and is_publication_review(system):
+        if (self.partial or self.constraint_verdicts) and is_publication_review(system):
             document = json.loads(response.text)
             review = json.loads(messages[-1]['content'])
             for slot, decision in document['decisions'].items():
-                if review['parts'][slot]['kind'] == 'request':
-                    decision.update(disposition='gap', reason='Original request is not fully completed by the pre-save delivery.')
+                part=review['parts'][slot]
+                if self.partial and part['kind']=='request':
+                    decision.update(disposition='gap',reason='Original request is not fully completed by the pre-save delivery.')
+                if part.get('purpose') in self.constraint_verdicts:
+                    decision.update(disposition=self.constraint_verdicts[part['purpose']],reason='Independent fixture verdict for this open constraint.')
             from data_agent.llm.client import Response
             response = Response(text=json.dumps(document, ensure_ascii=False))
         return response
 
 
-def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=()):
+def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None):
     from data_agent.tools.registry import registry
     for name,args in actions:
         assert registry.get(name) is not None, name
@@ -104,6 +108,9 @@ def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, b
     model = PublicModel(actions, partial=partial, root_kind=root_kind, batch_actions=batch_actions)
     # Author the actual original message; scope references never come from a tool result.
     model.content = text
+    model.constraint_verdicts=deepcopy(constraint_verdicts or {})
+    if authorized_sources is not None:model.authorization_source_refs=tuple(authorized_sources)
+    if authorized_source_limits is not None:model.authorization_source_limits=deepcopy(authorized_source_limits)
     if authorized_files:
         import hashlib
         model.authorization_files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -827,10 +834,10 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 # Independent original M04 scope, including its legal preview
                 # and comparison windows, never the intentionally bad proposals.
                 scope=response.tool_calls[0].arguments['business_scope']
-                scope['datasets']=[n for n in ('M04-hyp-v1','M04-hyp-v2') if n in request['source_identities']]
-                scope['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3},
-                    {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01']},
-                    {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02','2026-09-03~2026-09-03']}]
+                scope['sources']=[source for source in scope['sources'] if source['source_ref'] in {'M04-hyp-v1','M04-hyp-v2'}]
+                for source in scope['sources']:
+                    source['row_scope']={'start_date':'2026-09-01','end_date':'2026-09-03','filters':{'date_column':'date'}}
+                scope['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3}]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             if bad_replacement == 'stale-conflict' and answers and system == INSTRUCTIONS:
                 request = json.loads(messages[-1]['content'])
@@ -1190,9 +1197,15 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         model.content=text
         if disjoint and text != original_text:
             model.dataset = other_name
-            model.authorization_scope={'decision':'allow','businesses':[],'datasets':[other_name],
-                'operations':['business_change','inspection','description'],'parameter_limits':[],
-                'allow_derived_datasets':False,'files':[]}
+            model.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['business_change','inspection','description'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in [other_name]],
+        'operations':['business_change','inspection','description'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
         model.necessary_scope_proposal=deepcopy(proposal)
         from data_agent.tools.registry import registry
         for name,arguments in model.actions:assert not registry.get(name).argument_errors(arguments)
@@ -1287,7 +1300,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
             current_root=current_request_root(state,loop.messages)
             permission=current_root['execution_authorization']
             assert permission['business_scope']['decision']=='allow'
-            assert permission['business_scope']['datasets']==[other_name]
+            assert [source['source_ref'] for source in permission['business_scope']['sources']]==[other_name]
             assert 'orders' not in scope.allowed_datasets
             original_root = next(r for r in state.answer_requirements if r['id'] == old_owner)
             assert not any(r['tool_name']=='compare_periods' and r.get('request_requirement_id')==old_owner for r in state.tool_receipts)

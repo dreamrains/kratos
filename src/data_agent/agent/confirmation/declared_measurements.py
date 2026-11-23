@@ -1,166 +1,99 @@
-"""Bind an explicit canonical source-scale declaration to the existing owner.
+"""Identity bindings for proposed source scales and actual measurement cards.
 
-This is not a value_scale inference. Reads only rebuild the original proof;
-the successful producer receipt is the sole entry that may persist a choice.
+A declaration is an input proposal, never a synthetic confirmation response.
+Its meaning is reviewed in the existing publication review.
 """
-from data_agent.agent.confirmation import runtime as confirmation_runtime
 from typing import Any
 from copy import deepcopy
-import re
 
 
-def declaration_proof(*, session_id, canonical_history, source_message_ref,
-                      dataset, column):
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.contracts import digest, encode
-    from data_agent.agent.request_context import _source
-
-    ctx = get_current_context()
-    if ctx is None or ctx.session_id != session_id or not isinstance(column,str) or not column:
+def bind_source_scale(loop, arguments, identities):
+    """Bind an offered original span and actual curve input before dispatch."""
+    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.agent.request_context import resolve_request_source, ensure_request_root
+    proposal = arguments.get('source_declaration')
+    if proposal is None:
         return None
-    try:
-        original = _source(canonical_history, source_message_ref)
-        roots = [r for r in ctx.analysis_state.answer_requirements if r.get('request_root')
-                 and r.get('source_message_ref') == source_message_ref
-                 and r.get('original_text') == original]
-        if len(roots) != 1:
-            return None
-        root = roots[0]
-        owner = next(r for r in ctx.analysis_state.answer_requirements
-                     if r['id'] == root.get('business_requirement_id', root['id']))
-        identities = owner.get('source_data_identities', {})
-        identity = identities.get(dataset)
-        # Rebuilds also run behind the host-only storage facade. Use the
-        # receipt equality operation: no raw-data permission or proxy method
-        # is assumed on the storage object used by the existing owner.
-        if (not isinstance(identity,dict)
-                or not ctx.workspace._receipt_identity_matches(dataset, identity)):
-            return None
-        # An unqualified same-name column may cover only the sources actually
-        # named and bound by this original. It never locates another dataset.
-        if len(identities) > 1 and any(not re.search(
-                r'(?<![A-Za-z0-9_])' + re.escape(name) + r'(?![A-Za-z0-9_])', original)
-                for name in identities):
-            return None
-    except (ValueError, OSError, KeyError, TypeError, AttributeError):
-        return None
-    scales = {'小数比例': 'fraction', '百分数原值': 'percentage_points'}
-    names='|'.join(re.escape(name) for name in sorted(identities,key=len,reverse=True))
-    pattern = re.compile(r'\s*(?:(?P<dataset>'+names+r')[.．的])?'
-                         + re.escape(column) + r'\s*(?:是|为)\s*(?P<scale>小数比例|百分数原值)\s*')
-    matches = []
-    protected = [m.span() for m in re.finditer(r'```[\s\S]*?```|~~~[\s\S]*?~~~|'
-                 r'“[^”]*”|‘[^’]*’|"[^"\n]*"|\x27[^\x27\n]*\x27', original)]
-    for sentence in re.finditer(r'[^。；;\n!?！？]+', original):
-        text = sentence.group()
-        prefix=original[:sentence.start()]
-        if column in text and any(scale in text for scale in scales) and (prefix.count('```')%2 or prefix.count('~~~')%2):
-            return None
-        if column not in text or not any(scale in text for scale in scales):
-            continue
-        # A condition, negation or quoted declaration is not an assertion of
-        # the current source unit, including a declaration inside a code block.
-        if (re.search(r'如果|若|假设|示例|例如|原文|引用|不要|并非|不是|不确定|未确认', text)
-                or any(a < sentence.end() and sentence.start() < b for a, b in protected)):
-            return None
-        for clause in re.finditer(r'[^，,]+', text):
-            words = clause.group()
-            if column not in words or not any(scale in words for scale in scales):
-                continue
-            match = pattern.fullmatch(words)
-            if match is None:
-                return None
-            named = match['dataset']
-            if named and named != dataset:
-                continue
-            exact = words.strip()
-            start = sentence.start() + clause.start() + len(words) - len(words.lstrip())
-            matches.append((start, exact, scales[match['scale']]))
-    # The same literal source declaration may be written in English. This
-    # accepts an exact affirmative sentence, never infers a scale from values,
-    # a tool parameter, a quoted example, or a conditional recommendation.
-    english = re.compile(r'(?:^|[;；。\n]|\.\s+)\s*(?P<declaration>'
-        r'(?:(?P<dataset>'+names+r')\.)?'+re.escape(column)+
-        r'\s+(?:is|uses)\s+(?P<scale>decimal fractions?|percentage points)'
-        r'(?:,\s*including zero)?)(?=\s*(?:[.;；。\n]|$))', re.IGNORECASE)
-    for match in english.finditer(original):
-        start,end=match.span('declaration')
-        if any(a < end and start < b for a,b in protected):
-            return None
-        named=match['dataset']
-        if named and named != dataset:
-            continue
-        matches.append((start,match['declaration'],
-            'fraction' if match['scale'].lower().startswith('decimal') else 'percentage_points'))
-    if len(matches) != 1:
-        return None
-    start, exact, response = matches[0]
-    if original.count(exact) != 1:
-        return None
-    return {'schema': 'canonical_source_scale.v1', 'request_id': root['id'],
-            'source_message_ref': source_message_ref, 'source_sha256': digest(original),
-            'source': {'start': start, 'end': start + len(exact)}, 'text': exact,
-            'dataset': dataset, 'column': column, 'data_identity': deepcopy(identity),
-            'response': response, 'identity_sha256': digest(encode(identity))}
+    if (not isinstance(proposal, dict) or set(proposal) != {'source_ref', 'scale'}
+            or proposal.get('scale') not in {'fraction', 'percentage_points', 'raw', 'unconfirmed'}):
+        raise ContractError('source_scale_declaration', '源尺度声明须引用本次原文位置及明确尺度。')
+    view, span = resolve_request_source(loop, proposal['source_ref'])
+    name, column = arguments.get('name'), arguments.get('y_col')
+    identity = identities.get(name)
+    if not column or not isinstance(identity, dict):
+        raise ContractError('source_scale_binding', '源尺度声明须绑定实际长表数值列及源版。')
+    frame = loop.context.workspace.get(name)
+    from pandas.api.types import is_numeric_dtype
+    if frame is None or list(frame.columns).count(column) != 1 or not is_numeric_dtype(frame[column]):
+        raise ContractError('source_scale_binding', '源尺度声明的实际数值列不可核。')
+    root = ensure_request_root(loop)
+    return {'schema': 'canonical_source_scale.v2', 'request_id': root['id'],
+        'source_ref': {'ref': span['ref'], 'message_ref': root['source_message_ref'],
+            'start': span['start'], 'end': span['end'], 'sha256': digest(view['text']),
+            'revision': root['source_history_revision']},
+        'dataset': name, 'column': column, 'data_identity': deepcopy(identity),
+        'scale': proposal['scale'], 'origin': 'explicit_source_declaration'}
 
 
 def receipt_declaration(context, receipt):
+    """Read the sealed v2 declaration; never reconstruct meaning from wording."""
+    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.request_context import _source
     from data_agent.session.history import load_canonical_history
-    args = receipt.get('arguments', {})
-    roots = [r for r in context.analysis_state.answer_requirements
-             if r['id'] == receipt.get('request_requirement_id') and r.get('request_root')]
-    if len(roots) != 1 or receipt.get('tool_name') != 'curve_fitting':
+    proposal = receipt.get('source_scale_declaration')
+    if proposal is None:
         return None
-    proof = declaration_proof(session_id=context.session_id,
-        canonical_history=load_canonical_history(context.session_id),
-        source_message_ref=roots[0]['source_message_ref'],
-        dataset=args.get('name'), column=args.get('y_col', ''))
-    if proof and receipt.get('data_identities', {}).get(proof['dataset']) == proof['data_identity']:
-        return proof
-    return None
+    dispatch = load_execution_binding(context, receipt)
+    args = dispatch['method_parameters']
+    roots = [row for row in context.analysis_state.answer_requirements
+        if row.get('request_root') and row['id'] == proposal.get('request_id')]
+    source = proposal.get('source_ref', {})
+    if (receipt.get('tool_name') != 'curve_fitting' or len(roots) != 1
+            or proposal.get('schema') != 'canonical_source_scale.v2'
+            or proposal.get('origin') != 'explicit_source_declaration'
+            or proposal.get('scale') not in {'fraction', 'percentage_points', 'raw', 'unconfirmed'}
+            or source.get('message_ref') != roots[0]['source_message_ref']
+            or args.get('source_declaration',{}).get('scale') != proposal['scale']
+            or proposal.get('dataset') != args.get('name') or proposal.get('column') != args.get('y_col')
+            or proposal.get('data_identity') != dispatch.get('input_data_identities', {}).get(proposal.get('dataset'))
+            or not context.workspace._receipt_identity_matches(proposal.get('dataset'), proposal.get('data_identity'))):
+        raise ContractError('source_scale_binding', '声明与实际回执、对象、列或源版不一致。')
+    original = _source(load_canonical_history(context.session_id), source['message_ref'])
+    from data_agent.agent.request_context import _request_span_ref
+    if _request_span_ref(context.session_id, source['message_ref'], original, source['start'], source['end']) != source['ref']:
+        raise ContractError('source_scale_origin', '源尺度声明位置身份不一致。')
+    start, end = source.get('start'), source.get('end')
+    if (digest(original) != source.get('sha256') or original != roots[0].get('original_text')
+            or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(original)
+            or type(source.get('revision')) is not int or source['revision']!=roots[0]['source_history_revision']):
+        raise ContractError('source_scale_origin', '声明的规范原文、偏移或修订不一致。')
+    return deepcopy(proposal)
 
 
-def bind_receipt_declaration(loop, receipt):
+def confirmed_source_scale(context, receipt, mapping, choice):
+    """Describe a real selected card with its own original, never a proposal."""
+    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.agent.request_context import _source, _request_span_ref
     from data_agent.session.history import load_canonical_history
-
-    proof = receipt_declaration(loop.context, receipt)
-    if proof is None:
-        return
-    service = confirmation_runtime.confirmation_service(loop)
-    loaded = service._store(loop.session_id).read_only()
-    if loaded.integrity_status != 'ok':
-        return
-    # An existing material choice (including raw/unconfirmed or a skip) is
-    # never overridden by this automatic bridge. Native read guards remain.
-    if any(r.source == 'host_measurement_mapping.v1'
-           and r.data_version == proof['data_identity']['version_id']
-           and r.resolution_params.get('measurement_mapping', {}).get('dataset') == proof['dataset']
-           and r.resolution_params.get('measurement_mapping', {}).get('column') == proof['column']
-           for r in loaded.records.values()):
-        return
-    args = receipt['arguments']
-    frame = loop.context.workspace.get(proof['dataset'])
-    x = args.get('x_col', '')
-    if not x or x not in frame:
-        return
-    try:
-        values = list(frame[x])
-        if not values or any(type(v) is bool or int(v) != v for v in values):
-            return
-        start, end = min(int(v) for v in values), max(int(v) for v in values)
-    except (TypeError, ValueError, OverflowError):
-        return
-    candidate = build_measurement_mapping_candidate(session_id=loop.session_id,
-        turn_id='source_declaration_' + proof['source_message_ref'], workspace=loop.context.workspace,
-        canonical_history=load_canonical_history(loop.session_id),
-        source_message_ref=proof['source_message_ref'], exact_span=proof['text'],
-        dataset=proof['dataset'], column=proof['column'], x_column=x,
-        x_start=start, x_end=end, source_declaration=True)
-    if candidate is None:
-        return
-    # The owner validates the exact canonical proof again. It records the
-    # already-provided declaration without creating a user suspension/reply.
-    service.bind_source_declaration(candidate)
+    message_ref = mapping['source_message_ref']
+    roots = [row for row in context.analysis_state.answer_requirements
+        if row.get('request_root') and row['source_message_ref']==message_ref]
+    original = _source(load_canonical_history(context.session_id),message_ref)
+    quote = mapping['exact_span']
+    if len(roots)!=1 or original.count(quote)!=1:
+        raise ContractError('source_scale_origin','原计量卡没有唯一规范原问出处。')
+    start = original.index(quote)
+    end = start+len(quote)
+    name = receipt['method_parameters']['name']
+    return {'schema':'canonical_source_scale.v2','request_id':roots[0]['id'],
+        'source_ref':{'ref':_request_span_ref(context.session_id,message_ref,original,start,end),
+            'message_ref':message_ref,'start':start,'end':end,'sha256':digest(original),
+            'revision':roots[0]['source_history_revision']},
+        'dataset':name,'column':mapping['column'],
+        'data_identity':deepcopy(receipt['data_identities'][name]),
+        'scale':choice['response'],'origin':'confirmation_response',
+        'confirmation':deepcopy(choice)}
 
 
 import hashlib
@@ -174,14 +107,12 @@ def build_measurement_mapping_candidate(
     canonical_history: Any, source_message_ref: str,
     exact_span: str, dataset: str, column: str, x_column: str = "",
     x_start: int | None = None, x_end: int | None = None, cost_scopes: list[list[str]] | None = None,
-    source_declaration: bool = False,
 ) -> QuestionCandidate | None:
     """Offer one version-scoped business mapping decision from a real user span.
 
     The caller proposes the source span and column. This host check proves
     their identity, not their semantic equivalence. Ordinary mappings need the
-    user's selected answer. An explicit canonical scale declaration has its
-    separately rebuilt host proof; neither path schedules a question here.
+    user's selected answer. This constructor never answers a card.
     """
     from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
     from data_agent.session.workspace import Workspace, WorkspaceProxy
@@ -250,19 +181,10 @@ def build_measurement_mapping_candidate(
                 or set(integer_values) != set(range(x_start, x_end + 1))
                 or any(value != integer for value, integer in zip(values, integer_values))):
             return None
-    if type(source_declaration) is not bool:return None
-    declaration = None
-    if source_declaration:
-        declaration = declaration_proof(session_id=session_id, canonical_history=canonical_history,
-            source_message_ref=source_message_ref, dataset=dataset, column=column)
-        if declaration is None or declaration['text'] != exact_span or cost_scopes is not None:
-            return None
     version_id = identity["version_id"]
     seed = json.dumps([session_id, source_message_ref, exact_span, dataset,
                        column, x_column, x_start, x_end, version_id] + ([cost_scopes] if cost_scopes is not None else []),
                       ensure_ascii=False, separators=(",", ":"))
-    if declaration is not None:
-        seed += json.dumps(declaration,ensure_ascii=False,sort_keys=True,separators=(',',':'))
     decision_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
     occurrence_id = hashlib.sha256(f"{decision_id}|{turn_id}".encode("utf-8")).hexdigest()[:24]
     options = (
@@ -306,12 +228,4 @@ def build_measurement_mapping_candidate(
         data_version=version_id,
         spec_version="measurement_spec:" + hashlib.sha256(seed.encode("utf-8")).hexdigest(),
     )
-    if declaration is not None:
-        from copy import deepcopy
-        from dataclasses import replace
-        parameters=deepcopy(dict(candidate.resolution_params))
-        parameters['measurement_mapping']['source_declaration']=True
-        parameters['source_declaration']=declaration
-        candidate=replace(candidate,question=f"沿用规范原问已声明的源尺度：「{exact_span}」。",
-                          resolution_params=parameters)
     return _apply_stable_decision_key(candidate)

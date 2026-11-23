@@ -71,7 +71,7 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                 projected['required_business_effects']=[deepcopy(transition)]
         if req.get('business_continuation'):
             projected['business_continuation'] = {key: deepcopy(value)
-                for key, value in req['business_continuation'].items() if key != 'measurement_binding'}
+                for key, value in req['business_continuation'].items()}
         if req.get('request_root') and business_id:
             business=next((r for r in state.answer_requirements if r['id']==business_id),None)
             if business:
@@ -139,8 +139,8 @@ def project_current_uses(state, bindings, delivery_projection):
 
 
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
-                      request_id=None, allow_original_duties=True,metadata_selection=None):
-    from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_comparison_charts, project_original_comparisons, project_deliveries, project_original_measurements
+                      request_id=None,metadata_selection=None):
+    from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_deliveries
     from data_agent.agent.delivery_contracts import OPEN_KINDS
     if catalogue_projection is None:
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
@@ -191,7 +191,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                     and e['object'].get('identity',{}).get('business_requirement_id')==transition['owner_id']]
 
             # A selected revision can retain the original delivery identity.
-            explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS and d['kind'] != 'hypothesis']
+            explicit = [projection[d['id']] for d in [*req.get('necessary_deliveries', []), *_owned_request_requirements.business_delivery_proposals(req)] if d['kind'] not in OPEN_KINDS and d['kind'] != 'hypothesis']
             explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []) if need in projection)
             resolved = [p for p in explicit if not p['has_alternatives']]
             declared=[]
@@ -225,34 +225,6 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 if delivery and delivery['kind'] == 'hypothesis':
                     for _, refs in hypothesis_delivery_members(delivery, hypothesis_parts, claims, expected, rows=catalogue_rows):
                         binding['claim_ids'].extend(ref for ref in refs if ref not in binding['claim_ids'])
-            original_duties = project_original_measurements(req, owner_receipts,
-                catalogue_rows, projection, product_gaps) if (
-                    req['source_message_ref'] == request_id and allow_original_duties) else None
-            if (not allow_original_duties and req['source_message_ref'] == request_id
-                    and binding.get('gap') is None):
-                # A continuation with no structured readback reads no old
-                # member.  The named gap carries the legal shape for the next
-                # proposal instead of letting an old product complete it.
-                binding['gap'] = {'status': 'evidence_insufficient',
-                    'reason': ('未提交 readback，未读取任何旧成员。请用 quantity 及 sum/mean 所需的 metric '
-                               '指定精确统计；唯一来源和原文可省略，rows 无须 metric:null。')}
-            if original_duties:
-                excluded = original_duties['excluded_claims']
-                binding['context_claim_ids'] = [ref for ref in binding['context_claim_ids'] if ref not in excluded]
-                binding['claim_ids'] = list(dict.fromkeys([*(ref for ref in binding['claim_ids'] if ref not in excluded),
-                                                          *original_duties['claim_ids']]))
-                binding.update({key: original_duties[key] for key in ('pending_deliveries', 'uncovered_request_spans')})
-                if original_duties['gap']:
-                    binding['gap'] = original_duties['gap']
-            if req['source_message_ref'] == request_id:
-                comparison_refs, comparison_gaps = project_original_comparisons(req, claims, catalogue_rows, owned)
-                binding['claim_ids'].extend(ref for ref in comparison_refs if ref not in binding['claim_ids'])
-                if comparison_gaps:
-                    binding.setdefault('pending_deliveries', []).extend(comparison_gaps)
-                    binding['gap'] = binding.get('gap') or {
-                        'status': 'not_computed', 'reason': '原问要求的逐源比较尚有未交付项。'}
-                chart_refs = project_comparison_charts(req, artifacts, owned)
-                binding['artifact_ids'].extend(ref for ref in chart_refs if ref not in binding['artifact_ids'])
             # Same-owner verified products may be selected for the body even
             # when a producer declared a larger compound output. Neither step
             # deliveries nor the original necessary denominator filters these
@@ -269,9 +241,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
                 [*direct, *binding['claim_ids'], *(ref for p in resolved
                              for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in p[key]),
-                  *(ref for origin in declared for ref in origin.get('products',())),
-                 *(original_duties['claim_ids'] if original_duties else ()),
-                 *((comparison_refs + chart_refs) if req['source_message_ref'] == request_id else ())]
+                  *(ref for origin in declared for ref in origin.get('products',()))]
                 if ref in visible))
             binding['display_product_refs'] = list(dict.fromkeys(ref for ref in
                 [*display, *binding['direct_product_refs']] if ref in visible))
@@ -346,45 +316,6 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
     return bindings
 
 
-def continued_original_bindings(state, root, projected, baselines, rows, projection, gaps, canonical):
-    """Rebind the latest unfinished literal duty through the same proof matcher."""
-    from .contracts import continuation_requirement_identity
-    from .deliveries import project_original_measurements
-    transition = root.get('business_request', root.get('business_continuation', {}))
-    if (transition.get('action') != 'continue_analysis'
-            or transition.get('source_message_ref') != root['source_message_ref']):
-        return {}
-    current = {r['id']:r for r in projected}
-    order = {ref['answer_id']:i for i,ref in enumerate(state.accepted_answers)}
-    latest = {}
-    for baseline in sorted(baselines,key=lambda b:order[b['answer_id']]):
-        outcomes = {o['requirement_id']:o for o in baseline['requirement_outcomes']}
-        for previous in baseline['requirements']:
-            if previous['id'] in outcomes:
-                latest[previous['id']] = previous,outcomes[previous['id']]
-    result = {}
-    for rid,(previous,outcome) in latest.items():
-        pending = [need for need in previous.get('pending_deliveries', ())
-                   if need['kind'] == 'measurement' and need['id'] not in projection]
-        original,requirement = canonical.get(rid),current.get(rid)
-        if (outcome['status'] != 'partial' or not pending or original is None or requirement is None
-                or requirement['withdrawn'] or continuation_requirement_identity(previous) != continuation_requirement_identity(requirement)):
-            continue
-        business = original.get('business_requirement_id')
-        if transition.get('owner_id') != business:
-            continue
-        owned = _owned_request_requirements.admitted_business_receipts(state, original, canonical.get(business, original))
-        proof = project_original_measurements(original, [r for r,_ in owned.values()], rows,
-            projection, gaps, receipt_ids=set(owned))
-        if proof and not proof['gap'] and not proof['pending_deliveries'] and not proof['uncovered_request_spans']:
-            result[rid] = {'claim_ids':list(dict.fromkeys([*requirement['claim_ids'], *proof['claim_ids']]))}
-        else:
-            result[rid] = {'pending_deliveries':list({need['id']:need for need in [
-                *requirement.get('pending_deliveries', ()), *((proof or {}).get('pending_deliveries') or pending)]}.values())}
-            if requirement['gap'] is None:
-                result[rid]['gap'] = (proof or {}).get('gap') or {
-                    'status':'not_computed','reason':'原问仍缺少同一必要测量的完整交付。'}
-    return result
 
 
 # Only a later explicit cancellation matters.  The words themselves never

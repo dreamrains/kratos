@@ -556,7 +556,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
         def chat(self,messages,system='',tools=None,**kwargs):
             if is_authorization_request(tools):
                 request=json.loads(messages[-1]['content']);self.authorization_requests.append(request)
-                return authorization_response(request,permitted='none',history_answer_id=selected['answer_id'])
+                return authorization_response(request,permitted='none',answer_id=selected['answer_id'])
             if is_publication_review(system):return super().chat(messages,system,tools,**kwargs)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             from tests.support.rewrite_author import rewrite_response
@@ -611,7 +611,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
                 business, = [row['business_id'] for row in request['prior_business']
                     if row.get('text')==original_text]
                 return authorization_response(request,permitted=('continue_analysis','describe_dataset','read_file'),
-                    history_business_id=business,history_answer_id=original['answer_id'])
+                    history_business_id=business,answer_id=original['answer_id'])
             if is_publication_review(system):return super().chat(messages,system,tools,**kwargs)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             slot, = [slot for slot,aid in view['answer_slots'].items() if aid==original['answer_id']]
@@ -1450,21 +1450,21 @@ def test_pending_replacement_never_normalizes_an_invalid_chart_source_scalar(eng
     ('仅报告orders，不要读取backup','读取backup')])
 def test_open_source_quote_cannot_strip_its_complete_prohibition(engine,original,quote):
     import pandas as pd
-    from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import persist_original_data,read_original_frame
-    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-    from data_agent.agent.publication.contracts import ContractError
+    from tests.test_native_business_contracts import run
     loop,_=engine
     persist_original_data(loop,'backup',pd.DataFrame({'amount':[999]}))
     assert read_original_frame(loop,'backup')['amount'].tolist()==[999]
-    root=native_operation_request(loop,original,['start_analysis'])
     before=deepcopy(loop.context.analysis_state.tool_receipts)
-    with pytest.raises(ContractError) as rejected:
-        bind_proposed_analysis_obligations(loop,root,{'datasets':['backup'],
-            'obligations':[{'dataset':'backup','source_text':quote}]})
-    assert rejected.value.code=='business_obligation_origin'
-    assert loop.context.analysis_state.tool_receipts==before
-    assert not root.get('local_analysis_sources') and not root.get('business_request')
+    # This independent C14 oracle denies the complete original's forbidden source;
+    # the native guard consumes that scope without re-parsing the author's quote.
+    model,result=run(loop,original,[('describe_dataset',{'name':'backup','record_count':True,'sum_columns':[]})],
+        authorized_sources=('orders',))
+    assert not any(r['tool_name']=='describe_dataset' and r['id'] not in {old['id'] for old in before}
+        for r in loop.context.analysis_state.tool_receipts),result
+    assert len(model.authorization_requests)==1
+    assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized' for m in loop.messages if m['role']=='tool')
+    assert read_original_frame(loop,'backup')['amount'].tolist()==[999]
 
 
 @pytest.mark.parametrize('edit,allowed', [
@@ -1476,28 +1476,22 @@ def test_open_source_quote_cannot_strip_its_complete_prohibition(engine,original
 ])
 def test_explicit_source_correction_only_replaces_its_own_operation(engine, edit, allowed):
     import pandas as pd
-    from tests.support.publication_inputs import persist_original_data, read_original_frame
-    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-    from data_agent.agent.publication.contracts import ContractError
-    loop, _ = engine
-    persist_original_data(loop, 'backup', pd.DataFrame({'amount':[999]}))
-    original = '不要读取 orders。' + edit + '计算 orders 的真实记录数。不要读取 backup。'
-    root = {'original_text':original, 'request_upload_sources':{}}
-    proposal = {'datasets':['orders'], 'obligations':[{
-        'dataset':'orders', 'source_text':'计算 orders 的真实记录数。'}]}
+    from tests.support.publication_inputs import persist_original_data,read_original_frame
+    from tests.test_native_business_contracts import run
+    loop,_=engine
+    persist_original_data(loop,'backup',pd.DataFrame({'amount':[999]}))
+    original='不要读取 orders。'+edit+'计算 orders 的真实记录数。不要读取 backup。'
+    model,result=run(loop,original,[
+        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
+        ('describe_dataset',{'name':'backup','record_count':True,'sum_columns':[]})],
+        authorized_sources=('orders',) if allowed else ())
+    actual=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert [r['arguments']['name'] for r in actual]==(['orders'] if allowed else []),result
+    assert len(model.authorization_requests)==1
+    assert read_original_frame(loop,'backup').amount.tolist()==[999]
     if allowed:
-        sources, _, _ = bind_proposed_analysis_obligations(loop, root, proposal)
-        assert set(sources) == {'orders'}
-    else:
-        with pytest.raises(ContractError) as rejected:
-            bind_proposed_analysis_obligations(loop, root, proposal)
-        assert rejected.value.code == 'business_obligation_origin'
-    with pytest.raises(ContractError) as rejected:
-        bind_proposed_analysis_obligations(loop, root, {'datasets':['backup'], 'obligations':[{
-            'dataset':'backup', 'source_text':'读取 backup'}]})
-    assert rejected.value.code == 'business_obligation_origin'
-    assert root['original_text'] == original and not loop.context.analysis_state.tool_receipts
-    assert read_original_frame(loop, 'backup').amount.tolist() == [999]
+        from data_agent.agent.publication.facts import load_receipt_result
+        assert load_receipt_result(session_id=loop.session_id,receipt_id=actual[0]['id'])[2]['shape']['rows']==12
 
 
 @pytest.mark.parametrize('route', ['sync', 'stream'])
@@ -2044,10 +2038,15 @@ def test_rewind_restores_only_the_affected_business_or_explicitly_clears_first_r
         if change in {'withdraw','replace'}:
             datasets = ['orders','backup'] if change=='replace' else ['orders']
             authorize_existing_request(loop,permitted=(tool,),proposed=[ToolCall('business_change',tool,arguments)],
-                business_scope={'decision':'allow','businesses':[owner['id']],'datasets':datasets,
-                    'operations':['business_change'],'parameter_limits':[],
-                    'allow_derived_datasets':False,'files':[],
-                    'method_limits':[{'operation':'business_change','methods':[tool]}]})
+                business_scope={'decision':'allow',
+        'businesses':[owner['id']],
+        'sources':[{'source_ref':_source_name,'operations':['business_change'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in datasets],
+        'operations':['business_change'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[{'operation':'business_change','methods':[tool]}],
+        'answer_refs':[],
+        'output_limits':[]})
         rid, result = native_tool_receipt(loop,'registry',tool,arguments)
         assert rid and result['status'] in {'withdrawn','source_replaced','started'},result
         users = [m for m in load_canonical_history(loop.session_id).messages if m.get('role')=='user']

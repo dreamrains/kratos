@@ -5,6 +5,7 @@ Measurement-only layer. Not imported by agent runtime synthesis.
 
 from __future__ import annotations
 from typing import Any
+from pathlib import Path
 
 import json
 
@@ -67,13 +68,18 @@ def load_golden_manifest(path: Path) -> dict[str, Any]:
             raise GoldenManifestError(
                 f"scenario {scenario['id']} has invalid soft_dimension_focus"
             )
+        if 'oracles' in scenario and not isinstance(scenario['oracles'],list):
+            raise GoldenManifestError(f"scenario {scenario['id']} has invalid independent oracles")
+        criteria=scenario.get('independent_criteria',[])
+        if not isinstance(criteria,list) or any(not isinstance(value,str) or not value for value in criteria):
+            raise GoldenManifestError(f"scenario {scenario['id']} has invalid independent criteria")
     return manifest
 
 
 import uuid
 from datetime import datetime, timezone
 
-from data_agent.agent.answer_quality import evaluate_fatal, build_judge_context
+from data_agent.agent.answer_quality import measure_evidence, build_judge_context
 from data_agent.agent.quality_judge import judge_absolute, judge_pairwise
 
 
@@ -85,9 +91,12 @@ def evaluate_answer(
     *,
     baseline_answer: str | None = None,
     judge_client=None,
+    answer_ref=None,
+    oracles=(),
+    criteria=(),
 ) -> dict[str, Any]:
-    fatal = evaluate_fatal(answer_text, state)
-    context = build_judge_context(state, question)
+    evidence=measure_evidence(answer_text,state,answer_ref=answer_ref,oracles=oracles,criteria=criteria)
+    context=build_judge_context(state,question,evidence=evidence)
     data_brief = context["data_brief"]
     soft: dict[str, Any] = {
         "absolute": judge_absolute(answer_text, question, data_brief, dimensions, client=judge_client),
@@ -97,7 +106,7 @@ def evaluate_answer(
         soft["pairwise"] = judge_pairwise(
             baseline_answer, answer_text, question, data_brief, dimensions, client=judge_client
         )
-    return {"fatal": fatal, "soft": soft}
+    return {"evidence":evidence,"soft":soft}
 
 
 def read_baseline(baseline_dir: Path, scenario_id: str) -> str | None:
@@ -191,6 +200,7 @@ def run_golden_manifest(
             scenario.get("soft_dimension_focus", []),
             baseline_answer=baseline,
             judge_client=judge_client,
+            oracles=scenario.get("oracles",[]),criteria=scenario.get("independent_criteria",[]),
         )
         scenario_results.append(
             {
@@ -211,7 +221,7 @@ def run_golden_manifest(
     else:
         judge_model_id=None
     result = {
-        "schema_version": "golden_quality_results.v1",
+        "schema_version": "golden_quality_results.v2",
         "generated_at": generated_at.isoformat(),
         "mode": mode,
         "manifest": str(manifest_path.resolve()),
@@ -223,6 +233,10 @@ def run_golden_manifest(
             "baseline_ref": str(baseline_dir.resolve()) if baseline_dir else None,
         },
         "scenarios": scenario_results,
+        "summary": {status: sum(
+            (row.get('evaluation',{}).get('evidence',{}).get('status','not_evaluated')
+             if row['status']=='evaluated' else 'failed' if row['status']=='failed' else 'not_evaluated')==status
+            for row in scenario_results) for status in ('checked','failed','not_evaluated')},
     }
     result_dir = output_root / generated_at.strftime("%Y%m%dT%H%M%S.%fZ")
     result_dir.mkdir(parents=True, exist_ok=False)

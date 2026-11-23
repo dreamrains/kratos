@@ -27,9 +27,15 @@ def authorize_scope(loop,datasets=('bound',)):
     from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
     from data_agent.llm.client import ToolCall
     kernel_request_frame(loop,['preview_data','ask_user_question'],'仅允许明确来源 '+', '.join(datasets)+' 及受控原生操作，不授其他来源。')
-    scope={'decision':'allow','businesses':[],'datasets':list(datasets),
-        'operations':sorted(set(EXECUTION_DOMAINS.values())),'parameter_limits':[],
-        'allow_derived_datasets':False,'files':[]}
+    scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':(sorted(set(EXECUTION_DOMAINS.values()))),'fields':None,'row_scope':None,'allow_derived':(False)} for _source_name in (list(datasets))],
+        'operations':sorted(set(EXECUTION_DOMAINS.values())),
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     loop.auxiliary_llm_client=FixedAuthorizationClient(permitted='all',business_scope=scope)
     name='preview_data' if datasets else 'ask_user_question'
     args={'name':datasets[0],'n':1} if datasets else {'question':'确认当前范围。'}

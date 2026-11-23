@@ -419,7 +419,9 @@ class _NativeProductModel:
         self.authorization_requests=[]
         self.preparatory_calls=list(preparatory_calls)
         self.review_hypotheses=set()
+        self.review_titles=set()
         for name,values in [*self.preparatory_calls,*([(tool,args)] if tool else [])]:
+            if name=='create_chart' and isinstance(values,dict):self.review_titles.add(values.get('title','Chart'))
             candidates=values.get('candidates') if name=='propose_hypotheses' and isinstance(values,dict) else None
             for candidate in candidates if isinstance(candidates,list) else ():
                 if isinstance(candidate,dict) and isinstance(candidate.get('statement'),str):
@@ -503,7 +505,12 @@ class _NativeProductModel:
             elif part['kind']=='hypothesis':
                 assert part['text'] in self.review_hypotheses or part['text'] in getattr(self,'hypothesis_relations',{}), 'Unknown hypothesis cannot be accepted by a fixed author'
             elif part['kind'] in {'style','constraint'}:
-                assert part['text'].partition('\n分析文件: ')[0] in {value.partition('\n分析文件: ')[0] for value in self.review_originals}
+                if part.get('purpose')=='chart_presentation':
+                    assert part['text'] in self.review_titles, 'Unknown chart title cannot be accepted by a fixed reviewer'
+                elif part.get('purpose')=='source_scale_declaration':
+                    assert any(part['text'] in original for original in self.review_originals), 'Unknown source declaration origin'
+                else:
+                    assert part['text'].partition('\n分析文件: ')[0] in {value.partition('\n分析文件: ')[0] for value in self.review_originals}
             else:
                 raise AssertionError('No fixed verdict author for this part kind')
 
@@ -539,6 +546,8 @@ class _NativeProductModel:
             self.authorization_requests.append(deepcopy(request))
             return authorization_response(request,permitted=self.authorization_permissions,
                 business_scope=getattr(self,'authorization_scope',None),
+                source_refs=getattr(self,'authorization_source_refs',None),
+                source_limits=getattr(self,'authorization_source_limits',None),
                 sql_connections=getattr(self,'authorization_sql_connections',()),
                 files=getattr(self,'authorization_files',()))
         if is_publication_review(system):
@@ -604,6 +613,22 @@ class _NativeProductModel:
             self.loaded_names.add(args['name'])
         else:self.actions.pop(0)
         def scope_arguments(name,args):
+            if name in {'start_analysis','continue_analysis'} and args.get('obligations'):
+                args=deepcopy(args)
+                for duty in args['obligations']:
+                    if duty.get('source_ref')=='$original_message':
+                        duty['source_ref']=view['request_source']['message_ref']
+                    elif isinstance(duty.get('source_ref'),dict) and duty['source_ref'].get('message_ref')=='$original_message':
+                        duty['source_ref']['message_ref']=view['request_source']['message_ref']
+            if name=='continue_analysis' and args.get('readback'):
+                args=deepcopy(args)
+                reference=args['readback'].get('source_ref')
+                if reference=='$original_message': args['readback']['source_ref']=view['request_source']['message_ref']
+                elif isinstance(reference,dict) and reference.get('message_ref')=='$original_message':
+                    reference['message_ref']=view['request_source']['message_ref']
+            if name=='curve_fitting' and (args.get('source_declaration') or {}).get('source_ref')=='$original_message':
+                args=deepcopy(args)
+                args['source_declaration']['source_ref']=view['request_source']['message_ref']
             if name!='ask_user_question':return args
             authored=self.necessary_scope_proposal
             if args.get('necessary_scope'):
@@ -647,8 +672,7 @@ class _NativeProductModel:
                 scope=deepcopy(spec['scope']);sources=scope.get('datasets',[])
                 dataset=next((n for n in sources if n in start.arguments['datasets']),None)
                 if dataset is None and spec['kind']!='operation':continue
-                proposal={'source_text':original,'kind':spec['kind']}
-                if dataset is not None:proposal['dataset']=dataset
+                proposal={'source_ref':view['request_source']['message_ref'],'kind':spec['kind']}
                 if spec['kind']=='operation':
                     operation=scope.get('operation',{})
                     from data_agent.agent.operation_contracts import operation_spec
@@ -687,7 +711,7 @@ class NativeRewriteModel(_NativeProductModel):
             answers = {row['answer_ref']['answer_id'] for key in ('prior_business','prior_requests')
                        for row in doc.get(key, ()) if 'answer_ref' in row}
             selected, = answers
-            return authorization_response(doc, permitted=self.authorization_permissions, history_answer_id=selected)
+            return authorization_response(doc, permitted=self.authorization_permissions, answer_id=selected)
         if is_publication_review(system):
             return super().chat(messages, system, tools, **kwargs)
         from data_agent.llm.client import Response, ToolCall

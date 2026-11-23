@@ -150,8 +150,15 @@ def test_normal_app_list_data_plan_sse_saved_refresh_and_md_export(engine, scope
         from data_agent.tools.data_io import _record_trust_workflow
         for name in names:
             _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset=name, df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
-    model.authorization_scope={'decision':'allow','businesses':[],'datasets':names,
-        'operations':['inspection'],'parameter_limits':[],'allow_derived_datasets':True,'files':[]}
+    model.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':True} for _source_name in names],
+        'operations':['inspection'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     app = app_with_manager(manager)
     with app.test_client() as http:
         response = http.post("/api/chat", json={"session_id": sid, "message": content})
@@ -233,9 +240,15 @@ def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     loop,cfg=engine
     request(loop,"列出当前授权可见数据",_catalog_metadata_specs()[0])
     from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,permitted=['list_data'],business_scope={
-        'decision':'allow','businesses':[],'datasets':[],'operations':['inspection'],
-        'parameter_limits':[],'allow_derived_datasets':False,'files':[]})
+    authorize_existing_request(loop,permitted=['list_data'],business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
+        'operations':['inspection'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]})
     rid,result=execute(loop,"list_data",{})
     assert result["datasets"]=={} and loop.context.workspace._publication_dataset_exists("orders")
     receipt=loop.context.analysis_state.tool_receipts[-1]
@@ -409,9 +422,15 @@ def test_catalog_metadata_replays_exact_scope_without_leaking_hidden_parent(engi
     loop,_=engine
     _list_catalog_fixture(loop)
     native_operation_request(loop,'只列出本轮获准derived_11的目录，不披露未选父源及其他对象。',['list_data'])
-    authorize_existing_request(loop,permitted=['list_data'],business_scope={
-        'decision':'allow','businesses':[],'datasets':['derived_11'],'operations':['inspection'],
-        'parameter_limits':[],'allow_derived_datasets':False,'files':[]})
+    authorize_existing_request(loop,permitted=['list_data'],business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['derived_11']],
+        'operations':['inspection'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]})
     rid,result=execute(loop,"list_data",{})
     external_source_write(loop,"unrelated_hidden",pd.DataFrame({"secret":[1]}))
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]

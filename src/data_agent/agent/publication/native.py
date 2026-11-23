@@ -115,7 +115,7 @@ def native_dependencies(context, receipt, result, binding, *, check_filter=True)
     state = context.analysis_state
     return (source_unit_binding(state, receipt, live=True),
             _input_binding(context, receipt),
-            _confirmed_curve_scale(context, receipt) if tool == 'curve_fitting' else None,
+            _confirmed_curve_scale(context, receipt, result) if tool == 'curve_fitting' else None,
             _confirmed_aggregate_inputs(context, receipt, result, binding) if tool == 'transform_data' else (),
             verified_filter_scope_producer(context, args['name'], receipt) if check_filter and tool == 'describe_dataset' else (False, None))
 
@@ -578,8 +578,16 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     for claim in facts:
         product=_minimal_business_product(claim,receipt,result)
         if product is not None: claim["target"]["business_product"]=product
+        if receipt['tool_name']=='compare_periods':
+            claim['target']['output_scope']={'granularity':'aggregate',
+                'fields':list(product.get('metrics',[]))+list(result['parameters']['dimensions']) if product else [],
+                'row_scope':{**{key:'~'.join(result[key]['range']) for key in ('period_a','period_b')},
+                    'filters':{'date_column':result['parameters']['date_col']}}}
         if receipt["tool_name"]=="curve_fitting":
-            if scale_binding:claim["target"]["curve_scale_binding"]=deepcopy(scale_binding)
+            if scale_binding:
+                claim["target"]["curve_scale_binding"]=deepcopy(scale_binding)
+                if scale_binding.get('declaration') and scale_binding.get('declaration_display_allowed'):
+                    claim['target']['source_scale_declaration'] = deepcopy(scale_binding['declaration'])
             path=claim["basis_refs"][0]["result_path"]
             if path==["sensitivity","max_absolute_difference"]:
                 claim["label"]="最大绝对口径敏感性差"
@@ -1143,32 +1151,44 @@ def _minimal_business_product(claim,receipt,result):
     return {"kind":kind,"metrics":metrics,"quantity":quantity,"parameters":parameters} if kind else {"kind":None}
 
 
-def _confirmed_curve_scale(context, receipt):
-    """A current original measurement choice owns the source scale."""
-    from data_agent.agent.confirmation.declared_measurements import receipt_declaration
+def _confirmed_curve_scale(context, receipt, result):
+    """Keep a real card choice distinct from a proposed source declaration."""
+    from data_agent.agent.confirmation.declared_measurements import receipt_declaration, confirmed_source_scale
     from data_agent.agent.request_requirements import resolve_confirmation
 
     args = receipt['method_parameters']
-    choices = []
+    choices, confirmed, has_card = [], [], False
     for mapping, candidate, records in _measurement_candidates(context, lambda mapping: (
             mapping.get('dataset') == args.get('name') and mapping.get('column') == args.get('y_col')
             and mapping.get('x_column', '') == args.get('x_col', ''))):
+        has_card = True
+        if mapping.get('x_column') and any(not mapping['x_start']<=point['x']<=mapping['x_end']
+                for point in result.get('points',())):
+            continue  # A narrower real mapping cannot confer a whole-series unit.
         try:
-            choice = resolve_confirmation(candidate, records=records)
-            if choice['response'] in {'fraction', 'percentage_points'}:
-                choices.append(choice)
+            choice=resolve_confirmation(candidate, records=records)
+            proof=confirmed_source_scale(context,receipt,mapping,choice)
+            choices.append(choice)
+            confirmed.append(proof)
         except (ValueError, KeyError, TypeError):
             continue
-    units = {choice['response'] for choice in choices}
+    scales = {choice['response'] for choice in choices}
     declaration = receipt_declaration(context, receipt)
-    if declaration and units - {declaration['response']}:
-        raise ContractError('unit_scope_conflict', '规范原问的源尺度声明与现有有效计量选择冲突。')
-    if len(units) != 1:
+    # A real raw/unconfirmed choice or a skipped/pending card never acquires
+    # a percentage presentation through a later declaration proposal.
+    if len(scales) > 1:
+        raise ContractError('unit_scope_conflict', '同一源列存在冲突的有效原卡选择。')
+    chosen = next(iter(scales), None)
+    if declaration and chosen in {'fraction', 'percentage_points'} and declaration['scale'] != chosen:
+        raise ContractError('unit_scope_conflict', '源尺度声明提议与现有有效计量选择冲突。')
+    unit = {'fraction': 'proportion', 'percentage_points': 'percent'}.get(chosen)
+    if not (has_card or declaration):
         return None
-    unit = 'proportion' if 'fraction' in units else 'percent'
     return {'unit': unit, 'receipt_id': receipt['id'], 'data_identities': deepcopy(receipt['data_identities']),
-            'mapping': {k: args.get(k, '') for k in ('name', 'x_col', 'y_col', 'series_columns')},
-            'confirmations': choices}
+        'mapping': {k: args.get(k, '') for k in ('name', 'x_col', 'y_col', 'series_columns')},
+        'confirmations': choices, 'confirmed_source_scales':confirmed, 'declaration': declaration,
+        'declaration_display_allowed': not has_card,
+        'origin': 'confirmation_response' if chosen else 'explicit_source_declaration' if declaration else None}
 
 
 def _measurement_candidates(context, matches):
@@ -1185,7 +1205,7 @@ def _measurement_candidates(context, matches):
     history = None
     for record in records.records.values():
         mapping = record.resolution_params.get('measurement_mapping', {})
-        if not mapping or not matches(mapping):
+        if not mapping or 'source_declaration' in mapping or not matches(mapping):
             continue
         try:
             if history is None:

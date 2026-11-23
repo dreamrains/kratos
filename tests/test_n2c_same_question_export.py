@@ -18,7 +18,8 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
     loop, cfg = engine
     seed(loop)
     model, result = run(loop, QUESTION, [
-        ('start_analysis', {'datasets': ['orders'], 'report_export_text': '并导出本次已保存报告'}),
+        ('start_analysis', {'datasets':['orders'],'obligations':[{'kind':'measurement',
+            'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]}),
         ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}),
         ('export_conversation', {'title': 'orders 原合计', 'format': 'markdown',
                                  'include_charts': False, 'reply_target': 'current_answer'}),
@@ -29,14 +30,10 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
     answer = read_answer(loop.session_id, reference)
     assert '180' in answer['body'], answer['body']
     # The export directive never becomes a measurement range limit.
-    bindings = [row.get('local_analysis_binding') or {}
-                for row in loop.context.analysis_state.answer_requirements]
-    measurements = [measure for binding in bindings
-                    for source in binding.values() for measure in source.get('measurements', [])]
-    assert measurements, bindings
-    assert all('并导出' not in str(measure.get('restriction', '')) for measure in measurements), measurements
-    assert any(measure.get('quantity') == 'sum' and measure.get('metrics') == ['amount']
-               and not measure.get('restriction') for measure in measurements), measurements
+    obligations=[origin['delivery'] for root in loop.context.analysis_state.answer_requirements
+        for origin in root.get('request_obligations',())]
+    assert any(delivery['scope']=={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'} for delivery in obligations)
+    assert all(not delivery['scope'].get('parameters') for delivery in obligations)
     assert model is not None and cfg is not None
 
 
@@ -51,7 +48,9 @@ def test_export_span_preserves_date_limit_and_downloads_the_saved_ten(engine, fm
     export = '并导出本次已保存报告'
     question = '报告orders的amount原合计，' + ('，'.join([limit, export] if position == 'before' else [export, limit])) + '。'
     actions = [
-        ('start_analysis', {'datasets': ['orders'], 'report_export_text': export}),
+        ('start_analysis', {'datasets':['orders'],'obligations':[{'kind':'measurement','scope':{
+            'datasets':['orders'],'metrics':['amount'],'quantity':'sum','parameters':{
+                'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'day'}}}}]}),
         ('transform_data', {'name': 'orders', 'operation': 'filter',
             'condition': "day >= '2026-09-01' and day <= '2026-09-01'", 'save_as': 'day_one'}),
         ('describe_dataset', {'name': 'day_one', 'record_count': False, 'sum_columns': ['amount']}),
@@ -153,10 +152,15 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     from tests.support.execution_authorization import authorize_existing_request
     from data_agent.tools.registry import registry
     domain=registry.get('describe_dataset').execution_domain
-    scope={'decision':'allow','businesses':[],'datasets':['orders'],'operations':[domain],
+    scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':[domain],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
+        'operations':[domain],
         'parameter_limits':[{'tool':'describe_dataset','parameter':'sum_columns','values':[['A合计和B']]}],
         'method_limits':[{'operation':domain,'methods':['describe_dataset']}],
-        'allow_derived_datasets':False,'files':[]}
+        'files':[],
+        'answer_refs':[],
+        'output_limits':[]}
     native_operation_request(loop,quote,['describe_dataset'])
     authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope)
     for column in frame.columns:

@@ -72,9 +72,15 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         main.actions=[('load_data',{'source':'upload:'+tickets[0]['upload_id'],'name':target})]
         if fault=='multiple':review.authorization_permissions='none'
         if fault=='wrong_alias':
-            review.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
-                'operations':['data_input'],'parameter_limits':[{'tool':'load_data','parameter':'name','values':['原始金额']}],
-                'allow_derived_datasets':True,'files':[{'path':'upload:'+tickets[0]['upload_id'],'sha256':'sha256:'+tickets[0]['sha256'].removeprefix('sha256:')}]}
+            review.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['data_input'],'fields':None,'row_scope':None,'allow_derived':True} for _source_name in []],
+        'operations':['data_input'],
+        'parameter_limits':[{'tool':'load_data','parameter':'name','values':['原始金额']}],
+        'files':[{'path':'upload:'+tickets[0]['upload_id'],'sha256':'sha256:'+tickets[0]['sha256'].removeprefix('sha256:')}],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
         review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':original}))
     loop=manager.get(sid)
@@ -541,10 +547,16 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
     frame = kernel_request_frame(loop, ['ask_user_question'], '分析 orders 的 amount 合计；请先让我确认来源，未确认前不要计算。')
     from data_agent.agent.execution_authorization import authorize_once
     from tests.support.execution_authorization import FixedAuthorizationClient
-    permission={'decision':'allow','businesses':[],'datasets':[],'operations':['confirmation'],
+    permission={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['confirmation'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
+        'operations':['confirmation'],
         'parameter_limits':[{'tool':'ask_user_question','parameter':key,'values':['']}
             for key in ('state_updates','measurement_mapping')],
-        'allow_derived_datasets':False,'files':[]}
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     author=FixedAuthorizationClient(permitted='all',business_scope=permission)
     loop.auxiliary_llm_client=author
     authorize_once(loop,proposed=[ToolCall('original_question','ask_user_question',

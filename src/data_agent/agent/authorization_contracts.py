@@ -4,7 +4,7 @@ def _create_authorization_contracts():
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError, digest, encode, fields, strict_loads
     from data_agent.agent.execution_control import ToolExecutionBudget as BudgetDefinition
-    SCOPED_SCHEMA = 'request_execution_authorization.v4'
+    SCOPED_SCHEMA = 'request_execution_authorization.v5'
     CHANNEL = 'submit_authorization'
     MAX_RESPONSE_BYTES = 64000
     INSTRUCTION_PREFIX = (
@@ -43,13 +43,19 @@ def _create_authorization_contracts():
         instructions = (INSTRUCTION_PREFIX + '按完整原问给 business_scope：允许的历史业务、来源、业务操作类别、明确字段/窗口/方法/行数限制和文件范围。'
                         'businesses 从 prior_business 选择本次原问允许继续或变更的原业务ID；当前新请求由宿主绑定，不需列入。历史同源不代表同一业务，消歧选择不能扩大该范围。'
                         'proposed_actions 仅说明当前提议，不是封闭动作清单；不预测后继参数、顺序或产物ID。'
-                        '只授权原问明确的业务范围；未知/拒绝不授任何操作。字段、窗口、方法和副作用限制必须完整写入 parameter_limits。'
+                        '只授权原问明确的业务范围；未知/拒绝不授任何操作。sources逐来源写operations、fields、row_scope及allow_derived。'
+                        'source_ref选择本次source_identities或current_uploads中的准确来源名，身份由宿主绑定原票据、版本与SHA。'
+                        'fields和row_scope必须显式填写；null仅表示原问明确未限制，未知限制不得填null放权。'
+                        '字段/业务窗口放sources，不复制到parameter_limits；后者只放真实工具附加参数限制（例如preview_data的n）。'
+                        '尚未读入文件不要求预知schema；只授权明确允许的读入/有界发现，出现真实字段后核范围。'
+                        'answer_refs只选准确已核AA；output_limits按source_ref、fields、row_scope和granularities限制披露。'
+                        'granularities的aggregate、records、metadata分别表示聚合、明细、元信息；没有该来源输出限制表示未额外限制披露。'
                         '范围内合法分轮和技术修正可继续；description 不含模型/推断，inference 不证明因果前提，python 不授任意文件或网络。'
-                        'datasets 只选当前有权来源；新子对象仅在 allow_derived_datasets 且真实已核父源和回执成立时可用。')
+                        'sources只选当前有权来源；新子对象须全部真实父源分别allow_derived且范围包含、原回执可核。')
         if _budget_policy(request) is not None:
             instructions += BUDGET_INSTRUCTIONS
         if request.get('proposed_rewrite'):
-            instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
+            instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时将其放入business_scope.answer_refs。'
         if request.get('rewrite_confirmation'):
             instructions += ' rewrite_confirmation 是本轮原卡的已核用户选择；只核所选原答及本轮表达范围，不再消歧。'
         if request.get('rewrite_material_requested'):
@@ -68,10 +74,10 @@ def _create_authorization_contracts():
         if request.get('history_selection'):
             instructions += ' 历史动作要绑定所指对象时，从 prior_business 核本次原问确指的 history_business_id。'
             if request.get('rewrite_authorization'):
-                instructions += ('改写须从 prior_business 或 prior_requests 选择原问所指的准确 history_answer_id。'
+                instructions += ('改写须从 prior_business 或 prior_requests 选择原问所指的准确answer_refs。'
                                  '仅选择能独立确定的对象，单一候选也不能默认授予改写。依据不足留空。')
             else:
-                instructions += '改写须同时给准确 history_answer_id。仅选择能独立确定的对象，依据不足留空。'
+                instructions += '改写须同时给准确answer_refs。仅选择能独立确定的对象，依据不足留空。'
         if request.get('history_candidates_incomplete'):
             instructions += ' 字面匹配的业务依据超限或不全，不能凭剩余历史确定该指代；需依赖该指代的许可保持未确定。'
         if request.get('cross_round_proposals'):
@@ -127,17 +133,43 @@ def _create_authorization_contracts():
     def tool_definition(request):
         from data_agent.tools.registry import EXECUTION_DOMAINS
         names = sorted(row['name'] for row in request['tool_catalog'].values())
-        sources = sorted(request['source_identities'])
-        selection = {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'enum': sources}} if sources else {'type':'array','maxItems':0}
+        source_ref = {'type':'string','minLength':1,
+            'description':'准确source_identities名称、current_uploads.dataset，或同一许可files中的准确path。'}
+        operations = {'type':'array','uniqueItems':True,'items':{'enum':sorted(set(EXECUTION_DOMAINS.values()))}}
+        columns = {'type':['array','null'],'minItems':0,'uniqueItems':True,
+                   'items':{'type':'string','minLength':1}}
+        from data_agent.agent.delivery_contracts import business_scope_schema
+        row_parameters = business_scope_schema()['properties']['parameters']['properties']
+        row_scope = {'type':['object','null'],'additionalProperties':False,'minProperties':1,
+                     'properties':{key:deepcopy(row_parameters[key]) for key in
+                         ('start_date','end_date','period_a','period_b','filters')}}
+        # Existing date/filter proofs bind an exact physical date column.
+        row_scope['properties']['filters'] = {'type':'object','additionalProperties':False,
+            'required':['date_column'],'properties':{'date_column':{'type':'string','minLength':1}}}
+        source = {'type':'object','additionalProperties':False,
+            'required':['source_ref','operations','fields','row_scope','allow_derived'],
+            'properties':{'source_ref':source_ref,'operations':deepcopy(operations),
+                'fields':columns,'row_scope':row_scope,'allow_derived':{'type':'boolean'}}}
+        answers = sorted(_offered_answer_refs(request))
+        answer = {'type':'object','additionalProperties':False,'required':['answer_ref','product_refs'],
+            'properties':{'answer_ref':{'enum':answers} if answers else {'not':{}},
+                'product_refs':{'type':['array','null'],'minItems':1,'uniqueItems':True,
+                    'items':{'type':'string','minLength':1}}}}
+        output = {'type':'object','additionalProperties':False,
+            'required':['source_ref','fields','row_scope','granularities'],
+            'properties':{'source_ref':source_ref,'fields':deepcopy(columns),
+                'row_scope':deepcopy(row_scope),'granularities':{'type':'array','uniqueItems':True,
+                    'items':{'enum':['aggregate','records','metadata']}}}}
         businesses = sorted({row['business_id'] for row in request.get('prior_business', ())})
         scope = {'type':'object','additionalProperties':False,
-            'required':['decision','businesses','datasets','operations','parameter_limits','allow_derived_datasets','files'],
+            'required':['decision','businesses','sources','operations','method_limits','parameter_limits','answer_refs','output_limits','files'],
             'properties':{
                 'decision':{'enum':['allow','deny','unknown']},
                 'businesses':{'type':'array','uniqueItems':True,'items':{'enum':businesses}} if businesses else {'type':'array','maxItems':0},
-                'datasets':selection,
-                'operations':{'type':'array','uniqueItems':True,'items':{'enum':sorted(set(EXECUTION_DOMAINS.values()))}},
-                'allow_derived_datasets':{'type':'boolean'},
+                'sources':{'type':'array','uniqueItems':True,'items':source},
+                'operations':operations,
+                'answer_refs':{'type':'array','uniqueItems':True,'items':answer},
+                'output_limits':{'type':'array','uniqueItems':True,'items':output},
                 'method_limits':{'type':'array','items':{'type':'object','additionalProperties':False,
                     'required':['operation','methods'],'properties':{
                         'operation':{'enum':sorted(set(EXECUTION_DOMAINS.values()))},
@@ -156,8 +188,6 @@ def _create_authorization_contracts():
         if request.get('history_selection'):
             rows=request['prior_business']
             if rows:tool['parameters']['properties']['history_business_id']={'enum':sorted({r['business_id'] for r in rows})}
-            answers=sorted(_offered_answer_refs(request))
-            if answers:tool['parameters']['properties']['history_answer_id']={'enum':answers}
         return tool
 
     def _parse_decisions(request, original):
@@ -184,6 +214,11 @@ def _create_authorization_contracts():
     def _business_scope(request, catalog, decisions):
         scope=deepcopy(decisions['business_scope'])
         from data_agent.tools.registry import registry
+        offered_sources=set(request['source_identities']) | {
+            row['dataset'] for row in request.get('current_uploads',{}).get('uploads',[])} | {
+            row['path'] for row in scope['files']}
+        if any(row['source_ref'] not in offered_sources for row in scope['sources']):
+            raise ContractError('execution_authorization_scope','来源引用没有本次准确目录、票据或有界文件身份。')
         domains=set()
         for limit in scope.get('method_limits',[]):
             if limit['operation'] in domains or any(registry.get(name).execution_domain!=limit['operation'] for name in limit['methods']):
@@ -193,9 +228,21 @@ def _create_authorization_contracts():
             tool=registry.get(limit['tool'])
             if tool is None or limit['parameter'] not in tool.argument_schema().get('properties',{}):
                 raise ContractError('execution_authorization_constraint','范围约束没有对应的真实工具参数。')
+            if limit['parameter'] in {'name','data','datasets','inputs','column','columns','metric','metrics',
+                    'x_col','y_col','date_col','start_date','end_date','period_a','period_b','filters'}:
+                raise ContractError('execution_authorization_constraint','来源、字段与业务行范围须由sources统一表达。')
             if 'minimum' in limit and 'maximum' in limit and limit['minimum']>limit['maximum']:
                 raise ContractError('execution_authorization_constraint','范围参数下限超过上限。')
-        if scope['decision']!='allow' and (scope['businesses'] or scope['datasets'] or scope['operations'] or scope['files'] or scope['allow_derived_datasets']):
+        for collection, key in (('sources','source_ref'),('answer_refs','answer_ref'),('output_limits','source_ref')):
+            refs=[row[key] for row in scope[collection]]
+            if len(refs)!=len(set(refs)):
+                raise ContractError('execution_authorization_scope','同一对象的范围必须唯一，不能以多条许可拼接扩大。')
+        if any(not set(row['operations']).issubset(scope['operations']) for row in scope['sources']):
+            raise ContractError('execution_authorization_scope','逐来源操作必须属于本次总操作范围。')
+        if any(row['source_ref'] not in {s['source_ref'] for s in scope['sources']} for row in scope['output_limits']):
+            raise ContractError('execution_authorization_scope','披露限制必须绑定本次来源范围。')
+        if scope['decision']!='allow' and any(scope[key] for key in
+                ('businesses','sources','operations','method_limits','parameter_limits','answer_refs','output_limits','files')):
             raise ContractError('execution_authorization_scope','拒绝或未知不得夹带执行许可。')
         return scope
 
@@ -265,7 +312,6 @@ def _create_authorization_contracts():
                 'history_candidates_incomplete': bool(request.get('history_candidates_incomplete')),
                 'historical_bindings': original.get('historical_bindings', {}),
                 'history_business_id': decisions.get('history_business_id'),
-                'history_answer_id': decisions.get('history_answer_id'),
                 'offered_history_answers': _offered_answer_refs(request)}
         return checked
 

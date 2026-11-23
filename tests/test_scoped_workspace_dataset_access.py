@@ -304,9 +304,15 @@ def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
     from data_agent.llm.client import ToolCall
     with use_agent_context(loop.context):
         kernel_request_frame(loop,['preview_data'],'仅读取 bound 的一行预览。')
-        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted="all",business_scope={
-            'decision':'allow','businesses':[],'datasets':['bound'],'operations':['inspection'],'parameter_limits':[],
-            'allow_derived_datasets':False,'files':[]})
+        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted="all",business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['bound']],
+        'operations':['inspection'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]})
         authorize_once(loop,proposed=[ToolCall('preview','preview_data',{'name':'bound','n':1})])
         require_tool_permission(loop,'preview_data',{'name':'bound','n':1})
         profile = loop._build_system_prompt()
@@ -338,8 +344,15 @@ def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundar
         for name in ['left','right']:
             _record_trust_workflow(session_id='s1',state=loop.context.analysis_state,dataset=name,
                 df=store.get(name),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-        permission={'decision':'allow','businesses':[],'datasets':['left','right'],'operations':['transformation','inspection'],
-            'parameter_limits':[],'allow_derived_datasets':True,'files':[]}
+        permission={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['transformation','inspection'],'fields':None,'row_scope':None,'allow_derived':True} for _source_name in ['left','right']],
+        'operations':['transformation','inspection'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
         author=FixedAuthorizationClient(permitted='all',business_scope=permission)
         loop.auxiliary_llm_client=author
         merge={'name':'left','other_name':'right','operation':'merge','merge_on':'key','save_as':'joined'}

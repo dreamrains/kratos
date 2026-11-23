@@ -574,11 +574,15 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
                 selected={row['business_id'] for row in request.get('prior_business',())
                     if previous_alias in row.get('effective_source_identities',row.get('source_identities',{}))} if not initial else set()
                 if not initial:assert len(selected)==1
-                self.authorization_scope={'decision':'allow','businesses':sorted(selected),
-                    'datasets':[n for n in dict.fromkeys([previous_alias,alias]) if not initial and n in request['source_identities']],
-                    'operations':domains,'parameter_limits':[],'allow_derived_datasets':True,
-                    'files':[{'path':'upload:'+ticket.upload_id,'sha256':'sha256:'+ticket.sha256.removeprefix('sha256:')}],
-                    'method_limits':[{'operation':domain,'methods':[name for name in permitted if EXECUTION_DOMAINS.get(name)==domain]} for domain in domains]}
+                self.authorization_scope={'decision':'allow',
+        'businesses':sorted(selected),
+        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in [n for n in dict.fromkeys([previous_alias,alias]) if not initial and n in request['source_identities']]],
+        'operations':domains,
+        'parameter_limits':[],
+        'files':[{'path':'upload:'+ticket.upload_id,'sha256':'sha256:'+ticket.sha256.removeprefix('sha256:')}],
+        'method_limits':[{'operation':domain,'methods':[name for name in permitted if EXECUTION_DOMAINS.get(name)==domain]} for domain in domains],
+        'answer_refs':[],
+        'output_limits':[]}
             if '</accepted_answer_contract>\n' in system and self.actions and not self.authorization_requests:
                 offered = {(tool.get('function', tool))['name'] for tool in tools}
                 missing={name for name,_ in self.actions}-offered
@@ -1211,10 +1215,16 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
         expected_root_kind='result', terminal_content=[],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
-    model.authorization_scope={'decision':'allow','businesses':[],'datasets':['independent'],
-        'operations':['business_change','inspection'],'parameter_limits':[],'allow_derived_datasets':False,'files':[],
+    model.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['business_change','inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['independent']],
+        'operations':['business_change','inspection'],
+        'parameter_limits':[],
+        'files':[],
         'method_limits':[{'operation':'business_change','methods':['start_analysis']},
-            {'operation':'inspection','methods':['describe_dataset']}]}
+            {'operation':'inspection','methods':['describe_dataset']}],
+        'answer_refs':[],
+        'output_limits':[]}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='新建独立业务，只报告 independent 的 amount 合计。')
     assert not loop.run_turn_structured('新建独立业务，只报告 independent 的 amount 合计。').execution_notice

@@ -230,9 +230,15 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
     with use_agent_context(loop.context):
         native_operation_request(loop,'Use only the selected parent objects; retain hidden objects without exposing them.',[])
         authorize_existing_request(loop,permitted='all',proposed=[ToolCall('actual_transform','transform_data',args)],
-            business_scope={'decision':'allow','businesses':[],'datasets':names,
-                'operations':sorted(set(EXECUTION_DOMAINS.values())),'parameter_limits':[],
-                'allow_derived_datasets':True,'files':[]})
+            business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':sorted(set(EXECUTION_DOMAINS.values())),'fields':None,'row_scope':None,'allow_derived':True} for _source_name in names],
+        'operations':sorted(set(EXECUTION_DOMAINS.values())),
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]})
         from data_agent.agent.execution_authorization import require_tool_permission
         require_tool_permission(loop,'transform_data',args)
     with use_agent_context(loop.context) as ctx:

@@ -1,15 +1,13 @@
 """Deterministic answer-quality measurement primitives (no LLM).
 
-Measurement-only. Extends the existing analysis-quality rubric with
-answer-text claim extraction and agent-verification folding.
+Measurement-only. Reads exact AcceptedAnswer members and independent
+scenario expectations; agent verification remains a separate observation.
 """
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-from data_agent.agent.analysis_quality_rubric import score_analysis_quality
 
 SOFT_DIMENSIONS: dict[str, dict[str, str]] = {
     "rigor": {
@@ -59,100 +57,107 @@ SCENARIO_EXTRA_DIMENSIONS: dict[str, dict[str, str]] = {
     }
 }
 
-_SENTENCE_SPLIT = re.compile(r"[^。！？\n]+[。！？]?")
-# Terms that, when present, make a sentence a "material" claim.
-_MATERIAL_HINTS = re.compile(r"\d|上升|下降|增长|降低|比|高于|低于|导致|因为|由于|主要|贡献|建议|应该|值得|推荐")
+def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), criteria=()) -> dict[str, Any]:
+    """Diagnose an exact saved answer and independently supplied expectations.
 
-
-def extract_material_claims(answer_text: str) -> list[dict[str, Any]]:
-    claims: list[dict[str, Any]] = []
-    for index, raw in enumerate(_SENTENCE_SPLIT.findall(answer_text or "")):
-        text = raw.strip()
-        if not text:
-            continue
-        material = bool(_MATERIAL_HINTS.search(text))
-        claims.append({"claim_key": f"claim_{index + 1}", "text": text, "material": material})
-    return claims
-
-
-def _char_bigrams(text: str) -> set[str]:
-    chars = re.sub(r"[\s0-9，。、！？：；,.!?;:\"'()\[\]]", "", text or "")
-    if len(chars) < 2:
-        return {chars} if chars else set()
-    return {chars[i : i + 2] for i in range(len(chars) - 1)}
-
-
-def is_supported_by_evidence(claim_text: str, evidence_records: list[dict[str, Any]]) -> bool:
-    # Character-bigram overlap is robust for Chinese without word segmentation
-    # (handles particle differences like 提升 vs 提升了).
-    claim_ng = _char_bigrams(claim_text)
-    if not claim_ng:
-        return False
-    for record in evidence_records or []:
-        hay = " ".join(
-            str(record.get(field, ""))
-            for field in ("claim", "result_summary", "metrics", "method")
-        )
-        hay_ng = _char_bigrams(hay)
-        if hay_ng and len(claim_ng & hay_ng) / len(claim_ng) >= 0.4:
-            return True
-    return False
-
-
-def _relationship_uses_from_state(state) -> list[dict[str, Any]]:
-    uses: list[dict[str, Any]] = []
-    for index, rel in enumerate(getattr(state, "file_relationships", []) or []):
-        uses.append(
-            {
-                "relationship_id": str(rel.get("relationship_id") or f"relationship_{index + 1}"),
-                "used_for_claim": bool(rel.get("used_for_claim")),
-                "validation_status": str(rel.get("validation_status") or rel.get("status") or "unknown"),
-                "time_scope_compatible": rel.get("time_scope_compatible"),
-            }
-        )
-    return uses
-
-
-def evaluate_fatal(answer_text: str, state) -> dict[str, Any]:
-    evidence_records = getattr(state, "evidence_records", []) or []
-    if evidence_records:
-        claims_in = [
-            {
-                "claim_key": c["claim_key"],
-                "material": c["material"],
-                "supported": is_supported_by_evidence(c["text"], evidence_records)
-                if c["material"]
-                else True,
-            }
-            for c in extract_material_claims(answer_text)
-        ]
+    No sentence/keyword extraction, textual entailment score, publication gate,
+    or model call. An integrity check is explicitly narrower than a numerical,
+    method or complete-request oracle.
+    """
+    from copy import deepcopy
+    from types import SimpleNamespace
+    import math
+    from data_agent.agent.publication.contracts import digest, encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import _baseline_product_views
+    from data_agent.agent.context import AgentContext, use_agent_context
+    checked, failed, not_evaluated = [], [], []
+    def observation(bucket, check, reason, **basis):
+        bucket.append({'check':check,'reason':reason,**basis})
+    for index,report in enumerate(getattr(state,'verification_reports',[]) or []):
+        status=report.get('overall_status')
+        bucket=failed if status=='fail' else checked if status=='pass' else not_evaluated
+        observation(bucket,'agent_verification',str(status or 'unknown'),report_index=index)
+    candidates=[ref for ref in getattr(state,'accepted_answers',[]) or []
+                if ref.get('content_sha256')==digest(answer_text)]
+    if answer_ref is not None:
+        candidates=[ref for ref in candidates if ref==answer_ref]
+    answer=None; products={kind:{} for kind in ('claim','artifact','effect')}
+    if len(candidates)!=1:
+        observation(not_evaluated,'accepted_answer','missing_or_ambiguous_exact_answer')
     else:
-        # No EvidenceRecords (e.g. diagnostic / rejection scenarios): the
-        # unsupported-material-claim gate has nothing to check support against,
-        # so skip it. The soft 'rigor' dimension still judges unsupported
-        # assertions, and agent-verification still blocks on real failures.
-        claims_in = []
-    result = score_analysis_quality(
-        claims=claims_in,
-        relationship_uses=_relationship_uses_from_state(state),
-    )
-    blockers = list(result.get("blockers") or [])
-    reports = getattr(state, "verification_reports", []) or []
-    if reports and reports[-1].get("overall_status") == "fail":
-        blockers.append("agent_verification_failed")
-    unique = list(dict.fromkeys(blockers))
-    ready = not unique
-    result["blockers"] = unique
-    result["claim_delivery_ready"] = ready
-    result["global_publish_gate"] = ready
-    return result
+        reference=candidates[0]
+        try:
+            answer=read_answer(state.session_id,reference)
+            if answer['body']!=answer_text:raise ValueError('answer body differs')
+            context=AgentContext(session_id=state.session_id,project_name=state.project_name,
+                analysis_state=deepcopy(state))
+            loop=SimpleNamespace(session_id=state.session_id,context=context)
+            with use_agent_context(context):
+                for name in answer['source_snapshot']['data_identities']:
+                    context.workspace._restore_persisted_snapshot(name)
+                context.workspace._restore_persisted_namespace_metadata()
+                products=_baseline_product_views(loop,reference,answer=answer)
+            observation(checked,'accepted_answer','exact_bytes_and_current_formal_members',answer_ref=deepcopy(reference))
+            for kind,members in products.items():
+                for ref,member in members.items():
+                    observation(checked,'formal_product','receipt_source_method_and_member_binding',
+                        kind=kind,product_ref=ref,product_sha256=digest(encode(member)),
+                        receipt_refs=deepcopy(member.get('basis_refs',[])))
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            # A registered witness that fails its actual reader is a failure;
+            # an absent witness above is not an implicitly passing empty set.
+            observation(failed,'accepted_answer',getattr(exc,'code','invalid_original'),answer_ref=deepcopy(reference))
+            answer=None
+    for index,oracle in enumerate(oracles):
+        identifier=str(oracle.get('id',index)) if isinstance(oracle,dict) else str(index)
+        if (not isinstance(oracle,dict) or set(oracle)-{'id','kind','product_ref','target','path','expected','absolute_tolerance'}
+                or 'expected' not in oracle or not isinstance(oracle.get('path'),list)
+                or not all(type(key) in {str,int} for key in oracle['path'])
+                or oracle.get('kind','claim') not in products
+                or type(oracle.get('absolute_tolerance',0)) not in {int,float}
+                or not math.isfinite(oracle.get('absolute_tolerance',0)) or oracle.get('absolute_tolerance',0)<0):
+            observation(not_evaluated,'independent_oracle','invalid_independent_criterion',oracle_id=identifier)
+            continue
+        if answer is None:
+            observation(not_evaluated,'independent_oracle','accepted_original_unavailable',oracle_id=identifier)
+            continue
+        rows=products[oracle.get('kind','claim')]
+        target=oracle.get('target')
+        matches=[(ref,row) for ref,row in rows.items()
+            if (oracle.get('product_ref') is None or ref==oracle['product_ref'])
+            and (target is None or isinstance(target,dict) and all(row.get('target',{}).get(key)==value for key,value in target.items()))]
+        if len(matches)!=1:
+            observation(failed,'independent_oracle','required_member_missing_or_ambiguous',oracle_id=identifier)
+            continue
+        ref,value=matches[0]
+        try:
+            for key in oracle['path']:value=value[key]
+            expected=oracle['expected']; tolerance=oracle.get('absolute_tolerance',0)
+            equal=(math.isfinite(value) and math.isfinite(expected) and abs(value-expected)<=tolerance
+                   if type(value) in {int,float} and type(expected) in {int,float} else encode(value)==encode(expected))
+        except (KeyError,IndexError,TypeError,ValueError,OverflowError):
+            observation(failed,'independent_oracle','required_field_missing',oracle_id=identifier,product_ref=ref)
+            continue
+        observation(checked if equal else failed,'independent_oracle','matched' if equal else 'value_or_method_mismatch',
+            oracle_id=identifier,product_ref=ref,path=deepcopy(oracle['path']),expected=deepcopy(expected),actual=deepcopy(value))
+    for criterion in criteria:
+        observation(not_evaluated,'independent_criterion','no_independent_verdict',criterion_id=str(criterion))
+    if not oracles:
+        observation(not_evaluated,'independent_oracles','no_independent_numeric_method_or_coverage_criterion')
+    # Saved publication outcomes remain observations, never a replacement for
+    # the scenario's independent whole-question coverage judgement.
+    outcomes=deepcopy(answer.get('requirement_outcomes',[])) if answer is not None else []
+    return {'status':'failed' if failed else 'not_evaluated' if not_evaluated else 'checked',
+        'checked':checked,'failed':failed,'not_evaluated':not_evaluated,
+        'publication_outcomes':outcomes}
 
 
-def build_judge_context(state, question: str) -> dict[str, Any]:
-    bundles = getattr(state, "data_understanding_bundles", []) or []
+def build_judge_context(state, question: str, *, evidence=None) -> dict[str, Any]:
+    bundles=getattr(state,'data_understanding_bundles',[]) or []
     from data_agent.agent.data_understanding import build_user_data_brief
-
-    # bundles[-1] is the latest understanding bundle; mirrors the runtime's
-    # latest-bundle convention (loop.py:796 iterates bundles in reverse).
-    brief = build_user_data_brief(bundles[-1]) if bundles else {"datasets": [], "relationships": []}
-    return {"question": question, "data_brief": brief}
+    brief=build_user_data_brief(bundles[-1]) if bundles else {'datasets':[],'relationships':[]}
+    # Carry only the exact measurement's identities and observed diagnostics.
+    # The soft judge cannot turn an unavailable original into factual support.
+    return {'question':question,'data_brief':{**brief,'evidence_diagnostics':evidence or {
+        'status':'not_evaluated','reason':'measurement_not_supplied'}}}

@@ -81,12 +81,12 @@ def run_scenarios(
 
     generated_at = datetime.now(timezone.utc)
     result = {
-        "schema_version": "multifile_quality_results.v1",
+        "schema_version": "multifile_quality_results.v2",
         "generated_at": generated_at.isoformat(),
         "manifest": str(manifest_path.resolve()),
         "data_dir": str(data_dir.resolve()),
         "forbidden_modes": list(manifest["forbidden_modes"]),
-        "global_publish_gate": None,
+        "evidence_status": "not_evaluated",
         "notes": [
             "This runner verifies scenario readiness; it does not score or publish analysis claims.",
             "Relationship diagnostics never authorize an executed join.",

@@ -12,8 +12,15 @@ from tests.support.publication_runtime import AppClient, declare_review_original
 
 
 def scope(*, datasets=('orders',), operations=('inspection','description'), limits=()):
-    return {'decision':'allow','businesses':[],'datasets':list(datasets),'operations':list(operations),
-            'parameter_limits':list(limits),'allow_derived_datasets':False,'files':[]}
+    return {'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':list(operations),'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(datasets)],
+        'operations':list(operations),
+        'parameter_limits':list(limits),
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
 
 
 def authorize(loop, business_scope):
@@ -581,11 +588,16 @@ def test_load_is_basic_and_actual_interpretation_owns_rich_metadata(engine, tmp_
     from data_agent.tools.registry import EXECUTION_DOMAINS
     methods=('load_data','interpret_dataset')
     domains=sorted({EXECUTION_DOMAINS[name] for name in methods})
-    allowed={'decision':'allow','businesses':[],'datasets':[],'operations':domains,
-        'parameter_limits':[],'allow_derived_datasets':True,
+    allowed={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in []],
+        'operations':domains,
+        'parameter_limits':[],
         'method_limits':[{'operation':domain,'methods':[name for name in methods if EXECUTION_DOMAINS[name]==domain]}
             for domain in domains],
-        'files':[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]}
+        'files':[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}],
+        'answer_refs':[],
+        'output_limits':[]}
     authorize_existing_request(loop, permitted=('load_data','interpret_dataset'),
         business_scope=allowed,
         proposed=[ToolCall('first_input','load_data',{'source':str(source),'name':'selected'})])

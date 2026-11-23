@@ -126,7 +126,7 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
     if case == "tool_call":
         authorization, = [r for purpose, r in calls if purpose == 'execution_authorization']
         request = json.loads(authorization['messages'][-1]['content'])
-        assert request['schema'] == 'request_execution_authorization.v4'
+        assert request['schema'] == 'request_execution_authorization.v5'
         proposal, = request['proposed_actions'].values()
         assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
         assert 'event: error' in stream and not loop.context.analysis_state.accepted_answers

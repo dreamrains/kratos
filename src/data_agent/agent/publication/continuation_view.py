@@ -12,97 +12,56 @@ from .contracts import (ContractError, continuation_requirement_identity, digest
 from .deliveries import chart_publication_gap
 
 
-def validate_prior_measurement(root, sources, proposal):
-    """Verify the exact operand of a readback on the selected business."""
-    from data_agent.agent.request_requirements import _affirmative_clause_span, _literal_measurement,literal_measurement_anchor
-    from data_agent.agent.request_context import _without_upload_footer
+def qualify_prior_readback(loop, frame, root, owner, arguments):
+    """Qualify an exact AcceptedAnswer and its actual published members."""
+    proposal = arguments.get('readback')
+    if proposal is None: return
+    frame.validate_admission(loop)
+    if root.get('source_message_ref')!=frame.request_id:
+        raise ContractError('prior_readback_origin','读回不属于本次规范请求。',recoverability='correct_proposal')
+    from data_agent.agent.request_context import resolve_request_source
+    from data_agent.agent.execution_authorization import require_resolved_reference
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.renderer import accepted_render_rows
+    from data_agent.agent.publication.answer_source import _baseline_product_views
+    fields(proposal, {'answer_ref','product_refs'}, {'source_ref'})
+    resolve_request_source(loop, proposal.get('source_ref'))
+    refs = proposal['product_refs']
+    if (not isinstance(refs,list) or not 1 <= len(refs) <= 256
+            or any(not isinstance(ref,str) or not ref for ref in refs) or len(set(refs))!=len(refs)):
+        raise ContractError('prior_readback_scope', '读回须指明准确正式成员。', recoverability='correct_proposal')
+    offered = [ref for ref in loop.context.analysis_state.accepted_answers
+        if ref.get('answer_id') == proposal['answer_ref']]
+    if len(offered)!=1:
+        raise ContractError('prior_readback_origin', '原答没有唯一登记身份。', recoverability='correct_proposal')
+    reference = offered[0]
+    require_resolved_reference(loop, reference, arguments=proposal)
+    answer = read_answer(loop.session_id, reference)
+    owners = answer['source_snapshot']['requirements']
+    if not any(req['id']==owner['id'] or req.get('business_context',{}).get('owner_id')==owner['id'] for req in owners):
+        raise ContractError('prior_readback_origin', '所选原答不属于所选准确业务。', recoverability='correct_proposal')
+    visible = {trace['ref'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True)}
+    if not set(refs) <= visible:
+        raise ContractError('prior_readback_unpublished', '未正式发表的成员不能读回为事实。', recoverability='correct_proposal')
+    kinds = {trace['ref']:trace['kind'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True)}
+    current = _baseline_product_views(loop, reference, answer=answer, members={(kinds[ref],ref) for ref in refs})
+    members = {ref for products in current.values() for ref in products}
+    if not set(refs) <= members:
+        raise ContractError('prior_readback_current', '所选原答成员已失效或缺少可核原件。', recoverability='correct_proposal')
 
-    fields(proposal, {'quantity'}, {'dataset','source_text','metric'})
-    dataset=proposal.get('dataset')
-    if dataset is None and len(sources)==1:dataset=next(iter(sources))
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    metrics = [proposal['metric']] if proposal.get('metric') is not None else []
-    quote=(proposal['source_text'] if 'source_text' in proposal else
-           literal_measurement_anchor(original,proposal['quantity'],metrics))
-    measure = _literal_measurement(quote) if isinstance(quote, str) and quote else None
-    if (dataset not in sources or not measure or not _affirmative_clause_span(original, quote)
-            or measure['quantity'] != proposal['quantity'] or measure['metrics'] != metrics
-            or ('restriction' in measure and 'day' not in measure)):
-        raise ContractError('prior_measurement_origin', '读回须绑定所选原业务、当前原文中的精确统计量与已核范围。',
-                            path=['readback'], fault_scope='call', recoverability='correct_proposal')
-    return {**measure, 'dataset': dataset}
 
-
-def qualify_prior_readback(root, owner, arguments):
-    if (proposal := arguments.get('readback')) is None:
-        return
-    from data_agent.agent.request_requirements import independent_continuation
-
-    if arguments.get('obligations') is not None or independent_continuation(root, owner):
-        raise ContractError('prior_measurement_scope', '单项读回与待办计算须分别声明。',
-                            fault_scope='call', recoverability='correct_proposal')
-    validate_prior_measurement(root, owner['source_data_identities'], proposal)
-
-
-def prior_measurement_operand(root):
-    """Read only the proposal committed by the current continuation transaction."""
+def selected_prior_readback(root):
+    """Read the typed selection committed by this exact request transaction."""
     selection = root.get('business_request', {}) if root else {}
     proposal = selection.get('arguments', {}).get('readback')
-    if (proposal is not None and selection.get('action') == 'continue_analysis'
-            and selection.get('source_message_ref') == root['source_message_ref']
-            and selection.get('owner_id') == root.get('business_requirement_id')):
-        return validate_prior_measurement(root, root.get('source_data_identities', {}), proposal)
+    if (proposal is not None and selection.get('action')=='continue_analysis'
+            and selection.get('source_message_ref')==root['source_message_ref']
+            and selection.get('owner_id')==root.get('business_requirement_id')):
+        return deepcopy(proposal)
     return None
 
 
-_CUMULATIVE_READBACK = re.compile(r'全部|累计|都|两轮|三轮|各自|分别|一并|连同|一起列出|一起给')
-# An explicit old-measurement demand: a reported statistic plus a reference to
-# an already delivered result.  A plain "好的，继续。" is not such a demand.
-_OLD_MEASUREMENT_REFERENCE = re.compile(r'之前|已经|已交付|已发布|重述|再给|原来|刚才|上一轮|前两轮|前几轮')
-_MEASUREMENT_TERM = re.compile(r'合计|总额|总数|求和|均值|平均值|记录数|行数|差值|差额')
-
-
-def bare_continuation_without_readback(root):
-    """A continuation that names neither new work nor a precise prior read."""
-    selection = root.get('business_request', {}) if root else {}
-    if (selection.get('action') != 'continue_analysis'
-            or selection.get('source_message_ref') != root['source_message_ref']):
-        return False
-    arguments = selection.get('arguments') or {}
-    return arguments.get('readback') is None and arguments.get('obligations') is None
-
-
-def prior_measurement_demand(root):
-    """The current request asks to read back a previously delivered statistic."""
-    from data_agent.agent.request_context import _without_upload_footer
-
-    original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
-    return bool(original and _OLD_MEASUREMENT_REFERENCE.search(original) and _MEASUREMENT_TERM.search(original))
-
-
-def explicit_cumulative_readback(root):
-    """Only an explicit all/cumulative request may take several old members."""
-    from data_agent.agent.request_context import _without_upload_footer
-
-    original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
-    return bool(original and _CUMULATIVE_READBACK.search(original))
-
-
-def matches_prior_measurement(claim, measure):
-    target = claim.get('target', {})
-    if measure.get('dataset', target.get('dataset')) != target.get('dataset'):
-        return False
-    if 'restriction' in measure:
-        day = measure.get('day')
-        parameters = target.get('business_product', {}).get('parameters', {})
-        if not day or parameters.get('start_date') != day or parameters.get('end_date') != day:
-            return False
-    return (claim.get('value') is not None and not target.get('completion_gap')
-            and target.get('statistic') == measure['quantity']
-            and ([target['metric']] if target.get('metric') else []) == measure['metrics'])
-
-
-def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, requested_measurement=None,
+def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, selected_readback=None,
                           rewrite_origins=None):
     """Find previously rendered products with the exact current proof.
 
@@ -129,6 +88,8 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
             business.pop(key, None)
         return identity
     for baseline in reversed(baselines):
+        if selected_readback and baseline['answer_id']!=selected_readback['answer_ref']:
+            continue
         for original in baseline['requirements']:
             rid = original['id']
             requirement = current.get(rid)
@@ -143,15 +104,14 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
             display = requirement.get('display_product_refs')
             refs = {kind: set() for kind in product_maps}
             changed_products = set()
-            readback = bool(requested_measurement)
+            readback = bool(selected_readback)
             seen = carried.setdefault(turn['id'] if readback else rid, {kind: set() for kind in product_maps})
             for row in baseline['published_products']:
                 if rid not in row.get('requirement_ids', ()):
                     continue
                 kind, ref = row['kind'], row['ref']
                 product = product_maps[kind].get(ref)
-                if requested_measurement and (kind != 'claim' or product is None
-                                              or not matches_prior_measurement(product, requested_measurement)):
+                if selected_readback and ref not in selected_readback['product_refs']:
                     continue
                 if (product is None or row.get('product_sha256') != digest(encode(product))
                         or kind in {'claim', 'artifact'} and display is not None and ref not in display
@@ -224,8 +184,9 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
                                'products': {kind: sorted(values) for kind, values in refs.items()},
                                **({'text_parts': texts} if texts else {}),
                                **({'obligation_checks': checks} if checks else {})})
-    if requested_measurement and len(carried.get(turn['id'], {}).get('claim', ())) != 1:
-        return {}  # More than one actual measurement is a real readback ambiguity.
+    if selected_readback and set(selected_readback['product_refs']) != set().union(
+            *carried.get(turn['id'], {}).values()):
+        return {}  # Exact requested members must all remain current and published.
     return result
 
 
@@ -302,24 +263,6 @@ def repeated_calculation_scope(loop, frame, tool, arguments):
     except (ValueError, TypeError):
         return  # The original producer owns malformed parameter diagnostics.
     wanted = set()
-    if tool.name == 'describe_dataset':
-        from data_agent.agent.request_requirements import request_analysis_delivery_bindings, _restricted
-
-        # The legacy full profile is also proposed by an omitted sum_columns.
-        # On a selected continuation, an explicit count in that broad proposal
-        # must still reuse the exact previously published count. New sums can
-        # be proposed independently with their actual columns.
-        if expected['record_count'] and expected['sum_columns'] is None and not expected['source_unit_columns']:
-            wanted.add(('rows', None))
-        _, bindings = request_analysis_delivery_bindings(root)
-        for measure in bindings.get(source, {}).get('measurements', ()):
-            if _restricted(measure):
-                continue
-            if measure['quantity'] == 'rows' and expected['record_count']:
-                wanted.add(('rows', None))
-            if measure['quantity'] in {'sum', 'mean'}:
-                wanted.update((measure['quantity'], column) for column in measure['metrics']
-                              if column in (expected['sum_columns'] or ()))
 
     receipts, grouped = set(), set()
     for receipt in state.tool_receipts:

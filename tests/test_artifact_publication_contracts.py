@@ -148,15 +148,69 @@ def test_reply_identity_uses_persisted_text_and_rejects_cross_session(context):
     assert export_assistant_reply("other", "", reply_id=reply["reply_id"])["error_type"] == "unbound_reply"
 
 
-def test_normalized_title_cannot_silently_plot_raw_values(engine):
-    loop, _ = engine
-    persist_original_data(loop, 'series', pd.DataFrame({'date': pd.date_range('2021-03-01', periods=3),
-        'purchase': [1142., 571., 2284.], 'banner': [424.77, 200., 500.], 'video': [312.93, 400., 300.]}))
-    native_operation_request(loop, '绘制 series 三项收入首日=100的折线图，标题和比例声明须一致。', ['create_chart'])
-    result = native_method_result(loop, 'create_chart', {'chart_type': 'line', 'data': 'series',
-        'title': '三项收入（首日=100）', 'x_col': 'date', 'y_col': 'purchase,banner,video',
-        'scale_mode': 'normalize'})
-    assert result.data['error_code'] == 'scale_label_mismatch'
+@pytest.mark.parametrize('mode',['raw','normalize'])
+def test_actual_chart_scale_and_open_title_are_reviewed_once(engine,monkeypatch,mode):
+    from plotly.graph_objects import Figure
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.live_review import review_view
+    from data_agent.agent.request_context import current_request_root
+    from tests.support.audit_return import bind,document
+    loop,_=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    persist_original_data(loop,'series',pd.DataFrame({'date':pd.date_range('2021-03-01',periods=3),
+        'purchase':[1142.,571.,2284.],'banner':[424.77,200.,500.],'video':[312.93,400.,300.]}))
+    native_operation_request(loop,'绘制 series 三项收入首日=100的折线图，标题和比例声明须一致。',
+        ['describe_dataset','create_chart'])
+    measured,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'series'})
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==measured)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    evidence=claims[0]['id']
+    result=native_method_result(loop,'create_chart',{'chart_type':'line','data':'series',
+        'title':'三项收入（首日=100）','x_col':'date','y_col':'purchase,banner,video',
+        'purpose':'evidence','evidence_ids':evidence,'scale_mode':mode})
+    assert not result.is_error and result.artifacts
+    snapshot=component_snapshot(loop);host=snapshot.as_dict()
+    artifact=next(row for row in host['artifacts'] if row['target']['parameters']['title']=='三项收入（首日=100）')
+    presentation=artifact['target']['chart_binding']['presentation']
+    assert presentation['scale_mode']==mode
+    assert presentation['scale_series'][0]['raw']==[1142.,571.,2284.]
+    observed=[]
+    def review(request):
+        view=review_view(request);observed.append(view)
+        title=next(part for part in request['parts'] if part.get('purpose')=='chart_presentation')
+        assert title['chart_presentation']==presentation
+        return bind(request,document(request,[{'part_id':part['part_id'],
+            'disposition':'gap' if part.get('purpose')=='chart_presentation' else 'accept',
+            'reason':'标题首日100与实际尺度矛盾' if part.get('purpose')=='chart_presentation' else '保独立结果'}
+            for part in request['parts']]))
+    rid=current_request_root(loop.context.analysis_state,loop.messages)['id']
+    aid=artifact['id']
+    answer=compose_component(PublicationService(snapshot,auditor=review),
+        sections=[{'requirement_ids':[rid],'parts':[{'kind':'artifact','ref':aid},{'kind':'claim','ref':evidence}]}],
+        selected={('artifact',aid):[rid],('claim',evidence):[rid]}).as_dict()
+    assert len(observed)==1
+    assert not any(row['kind']=='artifact' and row.get('ref')==aid and row['disposition']=='accepted' for row in answer['render_trace'])
+    assert any(row['kind']=='claim' and row.get('ref')==evidence and row['disposition']=='accepted' for row in answer['render_trace'])
+    assert next(row for row in answer['requirement_outcomes'] if row['requirement_id']==rid)['status']!='answered'
+
+
+def test_quarter_and_amount_title_does_not_imply_index100(engine,monkeypatch):
+    from plotly.graph_objects import Figure
+    from data_agent.tools.visualization import _save_chart
+    loop,_=engine;captured=[]
+    def save(fig,*args,**kwargs):captured.append(fig);return _save_chart(fig,*args,**kwargs)
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr('data_agent.tools.visualization._save_chart',save)
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    persist_original_data(loop,'series',pd.DataFrame({'day':[1,2,3],'amount':[1142.,571.,2284.]}))
+    native_operation_request(loop,'绘制第一季度订单金额超过100元的分布，使用原值。',['create_chart'])
+    result=native_method_result(loop,'create_chart',{'chart_type':'line','data':'series','x_col':'day','y_col':'amount',
+        'scale_mode':'raw','title':'第一季度订单金额超过100元的分布'})
+    assert not result.is_error and result.artifacts
+    assert list(captured[0].data[0].y)==[1142.,571.,2284.]
+
 
 
 def test_index100_line_scales_arrays_and_preserves_source(engine, monkeypatch):

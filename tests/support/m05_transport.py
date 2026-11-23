@@ -159,7 +159,7 @@ class M05Transport:
                         selected = answer_id
                     elif len(reads) == 1 and reads[0]['expected_sha256'].removeprefix('sha256:') == checksum.removeprefix('sha256:'):
                         selected, permitted = answer_id, ('read_file',)
-            response=authorization_response(request,permitted=permitted,history_answer_id=selected)
+            response=authorization_response(request,permitted=permitted,answer_id=selected)
             calls=[(c.id,c.name,c.arguments) for c in response.tool_calls]
             role='authorization'
         elif is_publication_review(system):

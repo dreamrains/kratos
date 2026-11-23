@@ -475,9 +475,52 @@ def validate_figure_renderability(fig) -> str:
     return "Figure contains no finite plottable values."
 
 
+def validate_chart_scale_metadata(metadata, arguments):
+    """Check actual array transformations; titles carry no numeric authority."""
+    from data_agent.agent.publication.contracts import ContractError
+    mode=arguments.get('scale_mode') or 'raw'
+    if arguments.get('chart_type') not in {'line','bar'}:return
+    def reject():
+        raise ContractError('chart_scale_binding','图的实际尺度、基准、原值或数组与原调用不一致。')
+    series=metadata.get('scale_series')
+    if metadata.get('scale_mode')!=mode or not isinstance(series,list) or not series:reject()
+    traces=metadata.get('figure',{}).get('data',[])
+    matched=set()
+    for row in series:
+        if not isinstance(row,dict) or set(row)!={'metric','group','raw','plotted','baseline'}:reject()
+        try:
+            raw=np.asarray(row['raw'],dtype=float); plotted=np.asarray(row['plotted'],dtype=float)
+            if raw.ndim!=1 or raw.shape!=plotted.shape or not len(raw):reject()
+            baseline=(raw[0] if mode=='index100' else np.nanmax(np.abs(raw)) if mode=='normalize' else None)
+            if mode!='raw' and (not np.isfinite(baseline) or baseline==0 or row['baseline']!=baseline):reject()
+            if mode=='raw' and row['baseline'] is not None:reject()
+            expected=raw if baseline is None else raw/baseline*100
+            if not np.allclose(expected,plotted,equal_nan=True,rtol=1e-12,atol=1e-12):reject()
+            candidates=[]
+            for index,trace in enumerate(traces):
+                meta=trace.get('meta') or {}
+                if ((meta.get('metric',trace.get('name'))==row['metric'])
+                        and meta.get('color_value')==row['group']):candidates.append((index,trace))
+            if len(candidates)!=1:reject()
+            index,trace=candidates[0]
+            if index in matched:reject()
+            matched.add(index)
+            values=trace.get('y')
+            if isinstance(values,dict):
+                if values.get('dtype') not in {'i1','u1','i2','u2','i4','u4','f4','f8'}:reject()
+                values=np.frombuffer(base64.b64decode(values['bdata'],validate=True),dtype=values['dtype'])
+            values=np.asarray(values,dtype=float)
+            if values.shape!=plotted.shape or not np.allclose(values,plotted,equal_nan=True,rtol=1e-12,atol=1e-12):reject()
+        except (KeyError,ValueError,TypeError,IndexError,OverflowError,binascii.Error) as exc:
+            if isinstance(exc,ContractError):raise
+            reject()
+    if len(matched)!=len(traces):reject()
+
+
 __all__ = [
     "ChartContractResult",
     "infer_semantic_role",
     "validate_chart_request",
     "validate_figure_renderability",
+    "validate_chart_scale_metadata",
 ]

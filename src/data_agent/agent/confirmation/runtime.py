@@ -31,20 +31,6 @@ from data_agent.agent.confirmation_policy import (
 from data_agent.agent.confirmation.actions import ResolutionActionRegistry
 
 
-def necessary_scope_pending(loop, root):
-    """Only an applicable necessary-scope selection releases its own dependency."""
-    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
-    from data_agent.session.history import load_canonical_history
-
-    if not root.get('confirmation_order'):
-        return False
-    history = load_canonical_history(loop.session_id)
-    effective = load_confirmed_scope_requirements(loop.context.analysis_state, history)
-    scope = next((req.get('confirmed_necessary_scope') for req in effective if req['id'] == root['id']), None)
-    if not scope:
-        return True
-    record = confirmation_service(loop).get(loop.session_id, scope['confirmation_id'])
-    return not confirmation_binding_is_current(record, context=loop.context, scope=loop.context.workspace_scope)
 
 
 def build_direct_question_candidate(

@@ -573,9 +573,15 @@ def test_resample_metadata_and_derived_reads_require_the_actual_business_scope(e
     assert _receipt_bound_metadata_current(loop.context,child,identity,metadata_selection=None)
     assert loop.context.workspace.get(child) is None
     native_operation_request(loop,'独立业务只预览orders，不能读取原业务的派生对象。',['preview_data'])
-    author=FixedAuthorizationClient(permitted='all',business_scope={'decision':'allow','businesses':[],
-        'datasets':['orders'],'operations':['inspection'],'parameter_limits':[],
-        'allow_derived_datasets':False,'files':[]})
+    author=FixedAuthorizationClient(permitted='all',business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
+        'operations':['inspection'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]})
     loop.auxiliary_llm_client=author
     authorize_once(loop,proposed=[ToolCall('original-only','preview_data',{'name':'orders','n':1})])
     actual,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':1})
@@ -717,7 +723,7 @@ class _PartialResampleViewReview:
             self.authorization_requests.append(deepcopy(request))
             if self.answer_id is not None:
                 assert request['proposed_rewrite']['answer_ref']['answer_id']==self.answer_id
-            return authorization_response(request, permitted=(),history_answer_id=self.answer_id)
+            return authorization_response(request, permitted=(),answer_id=self.answer_id)
         assert is_publication_review(system)
         self.audit_requests.append(deepcopy(request))
         return response(document(request, self._decisions(request)))

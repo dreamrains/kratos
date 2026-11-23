@@ -75,20 +75,8 @@ def test_soft_dimensions_complete():
         assert all(k in spec for k in ("name", "what", "anchor_1", "anchor_3", "anchor_5"))
 
 
-def test_extract_material_claims_marks_numeric_sentences():
-    text = "整体收入增长了20%。其中复购贡献最大。请注意数据范围。"
-    claims = aq.extract_material_claims(text)
-    material = [c for c in claims if c["material"]]
-    non_material = [c for c in claims if not c["material"]]
-    assert any("20%" in c["text"] for c in material)
-    assert any("数据范围" in c["text"] for c in non_material)
-    assert all("claim_key" in c and "text" in c for c in claims)
 
 
-def test_is_supported_by_evidence():
-    evidence = [{"claim": "复购贡献最大", "result_summary": "老客收入+18%"}]
-    assert aq.is_supported_by_evidence("复购贡献最大", evidence) is True
-    assert aq.is_supported_by_evidence("优惠券导致复购提升", evidence) is False
 
 
 class _FakeState:
@@ -101,40 +89,12 @@ class _FakeState:
         self.data_understanding_bundles = []
 
 
-def test_evaluate_fatal_blocks_unsupported_material_claim():
-    state = _FakeState(evidence=[{"claim": "留存下降", "result_summary": "D7 较低"}])
-    result = aq.evaluate_fatal(
-        "买卡后消费提升了50%，是省钱卡直接导致的。", state
-    )
-    assert result["claim_delivery_ready"] is False
-    assert any(b.startswith("unsupported_material_claim") for b in result["blockers"])
 
 
-def test_evaluate_fatal_passes_when_claim_supported():
-    state = _FakeState(evidence=[{"claim": "买卡后消费提升50%", "result_summary": "前后对比 +50%"}])
-    result = aq.evaluate_fatal("买卡后消费提升了50%。", state)
-    assert result["claim_delivery_ready"] is True
-    assert result["blockers"] == []
 
 
-def test_evaluate_fatal_folds_in_failed_agent_verification():
-    state = _FakeState(
-        evidence=[{"claim": "x", "result_summary": "x"}],
-        verification_reports=[{"overall_status": "fail", "failed_count": 1, "downgraded_count": 0}],
-    )
-    result = aq.evaluate_fatal("x。", state)
-    assert result["claim_delivery_ready"] is False
-    assert "agent_verification_failed" in result["blockers"]
 
 
-def test_evaluate_fatal_no_unsupported_blockers_when_no_evidence():
-    # Diagnostic / rejection scenarios legitimately produce no EvidenceRecords;
-    # the unsupported-material-claim gate must not fire en masse when there is
-    # nothing to check support against (the soft 'rigor' dimension still judges).
-    state = _FakeState(evidence=[])
-    result = aq.evaluate_fatal("两个文件没有关联键，不能合并。收入增长20%。", state)
-    assert result["claim_delivery_ready"] is True
-    assert not any(b.startswith("unsupported_material_claim") for b in result["blockers"])
 
 
 from data_agent.agent import quality_judge as qj
@@ -218,7 +178,7 @@ def test_judge_normalizes_worsen_variant_to_worse():
 from data_agent.agent import golden_answer_runner as gar
 
 
-def test_evaluate_answer_composes_fatal_and_soft():
+def test_evaluate_answer_separates_unassessed_evidence_and_soft():
     state = _FakeState(evidence=[{"claim": "买卡后消费提升50%", "result_summary": "前后对比 +50%"}])
     payload = '{"insight_depth": {"score": 2, "rationale": "基本是数值描述"}}'
     out = gar.evaluate_answer(
@@ -228,7 +188,7 @@ def test_evaluate_answer_composes_fatal_and_soft():
         dimensions=["insight_depth"],
         judge_client=_StubClient(payload),
     )
-    assert out["fatal"]["claim_delivery_ready"] is True
+    assert out["evidence"]["status"]=="not_evaluated"
     assert out["soft"]["absolute"]["insight_depth"]["score"] == 2
     assert out["soft"]["pairwise"] is None
 
@@ -283,13 +243,14 @@ def test_shallow_answer_scores_low_on_insight_depth():
     assert out["soft"]["absolute"]["insight_depth"]["score"] == 1
 
 
-def test_unsupported_causal_claim_is_fatal():
+def test_soft_preference_cannot_certify_an_unsupported_causal_claim():
     state = _FakeState(evidence=[{"claim": "留存", "result_summary": "留存下降"}])
     out = gar.evaluate_answer(
         "省钱卡直接导致了复购提升30%。", state, "q", ["insight_depth"],
         judge_client=_StubClient('{"insight_depth": {"score": 5, "rationale": "x"}}'),
     )
-    assert out["fatal"]["claim_delivery_ready"] is False
+    assert out["evidence"]["status"]=="not_evaluated"
+    assert out["evidence"]["checked"]==[]
 
 
 def test_pairwise_detects_regression():
@@ -322,7 +283,7 @@ def test_live_smoke_single_scenario():
     out = gar.evaluate_answer(
         answer_text, state, scenario["business_question"], scenario["soft_dimension_focus"]
     )
-    assert "fatal" in out and "soft" in out
+    assert "evidence" in out and "soft" in out
     assert isinstance(out["soft"]["absolute"], dict)
 
 
@@ -388,10 +349,108 @@ def test_blocked_measurement_does_not_judge_an_unresolved_card_and_keeps_indepen
 def test_measurement_cli_outer_exit_distinguishes_undelivered_scenarios(tmp_path,monkeypatch,status,expected):
     from types import SimpleNamespace
     import scripts.run_golden_answer_quality as command
-    path=tmp_path/'result.json';path.write_text(json.dumps({'scenarios':[{'id':'original','status':status}]}),encoding='utf-8')
+    path=tmp_path/'result.json';path.write_text(json.dumps({'schema_version':'golden_quality_results.v2','scenarios':[{'id':'original','status':status,
+        'evaluation':{'evidence':{'status':'checked'}}}]}),encoding='utf-8')
     args=SimpleNamespace(manifest=tmp_path/'manifest.json',data_dir=tmp_path/'data',
         output_root=tmp_path/'output',baseline_dir=tmp_path/'baseline',update_baseline=False)
     monkeypatch.setattr(command,'_parse_args',lambda:args)
     monkeypatch.setattr(gar,'run_golden_manifest',lambda **kwargs:path)
     assert command.main()==expected
     assert not args.baseline_dir.exists()
+
+
+def _checked_measurement_unit(monkeypatch,answer_text,value):
+    """Independent numerical diagnostic input; production qualification is stubbed explicitly."""
+    from data_agent.agent.publication.contracts import digest
+    import data_agent.agent.publication.accepted_answers as answers
+    import data_agent.agent.publication.answer_source as sources
+    state=_FakeState(evidence=[])
+    state.session_id='quality-unit';state.project_name='quality-unit'
+    ref={'answer_id':'aa_exact','path':'analyses/exact.json','sha256':'sha256:'+'0'*64,
+         'content_sha256':digest(answer_text)}
+    state.accepted_answers=[ref]
+    product={'id':'actual_growth','value':value,'target':{'tool':'compare_periods','statistic':'relative_change'},
+             'basis_refs':[{'receipt_id':'receipt_exact','result_path':['metrics','growth']} ]}
+    answer={'body':answer_text,'source_snapshot':{'data_identities':{}},'requirement_outcomes':[]}
+    monkeypatch.setattr(answers,'read_answer',lambda session,reference:answer if reference==ref else None)
+    monkeypatch.setattr(sources,'_baseline_product_views',lambda *args,**kwargs:{'claim':{'actual_growth':product},'artifact':{},'effect':{}})
+    return state,{'id':'independent_growth','kind':'claim','product_ref':'actual_growth','path':['value'],'expected':20}
+
+
+@pytest.mark.parametrize('wording,value,expected',[
+    ('收入增长20%。',-20,'failed'),
+    ('收入增长20%。',50,'failed'),
+    ('较基期多出五分之一。',20,'checked'),
+])
+def test_lexical_similarity_cannot_certify_evidence_support(tmp_path,monkeypatch,wording,value,expected):
+    state,oracle=_checked_measurement_unit(monkeypatch,wording,value)
+    result=aq.measure_evidence(wording,state,oracles=[oracle])
+    assert result['status']==expected
+    assert bool(result['failed'])==(expected=='failed')
+    assert not result['not_evaluated']
+    assert not {'global_publish_gate','claim_delivery_ready','fatal'}&result.keys()
+
+
+def test_quality_report_marks_missing_witness_as_not_evaluated():
+    state=_FakeState(evidence=[{'claim':'收入增长20%','result_summary':'收入增长20%'}])
+    result=aq.measure_evidence('收入增长20%。',state)
+    assert result['status']=='not_evaluated' and not result['checked']
+    assert {row['check'] for row in result['not_evaluated']}=={'accepted_answer','independent_oracles'}
+
+
+def test_real_verification_failure_survives_missing_quality_original():
+    state=_FakeState(evidence=[],verification_reports=[{'overall_status':'fail','failed_count':1}])
+    result=aq.measure_evidence('无数字关键词的必要结论。',state)
+    assert result['status']=='failed'
+    assert result['failed']==[{'check':'agent_verification','reason':'fail','report_index':0}]
+    assert result['not_evaluated']
+
+
+def test_independent_required_member_missing_is_a_failure(monkeypatch):
+    state,oracle=_checked_measurement_unit(monkeypatch,'所需结论。',20)
+    oracle['product_ref']='necessary_but_omitted'
+    result=aq.measure_evidence('所需结论。',state,oracles=[oracle])
+    assert result['status']=='failed'
+    assert result['failed'][0]['reason']=='required_member_missing_or_ambiguous'
+
+
+def test_registered_quality_original_failure_is_not_an_empty_pass(monkeypatch):
+    from data_agent.agent.publication.contracts import ContractError
+    import data_agent.agent.publication.accepted_answers as answers
+    state,oracle=_checked_measurement_unit(monkeypatch,'收入增长20%。',20)
+    def bad_original(*args):raise ContractError('answer_digest','wrong SHA')
+    monkeypatch.setattr(answers,'read_answer',bad_original)
+    result=aq.measure_evidence('收入增长20%。',state,oracles=[oracle])
+    assert result['status']=='failed' and result['failed'][0]['reason']=='answer_digest'
+    assert result['not_evaluated'][0]['reason']=='accepted_original_unavailable'
+
+
+from tests.test_trusted_publication_semantics import engine
+
+
+def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(engine):
+    from copy import deepcopy
+    from data_agent.agent.answer_quality import measure_evidence
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_native_business_contracts import run,seed
+    loop,cfg=engine
+    seed(loop)
+    model,result=run(loop,'报告orders的amount原合计。',[
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+    state=loop.context.analysis_state
+    reference=deepcopy(state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,reference)
+    path=cfg.sessions_resolved/loop.session_id/reference['path']
+    original=path.read_bytes()
+    oracle={'id':'original-amount-total','kind':'claim',
+        'target':{'tool':'describe_dataset','statistic':'sum','metric':'amount'},
+        'path':['value'],'expected':180}
+    evidence=measure_evidence(answer['body'],state,answer_ref=reference,oracles=[oracle])
+    assert evidence['status']=='checked',evidence
+    failed=measure_evidence(answer['body'],state,answer_ref=reference,oracles=[{**oracle,'expected':181}])
+    assert failed['status']=='failed',failed
+    unknown=measure_evidence(answer['body'],state,answer_ref=reference)
+    assert unknown['status']=='not_evaluated',unknown
+    assert path.read_bytes()==original
+    assert len(model.authorization_requests)==len(model.audit_requests)==1
+    assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1

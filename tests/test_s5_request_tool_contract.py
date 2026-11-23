@@ -30,11 +30,16 @@ def _original_business(loop):
     kernel_request_frame(loop,[])
     args={'source':'upload:'+ticket['upload_id'],'name':'M01-sales'}
     methods=('load_data','start_analysis','describe_dataset','top_n')
-    scope={'decision':'allow','businesses':[],'datasets':['M01-sales'],
-        'operations':sorted({EXECUTION_DOMAINS[n] for n in methods}),'parameter_limits':[],
-        'allow_derived_datasets':True,'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']}],
+    scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':sorted({EXECUTION_DOMAINS[n] for n in methods}),'fields':None,'row_scope':None,'allow_derived':True} for _source_name in ['M01-sales']],
+        'operations':sorted({EXECUTION_DOMAINS[n] for n in methods}),
+        'parameter_limits':[],
+        'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']}],
         'method_limits':[{'operation':domain,'methods':sorted(n for n in methods if EXECUTION_DOMAINS[n]==domain)}
-            for domain in sorted({EXECUTION_DOMAINS[n] for n in methods})]}
+            for domain in sorted({EXECUTION_DOMAINS[n] for n in methods})],
+        'answer_refs':[],
+        'output_limits':[]}
     author=authorize_existing_request(loop,permitted='all',
         proposed=[ToolCall('actual_input','load_data',args)],business_scope=scope)
     loaded,result=native_tool_receipt(loop,'registry','load_data',args)

@@ -112,7 +112,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['business_binding'] = deepcopy(current_request.get('business_request')) if current_request else None
     if current_request and current_request.get('business_continuation'):
         context['business_continuation'] = {key:deepcopy(value)
-            for key,value in current_request['business_continuation'].items() if key != 'measurement_binding'}
+            for key,value in current_request['business_continuation'].items()}
     registered = {ref['answer_id']: ref for ref in loop.context.analysis_state.accepted_answers}
     baseline_views = {aid: {'answer_ref': registered[aid]} for aid in context['answer_slots'].values()}
     admissions = read.admissions
@@ -793,7 +793,9 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
                     and d['id'] in receipt.get('required_delivery_ids',[])
                     and d.get('requirement_id')==req['id']):
                 pending[d['id']] = d, receipt, spec['arguments']
-    if (not pending and req.get('business_request', {}).get('arguments', {}).get('report_export_text')
+    if (not pending and any(origin['delivery']['kind']=='operation'
+            and origin['delivery']['scope'].get('operation',{}).get('action')=='export_conversation'
+            for origin in req.get('request_obligations',()))
             and not getattr(loop, '_post_commit_export_failed', False)):
         loop._post_commit_export_failed = True
         loop._post_commit_export_notice = '原分析答案已保存，未登记本次正式答复的导出。'

@@ -7,6 +7,7 @@ from data_agent.tools.evidence_input import EVIDENCE_INPUT_SCHEMA
 
 import json
 
+from data_agent.agent.request_context import request_source_reference_schema
 from data_agent.tools.registry import registry
 
 
@@ -90,7 +91,7 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
 
 
 def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, continuation=False,
-                            measurement_binding=None):
+                            ):
     from copy import deepcopy
     from data_agent.agent.request_context import ensure_request_root
     state=loop.context.analysis_state
@@ -109,9 +110,6 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, c
             expected = (admission[2].get('_business_continuation') if continuation
                         and admission and admission[0] is frame and len(admission) == 3
                         else current.get('business_request') if not continuation else None)
-            if continuation and measurement_binding is not None:
-                selected = dict(selected, measurement_binding=measurement_binding)
-                expected = dict(expected, measurement_binding=measurement_binding) if expected else None
             if (continuation and expected != selected) or current.get(key) not in (None, selected):
                 from data_agent.agent.publication.contracts import ContractError
                 raise ContractError('business_request_changed','实际业务变更不属于执行前固定的原请求事务。')
@@ -148,63 +146,37 @@ def _bind_business_request(loop,current,owner, *, continuation=False):
 
 def _business_obligations_schema(*, scope_required=False):
     from data_agent.agent.delivery_contracts import DELIVERY_KINDS, business_scope_schema
-    properties = {'dataset': {'type':'string', 'minLength':1, 'maxLength':128},
-                  'source_text': {'type':'string', 'minLength':1, 'maxLength':128000},
-                  'kind': {'enum':sorted(DELIVERY_KINDS)},
-                  'scope': business_scope_schema(operation=False),
-                  'action_index': {'type':'integer','minimum':0,'maximum':199}}
     return {'type':'array', 'minItems':1, 'maxItems':32, 'items':{
-        'type':'object', 'additionalProperties':False, 'properties':properties,
-        'allOf':[
-            {'anyOf':[{'required':['source_text']},{'required':['kind']},{'required':['scope']}]},
-            {'if':{'required':['kind'],'properties':{'kind':{'const':'operation'}}},
-             'then':{'required':['action_index'],'not':{'required':['scope']}},
-             'else':{'not':{'required':['action_index']}}},
-            {'if':{'required':['kind'],'properties':{'kind':{'not':{'const':'operation'}}}},
-             'then':{'required':['scope']}},
-            *([{'anyOf':[{'required':['kind']},{'required':['scope']}]}] if scope_required else [])]}}
-
-
-_REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
+        'type':'object', 'additionalProperties':False, 'required':['kind'],
+        'properties':{'kind':{'enum':sorted(DELIVERY_KINDS)},
+            'source_ref':request_source_reference_schema(),
+            'scope':business_scope_schema(operation=False),
+            'action_index':{'type':'integer','minimum':0,'maximum':199}},
+        'allOf':[{'if':{'properties':{'kind':{'const':'operation'}}},
+            'then':{'required':['action_index'],'not':{'required':['scope']}},
+            'else':{'required':['scope'],'not':{'required':['action_index']}}}]}}
 
 
 def _start_analysis_parameters():
-    """Expose the same pure-operation exception to discovery, C14 and dispatch."""
-    properties = {'datasets':{'type':'array','minItems':0,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
-                      'obligations':_business_obligations_schema(),
-                      'comparison_charts': {'type': ['object', 'null'], 'additionalProperties': False,
-                          'required': ['chart_text'],
-                          'properties': {'chart_text': _REQUEST_QUOTE}},
-                      'report_export_text': {**_REQUEST_QUOTE, 'type': ['string', 'null']},
-                      'missing_source': {'type': ['object', 'null'], 'additionalProperties': False,
-                          'required': ['source_text'], 'properties': {'source_text': _REQUEST_QUOTE,
-                              'next_step_text': _REQUEST_QUOTE}}}
     return {'type':'object','required':['datasets'],'additionalProperties':False,
-        'properties':properties,'allOf':[{
-            'if':{'required':['datasets'],'properties':{'datasets':{'maxItems':0}}},
-            'then':{'required':['obligations'],'properties':{
-                'obligations':{'type':'array','items':{'required':['kind','action_index'],
-                    'properties':{'kind':{'const':'operation'}},'not':{'required':['dataset']}}},
-                'comparison_charts':{'type':'null'},'missing_source':{'type':'null'},
-                'report_export_text':{'type':'null'}}}}]}
+        'properties':{'datasets':{'type':'array','minItems':0,'maxItems':16,'uniqueItems':True,
+            'items':{'type':'string','minLength':1}},'obligations':_business_obligations_schema()},
+        'allOf':[{'if':{'required':['datasets'],'properties':{'datasets':{'maxItems':0}}},
+            'then':{'required':['obligations'],'properties':{'obligations':{'type':'array',
+                'items':{'properties':{'kind':{'const':'operation'}}}}}}}]}
 
 
-@registry.register(name='start_analysis',description='按需明确本原问的业务范围或交付约束。普通明确计算直接调用原生工具，由宿主归属到原问。仅不涉及数据的纯操作可用 datasets=[]，此时 obligations 每项须以 kind=operation/action_index 引用本次完整响应中的真实操作，不建数据分析计划。用 obligations 定位原问片段，comparison_charts 只在需要定位制图语义时提交真实 chart_text；比较范围由宿主绑定，不重复抄写比较原句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
+@registry.register(name='start_analysis',description='可选：明确本原问的业务来源与typed结果义务kind/scope/source_ref。source_ref引用当前request_source位置，省略则绑定完整原问；不重抄原文、不从词面猜统计。完整原问仍是一次审核的覆盖分母。普通明确计算直接调用工具，无须start。纯操作可用datasets=[]与action_index引用同响应真实动作。登记不授执行权。',
     declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
     parameters=_start_analysis_parameters(),
     capability={'capability_id':'business.start','category':'analysis_control'})
-def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
-                   comparison_charts: dict | None = None, missing_source: dict | None = None,
-                   report_export_text: str | None = None) -> str:
+def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.turns import current_turn_owner
     from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
     loop,frame=current_turn_owner();frame.validate_admission(loop)
     root=ensure_request_root(loop)
-    if missing_source is not None:
-        from data_agent.agent.request_requirements import check_missing_source_proposal
-        check_missing_source_proposal(loop, root, datasets, missing_source)
     if (root.get('business_requirement_id') not in {None,root['id']}
             or root.get('business_request',{}).get('action') not in {None,'start_analysis'}
             or any(r.get('tool_name')=='start_analysis' and r.get('request_requirement_id')==root['id']
@@ -217,9 +189,8 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
         raise ContractError('business_source_binding','明确业务范围不能丢弃或改写本原问已经使用的来源版本。')
     if not datasets:
         from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-        _, _, proposed = bind_proposed_analysis_obligations(loop, root, {
-            'datasets':datasets,'obligations':obligations,'comparison_charts':comparison_charts,
-            'missing_source':missing_source,'report_export_text':report_export_text},proposed_calls=frame.proposed_actions)
+        _, proposed = bind_proposed_analysis_obligations(loop, root, {
+            'datasets':datasets,'obligations':obligations},proposed_calls=frame.proposed_actions)
         if not proposed or proposed != root.get('request_obligations'):
             raise ContractError('business_obligations','纯操作须先绑定本请求准确的原问义务。')
     def mutate(current):
@@ -230,51 +201,42 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
     arguments = {'datasets': datasets}
     if obligations is not None:
         arguments['obligations'] = obligations
-    if comparison_charts is not None:
-        arguments['comparison_charts'] = comparison_charts
-    if report_export_text is not None:
-        arguments['report_export_text'] = report_export_text
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
-@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；多个任务真歧义时由原确认选择。只读回单项已交付统计时，用readback给quantity及sum/mean的metric；唯一当前业务来源及原文锚点由宿主绑定，可省dataset/source_text；rows无metric时省略。显式锚点仍严格核真；多源或原文多解时须给所指来源/原统计片段。补充工作用obligations表达尚缺的kind/scope，机械身份不重复抄写。',
+@registry.register(name='continue_analysis',description='可选：继续准确原业务。新工作用typed obligations；只读回已发表成员时，用readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文。允许单项或累计多个成员，不用统计词或latest猜。普通改写在submit_answer同次完成，无须continue。',
     declare=lambda context,args:operation_deliveries(context,args,'continue_analysis'),
     schema_overrides={'obligations':_business_obligations_schema(scope_required=True),
-                      'readback': {'type': ['object', 'null'], 'additionalProperties': False,
-                          'required': ['quantity'],
-                          'allOf':[{'if':{'required':['quantity'],'properties':{'quantity':{'enum':['sum','mean']}}},
-                              'then':{'required':['metric'],'properties':{'metric':{'type':'string','minLength':1,'maxLength':256}}}}],
-                          'properties': {'dataset': {'type': 'string', 'minLength': 1, 'maxLength': 128},
-                              'source_text': _REQUEST_QUOTE, 'quantity': {'enum': ['rows', 'sum', 'mean']},
-                              'metric': {'type': ['string', 'null'], 'minLength': 1, 'maxLength': 256}}}},
+                      'readback': {'type':['object','null'],'additionalProperties':False,
+                          'required':['answer_ref','product_refs'], 'properties':{
+                              'answer_ref':{'type':'string','minLength':1},
+                              'product_refs':{'type':'array','minItems':1,'maxItems':256,'uniqueItems':True,
+                                  'items':{'type':'string','minLength':1}},
+                              'source_ref':request_source_reference_schema()}}},
     capability={'capability_id':'business.continue','category':'analysis_control'})
 def continue_analysis(task_id: str | None = None, obligations: list[dict] | None = None,
                       readback: dict | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.request_context import ensure_request_root
-    from data_agent.agent.request_requirements import independent_continuation, qualify_continued_measurements
+    from data_agent.agent.request_requirements import independent_continuation, qualify_continued_obligations
     loop,frame,owner=_business_owner(task_id=task_id)
     root = ensure_request_root(loop)
     continuation = independent_continuation(root, owner, proposed=obligations is not None)
     if readback is not None:
         from data_agent.agent.publication.continuation_view import qualify_prior_readback
-        qualify_prior_readback(root, owner, {'readback': readback, 'obligations': obligations})
+        qualify_prior_readback(loop, frame, root, owner, {'readback': readback, 'obligations': obligations})
     if continuation and obligations is None:
         raise ContractError('business_obligations', '续用业务须提交属于它的原问片段、指标和范围。',
                             fault_scope='call', recoverability='correct_proposal')
-    binding, proposed = (qualify_continued_measurements(loop, root, owner, obligations,proposed_calls=frame.proposed_actions)
-                         if obligations is not None else (None, None))
+    proposed = (qualify_continued_obligations(loop, root, owner, obligations,proposed_calls=frame.proposed_actions)
+                         if obligations is not None else None)
     def mutate(current):
         _bind_business_request(loop,current,owner,continuation=continuation)
         if proposed is not None:
             current['request_obligations'] = deepcopy(proposed)
         if not continuation:
             current['source_data_identities'] = deepcopy(owner.get('source_data_identities', {}))
-            if binding:
-                from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
-                current.update(local_analysis_sources=deepcopy(binding['source_data_identities']),
-                    local_analysis_binding=deepcopy(binding['bindings']),local_analysis_binding_version=LOCAL_ANALYSIS_BINDING_VERSION)
         return {'status':'continued','original_request':owner['original_text'],'business_requirement_id':owner['id']}
     arguments = {'task_id': task_id}
     if obligations is not None:
@@ -282,7 +244,7 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
     if readback is not None:
         arguments['readback'] = readback
     return _commit_business_change(loop,frame,mutate,action='continue_analysis',arguments=arguments,
-                                   continuation=continuation,measurement_binding=binding)
+                                   continuation=continuation)
 
 
 def _withdrawal(loop,frame,owner,scope):
@@ -290,10 +252,9 @@ def _withdrawal(loop,frame,owner,scope):
     from copy import deepcopy
     from data_agent.agent.delivery_contracts import validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.request_requirements import withdrawal_directive
     roots=loop.context.analysis_state.answer_requirements
     current=next(r for r in roots if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
-    if current.get('business_withdrawal') or withdrawal_directive(current, scope) is False:
+    if current.get('business_withdrawal'):
         raise ContractError('business_withdrawal_scope', '本次原问的有效修订不允许撤回该范围。',
                             fault_scope='call', recoverability='correct_proposal')
     selected=[r for r in roots if r.get('business_requirement_id')==owner['id'] and r.get('lifecycle_status')=='active'
@@ -426,10 +387,6 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
                     for r in state.answer_requirements) for n in receipt.get('data_identities',{}) if n in descendants}),
             'invalidated_requirement_ids':[owner['id']] if affected else []})
         _bind_business_request(loop,current,owner)
-        if not affected:
-            from data_agent.agent.request_requirements import bind_loaded_replacement_measurement
-            bind_loaded_replacement_measurement(loop, current, owner, replacement, replacement_identity,
-                                                reload_receipt_id=reload_receipt_id)
         return {'status':'source_replaced','data':data,'replacement':replacement,'original_request':owner['original_text'],'business_requirement_id':owner['id']}
     return _commit_business_change(loop,frame,mutate,action='replace_current_analysis_source',arguments={'data':data,'replacement':replacement})
 

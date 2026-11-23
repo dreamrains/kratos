@@ -39,10 +39,21 @@ def sealed_file(name):
     return raw
 
 
-def comparison_registration(sources, original):
-    return ('start_analysis', {'datasets': sources, 'comparison_charts': {
-        'chart_text': original.rsplit('\n', 1)[-1],
-    }})
+def comparison_registration(sources, original, *, metric='amount', date_column='date'):
+    """Independent M03 scopes; runtime contains no M03 or amount/date template."""
+    periods={'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
+    obligations=[]
+    for source in sources:
+        for kind,scope in (
+            ('table',{'datasets':[source],'metrics':[metric],'parameters':{
+                **periods,'comparison_date_col':date_column,'comparison_output':'comparison'}}),
+            ('measurement',{'datasets':[source],'quantity':'rows','parameters':{
+                **periods,'comparison_date_col':date_column,'comparison_output':'measurement'}}),
+            ('chart',{'datasets':[source],'metrics':[metric],'parameters':{
+                **periods,'filters':{'date_column':date_column},'chart_type':'line'}}),
+        ):
+            obligations.append({'kind':kind,'scope':scope})
+    return 'start_analysis',{'datasets':list(sources),'obligations':obligations}
 
 
 def curve_registration(sources, original):
@@ -51,8 +62,8 @@ def curve_registration(sources, original):
     scope={'datasets':list(sources),'metrics':['retention'],'quantity':'value',
            'parameters':{'zero_values':'exclude','scenario_points':[30]}}
     return ('start_analysis',{'datasets':list(sources),'obligations':[
-        {'kind':kind,'source_text':quote,'scope':deepcopy(scope)} for kind in ('series','fit','scenario')]+[
-        {'kind':kind,'source_text':quote,'scope':{'datasets':list(sources),'metrics':['retention']}}
+        {'kind':kind,'source_ref':{'message_ref':'$original_message','start':0,'end':len(quote)},'scope':deepcopy(scope)} for kind in ('series','fit','scenario')]+[
+        {'kind':kind,'source_ref':{'message_ref':'$original_message','start':0,'end':len(quote)},'scope':{'datasets':list(sources),'metrics':['retention']}}
         for kind in ('interpretation','limitation')]})
 
 
@@ -60,20 +71,46 @@ def hypothesis_registration(sources, original):
     """Explicit open investigation goals; relations remain in the one review."""
     quote=original.partition('\n分析文件: ')[0]
     return ('start_analysis',{'datasets':list(sources),'obligations':[
-        {'kind':kind,'source_text':quote,'scope':{'datasets':list(sources),'metrics':['amount']}}
+        {'kind':kind,'source_ref':{'message_ref':'$original_message','start':0,'end':len(quote)},'scope':{'datasets':list(sources),'metrics':['amount']}}
         for kind in ('interpretation','limitation')]})
 
 
 class ReceiptAuthor(_NativeProductModel):
     """Select only identities in the actual public request, without state access."""
     def __init__(self, actions, choose, content=()):
-        super().__init__('', None, None, None, [], actions, terminal_content=list(content),
-                         product_filters=[], batch_actions=True)
+        proposals=[proposal for name,args in actions if name in {'start_analysis','continue_analysis'}
+            for proposal in args.get('obligations',()) if 'kind' in proposal and 'scope' in proposal]
+        super().__init__('',None,None,None,[],actions,terminal_content=list(content),
+                         product_filters=[],batch_actions=True,review_proposals=proposals)
+        if any(name=='create_chart' and args.get('result_ref','').startswith('$comparison_result:') for name,args in actions):
+            self.coalesce_tools={'compare_periods'}
         self.choose = choose
         self.views, self.submissions, self.errors = [], [], []
 
     def chat(self, messages, system='', tools=None, **kwargs):
         try:
+            if '</accepted_answer_contract>\n' in system:
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                calls={call['id']:call['function'] for message in messages for call in message.get('tool_calls',())}
+                for action,arguments in (self.actions if self.actions and self.actions[0][0]=='create_chart' else []):
+                    marker=arguments.get('result_ref','') if action=='create_chart' else ''
+                    if not marker.startswith('$comparison_result:'):continue
+                    source=marker.partition(':')[2]
+                    matches=[]
+                    for message in messages:
+                        call=calls.get(message.get('tool_call_id'),{})
+                        if call.get('name')!='compare_periods':continue
+                        supplied=json.loads(call['arguments']) if isinstance(call['arguments'],str) else call['arguments']
+                        if supplied.get('name')!=source:continue
+                        import re
+                        if match:=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',message.get('content','')):
+                            matches.append(match.group(1))
+                    assert len(set(matches))==1, (source,matches)
+                    candidates=[row for row in view.get('product_slots',{}).values()
+                        if comparison(row) and row['target']['dataset']==source]
+                    assert len(candidates)==1,(source,candidates)
+                    arguments['result_ref']=matches[0]
+                    arguments['evidence_ids']=candidates[0]['ref']
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])

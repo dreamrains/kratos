@@ -115,7 +115,7 @@ def describe_input_fields(context, arguments):
     declare=describe_deliveries,
     schema_overrides={'record_count':{'type':'boolean'}, 'sum_columns':{'type':'array','maxItems':128,'uniqueItems':True,'items':{'type':'string','minLength':1}},
         'source_unit_columns':business_scope_schema()['properties']['parameters']['properties']['source_unit_columns']},
-    description="数据集描述统计（describe dataset）：返回记录数（行数/rows）、字段类型与缺失，以及数值列合计（sum/总额）、均值、标准差和分位数。用于当前数据的基础核对；行数不证明业务实体去重，未知单位保持未知。探索概况不能代替原计划要求的正式计算；name为当前真实数据名，结果持久化供原回执核验。",
+    description="数据集描述统计（describe dataset）：返回记录数（行数/rows）、字段类型与缺失，以及数值列合计（sum/总额）、均值、标准差和分位数。用于当前数据的基础核对；行数不证明业务实体去重，未知单位保持未知。探索概况不能代替原问要求的正式计算；name为当前真实数据名，结果持久化供原回执核验。",
 )
 def describe_dataset(name: str, record_count: bool = False, sum_columns: list[str] = None, source_unit_columns: dict | None = None) -> str:
     df, err = get_df(name)

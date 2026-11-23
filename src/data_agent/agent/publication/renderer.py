@@ -231,6 +231,9 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
 
 
 def _curve_display_scale(claim):
+    reviewed = claim.get('target', {}).get('_reviewed_source_scale')
+    if reviewed is not None:
+        return reviewed['scale'] if reviewed['scale'] in {'fraction', 'percentage_points'} else None
     display=claim.get('target',{}).get('curve_display',{})
     scale=display.get('value_scale') if display.get('basis') in {'execution_parameters','plan_declaration'} else None
     source=claim.get('target',{}).get('source_unit_proof',{})
@@ -240,6 +243,9 @@ def _curve_display_scale(claim):
 
 
 def _curve_declared_note(claim):
+    if claim.get('target', {}).get('source_scale_declaration'):
+        return ('按原问声明尺度呈现，保留原值；源单位未独立核定。'
+            if claim['target'].get('_reviewed_source_scale') else '')
     display=claim.get('target',{}).get('curve_display',{})
     if (_curve_display_scale(claim) is not None or display.get('source_unit_verified') is not False
             or display.get('basis') not in {'execution_parameters','plan_declaration'}):return ''
@@ -594,6 +600,14 @@ class Renderer:
         scope={k:v for k,v in claim["scope"].items() if k!="time_scope"}
         return encode([proofs,scope,claim["unit"],target.get("metric"),target.get("parameters"),
                        {k:target.get(k) for k in ("curve_display","source_unit_proof","source_unit_proofs")}])
+
+    def bind_reviewed_source_scales(self, declarations):
+        """Apply only this composition's accepted declarations to display copies."""
+        accepted = {encode(row) for row in declarations}
+        for claim in self._presentation_claims.values():
+            declaration = claim.get('target', {}).get('source_scale_declaration')
+            if declaration is not None and encode(declaration) in accepted:
+                claim['target']['_reviewed_source_scale'] = declaration
 
     def bind_products(self, claims):
         """Compose exact receipt/scope peers, including metadata-only views.

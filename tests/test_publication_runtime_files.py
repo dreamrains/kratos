@@ -557,10 +557,15 @@ def test_interpret_execution_scope_excludes_hidden_peers(engine):
     loop,_=engine;persist_original_data(loop,'hidden',pd.DataFrame({'channel':['A','B'],'secret':[1,2]}))
     native_operation_request(loop,'仅解释orders，不读取hidden。',['interpret_dataset'])
     operation=registry.get('interpret_dataset').execution_domain
-    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={
-        'decision':'allow','businesses':[],'datasets':['orders'],'operations':[operation],
-        'parameter_limits':[],'method_limits':[{'operation':operation,'methods':['interpret_dataset']}],
-        'allow_derived_datasets':False,'files':[]})
+    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':[operation],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
+        'operations':[operation],
+        'parameter_limits':[],
+        'method_limits':[{'operation':operation,'methods':['interpret_dataset']}],
+        'files':[],
+        'answer_refs':[],
+        'output_limits':[]})
     rid,result=native_tool_receipt(loop,'registry','interpret_dataset',{'name':'orders'})
     assert rid and result['dataset_reads']==['orders'] and not result['cross_dataset_hints']
     assert 'hidden' not in encode(result) and len(author.requests)==1
@@ -633,11 +638,16 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
         from data_agent.tools.registry import registry
         permitted=('load_data','interpret_dataset')
         operations=sorted({registry.get(name).execution_domain for name in permitted})
-        model.authorization_scope={'decision':'allow','businesses':[],'datasets':[],
-            'operations':operations,'parameter_limits':[],'allow_derived_datasets':True,
-            'method_limits':[{'operation':operation,'methods':[name for name in permitted
+        model.authorization_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':operations,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in []],
+        'operations':operations,
+        'parameter_limits':[],
+        'method_limits':[{'operation':operation,'methods':[name for name in permitted
                 if registry.get(name).execution_domain==operation]} for operation in operations],
-            'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']} for ticket in tickets]}
+        'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']} for ticket in tickets],
+        'answer_refs':[],
+        'output_limits':[]}
         response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":tickets})
         events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events

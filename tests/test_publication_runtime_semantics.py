@@ -439,7 +439,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
                 offered = {r['answer_ref']['answer_id'] for key in ('prior_business', 'prior_requests')
                            for r in permission.get(key, ()) if 'answer_ref' in r}
                 assert second_ref['answer_id'] in offered
-                return authorization_response(permission, permitted=(), history_answer_id=second_ref['answer_id'])
+                return authorization_response(permission, permitted=(), answer_id=second_ref['answer_id'])
             if is_publication_review(system):
                 return super().chat(messages,system=system,tools=tools,**kwargs)
             from data_agent.llm.client import Response,ToolCall

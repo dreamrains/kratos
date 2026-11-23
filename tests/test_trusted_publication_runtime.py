@@ -379,7 +379,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools):
                 return authorization_response(json.loads(messages[-1]['content']), permitted=(),
-                                              history_answer_id=selected['answer_id'])
+                                              answer_id=selected['answer_id'])
             if '</accepted_answer_contract>\n' not in system:
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])

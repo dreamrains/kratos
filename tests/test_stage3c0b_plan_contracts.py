@@ -76,8 +76,15 @@ def authorize_program(loop,inputs):
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import FixedAuthorizationClient
     native_operation_request(loop,'只允许逐一读取明确命名输入并返回完整原结果；不允许隐藏读源。',['run_python'])
-    permission={'decision':'allow','businesses':[],'datasets':list(inputs),'operations':['python'],
-        'parameter_limits':[],'allow_derived_datasets':False,'files':[]}
+    permission={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':['python'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(inputs)],
+        'operations':['python'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
     author=FixedAuthorizationClient(permitted='all',business_scope=permission)
     loop.auxiliary_llm_client=author
     code="result={'first':int(len(get_dataset("+repr(inputs[0])+")))}"

@@ -280,162 +280,8 @@ def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, 
     return {'receipt_ids': sorted(producer_ids), 'product_sha256': digest(encode(claim))}, claim
 
 
-def comparison_chart_input(context, root, arguments, *, producer_id=None):
-    """Resolve the exact current comparison and its two result points without reading the input table."""
-    from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.deliveries import delivery_receipt_signature
-    from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.agent.publication.products import read_products
-    from data_agent.agent.request_requirements import bound_comparison_charts
-
-    name = arguments.get('data')
-    dates = bound_comparison_charts(root).get(name)
-    if (not dates or arguments.get('purpose') != 'evidence'
-            or arguments.get('scale_mode') not in (None, '', 'raw')
-            or arguments.get('chart_type') not in {'bar', 'line'}
-            or any(arguments.get(field) for field in ('data_json', 'aggregation', 'color_col', 'label_columns'))):
-        return None
-    x, y = arguments.get('x_col'), arguments.get('y_col')
-    identity = root['source_data_identities'].get(name) if root.get('source_data_identities') else None
-    state = context.analysis_state
-    comparison = root['local_analysis_binding'][name]['comparison']
-    if (x, y) != (comparison['date_column'], comparison['metric']):
-        return None
-    candidates = (r for r in state.tool_receipts if r.get('request_requirement_id') == root['id']
-        and (producer_id is None or r['id'] == producer_id)
-        and r['tool_name'] == 'compare_periods' and not r.get('exploration_only')
-        and identity and r.get('data_identities') == {name: identity}
-        and r['arguments'].get('date_col') == x)
-    valid = {}
-    with use_agent_context(context):
-        for receipt in candidates:
-            rid = receipt['id']
-            try:
-                _, _, result, binding = load_receipt_result(session_id=state.session_id, receipt_id=rid)
-                if arguments.get('result_ref') and arguments['result_ref'] != binding['result_ref']:
-                    continue
-                metric = result['metrics'][y]
-                periods = ('period_a', 'period_b')
-                if (result['parameters']['metrics'] != [y] or metric['aggregation']['operator'] != 'sum' or
-                        [result[key]['range'] for key in periods] != [[day, day] for day in dates] or
-                        any(metric['observation'][key]['source_rows'] != 1 or
-                            metric['observation'][key]['effective_rows'] != 1 for key in periods)):
-                    continue
-                claims, _ = read_products(state, receipt)
-                table, = [c for c in claims if c['basis_refs'][0]['result_path'] == ['metrics']
-                          and c['target']['business_product']['kind'] == 'table']
-                parameters = table['target']['business_product']['parameters']
-                if any(parameters.get(field) for field in ('comparison_dimensions', 'comparison_formulas', 'filters')):
-                    continue
-                evidence_ids = _parsed_evidence_ids(arguments.get('evidence_ids', '')) or [table['id']]
-                evidence = {ref: _chart_product_proof(state, {rid: receipt}, ref, [rid], name, identity,
-                    binding, producer_products={rid: claims})[0] for ref in evidence_ids}
-                values = pd.to_numeric([metric['exact_aggregates'][key] for key in periods])
-                if np.isfinite(values).all():
-                    valid.setdefault(delivery_receipt_signature(receipt), (values, evidence, binding, receipt))
-            except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
-                continue
-    if len(valid) != 1:
-        return None
-    values, evidence, binding, receipt = next(iter(valid.values()))
-    return pd.DataFrame({x: pd.to_datetime(list(dates)), y: values}), evidence, binding, receipt
 
 
-def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
-    """Bind an unambiguous current two-point comparison, never infer evidence.
-
-    Each raw chart point must be the original sum of its one-row window. All
-    other charts retain the explicit evidence-ID contract and existing guards.
-    """
-    from decimal import Decimal
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.publication.turns import current_turn_owner
-    from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.agent.publication.products import read_products
-
-    context = get_current_context()
-    if context is None or not dataset or len(frame_data) != 2 or x_col not in frame_data or y_col not in frame_data:
-        return {}
-    try:
-        loop, frame = current_turn_owner()
-    except ContractError:
-        return {}
-    state = context.analysis_state
-    receipts = {r['id']:r for r in state.tool_receipts}
-    pinned = json.loads(frame.products_json).get('claim', {})
-    offered = {row['ref'] for row in json.loads(frame.view_json).get('product_slots', {}).values()
-               if row['kind']=='claim'}
-    originals = {ref:pinned[ref] for ref in offered & pinned.keys()}
-    # An exact chart action can follow its producer in the same response.
-    # Use the paired successful tool replies only for host-derived proof.
-    # Model-supplied evidence IDs still resolve against the frozen SDK view.
-    completed = set()
-    for message in reversed(loop.messages):
-        if message.get('role') != 'tool':
-            if message.get('role') == 'assistant':
-                completed.intersection_update(call['id'] for call in message.get('tool_calls', []))
-            else:
-                completed.clear()
-            break
-        if message.get('name') == 'compare_periods' and not message.get('tool_issue'):
-            completed.add(message['tool_call_id'])
-    if completed:
-        root = current_request_root(state, loop.messages)
-        for rid in context.turn_receipt_ids:
-            receipt = receipts.get(rid, {})
-            if (root and root['source_message_ref'] == frame.request_id
-                    and receipt.get('request_requirement_id') == root['id']
-                    and receipt.get('tool_call_id') in completed
-                    and receipt.get('tool_name') == 'compare_periods'
-                    and receipt.get('arguments', {}).get('name') == dataset):
-                try:
-                    claims, _ = read_products(state, receipt)
-                except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
-                    continue  # A same-response result still needs current proof.
-                for claim in claims:
-                    originals.setdefault(claim['id'], claim)
-    identity = workspace.get_data_identity(dataset)
-    candidates = {}
-    recorded = {r['id'] for r in state.evidence_records}
-    for ref, original in originals.items():
-        target = original.get('target', {})
-        product = target.get('business_product', {})
-        parameters = product.get('parameters', {})
-        if (ref in recorded or original.get('scope', {}).get('dataset') != dataset or target.get('tool') != 'compare_periods'
-                or product.get('kind') != 'table' or parameters.get('comparison_output') != 'comparison'
-                or parameters.get('comparison_dimensions') or parameters.get('comparison_formulas')
-                or parameters.get('filters') or y_col not in product.get('metrics', [])
-                or len(original.get('basis_refs', [])) != 1
-                or original['basis_refs'][0]['result_path'] != ['metrics']):
-            continue
-        try:
-            rid = original['basis_refs'][0]['receipt_id']
-            proof, claim = _chart_product_proof(state, receipts, ref, [rid], dataset, identity, None)
-            if claim != original or receipts[rid]['arguments'].get('date_col') != x_col:
-                continue
-            _, _, result, _ = load_receipt_result(session_id=state.session_id,receipt_id=rid)
-            metric = result['metrics'][y_col]
-            if metric['aggregation']['operator'] != 'sum':
-                continue
-            ranges = [tuple(pd.Timestamp(x) for x in result[key]['range']) for key in ('period_a','period_b')]
-            if not (ranges[0][1] < ranges[1][0] or ranges[1][1] < ranges[0][0]):
-                continue
-            dates = pd.to_datetime(frame_data[x_col],errors='coerce')
-            valid = True
-            for key, (start, end) in zip(('period_a','period_b'), ranges):
-                observed = metric['observation'][key]
-                mask = dates.between(start,end)
-                if (observed['source_rows'] != 1 or observed['effective_rows'] != 1 or int(mask.sum()) != 1
-                        or Decimal(str(frame_data.loc[mask,y_col].iloc[0])) != Decimal(str(metric['exact_aggregates'][key]))):
-                    valid = False
-                    break
-            if valid:
-                candidates[ref] = proof
-        except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
-            continue
-    return candidates if len(candidates)==1 else {}
 
 
 def _chart_evidence(evidence_ids, dataset, result_binding):
@@ -906,14 +752,18 @@ def chart_deliveries(context, arguments):
     from data_agent.agent.publication.contracts import ContractError
     arguments=chart_input_arguments(context,arguments)
     name=arguments.get('data','')
+    parameters={'chart_type':arguments['chart_type']}
     if arguments.get('result_ref'):
         from data_agent.tools.result_reference import load_chart_result_reference
-        try:_,_,name=load_chart_result_reference(arguments['result_ref'],dataset=name)
+        try:payload,binding,name=load_chart_result_reference(arguments['result_ref'],dataset=name)
         except (ValueError,KeyError,OSError) as exc:
             raise ContractError('chart_result_source_invalid',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+        producer=next(receipt for receipt in context.analysis_state.tool_receipts if receipt['id']==binding['receipt_id'])
+        if producer['tool_name']=='compare_periods':
+            parameters.update({key:'~'.join(payload[key]['range']) for key in ('period_a','period_b')})
+            parameters['filters']={'date_column':payload['parameters']['date_col']}
     if not name:return []
-    return [{'kind':'chart','scope':{'datasets':[name],
-        'parameters':{'chart_type':arguments['chart_type']}}}]
+    return [{'kind':'chart','scope':{'datasets':[name],'parameters':parameters}}]
 
 
 def _default_chart_numeric_columns(frame, chart_type):
@@ -960,17 +810,6 @@ def _admit_chart_input(frame, arguments, data_name):
 def chart_input_fields(context, arguments):
     arguments = chart_input_arguments(context, arguments)
     name = arguments.get('data', '')
-    current = next((r for r in context.analysis_state.answer_requirements
-                    if r['id'] == next(iter(context.turn_requirement_ids), None)), {})
-    if current:
-        from data_agent.agent.request_requirements import bound_comparison_charts
-        if name in bound_comparison_charts(current) and arguments.get('purpose') == 'evidence':
-            from data_agent.agent.publication.contracts import ContractError
-            selected = comparison_chart_input(context, current, arguments)
-            if not selected:
-                raise ContractError('chart_evidence_binding_mismatch', '当前比较原件不能证明本图。',
-                                    fault_scope='call', recoverability='correct_proposal')
-            return registry.get('compare_periods').input_fields(context, selected[3]['arguments'])
     if arguments.get('result_ref'):
         from data_agent.tools.result_reference import load_chart_result_reference
         from data_agent.agent.publication.facts import load_receipt_result
@@ -1088,35 +927,11 @@ def create_chart(
                             error_code="chart_source_conflict")
     fig = go.Figure()
     plotted_numeric_columns = []
-    if scale_mode != "index100" and re.search(r"(?:首日|首个|第一|first|base).*?100", title, re.I):
-        return _chart_error("Title claims first observation=100; select scale_mode=index100.", [],
-                            error_code="scale_label_mismatch", recovery_options=[{"scale_mode": "index100"}])
-
     # 获取数据
     df = None
     data_name = data
     result_binding = None
-    host_evidence = {}
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.request_requirements import bound_comparison_charts
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.publication.turns import current_turn_owner
-
-    try:
-        loop, _ = current_turn_owner()
-    except ContractError:
-        root = None
-    else:
-        root = current_request_root(loop.context.analysis_state, loop.messages)
-    if root and data in bound_comparison_charts(root) and purpose == 'evidence':
-        selected = comparison_chart_input(get_current_context(), root, locals())
-        if not selected:
-            raise ContractError('chart_evidence_binding_mismatch', '当前比较原件不能证明本图。',
-                                fault_scope='call', recoverability='correct_proposal')
-        df, host_evidence, result_binding, _ = selected
-        scale_mode = 'raw'
-    elif result_ref:
+    if result_ref:
         from data_agent.tools.result_reference import load_chart_result_reference
         try:
             result_payload, result_binding, data_name = load_chart_result_reference(result_ref, dataset=data)
@@ -1201,12 +1016,6 @@ def create_chart(
                 metadata["data_identity"] = {}
             if result_binding is not None:
                 metadata["result_binding"] = result_binding
-            if (normalized_purpose == 'evidence' and not metadata['evidence_ids']
-                    and result_binding is None and not aggregation
-                    and scale_mode == 'raw' and chart_type in {'bar','line'}):
-                host_evidence = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
-            if host_evidence:
-                metadata['evidence_ids'] = list(host_evidence)
             if normalized_purpose in {"evidence", "insight"} and not metadata["evidence_ids"]:
                 # This branch precedes every chart write. Only a registered,
                 # current input identity grants proposal correction; inline or
@@ -1224,8 +1033,7 @@ def create_chart(
                     ["data_json may be used for exploratory charts only"],
                 )
             if normalized_purpose in {"evidence", "insight"}:
-                products, unresolved_ids, unbound_ids = ((host_evidence, [], []) if host_evidence else
-                    _chart_evidence(metadata['evidence_ids'], data_name, result_binding))
+                products, unresolved_ids, unbound_ids = _chart_evidence(metadata['evidence_ids'], data_name, result_binding)
                 if unresolved_ids:
                     return _chart_error(
                         "evidence_ids do not resolve in the active session",
@@ -1242,6 +1050,8 @@ def create_chart(
                     metadata['evidence_products'] = products
 
         y_cols_for_plot = [c.strip() for c in y_col.split(",") if c.strip()]
+        if not y_cols_for_plot and chart_type in {'line','bar'}:
+            y_cols_for_plot=list(_default_chart_numeric_columns(df,chart_type))
         chart_source_df = df.copy()
         contract = validate_chart_request(
             df,
@@ -1308,6 +1118,19 @@ def create_chart(
                 if transformation not in metadata.setdefault("transformations", []):
                     metadata["transformations"].append(transformation)
 
+        if metadata is not None and chart_type in {'line','bar'}:
+            from data_agent.tools._utils import safe_jsonify
+            metadata['scale_mode']=scale_mode or 'raw'
+            metadata['scale_series']=[]
+            grouped=list(df.groupby(color_col,sort=False,dropna=False)) if color_col else [(None,df)]
+            for column in y_cols_for_plot:
+                for group,rows in grouped:
+                    original=pd.to_numeric(raw_df.loc[rows.index,column],errors='coerce')
+                    baseline=(original.iloc[0] if scale_mode=='index100' else original.abs().max()
+                              if scale_mode=='normalize' else None)
+                    metadata['scale_series'].append(safe_jsonify({'metric':column,'group':group,
+                        'raw':original.tolist(),'plotted':rows[column].tolist(),'baseline':baseline}))
+
         if chart_type == "line":
             if x_col and y_col:
                 y_cols = [c.strip() for c in y_col.split(",") if c.strip()]
@@ -1327,11 +1150,13 @@ def create_chart(
                                     mode="lines+markers",
                                     name=trace_name,
                                     yaxis=yaxis_name,
+                                    meta={'metric':col,'color_column':color_col,'color_value':None if pd.isna(cat) else cat},
                                 ))
                         else:
                             fig.add_trace(go.Scatter(
                                 x=_plotly_axis_values(df[x_col]), y=df[col], mode="lines+markers",
                                 name=col, yaxis=yaxis_name,
+                                meta={'metric':col,'color_column':'','color_value':None},
                             ))
 
                 if use_multi_axis:

@@ -560,57 +560,35 @@ def current_business_owner(loop):
 
 
 def bind_start_obligations(loop, frame, arguments, *, proposed_calls=()):
-    """Retain the proposed original duties before independent action permission."""
-    from data_agent.agent.request_requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
-    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
+    """Bind typed original duties; this stores no second execution licence."""
+    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
     frame.validate_admission(loop)
     root = _owned_request_context.ensure_request_root(loop)
-    # This binds original spans and current ticket metadata only. The actual
-    # start/read guards still wait for the real choice; blocking this producer
-    # would also prevent the existing record-only card from ever becoming ready.
-    old = analysis_obligation_sources(root)
-    old_proposals = root.get('request_obligations', [])
-    if ((old or old_proposals) and root.get('business_request',{}).get('action')=='start_analysis'
-            and root['business_request']['arguments']==arguments):
-        return  # Same already-bound action; frame/source validation above still applies.
-    key = (encode(arguments), frame.admitted_sources(loop),
-           encode([root['id'], root.get('request_upload_sources'), old, root.get('local_analysis_binding'), old_proposals]))
-    if key in frame.checked_starts:
+    sources, obligations = bind_proposed_analysis_obligations(loop, root, arguments,
+        proposed_calls=proposed_calls or frame.proposed_actions)
+    old = root.get('request_obligations', [])
+    if old and old != obligations:
+        raise ContractError('business_obligations_changed', '已登记义务只可由具名业务修订改变。',
+            fault_scope='call', recoverability='correct_proposal')
+    known = root.get('source_data_identities', {})
+    if any(sources.get(name) != identity for name, identity in known.items()):
+        raise ContractError('business_obligation_version', '登记不能覆盖本请求已使用的来源版本。',
+            fault_scope='call', recoverability='correct_proposal')
+    if old == obligations and known == sources:
         return
-    sources, bindings, obligations = bind_proposed_analysis_obligations(
-        loop, root, arguments, proposed_calls=proposed_calls or frame.proposed_actions)
-    if not sources and not obligations:
-        return
-    if old or old_proposals:
-        if sources == old and bindings == root.get('local_analysis_binding', {}) and obligations == old_proposals:
-            frame.checked_starts.add(key)
-            return
-        from data_agent.agent.execution_authorization import authorization_needed
-        grows_unexecuted=(not root.get('business_request') and set(old)<=set(sources)
-            and all(sources[name]==identity and bindings.get(name)==root['local_analysis_binding'][name]
-                    for name,identity in old.items()) and all(row in obligations for row in old_proposals)
-            and authorization_needed(loop))
-        if not grows_unexecuted:
-            raise ContractError('business_obligations_changed', '原问已登记的义务不能由新工具参数覆盖。',
-                                fault_scope='call', recoverability='correct_proposal')
     state = loop.context.analysis_state
-    revision, updated = state.requirement_revision, state.updated_at
-    keys = {'local_analysis_sources': sources, 'local_analysis_binding': bindings, 'request_obligations': obligations,
-            'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION}
-    before = deepcopy(root)
+    revision, updated, before = state.requirement_revision, state.updated_at, deepcopy(root)
     try:
-        root.update(keys)
+        root.update(source_data_identities=deepcopy(sources), request_obligations=obligations)
         state.requirement_revision += 1
         loop.context.requirement_revision = state.requirement_revision
         state.save()
     except BaseException:
-        root.clear()
-        root.update(before)
+        root.clear(); root.update(before)
         state.requirement_revision, state.updated_at = revision, updated
         loop.context.requirement_revision = revision
         raise
     frame.accept_admission(loop)
-    frame.checked_starts.add((key[0], key[1], encode([root['id'], root.get('request_upload_sources'), sources, bindings, obligations])))
     loop._prompt_cache_dirty = True
 
 
@@ -661,7 +639,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 _withdrawal(loop,frame,owner,arguments.get('scope'))
             if tool.name=='continue_analysis' and arguments.get('readback') is not None:
                 from data_agent.agent.publication.continuation_view import qualify_prior_readback
-                qualify_prior_readback(root,owner,arguments)
+                qualify_prior_readback(loop,frame,root,owner,arguments)
             transition={**deepcopy(operation_spec(tool.name,arguments)),'owner_id':owner['id'],'source_message_ref':frame.request_id}
             if tool.name=='continue_analysis' and independent_continuation(root,owner,proposed=arguments.get('obligations') is not None):
                 continuation=transition
@@ -673,6 +651,10 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         identities={name:loop.context.workspace._publication_data_identity(name) for name in names}
         if any(not identity for identity in identities.values()):
             raise ContractError('source_missing','实际来源版本不可核。',fault_scope='call',recoverability='correct_proposal')
+        declaration = None
+        if tool.name == 'curve_fitting':
+            from data_agent.agent.confirmation.declared_measurements import bind_source_scale
+            declaration = bind_source_scale(loop, effective, identities)
         if (identities or declarations) and (not owners or root.get('business_requirement_id')==root['id']
                            and not root.get('business_request')):
             # The canonical request and the existing C14 scope own this business.
@@ -716,6 +698,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     binding={'requirement_ids':list(dict.fromkeys([root['id'],business_id])),
         'required_delivery_ids':[d['id'] for d in outputs],'execution_deliveries':outputs,
         'method':tool.name,'method_parameters':deepcopy(effective),'input_data_identities':identities}
+    if declaration is not None:
+        binding['source_scale_declaration'] = declaration
     frame.accept_admission(loop,{**binding,'_business_continuation':continuation})
     loop._prompt_cache_dirty=True
     return binding

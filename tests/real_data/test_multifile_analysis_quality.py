@@ -14,8 +14,8 @@ def test_unsupported_material_claim_blocks_delivery_without_magic_total() -> Non
         ]
     )
 
-    assert result["claim_delivery_ready"] is False
-    assert result["global_publish_gate"] is False
+    assert result["status"]=="failed"
+    assert result["status"]=="failed"
     assert "unsupported_material_claim:revenue_driver" in result["blockers"]
     assert "total" not in result
 
@@ -31,9 +31,9 @@ def test_invalid_relationship_use_blocks_only_when_used_for_a_claim() -> None:
         relationship_uses=[{**diagnostic, "used_for_claim": True}]
     )
 
-    assert diagnostic_only["global_publish_gate"] is True
-    assert used_for_claim["claim_delivery_ready"] is False
-    assert used_for_claim["global_publish_gate"] is False
+    assert diagnostic_only["status"]=="checked"
+    assert used_for_claim["status"]=="failed"
+    assert used_for_claim["status"]=="failed"
     assert "invalid_relationship_use:orders_to_flow" in used_for_claim["blockers"]
 
 
@@ -49,7 +49,7 @@ def test_time_scope_mismatch_blocks_relationship_based_claim() -> None:
         ]
     )
 
-    assert result["global_publish_gate"] is False
+    assert result["status"]=="failed"
     assert "relationship_time_scope_mismatch:orders_to_flow" in result["blockers"]
 
 
@@ -65,8 +65,8 @@ def test_soft_dimension_warning_is_reported_but_does_not_decide_readiness() -> N
         notes=["Human review remains appropriate for high-impact decisions."],
     )
 
-    assert result["claim_delivery_ready"] is True
-    assert result["global_publish_gate"] is True
+    assert result["status"]=="checked"
+    assert result["status"]=="checked"
     assert result["dimensions"]["breadth"]["status"] == "warning"
     assert result["notes"]
     assert "total" not in result
@@ -79,4 +79,4 @@ def test_custom_dimensions_cannot_overwrite_hard_integrity_diagnostics() -> None
     )
 
     assert result["dimensions"]["evidence_support"]["status"] == "blocked"
-    assert result["global_publish_gate"] is False
+    assert result["status"]=="failed"

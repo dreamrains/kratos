@@ -626,60 +626,15 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _check_action_scope(loop, root, source, name, arguments):
-        from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
-            scoped_child_permission)
-        from .local_analysis_permission import deny_action
-        from .publication.continuation_view import prior_measurement_operand
-        from .request_language import keyword_group_state
-
+    def _check_action_scope(loop, root, source, name, arguments, record, grants):
+        from .local_analysis_permission import check_scoped_analysis_proposal, check_unit_proposal
+        from .publication.continuation_view import selected_prior_readback
         if root.get('business_request', {}).get('arguments', {}).get('readback') and arguments:
             from data_agent.tools.registry import registry
-
-            if dataset_arguments_for_tool(registry, name, arguments) and prior_measurement_operand(root):
-                raise ContractError('prior_measurement_readback_only', '本次只读回已交付统计，不再派发数据计算。',
-                                    fault_scope='call', recoverability='correct_proposal')
-        if name == 'export_conversation' and isinstance(arguments, dict) and arguments.get('reply_target') != 'current_answer':
-            from data_agent.agent.request_requirements import bound_report_export
-            if bound_report_export(root):
-                raise ContractError('report_export_target', '本次原问要求导出本轮正式答复，请选择 current_answer。',
-                                    fault_scope='call', recoverability='correct_proposal')
-        if name == 'withdraw_current_analysis' and isinstance(arguments, dict):
-            from data_agent.agent.request_requirements import withdrawal_directive
-
-            if withdrawal_directive(root, arguments.get('scope')) is False:
-                deny_action()
-
-        if name in {'start_analysis', 'describe_dataset'}:
-            from data_agent.agent.request_requirements import upload_input_requested
-
-            uploads = root.get('request_upload_sources', {})
-            targets = arguments['datasets'] if name == 'start_analysis' else [arguments['name']]
-            if any(not loop.context.workspace._publication_dataset_exists(target)
-                   and any(upload_input_requested(root, ticket, 'load_data', target) for ticket in uploads)
-                   for target in targets):
-                raise ContractError('input_effect_pending', '该对象须等待本轮明确要求的附件实际载入。',
-                                    fault_scope='call', recoverability='correct_proposal')
-
-        prohibited_terms = {
-            'propose_hypotheses': ('竞争假设', '竞争性假设', '竞争原因', '竞争性原因', '竞争解释',
-                                   '竞争性解释', '区分性检验', 'competing hypotheses', 'competing causes',
-                                   'competing explanations'),
-            'record_evidence_record': ('研究备注', '记录证据', '登记证据', 'evidence note'),
-        }
-        if name in prohibited_terms and keyword_group_state(source['text'], prohibited_terms[name]) == 'negated':
-            deny_action()
-        if name == 'preview_data':
-            from data_agent.agent.request_requirements import preview_forbidden
-
-            if preview_forbidden(root):
-                raise ContractError('exploration_forbidden', '原问明确不要预览。请直接提出已核对象上的实际检验。',
-                                    fault_scope='call', recoverability='correct_proposal')
-        child=scoped_child_permission(loop,root,name,arguments)
-        if child is False:
-            raise ContractError('execution_not_authorized','真实子来源不能证明本次所需范围。',fault_scope='call',recoverability='correct_proposal')
-        check_scoped_analysis_proposal(loop,root,name,arguments,
-            child_permission=child)
+            if dataset_arguments_for_tool(registry,name,arguments) and selected_prior_readback(root):
+                raise ContractError('prior_measurement_readback_only','本次只读回已交付成员，不再派发数据计算。',
+                    fault_scope='call',recoverability='correct_proposal')
+        check_scoped_analysis_proposal(loop,root,name,arguments,record=record,grants=grants)
         check_unit_proposal(loop,name,arguments)
 
 
@@ -705,21 +660,10 @@ def _create_execution_authorization_owner():
         if name == 'create_chart':
             from data_agent.tools.visualization import chart_input_arguments
             return chart_input_arguments(loop.context, arguments)
-        if (name == 'describe_dataset' and isinstance(arguments, dict)
-                and arguments.get('record_count') is True and 'sum_columns' not in arguments):
-            from data_agent.agent.request_requirements import request_analysis_delivery_bindings
-            from data_agent.agent.request_context import current_request_root
-
-            root = current_request_root(loop.context.analysis_state, loop.messages)
-            if root is not None:
-                _, bindings = request_analysis_delivery_bindings(root)
-                measures = bindings.get(arguments.get('name'), {}).get('measurements', [])
-                if measures and all(measure['quantity'] == 'rows' for measure in measures):
-                    return {**arguments, 'sum_columns': []}
         return arguments
 
 
-    def _scoped_permitted(loop, root, tool, arguments, record, *, sources=None):
+    def _scoped_permitted(loop, root, tool, arguments, record, *, sources, grants):
         scope=record['business_scope']
         if scope['decision']!='allow' or tool.execution_domain not in scope['operations']:
             return False
@@ -739,12 +683,23 @@ def _create_execution_authorization_owner():
         names.update(operation_sources(tool.name,args))
         if tool.name=='run_python':names.update(args.get('inputs',()))
         if tool.name=='start_analysis':names.update(args.get('datasets',()))
-        allowed=set(scope['datasets'])
-        if sources is not None:
-            allowed.update(name for name,identity in sources.items()
-                           if original['source_identities_original'].get(name)!=identity
-                           and identity not in original['source_identities_original'].values())
-        if not names<=allowed:return False
+        if tool.name=='start_analysis':
+            missing=sorted(name for name in names if not loop.context.workspace._publication_dataset_exists(name))
+            if missing:
+                frame=getattr(loop,'_active_request_frame',None)
+                proposed=getattr(frame,'proposed_actions',())
+                pending=any(name in root.get('request_upload_sources',{}) or any(
+                    (call['name'] if isinstance(call,dict) else call.name) in INPUT_OPERATIONS
+                    and (call['arguments'] if isinstance(call,dict) else call.arguments).get('name')==name
+                    for call in proposed) for name in missing)
+                error=ContractError('input_effect_pending' if pending else 'business_source_missing',
+                    '所提来源尚未成功载入。' if pending else '当前会话没有所提数据集。',
+                    fault_scope='call',recoverability='correct_proposal')
+                if not pending:error.source_gap={'datasets':missing}
+                raise error
+        if not names.issubset(grants):return False
+        if any(tool.execution_domain not in grant['operations'] for source in names for grant in grants[source]):
+            return False
         if sources is not None and any(not loop.context.workspace._receipt_identity_matches(n,sources.get(n)) for n in names):
             raise ContractError('stale_request_source','实际读取来源版本与本请求已核范围不一致。',fault_scope='call',recoverability='correct_proposal')
         for limit in scope['parameter_limits']:
@@ -769,9 +724,18 @@ def _create_execution_authorization_owner():
                 actual_raw=None
                 permitted=False
                 if len(entries)==1:
-                    actual_raw=path.read_bytes()
-                    actual_sha='sha256:'+hashlib.sha256(actual_raw).hexdigest()
-                    permitted=actual_sha==entries[0]['sha256']
+                    refs={entries[0]['path']}
+                    uploads=original['input'].get('current_uploads',{}).get('uploads',[])
+                    for ticket in uploads:
+                        if _resolve_source('upload:'+ticket['upload_id']).resolve()==path:
+                            refs.add(ticket['dataset'])
+                    for dataset,identity in original['source_identities_original'].items():
+                        if any(origin.get('source_id')==digest(str(path)) for origin in identity.get('source_origins',[])):
+                            refs.add(dataset)
+                    if any(row['source_ref'] in refs and tool.execution_domain in row['operations'] for row in scope['sources']):
+                        actual_raw=path.read_bytes()
+                        actual_sha='sha256:'+hashlib.sha256(actual_raw).hexdigest()
+                        permitted=actual_sha==entries[0]['sha256']
                 if not permitted and tool.name=='read_file':
                     # Result handles exist only after the actual producer. C14
                     # grants the business scope, never predicts these paths or
@@ -811,7 +775,7 @@ def _create_execution_authorization_owner():
                         if permitted:break
                 if not permitted:return False
             except (ValueError,OSError):return False
-        if tool.name=='reload_data' and args['name'] in original['source_identities_original'] and args['name'] not in scope['datasets']:
+        if tool.name=='reload_data' and args['name'] in original['source_identities_original'] and args['name'] not in {row['source_ref'] for row in scope['sources']}:
             return False
         if tool.name=='load_sql' and not any(v['parameter']=='connection_string' and 'values' in v
                 for v in scope['parameter_limits'] if v['tool']==tool.name):
@@ -1072,7 +1036,9 @@ def _create_execution_authorization_owner():
         from .operation_effects import resolve_operation_effect
         original=record['request_original']
         expected=dict(original['source_identities_original'])
-        if expected==current:return expected
+        from .local_analysis_permission import source_scope_grants,derived_source_grants
+        grants=source_scope_grants(loop.context,root,record,expected)
+        if expected==current:return expected,grants
         scope=record['business_scope']
         if scope['decision']!='allow':return expected
         from data_agent.tools.registry import registry
@@ -1084,16 +1050,23 @@ def _create_execution_authorization_owner():
             tool=registry.get(name)
             if tool is None or tool.execution_domain not in scope['operations']:continue
             parents=binding.get('source_data_identities',{})
-            if name in DATASET_OPERATIONS and (not scope['allow_derived_datasets'] or not parents
-                    or any(expected.get(n)!=identity for n,identity in parents.items())
-                    or not set(parents)<=(set(scope['datasets'])|{n for n,v in expected.items() if original['source_identities_original'].get(n)!=v})):continue
+            if name in DATASET_OPERATIONS:
+                if (not parents or any(expected.get(n)!=identity for n,identity in parents.items())
+                        or not set(parents).issubset(grants)
+                        or any(not grant['allow_derived'] or tool.execution_domain not in grant['operations']
+                               for parent in parents for grant in grants[parent])):continue
             try:effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=receipt['id'])
             except (ValueError,OSError):continue
             if not effect:continue
             writes=(effect.get('source_writes',{}) if name in INPUT_OPERATIONS else
                     {effect['object']['name']:effect['object']['identity']} if effect['object']['kind']=='dataset' else {})
-            if writes and all(current.get(n)==identity for n,identity in writes.items()):expected.update(writes)
-        return expected
+            if writes and all(current.get(n)==identity for n,identity in writes.items()):
+                expected.update(writes)
+                if name in DATASET_OPERATIONS:
+                    grants[effect['object']['name']]=derived_source_grants(loop.context,receipt,effect,grants)
+                else:
+                    grants.update(source_scope_grants(loop.context,root,record,expected,input_writes=set(writes)))
+        return expected,grants
 
 
     def _provenance(frame, round_num, binding):
@@ -1113,10 +1086,10 @@ def _create_execution_authorization_owner():
             raise ContractError('execution_not_authorized','本请求没有有效业务范围许可。',fault_scope='call',recoverability='correct_proposal')
         arguments=canonical_action_arguments(loop,name,arguments)
         current=loop.context.workspace._publication_source_identities()
-        sources=_advance_request_sources(loop,root,record,current)
-        if _scoped_permitted(loop,root,tool,arguments,record,sources=sources):
-            _bind_workspace_scope(loop, record, sources)
-            _check_action_scope(loop,root,source,name,arguments)
+        sources,grants=_advance_request_sources(loop,root,record,current)
+        if _scoped_permitted(loop,root,tool,arguments,record,sources=sources,grants=grants):
+            _bind_workspace_scope(loop,record,sources,grants)
+            _check_action_scope(loop,root,source,name,arguments,record,grants)
             return
         error=ContractError('execution_not_authorized','实际动作超出本请求来源、参数、方法或副作用范围。',fault_scope='call',recoverability='correct_proposal')
         error.closed_denial_proof={'request_ref':deepcopy(record['request_ref']),'response_ref':deepcopy(record['response_ref']),
@@ -1154,13 +1127,10 @@ def _create_execution_authorization_owner():
         require_resolved_reference(loop, baseline['answer_ref'], arguments=arguments)
         return baseline['answer_ref']
 
-    def _bind_workspace_scope(loop, record, sources):
+    def _bind_workspace_scope(loop,record,sources,grants):
         from .execution_scope import WorkspaceScopeSnapshot
         scope=record['business_scope']
-        names=set(scope['datasets']) if scope['decision']=='allow' else set()
-        names.update(n for n,v in sources.items()
-                     if record['request_original']['source_identities_original'].get(n)!=v
-                     and v not in record['request_original']['source_identities_original'].values())
+        names=set(grants)
         loop._AgentLoop__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
             phase='execution',session_id=loop.session_id,project_name=loop.context.project_name or '',
             allowed_datasets=frozenset(names)))
@@ -1168,9 +1138,9 @@ def _create_execution_authorization_owner():
     def _accept_authorization_frame(loop, frame):
         record=_current_record(loop)
         if record is not None and record['status']=='decided':
-            sources=_advance_request_sources(loop,_canonical(loop)[1],record,
+            sources,grants=_advance_request_sources(loop,_canonical(loop)[1],record,
                                             loop.context.workspace._publication_source_identities())
-            _bind_workspace_scope(loop,record,sources)
+            _bind_workspace_scope(loop,record,sources,grants)
         loop._late_authorization = (frame, _record_identity(_current_record(loop)))
         # Advance only this response's admission checkpoint, just as for a
         # committed native action. No new model response or source view exists.
@@ -1229,38 +1199,32 @@ def _create_execution_authorization_owner():
         return proposal or None
 
     def _require_resolved_reference(root, record, answer_ref, arguments):
-        from data_agent.agent.request_requirements import analysis_obligation_sources
-        if record is None:
-            raise ContractError('execution_rewrite_scope',
-                '原答尚未获本轮精确许可。请先明确本轮业务提议或核实原答。')
-        if analysis_obligation_sources(root):
-            # A single-source rewrite cannot settle an independent upload
-            # obligation. The ordinary submission consumes those receipts.
-            raise ContractError('execution_rewrite_scope',
-                '本请求还有独立附件分析。请按实际业务和回执提交，单独改写原答不能完成本轮。')
-        if record['status'] != 'decided':
-            raise ContractError('execution_reference_unresolved', '独立许可未确定，未选用原答。')
-        selected_answer = record.get('history_answer_id')
-        offered = record['offered_history_answers'].get(selected_answer)
-        bindings = record['historical_bindings']
-        selected_business = record.get('history_business_id')
-        if (not offered or any(offered[key] != answer_ref[key] for key in ('answer_id','sha256'))
+        if (record is None or record['status']!='decided'
+                or record['business_scope']['decision']!='allow'):
+            raise ContractError('execution_reference_unresolved','原答没有本轮准确读取许可。')
+        selected_answer=answer_ref.get('answer_id')
+        grants=[row for row in record['business_scope']['answer_refs'] if row['answer_ref']==selected_answer]
+        offered=record['offered_history_answers'].get(selected_answer)
+        bindings=record['historical_bindings']
+        selected_business=record.get('history_business_id')
+        if (len(grants)!=1 or not offered or any(offered[key]!=answer_ref.get(key) for key in ('answer_id','sha256'))
                 or bindings and not any(ref['answer_id']==selected_answer and ref['sha256']==offered['sha256']
-                    for owner, refs in bindings.items() if selected_business in (None, owner) for ref in refs)):
-            raise ContractError('execution_reference_unresolved', '选定原答未取得本次精确历史许可，未选用原答。')
-        if arguments is not None:
-            request = record['request_original']['input']
-            rewrite = request.get('proposed_rewrite')
-            if rewrite is not None:
-                permitted = rewrite == {'answer_ref': answer_ref, 'scope': arguments['scope'], 'audience': arguments['audience']}
-            else:
-                selected_reads = request['proposed_actions'].values()
-                permitted = record['business_scope']['decision']=='allow' and 'file_read' in record['business_scope']['operations'] and any(action['name'] == 'read_file' and call.get('view') == 'accepted_answer'
-                    and call['path'] == answer_ref['path'] and call['scope'] == arguments['scope']
-                    and call['expected_sha256'].removeprefix('sha256:') == answer_ref['sha256'].removeprefix('sha256:')
-                    for action in selected_reads for call in (action['action']['arguments'],))
-            if not permitted:
-                raise ContractError('execution_rewrite_scope', '本次许可没有选定原答的同范围改写或来源读取。')
+                    for owner,refs in bindings.items() if selected_business in (None,owner) for ref in refs)):
+            raise ContractError('execution_reference_unresolved','所选原答不属于本次准确AA许可与当前业务。')
+        if arguments is not None and grants[0]['product_refs'] is not None:
+            selected=arguments.get('product_refs')
+            if selected is None or not set(selected)<=set(grants[0]['product_refs']):
+                raise ContractError('execution_rewrite_scope','原答读取超出本次具名正式成员许可。')
+
+    def publication_output_scope(loop):
+        """Read the same verified C14 for disclosure, independently of compute."""
+        canonical = _canonical(loop)
+        record = _current_record(loop, canonical)
+        if record is None or record['status']!='decided' or record['business_scope']['decision']!='allow':
+            return None
+        sources,grants = _advance_request_sources(loop, canonical[1], record,
+            loop.context.workspace._publication_source_identities())
+        return deepcopy(record['business_scope']),grants
 
     def rejected_publication_boundary(loop):
         # Only a recorded failure needs this extra projection. Decided normal
@@ -1316,16 +1280,16 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn,fn.__code__) for fn in
         (permission_identity,inspect_permission,_validate_permission_owner,require_tool_permission,
          _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,
-         authorized_business_ids,require_historical_business,
+         authorized_business_ids,require_historical_business,publication_output_scope,
          canonical_action_arguments,_action,_check_action_scope,_scoped_permitted,_advance_request_sources,dataset_arguments_for_tool,
          _parse_decisions,_business_scope,_record_identity,read_authorization_record,_session_root,
          _budget_policy,_request_instructions,_reason_schema,_selected_budget,_catalog_view,_source_view,
          _offered_answer_refs,tool_definition))
 
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 

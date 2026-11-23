@@ -19,26 +19,14 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
     if not root:
         return [], []
     from data_agent.agent.publication.deliveries import delivery_candidates, matches, matches_withdrawn_scope
-    from data_agent.agent.request_requirements import analysis_obligation_sources, confirmed_delivery, request_measurement_scope
+    from data_agent.agent.request_requirements import confirmed_delivery, business_delivery_proposals
     business = business or root
     expected = business.get('source_data_identities', {})
     confirmed = root.get('confirmed_necessary_scope') or root.get('necessary_scope')
     obligations = [item for result in (confirmed or {}).get('results', [])
                    if (item := confirmed_delivery(result)) is not None]
-    bound_scopes = []
     if not confirmed and (request_id is None or root.get('source_message_ref') == request_id):
-        # The original request's bound measurements are the host's required
-        # results.  The matching receipt row is included without a model
-        # selection; unbound optional products stay author-selected.
-        for name in analysis_obligation_sources(root):
-            binding = root.get('local_analysis_binding', {}).get(name) or {}
-            for measure in binding.get('measurements', ()):
-                if measure.get('quantity'):
-                    bound_scopes.append(request_measurement_scope(name, measure))
-        if not bound_scopes and (scope := _owned_request_requirements._sole_difference_scope(root, receipts)):
-            # "只报告差值": the sole verified comparison receipt proves the
-            # requested difference even before the author selects a product.
-            bound_scopes.append(scope)
+        obligations.extend(business_delivery_proposals(root))
     current = {row['id']: row for row in receipts if not row.get('exploration_only')}
     if root.get('business_request', {}).get('action') == 'replace_current_analysis_source':
         # A restored version can reproduce an identical result. Prefer the
@@ -80,11 +68,6 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
         groups = delivery_candidates(candidates, current)
         if len(groups) == 1:
             direct.extend(ref for row in groups[0] for ref in row['claim_ids'] + row['artifact_ids'])
-    if bound_scopes:
-        # A bound request measurement names one verified result independently
-        # of the synthetic obligation id; the row identity still decides.
-        for refs in (_measure_refs(scope, visible, expected) for scope in bound_scopes):
-            direct.extend(refs)
     allowed = [ref for group in delivery_candidates(visible, current)
                for row in group for ref in row['claim_ids'] + row['artifact_ids']]
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
@@ -265,3 +248,73 @@ def current_presentation_style(requirements, current_request_id):
               and presentation_applies(r, current_request_id)]
     current = [r for r in styles if r.get('presentation_scope', 'session') == 'turn']
     return (current or styles)[-1]['presentation_style'] if styles else None
+
+
+def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
+    """Mechanical output limits on proved product metadata, never read limits."""
+    from .source_scope import row_scope_contains
+    limits = {row['source_ref']:row for row in scope['output_limits']}
+    if not limits: return set()
+    products = {product['id']:product for product in [*claims,*artifacts,*effects]}
+    by_product = {}
+    for row in rows:
+        for key in ('claim_ids','artifact_ids','effect_ids'):
+            for ref in row.get(key, ()): by_product.setdefault(ref,[]).append(row)
+    excluded = set()
+    for ref, product in products.items():
+        target = product.get('target', {})
+        identities = {}
+        for basis in product.get('basis_refs', ()):
+            identities.update(basis['data_identities'])
+        identities.update(target.get('data_identities',product.get('data_identities',{})))
+        for row in by_product.get(ref,()): identities.update(row['data_identities'])
+        selected = {grant['source_ref'] for name in identities for grant in grants.get(name, ())}
+        selected.update(name for name in identities if name in limits)
+        applicable = [limits[name] for name in selected if name in limits]
+        if not applicable: continue
+        descriptions = by_product.get(ref, ())
+        if not descriptions:
+            excluded.add(ref); continue
+        for row in descriptions:
+            tool = target.get('tool', product.get('action'))
+            parameters = row.get('parameters', {})
+            output=target.get('output_scope')
+            grain = 'aggregate'
+            if tool in {'preview_data','top_n','export_data','run_python'}:
+                grain = 'records'
+            elif row['kind']=='operation' or row.get('quantity') in {'metadata','schema'}:
+                grain = 'metadata'
+            elif row['kind']=='chart':
+                output=target.get('chart_binding',{}).get('output_scope',{})
+                grain=output.get('granularity','records')
+            fields = set(row.get('metrics', ()))
+            if target.get('metric'): fields.add(target['metric'])
+            if output is not None:
+                fields=set(output['fields'])
+                grain=output['granularity']
+            # Group labels are disclosed alongside the aggregate.
+            fields.update(parameters.get('comparison_dimensions', ()))
+            for limit in applicable:
+                if grain not in limit['granularities']:
+                    excluded.add(ref); break
+                if limit['fields'] is not None:
+                    origins=set()
+                    unresolved=False
+                    for field in fields:
+                        found=False
+                        for dataset in identities:
+                            for grant in grants.get(dataset,()):
+                                if grant['source_ref']==limit['source_ref'] and field in grant['_field_origins']:
+                                    origins.update(grant['_field_origins'][field]);found=True
+                        if not found: unresolved=True
+                    if grain=='records' and not fields or unresolved or not origins<=set(limit['fields']):
+                        excluded.add(ref); break
+                if limit['row_scope'] is not None:
+                    actual = {key:value for key,value in parameters.items()
+                        if key in {'start_date','end_date','period_a','period_b','filters'}}
+                    if output is not None: actual=output['row_scope']
+                    elif parameters.get('comparison_date_col'): actual['filters']={'date_column':parameters['comparison_date_col']}
+                    if not actual or not row_scope_contains(limit['row_scope'],actual):
+                        excluded.add(ref); break
+            if ref in excluded: break
+    return excluded

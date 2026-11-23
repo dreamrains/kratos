@@ -15,12 +15,7 @@ def score_analysis_quality(
     dimensions: dict[str, Any] | None = None,
     notes: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Report hard delivery blockers alongside non-scoring diagnostics.
-
-    Only unsupported material claims and invalid relationship use close the
-    publish gate. Other dimensions remain visible for review without being
-    collapsed into a score that could reward breadth while hiding a fatal gap.
-    """
+    """Diagnose explicitly checked independent inputs; never authorize publication."""
     claim_items = [item for item in (claims or []) if isinstance(item, dict)]
     relationship_items = [
         item for item in (relationship_uses or []) if isinstance(item, dict)
@@ -83,10 +78,8 @@ def score_analysis_quality(
         )
 
     unique_blockers = list(dict.fromkeys(blockers))
-    ready = not unique_blockers
     return {
-        "claim_delivery_ready": ready,
-        "global_publish_gate": ready,
+        "status": "failed" if unique_blockers else "checked" if claim_items or relationship_items else "not_evaluated",
         "blockers": unique_blockers,
         "dimensions": reported_dimensions,
         "notes": list(notes or []),

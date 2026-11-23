@@ -15,7 +15,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_trusted_publication_runtime import draft
 
 
-def declared_input(engine, declaration, *, column='retention', scale='fraction'):
+def declared_input(engine, declaration, *, column='retention', scale='fraction', proposal_scale=None,accepted=True):
     from tests.test_native_business_contracts import seed
     loop, cfg = engine
     frame = pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1],
@@ -25,8 +25,10 @@ def declared_input(engine, declaration, *, column='retention', scale='fraction')
     seed(loop)
     original = '请分析orders；'+declaration+'；报告orders的实际D1至D7原值，保留D30未验证边界。'
     from tests.test_native_business_contracts import run
-    arguments={'name':'orders','x_col':'day','y_col':column,'zero_values':'keep','value_scale':scale}
-    model,output=run(loop,original,[('curve_fitting',arguments)])
+    arguments={'name':'orders','x_col':'day','y_col':column,'zero_values':'keep','value_scale':scale,
+        'source_declaration':{'source_ref':'$original_message','scale':proposal_scale or scale}}
+    model,output=run(loop,original,[('curve_fitting',arguments)],
+        constraint_verdicts={'source_scale_declaration':'accept' if accepted else 'gap'})
     receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
     assert len(receipts)==1,output
     rid=receipts[0]['id']
@@ -44,43 +46,42 @@ def declared_input(engine, declaration, *, column='retention', scale='fraction')
     ('orders.retention is percentage points', 'percentage_points', 'percent'),
     ('orders.retention是小数比例', 'fraction', 'proportion'),
     ('retention为百分数原值', 'percentage_points', 'percent'),
+    ('该retention列按0到1记比例，0.10就是10%', 'fraction', 'proportion'),
 ])
 def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(engine, declaration, scale, unit):
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.confirmation.models import ConfirmationRequest
-    from data_agent.agent.request_requirements import resolve_confirmation
-    from data_agent.session.history import load_canonical_history
+    from data_agent.agent.confirmation.declared_measurements import receipt_declaration
+    from data_agent.agent.publication.service import PublicationService
+    from tests.test_trusted_publication_pipeline import accept_all
     loop, cfg, rid = declared_input(engine, declaration, scale=scale)
-    loaded = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only()
-    record, = loaded.records.values()
-    assert record.status.value == 'resolved' and record.suspension_id == ''
-    assert record.response == scale and record.response_id.startswith('canonical_declaration:')
-    proof = record.resolution_params['source_declaration']
-    assert proof['text'] == declaration and proof['dataset'] == 'orders' and proof['column'] == 'retention'
-    history = load_canonical_history(loop.session_id)
-    fresh = loop.context.workspace._publication_measurement_candidate(session_id=loop.session_id,
-        turn_id=record.turn_id, canonical_history=history, **record.resolution_params['measurement_mapping'])
-    assert fresh is not None, (record.resolution_params, loop.context.analysis_state.answer_requirements)
-    assert resolve_confirmation(ConfirmationRequest.from_candidate(fresh))['response'] == scale
-    original_files = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'confirmations').iterdir() if p.is_file()}
-    host = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
-    points, = [c for c in host['claims'] if c['basis_refs'][0]['receipt_id'] == rid
-               and c['basis_refs'][0]['result_path'] == ['points']]
-    assert points['value'][-1]['y']==.1 and points['target']['curve_scale_binding']['unit']==unit
-    leaf,=[c for c in host['claims'] if c['basis_refs'][0]['receipt_id']==rid
-           and c['basis_refs'][0]['result_path']==['points',6,'y']]
-    assert leaf['unit']==unit and leaf['value']==.1
-    assert points['unit'] is None  # The mixed table's x/count/weight fields acquire no y unit.
-    assert points['target']['curve_scale_binding']['confirmations'][0]['confirmation_id'] == record.confirmation_id
-    assert all(p.read_bytes() == raw for p, raw in original_files.items()), 'Proof reads must not create decisions.'
-    if scale=='fraction':
-        from data_agent.agent.publication.service import PublicationService
-        from tests.test_trusted_publication_pipeline import accept_all
-        payload=json.loads(draft(_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)))
-        snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
-        payload['sections'][0]['parts'].append(_d7_percent_part(snapshot,points))
-        answer=compose_component(PublicationService(snapshot,auditor=accept_all),sections=payload['sections']).as_dict()
-        assert 'D7 为 10%，这是已核原观测。' in answer['body']
+    assert not ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records
+    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    proof = receipt_declaration(loop.context, receipt)
+    assert proof['schema']=='canonical_source_scale.v2' and proof['origin']=='explicit_source_declaration'
+    assert proof['scale']==scale and proof['dataset']=='orders' and proof['column']=='retention'
+    snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
+    points, = [c for c in snapshot.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid
+        and c['basis_refs'][0]['result_path']==['points']]
+    leaf, = [c for c in snapshot.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid
+        and c['basis_refs'][0]['result_path']==['points',6,'y']]
+    assert points['value'][-1]['y']==leaf['value']==.1
+    assert points['unit'] is leaf['unit'] is None
+    assert not points['target']['curve_scale_binding']['confirmations']
+    assert points['target']['source_scale_declaration']==proof
+    seen=[]
+    def original_review(request):
+        seen.append(deepcopy(request))
+        return accept_all(request)
+    answer=compose_component(PublicationService(snapshot,auditor=original_review),
+        sections=json.loads(draft(snapshot))['sections']).as_dict()
+    assert len(seen)==1
+    part, = [p for p in seen[0]['parts'] if p.get('purpose')=='source_scale_declaration']
+    assert declaration in part['text'] and part['source_scale_declaration']==proof
+    expected='10%（原值 0.1）' if scale=='fraction' else '0.1%（原值 0.1）'
+    assert expected in answer['body'] and '源单位未独立核定' in answer['body']
+    assert answer['source_snapshot']==snapshot.as_dict(), 'Display approval cannot alter original facts.'
+    assert any(t.get('source_scale_declaration')==proof and t.get('semantic_reviewed')
+        and t['disposition']=='accepted' for t in answer['render_trace'])
 
 
 def _d7_percent_part(snapshot, points):
@@ -122,8 +123,11 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_pipeline import accept_all
-    loop, cfg, rid = declared_input(engine, declaration, column=column)
+    loop, cfg, rid = declared_input(engine, declaration, column=column,accepted=False)
     assert not ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records
+    from data_agent.agent.publication.accepted_answers import read_answer
+    saved=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert '10%（原值 0.1）' not in saved['body']
     snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     points, = [c for c in snapshot.as_dict()['claims'] if c['basis_refs'][0]['receipt_id'] == rid
                and c['basis_refs'][0]['result_path'] == ['points']]
@@ -132,64 +136,64 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
     from data_agent.agent.publication.contracts import ContractError
     payload['sections'][0]['parts'].append(_d7_percent_part(snapshot,points))
     submitted=deepcopy(payload['sections'][0]['parts'][-1])
-    answer=compose_component(PublicationService(snapshot, auditor=accept_all),sections=payload['sections']).as_dict()
+    def reject_invalid_declaration(request):
+        from tests.support.audit_return import bind,document
+        return bind(request,document(request,[{'part_id':part['part_id'],
+            'disposition':'gap' if part.get('purpose')=='source_scale_declaration' else 'accept',
+            'reason':'独立判据：该原文不是当前实际列的明确源尺度声明。' if part.get('purpose')=='source_scale_declaration' else '保留独立原值。'}
+            for part in request['parts']]))
+    answer=compose_component(PublicationService(snapshot, auditor=reject_invalid_declaration),sections=payload['sections']).as_dict()
     assert any(issue['code']=='answer_reference_unit' and issue.get('submitted_part')==submitted
                for issue in answer['issues']),answer['issues']
     assert 'D7 为 10%，这是已核原观测。' not in answer['body']
     assert answer['source_snapshot']==snapshot.as_dict()
+    assert '10%（原值 0.1）' not in answer['body']
 
 
-@pytest.mark.parametrize('fault', ['response', 'dataset', 'column', 'version', 'source_sha'])
-def test_forged_declaration_candidate_cannot_create_or_change_an_owner(engine, fault):
-    from dataclasses import replace
-    from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.confirmation.models import ConfirmationAnswerError
-    from data_agent.session.history import load_canonical_history
-    loop, cfg, _ = declared_input(engine, 'retention是小数比例')
-    record, = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records.values()
-    candidate = loop.context.workspace._publication_measurement_candidate(session_id=loop.session_id,
-        turn_id=record.turn_id, canonical_history=load_canonical_history(loop.session_id),
-        **record.resolution_params['measurement_mapping'])
-    assert candidate is not None
-    parameters = deepcopy(dict(candidate.resolution_params))
-    if fault == 'response':parameters['source_declaration']['response'] = 'percentage_points'
-    elif fault in {'dataset', 'column'}:parameters['measurement_mapping'][fault] = 'other'
-    elif fault == 'version':parameters['source_declaration']['data_identity']['version_id'] = 'foreign_version'
-    else:parameters['source_declaration']['source_sha256'] = 'sha256:' + '0' * 64
-    files = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'confirmations').iterdir() if p.is_file()}
-    with pytest.raises(ConfirmationAnswerError):
-        confirmation_runtime.confirmation_service(loop).bind_source_declaration(replace(candidate, resolution_params=parameters))
-    assert all(p.read_bytes() == raw for p, raw in files.items())
+@pytest.mark.parametrize('fault', ['scale','dataset','column','version','source_sha','message_ref','offset'])
+def test_forged_declaration_cannot_rebind_a_successful_original(engine, fault):
+    from data_agent.agent.confirmation.declared_measurements import receipt_declaration
+    from data_agent.agent.publication.contracts import ContractError
+    loop,cfg,rid=declared_input(engine,'retention是小数比例')
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    forged=deepcopy(receipt)
+    declaration=forged['source_scale_declaration']
+    if fault=='scale': declaration['scale']='percentage_points'
+    elif fault in {'dataset','column'}: declaration[fault]='other'
+    elif fault=='version': declaration['data_identity']['version_id']='foreign_version'
+    elif fault=='source_sha': declaration['source_ref']['sha256']='sha256:'+'0'*64
+    elif fault=='message_ref': declaration['source_ref']['message_ref']='msg_foreign'
+    else: declaration['source_ref']['end']+=1
+    path=cfg.sessions_resolved/loop.session_id/receipt['execution_binding_ref']['path']
+    before=path.read_bytes()
+    with pytest.raises(ContractError) as rejected:
+        receipt_declaration(loop.context,forged)
+    assert rejected.value.code=='execution_parameter_binding'
+    assert path.read_bytes()==before and receipt_declaration(loop.context,receipt)['scale']=='fraction'
 
 
-@pytest.mark.parametrize('fault', ['source_version', 'canonical_text'])
+@pytest.mark.parametrize('fault', ['source_version','canonical_text'])
 def test_declaration_read_rechecks_actual_source_and_exact_canonical_text(engine, fault):
-    from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.publication.native import _confirmed_curve_scale
-    from data_agent.session.history import load_canonical_history
-    loop, cfg, rid = declared_input(engine, 'retention是小数比例')
-    record, = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records.values()
-    before = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'confirmations').iterdir() if p.is_file()}
-    if fault == 'source_version':
+    from data_agent.agent.confirmation.declared_measurements import receipt_declaration
+    from data_agent.agent.publication.contracts import ContractError
+    loop,cfg,rid=declared_input(engine,'retention是小数比例')
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    path=cfg.sessions_resolved/loop.session_id/receipt['execution_binding_ref']['path']
+    before=path.read_bytes()
+    if fault=='source_version':
         loop.prepare_for_bound_upload()
-        frame = loop.context.workspace.get('orders').copy()
-        frame.loc[0, 'retention'] = .56
-        loop.context.workspace.add('orders', frame)
-        assert loop.context.workspace.get('orders')['retention'].iloc[-1] == .1
-        loop.context.workspace.persist_dataset(loop.session_id, 'orders')
+        frame=loop.context.workspace.get('orders').copy()
+        frame.loc[0,'retention']=.56
+        loop.context.workspace.add('orders',frame)
+        loop.context.workspace.persist_dataset(loop.session_id,'orders')
         loop.context.workspace.save_meta(loop.session_id)
     else:
-        source = next(m for m in loop.messages if m.get('request_id') == record.resolution_params['measurement_mapping']['source_message_ref'])
-        assert 'retention是小数比例' in source['content']
-        source['content'] = source['content'].replace('retention是小数比例', 'retention是百分数原值')
+        message=next(m for m in loop.messages if m.get('request_id')==receipt['source_scale_declaration']['source_ref']['message_ref'])
+        message['content']=message['content'].replace('retention是小数比例','retention是百分数原值')
         loop._auto_save()
-    candidate = loop.context.workspace._publication_measurement_candidate(session_id=loop.session_id,
-        turn_id=record.turn_id, canonical_history=load_canonical_history(loop.session_id),
-        **record.resolution_params['measurement_mapping'])
-    assert candidate is None
-    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == rid)
-    assert _confirmed_curve_scale(loop.context, receipt) is None
-    assert all(p.read_bytes() == raw for p, raw in before.items())
+    with pytest.raises((ContractError,ValueError)):
+        receipt_declaration(loop.context,receipt)
+    assert path.read_bytes()==before
 
 
 def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine):
@@ -205,7 +209,8 @@ def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine)
     from data_agent.tools.data_io import _record_trust_workflow
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='other_orders',
         df=frame,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    model = PublicModel([('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})
+    model = PublicModel([('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep',
+        **({'source_declaration':{'source_ref':'$original_message','scale':'fraction'}} if name=='orders' else {})})
                          for name in ['orders', 'other_orders']])
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
@@ -215,9 +220,10 @@ def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine)
     leaves = {r['arguments']['name']: next(c for c in resolve_native_products(session_id=loop.session_id,
         receipt_id=r['id'])[0] if c['basis_refs'][0]['result_path'] == ['points', 6, 'y']) for r in receipts}
     assert leaves['orders']['value'] == leaves['other_orders']['value'] == .1
-    assert leaves['orders']['unit'] == 'proportion' and leaves['other_orders']['unit'] is None
-    record, = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records.values()
-    assert record.resolution_params['measurement_mapping']['dataset'] == 'orders'
+    assert leaves['orders']['unit'] is leaves['other_orders']['unit'] is None
+    assert leaves['orders']['target']['source_scale_declaration']['dataset']=='orders'
+    assert 'source_scale_declaration' not in leaves['other_orders']['target']
+    assert not ConfirmationStore(cfg.sessions_resolved,loop.session_id).read_only().records
 
 
 def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine):
@@ -246,7 +252,8 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     # frame; the original C14 still supplies the only permission decision.
     assert not any(r['tool_name']=='start_analysis' for r in loop.context.analysis_state.tool_receipts)
     model.business_started=True
-    model.actions=[('curve_fitting',{'name':'orders','x_col':'day','y_col':'retention','zero_values':'keep'})]
+    model.actions=[('curve_fitting',{'name':'orders','x_col':'day','y_col':'retention','zero_values':'keep',
+        'source_declaration':{'source_ref':'$original_message','scale':'fraction'}})]
     loop.resume_turn(active.confirmation_id, 'percentage_points', expected_version=active.version,
                      idempotency_key='actual_reverse_choice')
     receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
@@ -256,3 +263,63 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     assert rejected.value.code == 'unit_scope_conflict'
     record, = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records.values()
     assert record.response == 'percentage_points' and 'source_declaration' not in record.resolution_params
+
+
+@pytest.mark.parametrize('scale',['raw','unconfirmed'])
+def test_typed_raw_or_unconfirmed_never_inherits_the_fraction_display_parameter(engine,scale):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,_,rid=declared_input(engine,'retention保留原值，单位尚未确认。',proposal_scale=scale)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert '10%（原值 0.1）' not in answer['body']
+    claims=[claim for claim in answer['source_snapshot']['claims']
+        if claim['basis_refs'][0]['receipt_id']==rid]
+    assert all(claim['unit'] is None for claim in claims)
+    assert all(claim['target']['source_scale_declaration']['scale']==scale for claim in claims)
+    assert not any(receipt['tool_name']=='ask_user_question' for receipt in loop.context.analysis_state.tool_receipts)
+
+
+def test_reviewed_declaration_keeps_grade_and_exact_bytes_after_cold_refresh_and_download(engine):
+    from contextvars import Context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from tests.test_shared_contract_normal_chains import _app
+    loop,cfg,rid=declared_input(engine,'该retention列按0到1记比例，0.10就是10%。')
+    reference=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,reference)
+    assert '10%（原值 0.1）' in answer['body'] and '源单位未独立核定' in answer['body']
+    original=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    def cold_read():
+        app,manager=_app(object(),object())
+        with app.test_client() as http:
+            response=http.get('/api/sessions/'+loop.session_id)
+            assert response.status_code==200
+            assert any(row.get('answer_ref')==reference and row['content']==answer['body']
+                for row in response.get_json()['messages'])
+            restored=manager.get_or_create(session_id=loop.session_id)
+            with use_agent_context(restored.context):
+                assert read_answer(loop.session_id,reference)==answer
+            assert restored.context.analysis_state.tool_receipts==receipts
+            for fmt in ('markdown','html'):
+                exported=http.get('/api/sessions/'+loop.session_id+'/export?format='+fmt)
+                assert exported.status_code==200,exported.get_json()
+                download=http.get('/api/files/'+exported.get_json()['artifact_path'])
+                assert download.status_code==200
+                body=download.get_data(as_text=True)
+                assert '源单位未独立核定' in body and '原值 0.1' in body
+        assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original
+    Context().run(cold_read)
+
+
+@pytest.mark.parametrize('declared,original,shown',[
+    ('fraction','retention按0到1记录比例，0.10就是10%。','10%（原值 0.1）'),
+    ('percentage_points','retention按百分点记录，0.10就是0.10%。','0.1%（原值 0.1）'),
+])
+def test_source_declaration_display_does_not_require_a_second_parameter_declaration(engine,declared,original,shown):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,_,rid=declared_input(engine,original,scale='unknown',proposal_scale=declared)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    assert receipt['method_parameters']['value_scale']=='unknown'
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert shown in answer['body'] and '源单位未独立核定' in answer['body']
+    assert any(claim['value']==.1 and claim['unit'] is None for claim in answer['source_snapshot']['claims'])

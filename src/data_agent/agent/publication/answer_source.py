@@ -508,8 +508,6 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
     if answer is None:
         answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
     expected = _baseline_expected_views(loop, registered_answer_ref, answer=answer)
-    if not accepted_answers.answer_sources_current(loop, answer['source_snapshot']):
-        raise ContractError('stale_answer_baseline', '原接受答案当前来源或完整必要用途不可核。')
     snapshot = answer['source_snapshot']
     if members is not None:
         if any(ref not in expected[kind] for kind, ref in members):
@@ -517,6 +515,14 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
         expected = {kind: {ref: value for ref, value in rows.items() if (kind, ref) in members}
                     for kind, rows in expected.items()}
         snapshot = {kind + 's': list(rows.values()) for kind, rows in expected.items()}
+        identities = {}
+        for claim in snapshot['claims']:
+            for basis in claim['basis_refs']: identities.update(basis['data_identities'])
+        for product in [*snapshot['artifacts'], *snapshot['effects']]:
+            identities.update(product.get('target',product).get('data_identities',{}))
+        snapshot.update(requirements=[],current_use_views=[],data_identities=identities)
+    if not accepted_answers.answer_sources_current(loop, snapshot):
+        raise ContractError('stale_answer_baseline', '所选原答成员的当前来源或必要用途不可核。')
     gaps = None
     if canonical_products is None:
         receipt_ids = _snapshot_receipt_ids(snapshot)
@@ -807,9 +813,8 @@ def _completed_source_change_requests(root, owners, scoped, projected, origins):
         and (sources := req.get('source_data_identities'))
         and all((name, encode(identity)) in consumed for name, identity in sources.items())
     }
-    from data_agent.agent.request_requirements import analysis_obligation_sources
     alias_measurement = (root.get('business_request', {}).get('action') == 'replace_current_analysis_source'
-                         and bool(analysis_obligation_sources(root)))
+                         and bool(root.get('request_obligations')))
     changed_starts = {req['id'] for req in scoped if alias_measurement
                       and req.get('business_requirement_id') == req['id']
                       and req.get('business_requirement_id') == owner_id}
@@ -908,6 +913,10 @@ def _review_context(root, headers, prior, read, read_sources):
     explicit = {row['answer_id'] for row in read_sources}
     if root.get('source_answer_id'):
         explicit.add(root['source_answer_id'])
+    transition=root.get('business_request',root.get('business_continuation',{}))
+    if transition.get('action')=='continue_analysis':
+        if readback:=transition.get('arguments',{}).get('readback'):
+            explicit.add(readback['answer_ref'])
     historical = []
     remaining = 12_000
     for aid, (original, _, message, _) in reversed(headers.items()):
@@ -930,6 +939,11 @@ def _review_context(root, headers, prior, read, read_sources):
         body = answer['body']
         row = {'answer_id': answer['answer_id'], 'answer_ref': ref,
                'request_id': source}
+        scales = [deepcopy(trace['source_scale_declaration']) for trace in answer['render_trace']
+            if trace.get('purpose') == 'source_scale_declaration'
+            and trace.get('disposition') == 'accepted' and trace.get('semantic_reviewed') is True
+            and trace.get('source_scale_declaration', {}).get('schema') == 'canonical_source_scale.v2']
+        if scales: row['accepted_source_scales'] = scales
         size = len(body.encode('utf-8'))
         # The incidental-history allowance cannot omit the exact source the
         # main author selected. Its full body uses the existing whole-request

@@ -656,7 +656,7 @@ class _LiteralMeanViewReview:
             self.authorization_requests.append(deepcopy(request))
             if proposed := request.get('proposed_rewrite'):
                 assert proposed['answer_ref']['answer_id'] == self.answer_id
-            return authorization_response(request, permitted=(), history_answer_id=self.answer_id)
+            return authorization_response(request, permitted=(), answer_id=self.answer_id)
         assert is_publication_review(system)
         self.audit_requests.append(deepcopy(request))
         assert not _contains_projection_key(request)

@@ -749,7 +749,6 @@ def verify_publication_source_trust(state, rows, *, metadata_selection):
 
 
 from data_agent.agent.publication.contracts import digest, encode
-from data_agent.agent.request_requirements import upload_input_requested
 from data_agent.agent.request_requirements import _upload_origins
 
 def _create_recorded_source_reader():

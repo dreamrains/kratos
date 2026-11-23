@@ -150,10 +150,15 @@ def interpret_original_frames(loop, frames, target):
     for name,frame in frames.items():persist_original_data(loop,name,frame)
     native_operation_request(loop,'仅解释明确选定的 '+', '.join(frames)+'，核 '+target+' 的候选角色、粒度及真实共享列；线索不确认关联键或方法就绪。',['interpret_dataset'])
     domain=registry.get('interpret_dataset').execution_domain
-    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={
-        'decision':'allow','businesses':[],'datasets':list(frames),'operations':[domain],
+    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':([domain]),'fields':None,'row_scope':None,'allow_derived':(False)} for _source_name in (list(frames))],
+        'operations':[domain],
         'method_limits':[{'operation':domain,'methods':['interpret_dataset']}],
-        'parameter_limits':[],'allow_derived_datasets':False,'files':[]})
+        'parameter_limits':[],
+        'files':[],
+        'answer_refs':[],
+        'output_limits':[]})
     receipt,result=native_tool_receipt(loop,'registry','interpret_dataset',{'name':target},result_kind='tool')
     assert receipt and not result.is_error and len(author.requests)==1,result
     return result

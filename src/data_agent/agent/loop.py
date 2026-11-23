@@ -725,17 +725,6 @@ class AgentLoop:
         datasets = workspace.list_datasets()
         from data_agent.agent.request_context import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
-        from data_agent.agent.local_analysis_permission import current_analysis_sources
-        from data_agent.agent.request_requirements import analysis_obligation_sources, original_analysis_clauses
-        if bound := analysis_obligation_sources(root):
-            sources = current_analysis_sources(self, bound)
-            datasets = {name: info for name, info in datasets.items() if name in sources}
-        elif root and (intake := root.get('request_upload_sources')):
-            pending = {origin['source_id'] for name, ticket in intake.items() if not original_analysis_clauses(root, name)
-                       for origin in ticket['identity'].get('source_origins', ()) if origin.get('source_id')}
-            identities = self.context.workspace._publication_source_identities()
-            datasets = {name: info for name, info in datasets.items() if not any(
-                origin.get('source_id') in pending for origin in identities.get(name, {}).get('source_origins', ()))}
         context_parts = []
         if self._forked_from:
             context_parts.append("这是仅继承聊天记录的会话分支。父会话内容只作历史语境；本分支未继承其数据、证据、确认或接受答案权威。结果需要本分支重新加载和计算。")
@@ -821,9 +810,7 @@ class AgentLoop:
                     break
             from data_agent.agent.request_context import current_request_root
             root = current_request_root(state, self.messages) if state is not None else None
-            from data_agent.agent.request_requirements import analysis_obligation_sources
-            local_sources = analysis_obligation_sources(root)
-            cache_key = (scope.fingerprint, bundle_fingerprint, tuple(sorted(local_sources)))
+            cache_key = (scope.fingerprint, bundle_fingerprint)
             if self._prompt_cache_dirty or not self._prompt_cache or cache_key != self._prompt_cache_key:
                 self._prompt_cache = self._build_system_prompt()
                 self._prompt_cache_dirty = False
@@ -1127,11 +1114,6 @@ class AgentLoop:
         # contract nor the full necessary-scope card: both expand on demand
         # from the same Registry source when their context actually exists.
         if root is not None:
-            from data_agent.agent.request_requirements import _restricted
-            binding = root.get('local_analysis_binding', {})
-            pending_scope = any(_restricted(m) or 'unresolved_operand' in m
-                                for measures in binding.values()
-                                for m in measures.get('measurements', ()))
             has_business = any(r.get('business_requirement_id')
                                for r in self.context.analysis_state.answer_requirements
                                if r.get('lifecycle_status') == 'active')
@@ -1141,7 +1123,7 @@ class AgentLoop:
         from data_agent.agent.local_analysis_permission import project_analysis_tools
         turn = self.context.turn_state
         expanded = set(detail_names).union(turn.detailed_tools if turn is not None else ())
-        if root is not None and not (pending_scope or root.get('request_upload_sources')) and 'ask_user_question' not in expanded:
+        if root is not None and not (root.get('confirmed_necessary_scope') or root.get('request_upload_sources')) and 'ask_user_question' not in expanded:
             ask = next((t for t in tools if t['name'] == 'ask_user_question'), None)
             if ask is not None:
                 ask['parameters']['properties']['necessary_scope'] = {
@@ -1314,9 +1296,6 @@ class AgentLoop:
             receipt_ids = getattr(turn_state, "tool_receipt_ids", None)
             if receipt_id and isinstance(receipt_ids, list):
                 receipt_ids.append(receipt_id)
-            if receipt_id and tool_name == 'curve_fitting':
-                from data_agent.agent.confirmation.declared_measurements import bind_receipt_declaration
-                bind_receipt_declaration(self, receipt)
             if receipt_id and binding.get("required_delivery_ids"):
                 from data_agent.agent.publication.products import seal_products
                 seal_products(self, receipt)

@@ -159,7 +159,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
                 assert request['current_request']['text'] == self.content
                 self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
                 return authorization_response(request, permitted='none' if self.phase == 'followup' else 'all',
-                    history_answer_id=self.original_id if self.phase=='followup' else None)
+                    answer_id=self.original_id if self.phase=='followup' else None)
             if self.phase == 'followup':
                 if is_publication_review(system):
                     self.delegate.expected_root_kind = 'presentation'

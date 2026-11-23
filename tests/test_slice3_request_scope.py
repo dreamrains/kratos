@@ -1057,7 +1057,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
                 if is_authorization_request(tools):
                     self.authorization_requests.append(deepcopy(request))
                     assert request['current_request']['text']=='仅把刚才完整分组结果改为简明表达，保留全部分组、原值和原文件范围。'
-                    return authorization_response(request,permitted=(),history_answer_id=original_ref['answer_id'])
+                    return authorization_response(request,permitted=(),answer_id=original_ref['answer_id'])
                 assert is_publication_review(system)
                 self.audit_requests.append(deepcopy(request))
                 values=[claim['value'] for claim in request['claims'] if isinstance(claim.get('value'),list)]

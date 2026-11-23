@@ -75,4 +75,11 @@ def load_chart_result_reference(reference, *, dataset=""):
         raise ValueError(f"Explicit chart data '{dataset}' does not match result_ref source '{name}'")
     if not isinstance(payload, dict) or not isinstance(payload.get("chart_data"), list):
         raise ValueError("Result has no chart_data array")
+    from data_agent.agent.context import get_current_context
+    receipt = next(row for row in get_current_context().analysis_state.tool_receipts if row['id']==binding['receipt_id'])
+    if receipt['tool_name'] == 'compare_periods':
+        from data_agent.tools.eda import comparison_chart_data
+        rows, columns = comparison_chart_data(payload)
+        if payload['chart_data'] != rows or payload.get('chart_columns') != columns:
+            raise ValueError('Comparison chart data does not match exact original window aggregates')
     return payload, binding, name

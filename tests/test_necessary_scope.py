@@ -22,10 +22,15 @@ def withdraw_original(loop,business,scope):
     args={'scope':scope}
     authorize_existing_request(loop,permitted=('withdraw_current_analysis',),
         proposed=[ToolCall('withdraw_original','withdraw_current_analysis',args)],
-        business_scope={'decision':'allow','businesses':[business],
-            'datasets':list(scope.get('datasets',[])),'operations':['business_change'],
-            'parameter_limits':[],'allow_derived_datasets':False,'files':[],
-            'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']}]})
+        business_scope={'decision':'allow',
+        'businesses':[business],
+        'sources':[{'source_ref':_source_name,'operations':['business_change'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(scope.get('datasets',[]))],
+        'operations':['business_change'],
+        'parameter_limits':[],
+        'files':[],
+        'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']}],
+        'answer_refs':[],
+        'output_limits':[]})
     return native_tool_receipt(loop,'registry','withdraw_current_analysis',args)
 
 
@@ -690,7 +695,8 @@ def test_scope_argument_normalization_preserves_the_authors_nonmonetary_question
     identity = loop.context.workspace._publication_data_identity('orders')
     root['request_upload_sources'] = {'orders': {'filename':'scope-original.csv', 'identity':identity}}
     # Reach every data/request predicate of the removed online shortcut.
-    assert root['confirmation_order'] and identity['role'] == 'analysis'
+    assert root['original_text']==original and identity['role']=='analysis'
+    assert 'confirmation_order' not in root
     assert loop.context.workspace._receipt_identity_matches('orders', identity)
     assert [column for column, dtype in loop.context.workspace._native_input_schema('orders').items()
             if is_numeric_dtype(dtype)] == ['amount']

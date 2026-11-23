@@ -20,8 +20,7 @@ def test_actual_source_change_rebinds_result_duty_but_never_reauthors_old_task_a
             'action':'task_create','arguments':{'subject':'keep original action'}}}}}
     raw=[{'id':'root','request_root':True,'source_message_ref':'original','source_history_revision':1,
         'business_requirement_id':'root','request_obligations':[origin,task],
-        'local_analysis_binding_version':6,'local_analysis_sources':{'orders':old},
-        'local_analysis_binding':{'orders':{'filename':'orders.csv','measurements':[]}},
+        'source_data_identities':{'orders':old},
         'business_changes':[{'operation':'replace_source','data':'orders','replacement':replacement,
             'old_identity':old,'new_identity':new,'source_message_ref':'change'}]},
         {'id':'change','request_root':True,'source_message_ref':'change','source_history_revision':2}]
@@ -29,8 +28,7 @@ def test_actual_source_change_rebinds_result_duty_but_never_reauthors_old_task_a
     projected=_project_request_obligations(deepcopy(raw))[0]
     result,operation=projected['request_obligations']
     assert result['delivery']['scope']=={'datasets':[replacement],'metrics':['amount'],'quantity':'sum'}
-    assert projected['local_analysis_sources']=={replacement:new}
-    assert set(projected['local_analysis_binding'])=={replacement}
+    assert projected['source_data_identities']=={replacement:new}
     assert operation==task and raw==before
 
 
@@ -99,17 +97,17 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
 
 
 def test_typed_only_continuation_retains_current_source_without_copying_its_proposals(engine):
-    from data_agent.agent.request_requirements import qualify_continued_measurements, analysis_obligation_sources
-    from data_agent.agent.request_context import LOCAL_ANALYSIS_BINDING_VERSION
+    from data_agent.agent.request_requirements import qualify_continued_obligations
+    from tests.support.publication_runtime import native_operation_request
+    from data_agent.agent.request_context import current_request_root
     loop,_=engine
     identity=loop.context.workspace._publication_data_identity('orders')
     original='补充orders的amount合计。'
-    root={'id':'continuation','original_text':original,'source_message_ref':'new-request'}
-    binding,proposals=qualify_continued_measurements(loop,root,{'source_data_identities':{'orders':identity}},
+    native_operation_request(loop,original,['continue_analysis'])
+    root=current_request_root(loop.context.analysis_state,loop.messages)
+    before=deepcopy(root)
+    proposals=qualify_continued_obligations(loop,root,{'source_data_identities':{'orders':identity}},
         [{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}])
-    current={**root,'local_analysis_binding_version':LOCAL_ANALYSIS_BINDING_VERSION,
-        'local_analysis_sources':binding['source_data_identities'],'local_analysis_binding':binding['bindings'],
-        'request_obligations':proposals}
-    assert analysis_obligation_sources(current)=={'orders':identity}
-    assert binding['bindings']=={'orders':{'filename':'orders','measurements':[]}}
     assert len(proposals)==1 and proposals[0]['delivery']['scope']['metrics']==['amount']
+    assert proposals[0]['source']=={'start':0,'end':len(original)}
+    assert root==before, 'A proposal normalizer must not grant permission or mutate the business.'

@@ -21,9 +21,8 @@ def request_source_view(loop, history=None):
     original = request.get('content', '')
     # A message's identity survives tool corrections. Freshness belongs to the
     # response frame, independently of this immutable message/position identity.
-    owner = [loop.session_id, request.get('request_id', ''), digest(original)]
     def ref(start, end):
-        return 'src_' + digest(encode([owner, start, end])).removeprefix('sha256:')[:24]
+        return _request_span_ref(loop.session_id, request.get('request_id',''), original, start, end)
     ranges = {(0, len(original))} if original else set()
     for pattern in (r'[^\r\n]+', r'[^。！？!?；;\r\n]+[。！？!?；;]*', r'[^，,。！？!?；;\r\n]+[，,。！？!?；;]*'):
         for match in re.finditer(pattern, original):
@@ -37,6 +36,39 @@ def request_source_view(loop, history=None):
             'text': original, 'message_ref': ref(0, len(original)), 'spans': [
                 {'ref': ref(start, end), 'start': start, 'end': end, 'text': original[start:end]}
                 for start, end in sorted(ranges)]}
+
+def _request_span_ref(session_id, request_id, original, start, end):
+    from data_agent.agent.publication.contracts import digest
+    return 'src_' + digest(encode([[session_id,request_id,digest(original)],start,end])).removeprefix('sha256:')[:24]
+
+
+def request_source_reference_schema():
+    """An offered span or an exact continuous range on the offered message."""
+    return {'anyOf':[{'type':'string','minLength':1},
+        {'type':'object','additionalProperties':False,'required':['message_ref','start','end'],
+         'properties':{'message_ref':{'type':'string','minLength':1},
+            'start':{'type':'integer','minimum':0},'end':{'type':'integer','minimum':1}}}]}
+
+
+def resolve_request_source(loop, source_ref=None):
+    """Resolve current canonical offsets; neither quote nor punctuation decides meaning."""
+    source = request_source_view(loop)
+    ref = source['message_ref'] if source_ref is None else source_ref
+    if isinstance(ref,dict):
+        fields_allowed={'message_ref','start','end'}
+        start,end=ref.get('start'),ref.get('end')
+        if (set(ref)!=fields_allowed or ref.get('message_ref')!=source['message_ref']
+                or type(start) is not int or type(end) is not int or not 0<=start<end<=len(source['text'])):
+            raise ContractError('business_obligation_origin', '原文连续区间未绑定本次准确消息。',
+                fault_scope='call',recoverability='correct_proposal')
+        return source, {'ref':_request_span_ref(loop.session_id,source['request_id'],source['text'],start,end),
+            'start':start,'end':end,'text':source['text'][start:end]}
+    matches = [row for row in source['spans'] if row['ref']==ref]
+    if len(matches)!=1:
+        raise ContractError('business_obligation_origin', '提议未引用本次规范原问中的准确位置。',
+            fault_scope='call',recoverability='correct_proposal')
+    return source,matches[0]
+
 
 def public_request_source(source, messages):
     """Reuse the actual user text; offsets carry no second copy of it.
@@ -159,8 +191,6 @@ def ensure_request_root(loop):
             existing['request_upload_sources'] = {
                 u['dataset']: {'filename': u['filename'], 'identity': identities[u['dataset']]}
                 for u in bound_uploads['uploads'] if u['dataset'] in identities}
-        if order := confirmation_order(existing):
-            existing['confirmation_order'] = order
         # Advisory state may also change when answering a card, without a tool
         # receipt. Keep its minimal pre-request original before the first write.
         from contextlib import nullcontext
@@ -228,8 +258,7 @@ def current_request_root(state, messages):
     roots = [r for r in state.answer_requirements if r.get('request_root')
              and r.get('source_message_ref') == message['request_id'] and r.get('lifecycle_status') == 'active']
     if (len(roots) != 1 or roots[0].get('original_text') != message.get('content')
-            or roots[0].get('source_start') != 0 or roots[0].get('source_end') != len(message.get('content', ''))
-            or roots[0].get('local_analysis_binding_version', LOCAL_ANALYSIS_BINDING_VERSION) != LOCAL_ANALYSIS_BINDING_VERSION):
+            or roots[0].get('source_start') != 0 or roots[0].get('source_end') != len(message.get('content', ''))):
         return None
     return roots[0]
 
@@ -291,7 +320,6 @@ import re
 
 ORIGIN = "canonical_requirement.v4"
 
-LOCAL_ANALYSIS_BINDING_VERSION = 6
 
 def _upload_reference_lines(intake):
     return {'分析文件: ' + ticket['filename'] for ticket in intake.values()}
@@ -301,23 +329,3 @@ def _without_upload_footer(original, intake):
     footers = _upload_reference_lines(intake)
     return ''.join(re.sub(r'[^\r\n]', ' ', line) if line.rstrip('\r\n') in footers else line
                    for line in original.splitlines(keepends=True))
-
-
-
-def confirmation_order(root):
-    """Anchor an explicit user-choice prerequisite in this canonical message."""
-
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    match = re.search(r'(?:^|[。；;！？!，,\n])\s*(?:请\s*)?先(?P<choice>[^。；;！？!]+)'
-                      r'[。；;！？!，,\n]+\s*(?:用户)?(?:选择|确认)后[，,\s]*再', original)
-    if match and re.search(r'(?:提出|确认|选择|询问)', match['choice']):
-        return {'start': match.start('choice'), 'end': match.end()}
-
-
-def scope_confirmation_control(root):
-    """Locate the literal control clause; this grants no execution permission."""
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    control = re.search(r'(?:^|[。；;！？!\n])\s*(?P<control>(?:请\s*)?先(?:确认|选择)(?:此|该|本次)'
-        r'(?:必要)?(?:口径|范围)\s*[，,]\s*再执行)[。！？!?]?(?=$|[。；;！？!\n])', original)
-    if control:
-        return {'start': control.start('control'), 'end': control.end()}

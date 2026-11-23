@@ -38,7 +38,7 @@ def operation_spec(action,arguments):
         args = tool.effective_arguments(arguments)
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc
     if action in {'start_analysis', 'continue_analysis'}:
-        optional = (('obligations', 'comparison_charts', 'missing_source', 'report_export_text')
+        optional = (('obligations',)
                     if action == 'start_analysis' else ('obligations', 'readback'))
         for name in optional:
             if args.get(name) is None:

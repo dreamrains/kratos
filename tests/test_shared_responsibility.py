@@ -373,7 +373,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
                 if is_authorization_request(tools):
                     doc=json.loads(messages[-1]['content'])
                     self.authorization_requests.append(deepcopy(doc))
-                    return authorization_response(doc,permitted=(),history_answer_id=latest_ref['answer_id'])
+                    return authorization_response(doc,permitted=(),answer_id=latest_ref['answer_id'])
                 if not is_publication_review(system):
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                     from tests.support.rewrite_author import rewrite_response, supplied_material
