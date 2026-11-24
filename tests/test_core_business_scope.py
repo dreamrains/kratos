@@ -2472,6 +2472,125 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     assert path.read_bytes()==raw
 
 
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_future_forecast_output_permission_does_not_authorize_training_source_rows(engine,monkeypatch,route):
+    import pandas as pd
+    import numpy as np
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),'amount':range(1,31)}))
+    native_operation_request(loop,'Use only the authorized historical rows and deliver the permitted future forecast.', ['forecast'])
+    permission=scope(operations=('modeling',))
+    permission['sources'][0]['row_scope']={'start_date':'2026-09-20','end_date':'2026-09-30','filters':{'date_column':'day'}}
+    permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'],
+        'row_scope':{'start_date':'2026-10-01','end_date':'2026-10-03','filters':{'date_column':'day'}},'granularities':['aggregate']}]
+    args={'name':'orders','date_col':'day','target_col':'amount','periods':3,'method':'auto'}
+    author=authorize_existing_request(loop,permitted=['forecast'],business_scope=permission,
+        proposed=[ToolCall('forbidden_history','forecast',args)])
+    entered=[];fits=[];original_fit=np.polyfit
+    def observed_fit(*values,**kwargs):fits.append(1);return original_fit(*values,**kwargs)
+    monkeypatch.setattr(np,'polyfit',observed_fit)
+    rid,result=native_tool_receipt(loop,route,'forecast',args,before_execute=lambda:entered.append(1))
+    assert not rid and not entered and not fits and result['error_type']=='execution_not_authorized'
+    assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='forecast']
+    assert len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('disclosure',['future','history','full'])
+def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(engine,monkeypatch,route,disclosure):
+    import json
+    import numpy as np
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.products import read_products,tool_display_projection
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_record
+    loop,cfg=engine
+    dates=[value.isoformat() for value in pd.date_range('2026-09-01',periods=30)]
+    frame=pd.DataFrame({'day':dates+['bad'],'amount':list(range(1,31))+[999],
+        'PRIVATE_UNUSED_Alice':['UNSELECTED_SOURCE_Alice']*31})
+    persist_original_data(loop,'orders',frame)
+    original='Deliver the permitted point forecast with its real method and uncalibrated band. When the future result is excluded, retain any permitted holdout summary and state the missing forecast. Do not publish private training or source-wide statistics.'
+    root=native_operation_request(loop,original,['forecast'])
+    params={'forecast_periods':3,'forecast_date_col':'day','forecast_method':'auto','forecast_output':'forecast'}
+    declaration={'kind':'forecast','scope':{'datasets':['orders'],'metrics':['amount'],'parameters':params}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('modeling',))
+    window=None if disclosure=='full' else {'start_date':'2026-10-01' if disclosure=='future' else '2026-09-01',
+        'end_date':'2026-10-03' if disclosure=='future' else '2026-09-30','filters':{'date_column':'day'}}
+    permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'],'row_scope':window,
+        'granularities':['aggregate','metadata']}]
+    args={'name':'orders','target_col':'amount','date_col':'day','periods':3,'method':'auto'}
+    author=authorize_existing_request(loop,permitted=['forecast'],business_scope=permission,
+        proposed=[ToolCall('actual_forecast','forecast',args)])
+    fits=[];original_fit=np.polyfit
+    def observed_fit(*values,**kwargs):fits.append(1);return original_fit(*values,**kwargs)
+    monkeypatch.setattr(np,'polyfit',observed_fit)
+    rid,result=native_tool_receipt(loop,route,'forecast',args)
+    assert rid and [row['yhat'] for row in result['forecast']]==[31.,32.,33.]
+    assert [row['date'] for row in result['forecast']]==['2026-10-01T00:00:00','2026-10-02T00:00:00','2026-10-03T00:00:00']
+    assert result['observation']['source_rows']==31 and result['observation']['effective_rows']==30
+    assert result['effective_n']==30 and result['backtest_split']['training_points']==27 and result['backtest_split']['validation_points']==3
+    assert result['backtest_split']['validation_range']=={'start':'2026-09-28T00:00:00','end':'2026-09-30T00:00:00'}
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    assert 'Alice' not in encode(public) and len(fits)==2
+    runtime.publication_prompt(loop)
+    offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
+    view=json.loads(offered.view_json)
+    by_path={tuple(row['basis_refs'][0]['result_path']):row for row in claims}
+    refs={row['ref'] for row in view['product_slots'].values()}
+    assert (by_path[('forecast',)]['id'] in refs)==(disclosure!='history')
+    assert (by_path[('backtest',)]['id'] in refs)==(disclosure!='future')
+    assert (by_path[('observation',)]['id'] in refs)==(disclosure=='full')
+    product=by_path[('backtest',) if disclosure=='history' else ('forecast',)]
+    selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==product['id']]
+    poisoned=deepcopy(product);poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
+        time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
+    renderer=Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
+    renderer.add_product('claim',poisoned,context=[poisoned],part_id='forecast_scope',requirement_ids=[root['id']])
+    assert 'Alice' not in renderer.body
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('publish_forecast','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=offered
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and '未校准' in body and 'Alice' not in body
+    assert ('2026-10-01T00:00:00' in body)==(disclosure!='history')
+    assert ('2026-09-28T00:00:00' in body)==(disclosure!='future')
+    if disclosure!='history':assert all(has_record(body,row) for row in result['forecast'])
+    if disclosure=='future':assert '完整有效历史覆盖' not in body and '原始源行数' not in body and '留出残差样本标准差' not in body
+    assert len(author.requests)==1 and len(reviewer.audit_requests)<=1 and len(fits)==2
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',product['id'])
+    assert (['target','forecast_method','date_range'] in paths)==(disclosure!='future')
+    public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert Context().run(lambda:read_products(loop.context.analysis_state,receipt))==read_products(loop.context.analysis_state,receipt)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert exported['status']=='exported'
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert 'Alice' not in text and ('2026-09-28T00:00:00' in text)==(disclosure!='future')
+    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256'] and len(fits)==2
+
+
 @pytest.mark.parametrize('route',['registry','direct','automatic'])
 @pytest.mark.parametrize('disclosure',['amount_only','window_groups','full_source'])
 def test_contribution_total_keeps_own_method_windows_without_private_group_or_global_audit(engine,route,disclosure):

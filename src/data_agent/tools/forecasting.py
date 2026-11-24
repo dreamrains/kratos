@@ -2,12 +2,11 @@
 from __future__ import annotations
 import numpy as np
 import pandas as pd
-from data_agent.tools._utils import get_df
 from data_agent.tools.method_contract import method_receipt
-from data_agent.tools.registry import ToolResult
 
 
-def _backtested_forecast_result(frame, name, target_col, date_col, periods, identity):
+def _forecast_input(frame, target_col, date_col):
+    """The original finite selection and same-timestamp sum; never fit models."""
     if frame.columns.duplicated().any():raise ValueError("重名列不能确定预测输入。")
     if target_col not in frame.columns or date_col not in frame.columns:raise ValueError(f"列不存在。可用: {list(frame.columns)}")
     if date_col==target_col:raise ValueError("预测时间列与数值列必须不同。")
@@ -26,6 +25,19 @@ def _backtested_forecast_result(frame, name, target_col, date_col, periods, iden
         "collapsed_duplicate_rows":effective-len(data),"duplicate_timestamp_groups":int((group_counts>1).sum()),
         "duplicate_aggregation":"sum","timestamp_aggregation":[{"date":date.isoformat(),"input_rows":int(count)} for date,count in group_counts.items()],
         "equal_intervals":equal if len(data)>=2 else None,"interval":str(deltas.iloc[0]) if equal else None}
+    return data,observation,deltas,equal
+
+
+def _forecast_split(data, horizon):
+    train,validation=data.iloc[:-horizon],data.iloc[-horizon:]
+    split={'training_points':len(train),'validation_points':len(validation),
+        'training_range':{'start':train.date.iloc[0].isoformat(),'end':train.date.iloc[-1].isoformat()},
+        'validation_range':{'start':validation.date.iloc[0].isoformat(),'end':validation.date.iloc[-1].isoformat()}}
+    return train,validation,split
+
+
+def _backtested_forecast_result(frame, name, target_col, date_col, periods, identity):
+    data,observation,deltas,equal=_forecast_input(frame,target_col,date_col)
     limits=["预测为短期统计外推，不构成保证或因果结论。","候选模型仅在当前时间范围内以有序留出误差比较，未来误差未经验证。",
         "区间为未校准的残差启发带：1.96乘留出残差样本标准差，不表示95%预测覆盖；未来不确定性未经验证。",
         "缺失、坏日期、非数值和非有限记录排除；重复时间的有限观测按原算法求和，不补值，不解释缺失的业务含义。"]
@@ -33,13 +45,14 @@ def _backtested_forecast_result(frame, name, target_col, date_col, periods, iden
     params={"date_col":date_col,"target_col":target_col,"periods":periods}
     date_range={"start":data.date.iloc[0].isoformat(),"end":data.date.iloc[-1].isoformat()} if len(data) else None
     interval={"method":"uncalibrated_residual_heuristic","multiplier":1.96,"residual_count":0,"residual_std":None,"coverage_probability":None,"future_uncertainty_validated":False}
+    split=None
     def receipt(method,status,reason="",extra_limits=()):
         r=method_receipt(name,method=method,status=status,effective_n=len(data),parameters=dict(params),limitations=limits+list(extra_limits),reason_code=reason,claim_ceiling="predictive" if status=="supported" else "descriptive",data_identity=identity)
-        r.update(observation=observation,date_range=date_range,interval=interval,completion_gaps=list(gaps),backtest={})
+        r.update(observation=observation,date_range=date_range,interval=interval,completion_gaps=list(gaps),backtest={},backtest_split=split)
         return r
     if len(data)<max(20,periods*3):return receipt("ordered_holdout_baselines","limited","insufficient_time_points",["有效时间点不足以同时完成留出回测和预测。"])
     if not equal:return receipt("ordered_holdout_baselines","limited","missing_time_intervals",["时间间隔不完整或不规则；系统不会静默补值。"])
-    horizon=min(periods,max(3,len(data)//5));train,validation=data.iloc[:-horizon],data.iloc[-horizon:]
+    horizon=min(periods,max(3,len(data)//5));train,validation,split=_forecast_split(data,horizon)
     naive=np.repeat(float(train.value.iloc[-1]),horizon)
     slope,intercept=np.polyfit(np.arange(len(train)),train.value.to_numpy(),1)
     trend=intercept+slope*np.arange(len(train),len(train)+horizon)
@@ -68,7 +81,7 @@ def _backtested_forecast_result(frame, name, target_col, date_col, periods, iden
     return r
 
 
-def _forecast_result(frame, arguments, identity):
+def _forecast_arguments(frame, arguments):
     from data_agent.tools.ml import _coerce_forecast_periods, _infer_forecast_date_col
     periods,error=_coerce_forecast_periods(arguments.get("periods",7))
     if error:raise ValueError(error)
@@ -76,16 +89,50 @@ def _forecast_result(frame, arguments, identity):
     if method not in {"auto","backtest"}:raise ValueError("method must be auto or backtest")
     date_col=arguments.get("date_col","") or _infer_forecast_date_col(frame)
     if not date_col:raise ValueError("date_col is required for a time-series forecast")
+    return periods,date_col,method
+
+
+def _forecast_observations(frame, arguments):
+    """Source-owned observation/configuration proof, with no model fitting."""
+    periods,column,requested=_forecast_arguments(frame,arguments)
+    data,observation,deltas,equal=_forecast_input(frame,arguments['target_col'],column)
+    parameters={'date_col':column,'target_col':arguments['target_col'],'periods':periods,'requested_method':requested}
+    reason='insufficient_time_points' if len(data)<max(20,periods*3) else 'missing_time_intervals' if not equal else ''
+    split=None;future=[]
+    if not reason:
+        horizon=min(periods,max(3,len(data)//5));_,_,split=_forecast_split(data,horizon)
+        parameters.update(validation_points=horizon,backtest_scheme='ordered_holdout')
+        future=[value.isoformat() for value in pd.date_range(data.date.iloc[-1]+deltas.iloc[0],periods=periods,freq=deltas.iloc[0])]
+    return {'observation':observation,'parameters':parameters,'reason_code':reason,'backtest_split':split,
+        'date_range':{'start':data.date.iloc[0].isoformat(),'end':data.date.iloc[-1].isoformat()} if len(data) else None,
+        'future_dates':future}
+
+
+def _forecast_result(frame, arguments, identity):
+    periods,date_col,method=_forecast_arguments(frame,arguments)
     r=_backtested_forecast_result(frame,arguments["name"],arguments["target_col"],date_col,periods,identity)
     r["parameters"]["requested_method"]=method
     r.update(periods=periods,date_col=date_col,fallback_used=False,diagnostics={"mae":r["backtest"].get("mae"),"backtest_scheme":r["parameters"].get("backtest_scheme")})
     return r
 
 
-def backtested_forecast(name: str,target_col: str,date_col: str,periods: int)->ToolResult:
-    frame,error=get_df(name)
-    if error:return ToolResult(summary=error)
-    from data_agent.session.workspace import workspace
-    try:r=_backtested_forecast_result(frame,name,target_col,date_col,periods,workspace.get_data_identity(name))
-    except (ValueError,TypeError,OverflowError) as exc:return ToolResult(summary=str(exc))
-    return ToolResult(summary="已完成有序留出和点预测；残差启发带未经校准。" if r.get("forecast") else "预测前提不足，未生成预测。",data=r)
+def forecast_publication_times(method, path):
+    """Exact time members of this result, never an input permission."""
+    history=[row['date'] for row in method['observation']['timestamp_aggregation']]
+    if path==['parameters']:return []  # method/field configuration has no cell rows
+    if path[:1]==['forecast']:
+        if len(path)==1:return method['forecast_dates']
+        if len(path)>1 and type(path[1]) is int and 0<=path[1]<len(method['forecast_dates']):return [method['forecast_dates'][path[1]]]
+        return None
+    split=method['backtest_split']
+    if path[:1] in (['backtest'],['interval']):
+        return history[-split['validation_points']:] if split else None
+    if path[:1]==['backtest_split'] and len(path)==2 and split:
+        if path[1] in {'training_points','training_range'}:return history[:split['training_points']]
+        if path[1] in {'validation_points','validation_range'}:return history[-split['validation_points']:]
+    if path==['date_range']:return history or None
+    if path[:1]==['observation'] and len(path)>1:
+        if path[1] in {'effective_rows','time_points','collapsed_duplicate_rows','duplicate_timestamp_groups','equal_intervals','interval'}:
+            return history or None
+        if path[1]=='timestamp_aggregation' and len(path)==3 and type(path[2]) is int and 0<=path[2]<len(history):return [history[path[2]]]
+    return None

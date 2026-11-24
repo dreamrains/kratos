@@ -692,7 +692,6 @@ def _cleaning_effect_details(context,args,result,target):
     return extra
 
 _EXACT_WORKSPACE_RESULTS = {
-    "forecast": ("_publication_forecast_result", "预测时间戳、点值、留出误差、残差启发带、真实筛样或参数与原来源不一致。"),
     "analyze_time_series": ("_publication_time_series_result", "时间序列原统计、逐记录趋势、完整窗口、自相关候选或有效范围与实际来源不一致。"),
     "synthesize_time_series": ("_publication_time_synthesis_result", "多来源日聚合原值、有限范围、参数、来源身份或实际派生对象与原回执不一致。"),
     "attribution_analysis": ("_publication_factor_result", "因素系数、HC3/Holm 推断、VIF、真实筛样或单位/时间范围与原来源不一致。"),

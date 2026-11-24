@@ -841,12 +841,31 @@ def _create_workspace_registry(
             from data_agent.tools.eda import _period_comparison_result
             try:return _period_comparison_result(frame,arguments,storage.get_metadata(arguments["name"],"_column_algebra"))
             except (ValueError,TypeError,OverflowError):return None
-        if operation == "publication_forecast_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.forecasting import _forecast_result
-            try:return _forecast_result(frame,arguments,storage.get_data_identity(arguments["name"]))
-            except (ValueError,TypeError,OverflowError):return None
+        if operation in {"publication_forecast_observations","publication_forecast_records_within"}:
+            arguments,identity=args[:2];frame=storage.get(arguments["name"])
+            if (frame is None or not isinstance(identity,dict) or storage.get_data_identity(arguments['name'])!=identity
+                    or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):
+                return None if operation=='publication_forecast_observations' else [None]*len(args[3])
+            from data_agent.tools.forecasting import _forecast_observations,forecast_publication_times
+            try:
+                actual=_forecast_observations(frame,arguments)
+                if operation=='publication_forecast_observations':return actual
+                from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_contains
+                scope,paths=args[2:];result=[]
+                reference=actual['date_range']['end'] if actual['date_range'] else None
+                actual['forecast_dates']=actual['future_dates']
+                column=actual['parameters']['date_col']
+                global_keys={'source_rows','excluded_rows','missing_date','invalid_date','missing_value','non_numeric_value','nonfinite_value'}
+                for path in paths:
+                    if path==['observation'] or path[:1]==['observation'] and len(path)==2 and path[1] in global_keys:
+                        result.append(frame_row_scope_contains(frame,scope));continue
+                    times=forecast_publication_times(actual,path)
+                    if path==['parameters']:result.append(row_scope_contains(scope,scope,reference_date=reference))
+                    elif not times:result.append(None)
+                    else:result.append(frame_row_scope_contains(pd.DataFrame({column:pd.to_datetime(times)}),scope,reference_date=reference))
+                return result
+            except (ValueError,TypeError,KeyError,OverflowError):
+                return None if operation=='publication_forecast_observations' else [None]*len(args[3])
         if operation == "publication_time_synthesis_result":
             from data_agent.tools.multifile import _synthesis_parameters, _time_synthesis_result
             arguments=args[0]
@@ -1396,9 +1415,13 @@ class WorkspaceProxy:
         """Storage-owned period sums and original ratios, without frame exposure."""
         return self.__operate("publication_period_comparison_result", arguments)
 
-    def _publication_forecast_result(self, arguments):
-        """Storage-owned original ordered holdout, without raw frame exposure."""
-        return self.__operate("publication_forecast_result", arguments)
+    def _publication_forecast_observations(self, arguments, identity):
+        """Original source observations and split; never refit an old forecast."""
+        return self.__operate("publication_forecast_observations", arguments, identity)
+
+    def _publication_forecast_records_within(self, arguments, identity, row_scope, result_paths):
+        """Batched exact forecast members; no fitted model or private row list."""
+        return self.__operate('publication_forecast_records_within',arguments,identity,row_scope,result_paths)
 
     def _publication_time_synthesis_result(self, arguments):
         """Host-only original multi-parent daily result; no model raw-read grant."""

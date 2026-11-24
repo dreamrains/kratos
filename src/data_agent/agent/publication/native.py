@@ -349,6 +349,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             _validate_did_result(receipt,result)
         if receipt["tool_name"]=="correlation_analysis":
             _validate_correlation_result(receipt,result)
+        if tool=='forecast':
+            _validate_forecast_result(context,receipt,result,binding)
         if tool in _owner_data_agent_agent_publication_facts._EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
             _owner_data_agent_agent_publication_facts._validate_workspace_result(context, receipt, result)
         if receipt["tool_name"]=="distribution_analysis":
@@ -409,11 +411,29 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             facts[-1]['limitations']=['该值为原代码在已冻结许可输入副本上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
             facts[-1]['target']['completion_gap']={'status':'evidence_insufficient','reason':'自定义程序输出尚无该专业业务量的独立方法证明。'}
     if receipt["tool_name"]=="forecast":
+        method={'method':result['method'],'status':result['status'],'reason_code':result['reason_code'],
+            'requested_method':result['parameters']['requested_method'],'periods':result['periods'],
+            'date_column':result['date_col'],'value_column':result['parameters']['target_col'],
+            'observation':{key:deepcopy(value) for key,value in result['observation'].items() if key!='timestamp_aggregation'},
+            'date_range':deepcopy(result['date_range']),
+            'backtest_split':deepcopy(result['backtest_split']),'interval':deepcopy(result['interval'])}
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
+            claim['target']['forecast_method']=deepcopy(method)
+            claim['target']['output_scope']={'granularity':'aggregate','row_scope':None,
+                'fields':sorted({result['date_col'],method['value_column']} if key in {'forecast','observation'} else
+                    {result['date_col']} if key=='date_range' else {method['value_column']})}
             claim["target"]["metric"]=result["parameters"]["target_col"]
             claim["label"]="原有序留出预测（启发带未校准）："+key
-            gaps=list(result["completion_gaps"])
+            gaps=[]
+            if result['observation']['excluded_rows']:
+                gaps.append('原范围存在无效或缺失记录；仅有效历史已计算，完整排除数量按原源整体审计交付。')
+            if result['reason_code']=='insufficient_time_points':gaps.append('有效时间点不足以同时完成留出回测和预测。')
+            elif result['reason_code']=='missing_time_intervals':gaps.append('时间间隔不完整或不规则；未补值，未生成预测。')
+            elif result['interval']['residual_std'] is None:
+                gaps.append('留出残差不足或样本标准差不可计算；保留点预测，残差启发带上下界未知。')
+            if any(row[k] is None for row in result.get('forecast',[]) for k in ('yhat_lower','yhat_upper')) and result['interval']['residual_std'] is not None:
+                gaps.append('部分残差启发带边界不可计算，保留点预测和未知边界。')
             if key=="observation":gaps=[]
             elif key in {"backtest","date_range"}:gaps=[g for g in gaps if "原范围" in g]
             if gaps:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(gaps)}
@@ -705,6 +725,45 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     'data_identities': deepcopy(producer['data_identities']),
                     'result_path': ['parameters', 'condition']})
     return facts, unit_gaps
+
+
+def _validate_forecast_result(context,receipt,result,binding):
+    """Bind the consumed original and prove source observations, never refit."""
+    from data_agent.tools.result_reference import structured_result_digest
+    def reject():raise ContractError('result_contract_mismatch','预测实际消费对象、原来源观测或方法范围与原执行不一致。')
+    if (structured_result_digest(result)!=binding.get('result_sha256')
+            or binding.get('result_sha256')!=receipt.get('structured_result_sha256')):reject()
+    args=receipt['method_parameters'];identity=binding['data_identities'].get(args['name'])
+    actual=context.workspace._publication_forecast_observations(args,identity)
+    if actual is None:reject()
+    for key in ('observation','parameters','date_range','backtest_split','reason_code'):
+        if encode(result.get(key))!=encode(actual[key]):reject()
+    n=actual['observation']['time_points']
+    if (type(result.get('effective_n')) is not int or result['effective_n']!=n
+            or result.get('date_col')!=actual['parameters']['date_col']
+            or result.get('periods')!=actual['parameters']['periods']):reject()
+    rows=result.get('forecast',[])
+    if [row.get('date') for row in rows]!=actual['future_dates']:reject()
+    expected_status='limited' if actual['reason_code'] else 'supported'
+    allowed={'ordered_holdout_baselines'} if actual['reason_code'] else {'naive_last_value','linear_trend'}
+    if result.get('status')!=expected_status or result.get('method') not in allowed:reject()
+    interval=result.get('interval',{})
+    if (interval.get('method')!='uncalibrated_residual_heuristic' or interval.get('multiplier')!=1.96
+            or interval.get('coverage_probability') is not None or interval.get('future_uncertainty_validated') is not False
+            or type(interval.get('residual_count')) is not int
+            or interval['residual_count']!=(actual['backtest_split']['validation_points'] if actual['backtest_split'] else 0)):reject()
+    scale=interval.get('residual_std')
+    if scale is not None:
+        _number(scale)
+        if scale<0:reject()
+    for row in rows:
+        _number(row.get('yhat'))
+        for key in ('yhat_lower','yhat_upper'):
+            if row.get(key) is not None:_number(row[key])
+            if scale is None and row.get(key) is not None:reject()
+    # Numerical estimator/score/residual correctness belongs to the original
+    # trusted producer and retained independent oracles. This consumer binds
+    # that exact output; rerunning the same estimator is not independent proof.
 
 
 def _validate_model_scenario(receipt,result,binding):

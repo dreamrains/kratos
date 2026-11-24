@@ -369,6 +369,30 @@ def product_detail_paths(output_scope, claims, effects):
             allowed.append(path)
         result[effect['id']] = allowed
     for claim in claims:
+        forecast=claim.get('target',{}).get('forecast_method')
+        if forecast is not None:
+            base=['target','forecast_method'];date=forecast['date_column'];value=forecast['value_column']
+            allowed=[[*base,key] for key in ('method','status','reason_code','requested_method','periods')]
+            allowed += [[*base,'interval',key] for key in ('method','multiplier','coverage_probability','future_uncertainty_validated')]
+            members=[([*base,key],[field],'metadata',['parameters']) for key,field in [('date_column',date),('value_column',value)]]
+            members.append(([*base,'date_range'],[date],'aggregate',['date_range']))
+            if forecast['backtest_split']:
+                members += [([*base,'backtest_split',key],[date,value],'aggregate',['backtest_split',key])
+                    for key in ('training_points','validation_points','training_range','validation_range')]
+            members += [([*base,'interval',key],[value],'aggregate',['interval',key]) for key in ('residual_count','residual_std')]
+            role_fields={'source_rows':[],'missing_date':[date],'invalid_date':[date],
+                'missing_value':[value],'non_numeric_value':[value],'nonfinite_value':[value]}
+            for key in forecast['observation']:
+                if key=='duplicate_aggregation':allowed.append([*base,'observation',key]);continue
+                members.append(([*base,'observation',key],role_fields.get(key,[date,value]),'aggregate',['observation',key]))
+            for path,fields,grain,source_path in members:
+                if output_scope is not None:
+                    view=dict(claim,target=dict(claim['target'],output_scope={'fields':fields,'granularity':grain,'row_scope':None}))
+                    row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{},'_source_result_path':source_path}
+                    if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
+                allowed.append(path)
+            result[claim['id']]=allowed
         contribution=claim.get('target',{}).get('contribution_method')
         if contribution is not None:
             base=['target','contribution_method']
@@ -490,6 +514,28 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
     return known.get(wanted)
 
 
+def _forecast_product_rows_within(context,product,target,row,identities,scope,checks):
+    """Use the verified producer's actual time members, never a bounding union."""
+    from .contracts import encode
+    method=target.get('forecast_method')
+    name=target.get('dataset');identity=identities.get(name)
+    if method is None or context is None or not identity:return None
+    path=row.get('_source_result_path',product['basis_refs'][0]['result_path'])
+    args=target['parameters'];key=encode(['forecast',context.session_id,args,identity,scope])
+    if not context.workspace._publication_frame_matches(name,identity):
+        checks.pop(key,None);return None
+    known=checks.setdefault(key,{})
+    if encode(path) not in known:
+        paths=[['forecast'],['backtest'],['interval'],['observation'],['date_range'],['parameters']]
+        paths += [['observation',key] for key in method['observation']]
+        paths += [['backtest_split',key] for key in ('training_points','training_range','validation_points','validation_range')]
+        paths += [['interval',key] for key in ('residual_count','residual_std')]
+        if path not in paths:paths.append(path)
+        values=context.workspace._publication_forecast_records_within(args,identity,scope,paths)
+        known.update((encode(path),value) for path,value in zip(paths,values))
+    return known.get(encode(path))
+
+
 def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects, *, row_checks=None):
     """Mechanical output limits on proved product metadata, never read limits."""
     from .source_scope import row_scope_contains
@@ -563,6 +609,12 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                     if grain=='records' and not fields or unresolved or not origins<=set(limit['fields']):
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
+                    if tool=='forecast' and target.get('forecast_method'):
+                        from data_agent.agent.context import get_current_context
+                        try:within=_forecast_product_rows_within(get_current_context(),product,target,row,identities,limit['row_scope'],row_checks)
+                        except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
+                        if within is not True:excluded.add(ref);break
+                        continue
                     if (output is not None and output['row_scope'] is None
                             and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the

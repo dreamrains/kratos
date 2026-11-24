@@ -345,6 +345,9 @@ def test_forecast_full_hourly_timestamps_and_original_candidate_predictions(engi
     assert [pd.Timestamp(x["date"]) for x in r["forecast"]]==list(pd.date_range("2026-09-02 06:00:00",periods=3,freq="h"))
     assert [x["yhat"] for x in r["forecast"]]==[31.,32.,33.]
     assert r["parameters"]["backtest_scheme"]=="ordered_holdout" and r["parameters"]["validation_points"]==3
+    assert r['backtest_split']=={'training_points':27,'validation_points':3,
+        'training_range':{'start':'2026-09-01T00:00:00','end':'2026-09-02T02:00:00'},
+        'validation_range':{'start':'2026-09-02T03:00:00','end':'2026-09-02T05:00:00'}}
     assert r["backtest"]["candidates_mae"]=={"naive_last_value":2.,"linear_trend":0.}
     assert r["interval"]["coverage_probability"] is None and r["interval"]["future_uncertainty_validated"] is False
     assert "未校准" in " ".join(r["limitations"])
@@ -402,7 +405,7 @@ def test_forecast_rechecks_original_point_and_interval_preconditions_after_filte
     assert r["reason_code"]==reason and not r.get("forecast") and r["observation"]["time_points"]==len(_forecast_frame(case))
 
 
-@pytest.mark.parametrize("fault",["date","value","score","band","scope","parameters"])
+@pytest.mark.parametrize("fault",["date","value","score","band","scope","parameters","split"])
 def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engine,monkeypatch,tmp_path,fault):
     import copy
     from data_agent.agent.publication import native
@@ -419,6 +422,7 @@ def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engi
         if fault=="band":r["forecast"][0]["yhat_upper"]=999
         if fault=="scope":r["observation"]["source_rows"]=999
         if fault=="parameters":r["parameters"]["date_col"]="other"
+        if fault=='split':r['backtest_split']['training_range']['end']='2026-09-02T05:00:00'
         assert r!=original_result
         mutations.append({"receipt_id":receipt["id"],"detail_ref":dict(receipt["detail_ref"]),
             "result_sha256":binding["result_sha256"],"original_result":original_result,"mutated_result":r})
@@ -432,17 +436,26 @@ def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engi
 
 
 @pytest.mark.parametrize("fault",[None,"date","method","metric","kind"])
-def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,fault):
+def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,monkeypatch,fault):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_record
+    import numpy as np
+    from contextvars import Context
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_source import build_view
+    fits=[];original_fit=np.polyfit
+    def observed_fit(*args,**kwargs):
+        fits.append(1);return original_fit(*args,**kwargs)
+    monkeypatch.setattr(np,'polyfit',observed_fit)
     loop,_=engine;persist_original_data(loop, "orders",_forecast_frame());params={"forecast_periods":3,"forecast_date_col":"day","forecast_method":"auto","forecast_output":"forecast"}
     if fault=="date":params["forecast_date_col"]="other"
     if fault=="method":params["forecast_method"]="backtest"
     spec={"kind":"table" if fault=="kind" else "forecast","scope":{"datasets":["orders"],"metrics":["other" if fault=="metric" else "amount"],"parameters":params}}
     declaration=_s1_register(loop,"交付未来三小时点预测及未校准启发带",[spec]);rid,result=execute(loop,"forecast",_forecast_args());snapshot=component_snapshot(loop);snap=snapshot.as_dict();row=snap["requirements"][0]
+    assert len(fits)==2  # one original candidate fit and one final-history fit
     _save_native_case_observation(tmp_path,loop,"forecast-formal-scope",fault=fault,declaration=declaration,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=snap)
     assert bool(declared_delivery_gaps(loop))==bool(fault),snap
@@ -461,6 +474,7 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,f
     assert len(claims)==1 and claims[0]["value"]==result["forecast"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
+    assert claims[0]['target']['forecast_method']['backtest_split']==result['backtest_split']
     loop.auxiliary_llm_client=_NativeProductModel('explicit forecast fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
@@ -471,6 +485,10 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,f
     assert accepted["body"]==body==saved["content"]
     assert accepted["source_snapshot"]["claims"]==snap["claims"]
     assert accepted["requirement_outcomes"][0]["status"]=="answered"
+    assert '回测拟合训练覆盖' in visible_text(body) and '留出验证覆盖' in visible_text(body)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,saved['answer_ref']),'turn'))[0]['body']==body
+    assert Context().run(lambda:read_products(loop.context.analysis_state,receipt))==read_products(loop.context.analysis_state,receipt)
+    assert len(fits)==2, 'Warm/cold products and exact AA reads must not fit again.'
     _save_native_case_observation(tmp_path,loop,"forecast-published-saved",answer=accepted,message=saved)
 
 

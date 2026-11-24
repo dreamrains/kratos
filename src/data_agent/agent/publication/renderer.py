@@ -585,10 +585,57 @@ def _contribution_value(claim):
     return _cell(_present(['value'],'本成员尚无可核公开呈现，原件保留。','limitation'))
 
 
+def _forecast_caption(claim):
+    base=['target','forecast_method'];method=claim['target'].get('forecast_method')
+    pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(claim['scope']['dataset'])]
+    if method is None:
+        pieces.append(_cell(_present(base,'原正式产品未保存可核预测方法详情，完整方法依据尚未交付。','limitation')))
+        return '\n\n'.join(pieces)
+    rows=[];withheld=False
+    for key,label in [('method','实际预测方法'),('status','实际方法状态'),('reason_code','方法前提状态'),
+        ('requested_method','本次方法选择'),('periods','请求未来期数'),('date_column','实际时间字段'),('value_column','实际数值字段'),('date_range','完整有效历史覆盖')]:
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),method[key]])
+        else:withheld=True
+    pieces.append(_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
+    audit=[]
+    labels={'source_rows':'原始源行数','effective_rows':'有效历史输入行数','excluded_rows':'联合排除源行数',
+        'missing_date':'时间缺失行数','invalid_date':'无效时间行数','missing_value':'数值缺失行数',
+        'non_numeric_value':'非数值排除行数','nonfinite_value':'非有限数值排除行数','time_points':'同时间求和后时间点数',
+        'collapsed_duplicate_rows':'合并的重复时间行数','duplicate_timestamp_groups':'重复时间组数',
+        'duplicate_aggregation':'同时间聚合方法','equal_intervals':'有效序列等间隔','interval':'实际历史时间步长'}
+    for key,label in labels.items():
+        path=[*base,'observation',key]
+        if _detail_allowed(path):audit.append([_present(path,label,'heading'),method['observation'][key]])
+        else:withheld=True
+    if audit:pieces.append(_table([_heading([*base,'observation','label'],'历史与源范围'),_heading([*base,'observation','value'],'实际值')],audit))
+    if method['backtest_split']:
+        split=[]
+        for key,label in [('training_points','回测拟合训练点数'),('training_range','回测拟合训练覆盖'),
+            ('validation_points','留出验证点数'),('validation_range','留出验证覆盖')]:
+            path=[*base,'backtest_split',key]
+            if _detail_allowed(path):split.append([_present(path,label,'heading'),method['backtest_split'][key]])
+            else:withheld=True
+        if split:pieces.append(_table([_heading([*base,'backtest_split','label'],'有序留出'),_heading([*base,'backtest_split','value'],'实际值')],split))
+    interval=[]
+    for key,label in [('method','区间方法'),('multiplier','残差乘数'),('residual_count','实际留出残差数'),
+        ('residual_std','留出残差样本标准差'),('coverage_probability','校准覆盖概率'),('future_uncertainty_validated','未来不确定性已验证')]:
+        path=[*base,'interval',key]
+        if _detail_allowed(path):interval.append([_present(path,label,'heading'),method['interval'][key]])
+        else:withheld=True
+    pieces.append(_table([_heading([*base,'interval','label'],'残差启发带'),_heading([*base,'interval','value'],'实际值')],interval))
+    if withheld:pieces.append(_cell(_present([*base,'withheld'],
+        '部分历史、留出或源整体详情未获本轮披露资格，原完整方法依据保留。','limitation')))
+    pieces.append(_cell(_present([*base,'time_roles'],
+        '完整有效历史用于最终预测；回测拟合与留出验证是其不同成员。未来期数按原时间步长，不自动等于日数；覆盖不证明采集截止。','limitation')))
+    return '\n\n'.join(pieces)
+
+
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
         return _contribution_caption(claim)
+    if claim.get('target',{}).get('tool')=='forecast':
+        return _forecast_caption(claim)
     audit = claim.get('target', {}).get('resample_audit')
     if audit is not None:
         # This exact method metadata travels with the formal product, including
@@ -719,8 +766,8 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     if curve_table is not None:
         return curve_table
     target=claim.get("target",{})
-    if target.get('tool')=='contribute_decomposition':
-        shown=_contribution_value(claim)
+    if target.get('tool') in {'contribute_decomposition','forecast'}:
+        shown=_contribution_value(claim) if target['tool']=='contribute_decomposition' else _structured_tables(claim['value'])
         if include_context:
             shown+='\n\n'+_scope_caption(claim,context)+'\n\n'+('；'.join(_cell(note) for note in _limitations(claim)))
         if claim['unit'] is not None:shown+='\n\n'+_cell(claim['unit'])

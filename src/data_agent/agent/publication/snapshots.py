@@ -436,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","contribution_method"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","contribution_method","forecast_method"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -486,6 +486,36 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not isinstance(view['row_scopes'],list)):
                         raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
             target=claim['target']
+            if 'forecast_method' in target:
+                method=target['forecast_method']
+                fields(method,{'method','status','reason_code','requested_method','periods','date_column','value_column',
+                    'observation','date_range','backtest_split','interval'})
+                if (target['tool']!='forecast' or method['method'] not in {'ordered_holdout_baselines','naive_last_value','linear_trend'}
+                        or method['status'] not in {'supported','limited'} or method['requested_method'] not in {'auto','backtest'}
+                        or method['reason_code'] not in {'','insufficient_time_points','missing_time_intervals'}
+                        or type(method['periods']) is not int or method['periods']<1):
+                    raise ContractError('forecast_method','预测方法详情未绑定原受支持方法。')
+                for key in ('date_column','value_column'):text(method[key],limit=2048)
+                fields(method['observation'],{'source_rows','effective_rows','excluded_rows','missing_date','invalid_date',
+                    'missing_value','non_numeric_value','nonfinite_value','time_points','collapsed_duplicate_rows',
+                    'duplicate_timestamp_groups','duplicate_aggregation','equal_intervals','interval'})
+                for key,value in method['observation'].items():
+                    if key not in {'duplicate_aggregation','equal_intervals','interval'} and (type(value) is not int or value<0):
+                        raise ContractError('forecast_method','预测观测计数无效。')
+                spans=[method['date_range']]
+                if method['backtest_split'] is not None:
+                    fields(method['backtest_split'],{'training_points','validation_points','training_range','validation_range'})
+                    if any(type(method['backtest_split'][key]) is not int or method['backtest_split'][key]<1 for key in ('training_points','validation_points')):
+                        raise ContractError('forecast_method','训练与留出点数无效。')
+                    spans += [method['backtest_split'][key] for key in ('training_range','validation_range')]
+                for span in spans:
+                    if span is not None:
+                        fields(span,{'start','end'})
+                        for value in span.values():text(value,limit=128)
+                fields(method['interval'],{'method','multiplier','residual_count','residual_std','coverage_probability','future_uncertainty_validated'})
+                if (method['interval']['method']!='uncalibrated_residual_heuristic' or method['interval']['multiplier']!=1.96
+                        or method['interval']['coverage_probability'] is not None or method['interval']['future_uncertainty_validated'] is not False):
+                    raise ContractError('forecast_method','残差启发带不得升级为校准覆盖。')
             if 'contribution_method' in target:
                 method=target['contribution_method']
                 fields(method,{'aggregation','metric','dimension','date_column','reference_date','periods','observation','percentage_denominators','denominator_values'})
