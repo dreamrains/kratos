@@ -213,6 +213,10 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         if selection['publish_rows']:
             add(["shape","rows"],rows,"记录数","条")
             facts[-1]["target"]["statistic"]="rows"
+        observed = result.get('observation_window', {})
+        expected = context.workspace._publication_observed_date_scope(result['dataset'],binding['data_identities'][result['dataset']])
+        if expected is None or encode(observed)!=encode(expected):
+            raise ContractError('native_observed_dates','日期观测与原来源的真实日期类型、值和数量不一致。')
         for column,window in result.get("observation_window",{}).get("columns",{}).items():
             days=_days(window["min"],window["max"])
             path=["observation_window","columns",column]
@@ -234,7 +238,14 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 facts[-1]["target"].update(metric=column,statistic=statistic)
         for fact in facts:
             fact['limitations'] = list(result.get('limitations', fact['limitations']))
-            fact['scope']['time_scope'] = encode(result['observation_window']) if result.get('observation_window') else ''
+            fact['scope']['time_scope'] = encode(observed) if observed else ''
+            fact['target']['observed_date_columns'] = deepcopy(observed) if observed else {
+                'kind':'observed_date_columns','columns':{},'collection_cutoff':'unknown'}
+            path = fact['basis_refs'][0]['result_path']
+            date_column = path[2] if path[:2]==['observation_window','columns'] else None
+            if date_column is not None:fact['target']['metric']=date_column
+            fact['target']['output_scope']={'fields':[fact['target']['metric']] if fact['target'].get('metric') else [],
+                'granularity':'aggregate','row_scope':None}
     elif receipt["tool_name"] == "compare_periods":
         actual = context.workspace._publication_period_comparison_result(receipt["method_parameters"])
         if actual is None:

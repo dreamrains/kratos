@@ -61,7 +61,7 @@ def selected_prior_readback(root):
     return None
 
 
-def readback_product_choices(loop, root, baselines, headers, canonical_products, read):
+def readback_product_choices(loop, root, baselines, headers, canonical_products, read, *, detail_paths=None):
     """Offer only current, published members of explicitly permitted old answers.
 
     The single readback names its default members. Other C14-permitted answers
@@ -106,7 +106,7 @@ def readback_product_choices(loop, root, baselines, headers, canonical_products,
             kind, ref = row['kind'], row['ref']
             try:
                 current = _baseline_product_views(loop, reference, answer=answer,
-                    canonical_products=canonical_products, members={(kind, ref)})[kind][ref]
+                    canonical_products=canonical_products, members={(kind, ref)},detail_paths=detail_paths)[kind][ref]
                 if kind == 'artifact' and chart_publication_gap(current):
                     raise ContractError('prior_readback_current', 'The original chart is not a current formal product.')
             except (ValueError, OSError, KeyError, TypeError) as exc:

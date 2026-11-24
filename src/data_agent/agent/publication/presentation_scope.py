@@ -325,10 +325,10 @@ def file_disclosure_allowed(scope, grants, authorization, entries, *, granularit
     return True
 
 
-def effect_detail_paths(output_scope, effects):
+def product_detail_paths(output_scope, claims, effects):
     """Qualify actual method-detail members with the existing output guard.
 
-    These are temporary scope views of the same receipt effect, not new facts,
+    These are temporary scope views of the same receipt product, not new facts,
     grants or saved products. Open text still needs the original once review.
     """
     from copy import deepcopy
@@ -367,6 +367,23 @@ def effect_detail_paths(output_scope, effects):
                     continue
             allowed.append(path)
         result[effect['id']] = allowed
+    for claim in claims:
+        dates = claim.get('target', {}).get('observed_date_columns')
+        if dates is None:
+            continue
+        allowed = []
+        for column in dates['columns']:
+            path = ['target','observed_date_columns','columns',column]
+            if output_scope is not None:
+                view = dict(claim, target=dict(claim['target'], metric=column,
+                    output_scope={'fields':[column],'granularity':'aggregate','row_scope':None}))
+                row = {'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                       'artifact_ids':[],'effect_ids':[], 'data_identities':{},
+                       'metrics':[column],'parameters':{}}
+                if disclosure_exclusions(*output_scope,[row],[view],[],[]):
+                    continue
+            allowed.append(path)
+        result[claim['id']] = allowed
     return result
 
 
@@ -443,7 +460,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

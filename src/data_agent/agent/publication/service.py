@@ -44,13 +44,13 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), effect_detail_paths=None):
+                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
         self.execution_texts = deepcopy(execution_texts)
-        self.effect_detail_paths = deepcopy(effect_detail_paths)
+        self.product_detail_paths = deepcopy(product_detail_paths)
         self.snapshot = snapshot
         if current_request_id is not None and (not isinstance(current_request_id,str) or not current_request_id):
             raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
@@ -230,7 +230,7 @@ class PublicationService:
                 selected_nodes[node['part_id']] = owners if set(node['requirement_ids']).intersection(owners) else ()
         render_ids = {cid for req in active.values() for cid in req['claim_ids'] + req.get('context_claim_ids', [])}
         render_context = [claim for cid, claim in claims.items() if cid in render_ids]
-        renderer = Renderer(effect_detail_paths=self.effect_detail_paths)
+        renderer = Renderer(product_detail_paths=self.product_detail_paths)
         renderer.bind_products(claim for cid, claim in claims.items() if ('claim', cid) in product_owners)
 
         chart_verdicts = None
@@ -444,7 +444,7 @@ class PublicationService:
         default_presentation_issues = []
         selected_slots = {str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(product_owners)}
         for position in presentation_slots(host, selected_slots, identity=self.snapshot.digest,
-                effect_detail_paths=self.effect_detail_paths):
+                product_detail_paths=self.product_detail_paths):
             if not position.get('open_default') or position['slot'] in proposed_slots:
                 continue
             owner = position['owner']
@@ -1022,6 +1022,10 @@ class PublicationService:
                                      issue_code=(self.model_view_issue or {}).get('code'))
         final_body = renderer.body
         for trace in renderer.trace:
+            if (trace['disposition']=='accepted' and trace.get('rendered_text')
+                    and trace['kind'] in {'claim','effect'} and self.product_detail_paths is not None
+                    and trace.get('ref') in self.product_detail_paths):
+                trace['product_detail_paths']=deepcopy(self.product_detail_paths[trace['ref']])
             if trace.get('purpose') != 'product_presentation' or trace['disposition'] != 'accepted':
                 continue
             owner = trace['presentation_position']['owner']

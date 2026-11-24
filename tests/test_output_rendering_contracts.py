@@ -636,3 +636,28 @@ def test_s4_scalar_grouping_preserves_identity_owners_limits_and_body_positions(
         if difference=='owner':assert by_id['first']['requirement_ids']==['owner'] and by_id['second']['requirement_ids']==['different_owner']
         if difference=='intervening':assert by_id['first']['end']<body.index('chart must stay here')<by_id['second']['start']
     assert source==original
+
+
+@pytest.mark.parametrize('fault',['date','count','extra_column','cutoff'])
+def test_describe_observation_metadata_must_match_its_actual_typed_source(engine,monkeypatch,fault):
+    from copy import deepcopy
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from data_agent.agent.publication import native
+    loop,_=engine
+    persist_original_data(loop,'dates',pd.DataFrame({'day':pd.to_datetime(['2020-07-01','2020-07-03']),'amount':[10,20]}))
+    native_operation_request(loop,'Describe dates without inventing collection completion or window coverage.',['describe_dataset'])
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'dates'})
+    assert rid and result['shape']['rows']==2
+    load=native.load_receipt_result
+    def changed(**kw):
+        context,receipt,result,binding=load(**kw);result=deepcopy(result)
+        observed=result['observation_window']
+        if fault=='date':observed['columns']['day']['max']='2020-07-04 00:00:00'
+        elif fault=='count':observed['columns']['day']['distinct_values']=3
+        elif fault=='extra_column':observed['columns']['invented']=deepcopy(observed['columns']['day'])
+        else:observed['collection_cutoff']='2020-07-03'
+        return context,receipt,result,binding
+    monkeypatch.setattr(native,'load_receipt_result',changed)
+    with pytest.raises(ValueError,match='日期观测'):
+        native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)

@@ -51,7 +51,7 @@ def _heading(path, original):
     return _present(path, original, 'column_label')
 
 
-def presentation_slots(host, products, *, identity, effect_detail_paths=None):
+def presentation_slots(host, products, *, identity, product_detail_paths=None):
     """Offer positions for every admitted product, before optional selection."""
     slots = {}
     available = {kind:{row['id']:row for row in host.get(name, ())}
@@ -60,7 +60,7 @@ def presentation_slots(host, products, *, identity, effect_detail_paths=None):
         kind,ref = selection['kind'],selection['ref']
         product = available[kind][ref]
         with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity,
-                detail_paths=effect_detail_paths.get(ref, []) if kind=='effect' and effect_detail_paths is not None else None):
+                detail_paths=product_detail_paths.get(ref, []) if product_detail_paths is not None else None):
             if kind == 'claim':
                 claim_text(product, context=host['claims'])
                 if product.get('target', {}).get('tool') == 'compare_periods':
@@ -509,6 +509,27 @@ def _scope_caption(claim, context, *, include_time=True):
         rows += [[column,method] for column,method in audit['method']['aggregation'].items()]
         return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
             _table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
+    if claim.get('target', {}).get('tool')=='describe_dataset':
+        observed=claim['target'].get('observed_date_columns')
+        pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])]
+        if observed is None:
+            pieces.append(_cell(_present(['target','observed_date_columns'],'原正式产品未保存可核日期观测详情。','limitation')))
+        else:
+            current=_presentation.get()
+            paths=current.get('detail_paths') if current else None
+            columns={name:row for name,row in observed['columns'].items()
+                if paths is None or ['target','observed_date_columns','columns',name] in paths}
+            projected=dict(observed,columns=columns)
+            if columns:
+                pieces.append(_cell(_observed_date_caption(projected)))
+            else:
+                pieces.append(_cell(_present(['target','observed_date_columns','empty'],
+                    '本轮无获准公开的日期观测详情。' if observed['columns'] else '原来源没有非空的日期类型观测。','status_text')))
+                pieces.append(_cell(_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')))
+            if len(columns)!=len(observed['columns']):
+                pieces.append(_cell(_present(['target','observed_date_columns','withheld'],
+                    '部分日期观测详情未获本轮披露资格，原完整证据保留。','limitation')))
+        return '；'.join(pieces)
     details = [scope["dataset"]]
     for label in (scope["population"], scope["grain"]):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
@@ -802,8 +823,8 @@ def _same_result_cell(value, path, expected):
 
 
 class Renderer:
-    def __init__(self, *, effect_detail_paths=None):
-        self._effect_detail_paths = effect_detail_paths
+    def __init__(self, *, product_detail_paths=None):
+        self._product_detail_paths = product_detail_paths
         self._pieces = []
         self._length = 0
         self.trace = []
@@ -833,19 +854,23 @@ class Renderer:
         return encode(sorted(rows, key=encode))
 
     def _claim_text(self, claim, *, context=(), **options):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return claim_text(claim, context=context, **options)
 
     def _claim_label(self, claim, path, original, role='caption'):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return _present(path, original, role)
 
     def _claim_scope(self, claim, context, **options):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return _scope_caption(claim, context, **options)
 
     def _claim_limits(self, claim):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return _limitations(claim)
 
     @staticmethod
@@ -1189,7 +1214,8 @@ class Renderer:
         for claim, _, _, _, _ in pending:
             scale = _curve_display_scale(claim)
             path = claim["basis_refs"][0]["result_path"]
-            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
                 shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
                          claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
                           else _shown_claim_value(claim, for_table=True))
@@ -1198,7 +1224,8 @@ class Renderer:
                         self._claim_label(first, ['value'], '已核值与单位', 'column_label')], rows)
         notes=[]
         for claim,*_ in pending:
-            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels):
+            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
                 note = _curve_declared_note(claim)
             if note and note not in notes: notes.append(note)
         if notes:table+="\n\n"+"\n\n".join(notes)
@@ -1215,7 +1242,7 @@ class Renderer:
             self.add_claim(product, context=context, part_id=part_id, ref=ref, requirement_ids=requirement_ids)
         else:
             with _presenting({'kind':kind,'ref':ref}, labels=self._labels,
-                    detail_paths=self._effect_detail_paths.get(ref, []) if kind=='effect' and self._effect_detail_paths is not None else None):
+                    detail_paths=self._product_detail_paths.get(ref, []) if self._product_detail_paths is not None else None):
                 value = artifact_text(product) if kind == 'artifact' else effect_text(product)
             self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
 

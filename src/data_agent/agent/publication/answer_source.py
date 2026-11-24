@@ -425,7 +425,7 @@ def complete_reads(loop, request_id):
 
 
 def source_context(loop, complete, canonical_claims, read, *, rewrite=None, baseline_views=None,
-                   metadata_selection=None):
+                   metadata_selection=None,detail_paths=None):
     """Use verified presentation operands from exact reads or a C14-selected rewrite.
 
     baseline_views is the current-snapshot owner's product settlement. The
@@ -469,6 +469,9 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
             expected = expected_views(loop, refs[0], answer=answer)['claim']
             if any(cid not in expected or canonical_claims.get(cid) != expected[cid] for cid in ids):
                 continue  # Qualify the entire read before publishing any of its context.
+        if detail_paths is not None:
+            for cid in ids:
+                detail_paths.setdefault(cid,accepted_product_detail_paths(answer,'claim',cid))
         claims.update((cid, expected[cid]) for cid in ids)
         claims.update((cid, canonical_claims[cid]) for cid in text_claims)
         for ref, operand in catalog.items():
@@ -579,7 +582,27 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         cache[key] = deepcopy(products)
     return products
 
-def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=None, answer=None, members=None,metadata_selection=None):
+def accepted_product_detail_paths(answer, kind, ref):
+    """Read only paths actually published with this exact immutable product.
+
+    An older whole-product identity never opens all its private method members.
+    Missing membership leaves the old body readable without inventing details.
+    """
+    paths=[]
+    for trace in accepted_render_rows(answer, {kind}, visible=True):
+        if trace['ref']!=ref:continue
+        if answer['body'][trace['start']:trace['end']]!=trace['rendered_text']:
+            raise ContractError('answer_detail_binding','正式方法详情的原正文区间不一致。')
+        values=trace.get('product_detail_paths', [])
+        if (not isinstance(values,list) or any(not isinstance(path,list) or not path
+                or any(type(item) not in {str,int} for item in path) for path in values)):
+            raise ContractError('answer_detail_binding','正式方法详情路径无效。')
+        for path in values:
+            if path not in paths:paths.append(deepcopy(path))
+    return paths
+
+
+def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=None, answer=None, members=None,metadata_selection=None,detail_paths=None):
     """Fresh qualify one exact sealed expectation after explicit selection."""
     if answer is None:
         answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
@@ -622,6 +645,8 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
                     pass  # Preserve the first refusal if observation fails.
                 raise exc
             products[kind][ref] = rebuilt
+            if detail_paths is not None:
+                detail_paths.setdefault(ref,accepted_product_detail_paths(answer,kind,ref))
     return products
 
 def rewrite_original_targets(loop, history, ids):

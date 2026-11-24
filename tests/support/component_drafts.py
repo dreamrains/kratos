@@ -132,7 +132,7 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
             rule_context=getattr(loop,'_publication_rule_context',{}),
             execution_texts=execution_parameter_texts(loop.context,snapshot.as_dict()),
-            effect_detail_paths=read.effect_detail_paths if read is not None and read.snapshot.digest==snapshot.digest else None,
+            product_detail_paths=read.product_detail_paths if read is not None and read.snapshot.digest==snapshot.digest else None,
             model_view_issue=getattr(loop,'_publication_model_view_issue',None))
     prepared=component_draft(snapshot,sections=sections,selected=selected,issues=issues,
         rule_context=service.rule_context,execution_texts=service.execution_texts)

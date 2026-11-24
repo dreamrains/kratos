@@ -2364,3 +2364,103 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert '原始行数' in content and (marker in content)==(case=='accept_default')
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+
+
+@pytest.mark.parametrize('date_fields',[[],['day'],['day','PRIVATE_DATE_Alice']])
+def test_selected_total_qualifies_each_saved_date_observation_separately(engine,date_fields):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import public_messages
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_number
+    loop,cfg=engine
+    frame=pd.DataFrame({'day':pd.to_datetime(['2020-07-01','2020-07-03']),
+        'PRIVATE_DATE_Alice':pd.to_datetime(['2030-01-01','2030-01-09']),'amount':[10,20]})
+    persist_original_data(loop,'orders',frame)
+    original='Report the actual amount total and only permitted typed date observations. Observation coverage is not a collection cutoff or a requested execution window.'
+    root=native_operation_request(loop,original,['describe_dataset'])
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope()
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount',*date_fields],
+        'row_scope':None,'granularities':['aggregate']}]
+    args={'name':'orders','record_count':False,'sum_columns':['amount']}
+    author=authorize_existing_request(loop,permitted=['describe_dataset'],business_scope=permission,
+        proposed=[ToolCall('describe_original','describe_dataset',args)])
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',args)
+    assert rid and result['field_statistics'][0]['stats']['sum']==30
+    assert result['observation_window']['columns']['day']['distinct_values']==2
+    runtime.publication_prompt(loop)
+    offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
+    view=json.loads(offered.view_json)
+    selected,=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim'
+        and row['target'].get('metric')=='amount' and row['target'].get('statistic')=='sum']
+    claim=next(row for row in loop._publication_runtime.snapshot.as_dict()['claims']
+        if row['id']==view['product_slots'][selected]['ref'])
+    assert set(claim['target']['observed_date_columns']['columns'])=={'day','PRIVATE_DATE_Alice'}
+    # A raw/free scope member cannot replace this producer-owned date role.
+    poisoned=deepcopy(claim)
+    poisoned['scope'].update(population='PRIVATE_SCOPE_Alice',grain='PRIVATE_GRAIN_Alice',
+        time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
+    renderer=Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
+    renderer.add_product('claim',poisoned,context=[poisoned],part_id='isolated_scope',requirement_ids=[root['id']])
+    isolated=renderer.body
+    assert all(value not in isolated for value in ('PRIVATE_SCOPE_Alice','PRIVATE_GRAIN_Alice','PRIVATE_PARAMETER_Alice','PRIVATE_OTHER_Alice'))
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('publish_total','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=offered
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and has_number(body,30) and '采集截止：未知' in body
+    for column,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:
+        assert (stamp in body)==(column in date_fields)
+    assert ('PRIVATE_DATE_Alice' in body)==('PRIVATE_DATE_Alice' in date_fields)
+    assert ('未获本轮披露资格' in body)==(len(date_fields)<2)
+    assert len(author.authorization_requests)==1 and len(reviewer.audit_requests)<=1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    expected_paths=[['target','observed_date_columns','columns',column] for column in date_fields]
+    assert sorted(accepted_product_detail_paths(answer,'claim',claim['id']))==sorted(expected_paths)
+    public,_=build_view(answer,'turn')
+    assert ('PRIVATE_DATE_Alice' in encode(public))==('PRIVATE_DATE_Alice' in date_fields)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    assert ('PRIVATE_DATE_Alice' in encode(public_messages(saved['messages'],loop.session_id)))==('PRIVATE_DATE_Alice' in date_fields)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert has_number(content,30) and ('PRIVATE_DATE_Alice' in content)==('PRIVATE_DATE_Alice' in date_fields)
+    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+    # A real subsequent typed rewrite has no fresh calculation or field grant.
+    # It must consume the old body's membership rather than reopen private meta.
+    from tests.support.publication_runtime import NativeRewriteModel
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.support.review_observation import observed_turn
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    rewrite=NativeRewriteModel();sdk=[]
+    loop.client=fixed_client(rewrite,sdk);loop.auxiliary_llm_client=fixed_client(rewrite,sdk)
+    result=observed_turn(loop,'保留原口径与已发表结果，改写为简述，不新增计算或日期详情。')
+    newer_ref=loop.context.analysis_state.accepted_answers[-1]
+    newer=read_answer(loop.session_id,newer_ref)
+    assert newer_ref!=reference and all(row['status']=='answered' for row in newer['requirement_outcomes']),result
+    assert has_number(newer['body'],30)
+    for column,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:
+        assert (stamp in newer['body'])==(column in date_fields)
+    assert sorted(accepted_product_detail_paths(newer,'claim',claim['id']))==sorted(expected_paths)
+    assert [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']==[row for row in receipts if row['tool_name']=='describe_dataset']
+    assert path.read_bytes()==raw

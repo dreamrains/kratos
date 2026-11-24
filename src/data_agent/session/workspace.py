@@ -1048,6 +1048,13 @@ def _create_workspace_registry(
                 values,observation=_distribution_observations(frame[column])
                 audits[column]={"observation":observation,"constant_sample":bool(len(values) and np.all(values==values[0])),"quantiles":_distribution_quantiles(values)}
             return audits
+        if operation == "publication_observed_date_scope":
+            name,identity=args
+            frame=storage.get(name)
+            if (frame is None or storage.get_data_identity(name)!=identity
+                    or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):return None
+            from data_agent.tools.data_understand import _observed_date_scope
+            return _observed_date_scope(frame)
         if operation == "publication_resample_audit":
             name,parameters=args;frame=storage.get(name)
             date_col=parameters.get('date_col','')
@@ -1418,6 +1425,10 @@ class WorkspaceProxy:
     def _publication_distribution_audit(self, name, columns):
         """Host-only finite observation counts; no frame or cell values."""
         return self.__operate("publication_distribution_audit", name, columns)
+
+    def _publication_observed_date_scope(self, name, identity):
+        """Exact typed date observations; never an execution window or a grant."""
+        return self.__operate('publication_observed_date_scope', name, identity)
 
     def _publication_resample_audit(self, name, parameters):
         """Host-only date exclusions and applied method; no frame/cell values."""

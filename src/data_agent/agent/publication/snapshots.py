@@ -436,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -485,9 +485,40 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not isinstance(view['fields'],list) or not all(isinstance(c,str) for c in view['fields'])
                             or not isinstance(view['row_scopes'],list)):
                         raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
+            target=claim['target']
+            if 'observed_date_columns' in target:
+                observed=target['observed_date_columns']
+                fields(observed,{'kind','columns','collection_cutoff'})
+                if (target['tool']!='describe_dataset' or observed['kind']!='observed_date_columns'
+                        or observed['collection_cutoff']!='unknown' or not isinstance(observed['columns'],dict)):
+                    raise ContractError('native_observed_dates','日期观测角色无效。')
+                for column,row in observed['columns'].items():
+                    text(column)
+                    fields(row,{'min','max','non_null_rows','distinct_values'})
+                    if (any(not isinstance(row[k],str) for k in ('min','max'))
+                            or any(type(row[k]) is not int or row[k]<0 for k in ('non_null_rows','distinct_values'))):
+                        raise ContractError('native_observed_dates','日期观测必须保准确端点与数量。')
+            if 'resample_audit' in target or 'resample_output_rows' in target:
+                if (target['tool']!='transform_data' or target['parameters'].get('operation')!='resample'
+                        or 'resample_audit' not in target or type(target.get('resample_output_rows')) is not int
+                        or target['resample_output_rows']<0):
+                    raise ContractError('resample_method','重采样方法必须绑定同次实际操作与输出数量。')
+                audit=target['resample_audit']
+                counts={'source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows'}
+                fields(audit,counts|{'method'})
+                fields(audit['method'],{'date_column','frequency','aggregation'})
+                if any(type(audit[k]) is not int or audit[k]<0 for k in counts):
+                    raise ContractError('resample_method','重采样实际输入计数无效。')
+                text(audit['method']['date_column']);text(audit['method']['frequency'])
+                if not isinstance(audit['method']['aggregation'],dict):
+                    raise ContractError('resample_method','实际聚合映射无效。')
+                for column,methods in audit['method']['aggregation'].items():
+                    text(column)
+                    for method in methods if isinstance(methods,list) else [methods]:text(method)
             if 'output_scope' in claim['target']:
                 output=claim['target']['output_scope']
-                fields(output,{'granularity','fields','row_scope'})
+                fields(output,{'granularity','fields','row_scope'},{'reference_date'})
+                if output.get('reference_date') is not None:text(output['reference_date'],limit=128)
                 if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
                     raise ContractError('product_output_scope','实际产品披露元信息无效。')
             if 'source_scale_declaration' in claim['target']:
@@ -841,7 +872,7 @@ class _PublicationRead(NamedTuple):
     metadata_selection: dict | None
     history_coverage: dict
     execution_texts: list
-    effect_detail_paths: dict
+    product_detail_paths: dict
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -1070,6 +1101,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     claims=[c for c in all_claims if all(p["receipt_id"] in relevant for p in c["basis_refs"])]
     canonical_products = _product_maps(all_claims, all_artifacts, all_effects)
     qualified = {}
+    inherited_detail_paths = {}
 
     def qualify(ref):
         key = encode(ref)
@@ -1077,7 +1109,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             answer = read_relevant(ref)
             if answer is None:
                 raise ContractError('stale_answer_baseline', '原接受答案当前不可读。')
-            qualified[key] = _baseline_product_views(loop, ref, canonical_products=canonical_products, answer=answer)
+            qualified[key] = _baseline_product_views(loop, ref, canonical_products=canonical_products, answer=answer,
+                detail_paths=inherited_detail_paths)
         return qualified[key]
 
     selected_products = qualify(selection[0]) if selection else None
@@ -1310,7 +1343,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     readback_unavailable = []
     if selected_readback:
         choices, provenance, readback_unavailable = readback_product_choices(
-            loop, root, baselines, headers, canonical_products, read_relevant)
+            loop, root, baselines, headers, canonical_products, read_relevant, detail_paths=inherited_detail_paths)
         projected = [req for req in projected if req['source_turn'] == last_request]
         current_ids = {req['id'] for req in projected}
         default = set(selected_readback['product_refs'])
@@ -1340,7 +1373,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     # products, required scope or a completion vote.
     read_sources, source_claims, source_catalog, read_paths, rewrite_material = source_context(
         loop, complete, canonical_products['claim'], read_relevant, rewrite=rewrite_selection,
-        baseline_views=(_baseline_expected_views, _baseline_product_views),metadata_selection=metadata_selection)
+        baseline_views=(_baseline_expected_views, _baseline_product_views),metadata_selection=metadata_selection,
+        detail_paths=inherited_detail_paths)
     if any(row not in read_sources for row in verify_read_sources):
         raise ContractError('stale_answer_baseline', '准确原答的完整读取或原数量已经变化。')
     for row in verify_read_sources:
@@ -1454,9 +1488,12 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     from .facts import execution_parameter_texts
-    from .presentation_scope import effect_detail_paths
+    from .presentation_scope import product_detail_paths
     execution_texts = execution_parameter_texts(loop.context, snapshot.as_dict())
-    detail_paths = effect_detail_paths(output_scope, effects)
+    detail_paths = product_detail_paths(output_scope, claims, effects)
+    for ref,paths in inherited_detail_paths.items():
+        if ref in detail_paths:
+            detail_paths[ref] = [path for path in detail_paths[ref] if path in paths]
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
         dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
