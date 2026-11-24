@@ -345,3 +345,43 @@ def test_actual_dispatch_keeps_its_source_method_and_upstream_receipt(engine,mon
     continued,result=native_tool_receipt(loop,'registry','distribution_analysis',{'name':next_dataset,'columns':'amount'})
     assert continued and result['amount']['mean']==(2.5 if next_dataset=='sales' else 45)
     assert next(r for r in loop.context.analysis_state.tool_receipts if r['id']==receipt['id'])==receipt
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_each_comparison_keeps_its_real_sample_and_window_in_one_evidence_record(engine,route):
+    from tests.support.source_units import unit_request
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.source_archives import hydrate_refs
+    from contextvars import Context
+    loop,cfg=engine
+    persist_original_data(loop,'hyp',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[10,20,15]}))
+    unit_request(loop,'Keep both actual comparisons and their distinct row counts; a single pooled sample is not requested.')
+    receipts=[];results=[]
+    for end,expected_b,expected_rows in (('2026-09-02',20,2),('2026-09-03',35,3)):
+        args={'name':'hyp','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-01',
+            'period_b':'2026-09-02~'+end}
+        rid,result=native_tool_receipt(loop,route,'compare_periods',args)
+        assert rid and result['metrics']['amount']['a']==10 and result['metrics']['amount']['b']==expected_b
+        assert result['combined']['row_count']==expected_rows
+        receipts.append(next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid));results.append(result)
+    paths=[cfg.sessions_resolved/loop.session_id/row['detail_ref']['path'] for row in receipts]
+    originals=[path.read_bytes() for path in paths]
+    payload=_payload(tool_calls=['compare_periods'])
+    payload.update(dataset='hyp',claim='The actual comparisons use different row counts.',
+        result_summary='The first comparison reads two source rows and the second reads three.',
+        tool_receipt_ids=[row['id'] for row in receipts])
+    recorded,saved=native_tool_receipt(loop,route,'record_evidence_record',{'record_json':payload})
+    assert recorded and saved.get('saved')
+    record=loop.context.analysis_state.evidence_records[-1]
+    assert 'sample_size' not in record and 'sample_size_source' not in record
+    assert record['reported_statistical_details']['sample_size']==71
+    details={row['receipt_id']:row for row in record['method_detail']}
+    assert [details[row['id']]['sample_size'] for row in receipts]==[2,3]
+    assert all(details[row['id']]['sample_size_source']=={'receipt_id':row['id'],'field':'combined.row_count'} for row in receipts)
+    assert [details[row['id']]['time_scope']['period_b'] for row in receipts]==[result['period_b']['range'] for result in results]
+    assert len(record['metrics'])==2 and len(record['computed_statistics_sources'])==2
+    loop._auto_save()
+    restored=Context().run(lambda:hydrate_refs(load_analysis_state(loop.session_id).evidence_records))
+    cold=next(row for row in restored if row['id']==record['id'])
+    assert cold['method_detail']==record['method_detail'] and cold['metrics']==record['metrics']
+    assert all(path.read_bytes()==raw for path,raw in zip(paths,originals))

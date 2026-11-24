@@ -49,7 +49,7 @@ def _project_computed_statistics(payload, results):
     methods = []
     details = []
     inference = False
-    windows, date_observations = [], []
+    windows, date_observations, resolved_details = [], [], []
     for tool, result, binding, arguments in results:
         if not isinstance(result, dict):
             gaps.append({"receipt_id": binding["receipt_id"], "reason": "unsupported_result_shape"})
@@ -57,7 +57,9 @@ def _project_computed_statistics(payload, results):
         if tool in SUPPORT_TOOLS:
             continue
         methods.append(tool)
-        details.append({"receipt_id": binding["receipt_id"], "tool": tool, "arguments": arguments})
+        detail={"receipt_id": binding["receipt_id"], "tool": tool, "arguments": arguments}
+        details.append(detail)
+        detail_required=set()
         projected = None
         window = None
         if tool == "ab_test" and isinstance(result.get("test"), dict):
@@ -66,19 +68,21 @@ def _project_computed_statistics(payload, results):
             # assumptions and inference. The common receipt-keyed projection
             # below must not overwrite an earlier test of the same method.
             projected = {key: value for key, value in result.items() if key != '_suggested_next'}
-            payload["significance"] = {k: result[k] for k in ("test", "wilcoxon_signed_rank") if k in result}
+            detail["significance"] = {k: result[k] for k in ("test", "wilcoxon_signed_rank") if k in result}
             paired = result.get("paired_sample_size")
             counts = [group.get('n') for group in result.get('groups', {}).values()]
             if type(paired) is int and paired >= 0:
-                payload['sample_size'] = paired
+                detail['sample_size'] = paired
+                detail['sample_size_source']={'receipt_id':binding['receipt_id'],'field':'paired_sample_size'}
             elif counts and all(type(count) is int and count >= 0 for count in counts):
-                payload['sample_size'] = sum(counts)
+                detail['sample_size'] = sum(counts)
+                detail['sample_size_source']={'receipt_id':binding['receipt_id'],'field':'groups.*.n','aggregation':'sum'}
             else:
-                payload.pop('sample_size', None)
-            payload["confidence_interval"] = result.get("difference", {}).get("confidence_interval_95")
-            required.update(["sample_size", "significance"])
+                detail.pop('sample_size', None)
+            detail["confidence_interval"] = result.get("difference", {}).get("confidence_interval_95")
+            detail_required.update(["sample_size", "significance"])
             if result.get("design") == "paired":
-                required.add("confidence_interval")
+                detail_required.add("confidence_interval")
         elif tool in DESCRIPTIVE_TOOLS:
             projected = {k: result[k] for k in (
                 "metrics", "fits", "cohorts", "aligned_rows", "source_identities", "missing_aligned_dates",
@@ -106,37 +110,44 @@ def _project_computed_statistics(payload, results):
                 trend = result["trend"]
                 if isinstance(trend.get("p_value"), (int, float)):
                     inference = True
-                    required.update(["sample_size", "significance"])
-                    payload["significance"] = {
+                    detail_required.update(["sample_size", "significance"])
+                    detail["significance"] = {
                         "trend": {key: trend[key] for key in ("p_value", "significant") if key in trend}
                     }
             if result.get("effective_n") is not None:
-                payload["sample_size"] = result["effective_n"]
+                detail["sample_size"] = result["effective_n"]
+                detail["sample_size_source"]={"receipt_id":binding["receipt_id"],"field":"effective_n"}
             elif tool == "analyze_time_series" and isinstance(result.get("data_points"), int):
-                payload["sample_size"] = result["data_points"]
-            elif ("sample_size" not in payload and not (
+                detail["sample_size"] = result["data_points"]
+                detail["sample_size_source"]={"receipt_id":binding["receipt_id"],"field":"data_points"}
+            elif ("sample_size" not in detail and not (
                     tool == "transform_data" and arguments.get("operation") in {"group_aggregate", "resample", "pivot"})):
                 # Group/bin/pivot rows are product shape, not an effective
                 # observation count. Per-result source/count originals remain
                 # available through this receipt; no universal n is inferred.
                 count = result.get("aligned_rows", result.get("combined", {}).get("row_count"))
+                source={"receipt_id":binding["receipt_id"],"field":"aligned_rows" if result.get("aligned_rows") is not None else "combined.row_count"}
                 if count is None and tool == "cohort_analysis":
                     count = sum(row["size"] for row in result.get("cohorts", []) if "size" in row)
+                    source.update(field="cohorts.*.size",aggregation="sum")
                 if count is None:
                     count = result.get("rows")
+                    source={"receipt_id":binding["receipt_id"],"field":"rows"}
                 if count is None and isinstance(result.get("shape"), dict):
                     count = result["shape"].get("rows")
+                    source["field"]="shape.rows"
                 if count is not None:
-                    payload["sample_size"] = count
+                    detail["sample_size"] = count
+                    detail["sample_size_source"]=source
         elif tool == "run_python":
             projected = result.get('result_data') if result.get('result_data_status') == 'available' else None
             if not isinstance(projected, dict):projected = None
-            if isinstance(projected, dict) and "sample_size" not in payload:
+            if isinstance(projected, dict) and "sample_size" not in detail:
                 for count_key in ("sample_size", "rows", "left_rows", "voucher_rows"):
                     count = projected.get(count_key)
                     if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-                        payload["sample_size"] = count
-                        payload["sample_size_source"] = {"receipt_id": binding["receipt_id"], "field": count_key}
+                        detail["sample_size"] = count
+                        detail["sample_size_source"] = {"receipt_id": binding["receipt_id"], "field": "result_data."+count_key}
                         break
             if projected is None:
                 gaps.append({"receipt_id": binding["receipt_id"], "reason": "untyped_sandbox_output",
@@ -144,7 +155,10 @@ def _project_computed_statistics(payload, results):
                              "recovery": "Use a native analysis tool or return a literal result dictionary with metrics and scope; free-form stdout is retained as exploratory output."})
         else:
             gaps.append({"receipt_id": binding["receipt_id"], "reason": "unsupported_statistical_method"})
+        required.update(detail_required)
+        detail['statistical_detail_required_fields']=sorted(detail_required)
         if window:
+            detail['time_scope']=window
             windows.append({'receipt_id':binding['receipt_id'],'scope':window})
         if projected == {}:
             gaps.append({'receipt_id':binding['receipt_id'],'reason':'missing_statistical_result'})
@@ -152,8 +166,23 @@ def _project_computed_statistics(payload, results):
             # Multiple calls to the same tool must not overwrite earlier facts.
             key = tool if tool not in metrics else tool + ":" + binding["receipt_id"]
             metrics[key] = projected
+            resolved_details.append(detail)
     if metrics:
         payload["metrics"] = metrics
+    # A common summary exists only when every computed result supplies the
+    # same value and method meaning. Different samples/tests stay receipt-owned.
+    from data_agent.agent.publication.contracts import encode
+    for field in ('sample_size','significance','confidence_interval'):
+        if not resolved_details or any(row.get(field) is None for row in resolved_details):continue
+        first=resolved_details[0]
+        if any(row['tool']!=first['tool'] or encode(row[field])!=encode(first[field])
+               or field=='sample_size' and {k:v for k,v in row['sample_size_source'].items() if k!='receipt_id'}
+                  !={k:v for k,v in first['sample_size_source'].items() if k!='receipt_id'} for row in resolved_details[1:]):continue
+        payload[field]=first[field]
+        if field=='sample_size':
+            source=first['sample_size_source']
+            payload['sample_size_source']=source if len(resolved_details)==1 else {
+                **{k:v for k,v in source.items() if k!='receipt_id'},'receipt_ids':[row['receipt_id'] for row in resolved_details]}
     if methods:
         payload["calculation_method"] = list(dict.fromkeys(methods))
         payload["method_detail"] = details

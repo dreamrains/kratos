@@ -229,6 +229,14 @@ def test_two_actual_ab_tests_keep_each_result_and_its_effective_units(engine):
         {key: value for key, value in result.items() if key != '_suggested_next'}
         for result, _, _ in originals]
     assert [row['receipt_id'] for row in payload['method_detail']] == [row['id'] for row in receipts]
+    assert 'sample_size' not in payload and 'sample_size_source' not in payload
+    assert [row['sample_size'] for row in payload['method_detail']]==[12,9]
+    assert all(row['sample_size_source']=={'receipt_id':receipt['id'],'field':'groups.*.n','aggregation':'sum'}
+        for row,receipt in zip(payload['method_detail'],receipts))
+    for detail,(result,_,_) in zip(payload['method_detail'],originals):
+        assert detail['significance']=={key:result[key] for key in ('test','wilcoxon_signed_rank') if key in result}
+        assert detail['confidence_interval']==result.get('difference',{}).get('confidence_interval_95')
+
     assert all(path.read_bytes() == raw for _, path, raw in originals)
     assert not loop.context.analysis_state.evidence_records
     # An absent sample is unknown; an explicitly observed zero remains zero.
@@ -281,3 +289,31 @@ def test_distinct_actual_result_windows_keep_receipt_ownership_and_do_not_read_s
     _project_computed_statistics(payload,projections)
     assert payload['time_scope']=={'receipts':[{'receipt_id':'first','scope':first},{'receipt_id':'second','scope':second}]}
     assert payload['time_scope_source']=={'type':'actual_result_windows','receipt_ids':['first','second']}
+
+
+@pytest.mark.parametrize('reverse',[False,True])
+def test_different_real_result_shapes_keep_each_inference_instead_of_a_last_common_value(reverse):
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
+    from data_agent.tools.analysis_flow import _mark_statistical_detail_status
+    # As above these are formatting originals, not successful execution receipts.
+    # The independent counts, p-values and intervals must survive either order.
+    first=_shape_result('paired','ab_test',{'design':'paired','paired_sample_size':4,
+        'test':{'method':'paired_t','p_value':.01},'difference':{'confidence_interval_95':[1,3]}},
+        {'name':'paired_source','value_col':'amount','design':'paired'})
+    second=_shape_result('unpaired','ab_test',{'design':'independent','groups':{'a':{'n':3},'b':{'n':5}},
+        'test':{'method':'welch','p_value':.8},'difference':{'confidence_interval_95':[-2,2]}},
+        {'name':'unpaired_source','value_col':'amount','design':'independent'})
+    payload={}
+    _project_computed_statistics(payload,[second,first] if reverse else [first,second])
+    _mark_statistical_detail_status(payload)
+    assert not {'sample_size','significance','confidence_interval'}.intersection(payload)
+    details={row['receipt_id']:row for row in payload['method_detail']}
+    assert details['paired']['sample_size']==4 and details['unpaired']['sample_size']==8
+    assert details['paired']['sample_size_source']['field']=='paired_sample_size'
+    assert details['unpaired']['sample_size_source']['field']=='groups.*.n'
+    assert details['paired']['significance']['test']['p_value']==.01
+    assert details['unpaired']['significance']['test']['p_value']==.8
+    assert details['paired']['confidence_interval']==[1,3] and details['unpaired']['confidence_interval']==[-2,2]
+    assert len(payload['metrics'])==2
+    assert 'time_scope' in payload['statistical_detail_gaps']
+    assert not {'sample_size','significance','confidence_interval'}.intersection(payload['statistical_detail_gaps'])

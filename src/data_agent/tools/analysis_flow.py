@@ -26,6 +26,15 @@ _STAT_DETAIL_FIELDS = [
 def _mark_statistical_detail_status(payload: dict) -> dict:
     fields = payload.get("statistical_detail_required_fields", _STAT_DETAIL_FIELDS)
     gaps = [field for field in fields if payload.get(field) in (None, "", [], {})]
+    # Distinct real tests may have no truthful common n/p/interval. Their
+    # existing receipt-keyed method details still preserve every required value.
+    details=payload.get('method_detail',[])
+    if isinstance(details,list):
+        for field in ('sample_size','significance','confidence_interval'):
+            required_details=[row for row in details if isinstance(row,dict)
+                              and field in row.get('statistical_detail_required_fields',[])]
+            if required_details and all(row.get(field) not in (None,'',[],{}) for row in required_details):
+                gaps=[gap for gap in gaps if gap!=field]
     projection_gaps = payload.get("statistical_projection_gaps") or []
     if any(not isinstance(item, dict) or item.get("blocking", True) for item in projection_gaps):
         gaps.append("statistical_projection")

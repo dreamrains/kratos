@@ -259,7 +259,7 @@ create_chart按本次真实chart_text及数据只生成并保存一次原图，_
 
 Loop 已保存完整 structured result、SHA、detail ref、actual arguments、dataset refs 和 identities；工具保真实计算／变换效果。以这条现有链作为 EVD-01–08 的根，不另建事件溯源平台，也不要求每个计算后由模型补调 record_evidence_record。
 
-`tools/analysis_flow.py` 的研究记录可关联真实工具结果，`tools/evidence_statistics.py` 校验原件并提取统计值；迁移其旧 plan／step 前置到实际派发绑定和原回执。模型 claim、confidence、interpretation 是研究备注；可核统计来自实际回执。缺原件或错版不能通过备注补齐。
+`tools/analysis_flow.py` 的研究记录可关联真实工具结果，`tools/evidence_statistics.py` 校验原件并提取统计值；迁移其旧 plan／step 前置到实际派发绑定和原回执。模型 claim、confidence、interpretation 是研究备注；可核统计来自实际回执。缺原件或错版不能通过备注补齐。 同一研究记录关联多次真实方法时，样本数及其准确字段出处、显著性／区间和实际窗口归各自receipt的原method_detail；完整metrics按原回执保留。顶层共同摘要仅表达各次同方法／同定义且同值，并保具名出处，不把首／末值当所有方法共用条件或合并样本。原详情完整性沿各次真实必要字段诊断，无共同n／p／区间不等于每次未知；真正缺值／缺实际窗保持，原报告的model-reported部分仍是注解，完整标签不授事实／发布／执行权，无新质量门禁。
 
 `knowledge/evidence.py` 是会话材料检索索引，能帮助检索与定位，不能证明计算。自动索引与自动 memory candidate 提取的耦合应拆开；保必要证据检索，不因删除外围记忆管理而删整包。完整结果、摘要、证据关系和最终事实使用已有存储／引用；不要再造第二份事实所有者。
 
