@@ -40,6 +40,36 @@ def synthesis_input_fields(context, arguments):
     return {name: field_uses(time=[date], numeric_value=[metrics[name]], presence=[date, metrics[name]]) for name in names}
 
 
+def _synthesis_dates(name, frame, date_col, metric):
+    if frame is None:
+        raise ValueError(f"数据集 '{name}' 不存在或不在当前任务范围。")
+    if list(frame.columns).count(date_col) != 1 or list(frame.columns).count(metric) != 1:
+        raise ValueError(f"数据集 '{name}' 的日期或指标列缺失或重复。")
+    dates = pd.to_datetime(frame[date_col], errors='coerce')
+    try:
+        timezone = str(dates.dt.tz) if dates.dt.tz is not None else None
+    except AttributeError:
+        raise ValueError('日期包含混合或无法确定的时区；请先明确同一业务时区。') from None
+    return dates,timezone
+
+
+def _synthesis_valid(frame, dates, date_col, metric):
+    """The original finite selection, preserving raw timestamps for proof."""
+    numbers = pd.to_numeric(frame[metric], errors='coerce')
+    finite = numbers.map(lambda value: not pd.isna(value) and math.isfinite(value))
+    valid = dates.notna() & finite
+    observation = {
+        'rows': int(len(frame)), 'effective_rows': int(valid.sum()), 'excluded_rows': int((~valid).sum()),
+        'missing_dates': int(frame[date_col].isna().sum()),
+        'invalid_dates': int((frame[date_col].notna() & dates.isna()).sum()),
+        'missing_values': int(frame[metric].isna().sum()),
+        'nonnumeric_values': int((frame[metric].notna() & numbers.isna()).sum()),
+        'nonfinite_values': int((numbers.notna() & ~finite).sum()),
+        'reason_counts_may_overlap': True,
+    }
+    return numbers,valid,observation
+
+
 def _time_synthesis_result(frames, identities, arguments):
     """One original sum/outer-alignment owner, shared with host revalidation."""
     from pandas.api.types import is_integer_dtype
@@ -47,32 +77,13 @@ def _time_synthesis_result(frames, identities, arguments):
     series, coverage, observation, timezones = [], {}, {}, set()
     for name in names:
         frame = frames.get(name)
-        if frame is None:
-            raise ValueError(f"数据集 '{name}' 不存在或不在当前任务范围。")
         date_col, metric = arguments['date_col'], metric_map[name]
-        if list(frame.columns).count(date_col) != 1 or list(frame.columns).count(metric) != 1:
-            raise ValueError(f"数据集 '{name}' 的日期或指标列缺失或重复。")
-        dates = pd.to_datetime(frame[date_col], errors='coerce')
-        try:
-            timezone = str(dates.dt.tz) if dates.dt.tz is not None else None
-        except AttributeError:
-            raise ValueError('日期包含混合或无法确定的时区；请先明确同一业务时区。') from None
+        dates,timezone = _synthesis_dates(name,frame,date_col,metric)
         timezones.add(timezone)
         if len(timezones) > 1:
             raise ValueError('各来源必须使用同一时区，不能混合有/无时区或不同业务时区。')
-        numbers = pd.to_numeric(frame[metric], errors='coerce')
-        finite = numbers.map(lambda value: not pd.isna(value) and math.isfinite(value))
-        valid = dates.notna() & finite
-        count = int(valid.sum())
-        observation[name] = {
-            'rows': int(len(frame)), 'effective_rows': count, 'excluded_rows': int((~valid).sum()),
-            'missing_dates': int(frame[date_col].isna().sum()),
-            'invalid_dates': int((frame[date_col].notna() & dates.isna()).sum()),
-            'missing_values': int(frame[metric].isna().sum()),
-            'nonnumeric_values': int((frame[metric].notna() & numbers.isna()).sum()),
-            'nonfinite_values': int((numbers.notna() & ~finite).sum()),
-            'reason_counts_may_overlap': True,
-        }
+        numbers,valid,observation[name] = _synthesis_valid(frame,dates,date_col,metric)
+        count = observation[name]['effective_rows']
         if not count:
             raise ValueError(f"数据集 '{name}' 没有可用的有限日期/数值观测。")
         working = pd.DataFrame({'date': dates.loc[valid].dt.normalize(), name: numbers.loc[valid]})
@@ -141,6 +152,34 @@ def synthesis_deliveries(context, arguments):
         from data_agent.agent.operation_effects import operation_deliveries
         deliveries+=operation_deliveries(context,arguments,'synthesize_time_series')
     return deliveries
+
+
+def synthesis_method_details(result):
+    """The same verified method summary for results and the saved-object effect."""
+    from copy import deepcopy
+    counts=[result['aligned_rows'],*result['missing_aligned_dates'].values()]
+    counts += [row[key] for row in result['coverage'].values() for key in ('rows','effective_rows','distinct_dates')]
+    counts += [value for row in result['observation'].values() for key,value in row.items() if key!='reason_counts_may_overlap']
+    if any(type(value) is not int or value<0 for value in counts):
+        raise ContractError('result_contract_mismatch','多源实际计数必须为原非负整数，不能以布尔状态替代。')
+    return {'method':'calendar_day_sum_outer_alignment','status':result['status'],
+        'date_column':result['date_col'],'source_datasets':list(result['source_datasets']),
+        'metric_map':deepcopy(result['parameters']['metric_map']),'grain':result['parameters']['grain'],
+        'timezone':result['parameters']['timezone'],'coverage':deepcopy(result['coverage']),
+        'observation':deepcopy(result['observation']),'aligned_rows':result['aligned_rows'],
+        'missing_aligned_dates':deepcopy(result['missing_aligned_dates'])}
+
+
+def synthesis_output_fields(method, path, source):
+    """Real source fields of an original output, never a cross-source union."""
+    if source not in method['metric_map'] or not path:return None
+    if path==['parameters']:return []
+    if path[0]=='aligned_rows':return [method['date_column']]
+    if path[0]=='missing_aligned_dates' and len(path)==2 and source!=path[1]:
+        return [method['date_column']]  # the other source supplies alignment coordinates
+    if path[0] in {'aligned_data','coverage','observation','missing_aligned_dates'}:
+        return list(dict.fromkeys([method['date_column'],method['metric_map'][source]]))
+    return None
 
 
 @registry.register(

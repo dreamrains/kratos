@@ -159,6 +159,9 @@ def literal_source_available(claim):
     The native method gap still blocks completion of the requested result.
     """
     target=claim.get('target', {})
+    if (target.get('tool')=='synthesize_time_series'
+            and any(proof.get('result_path',[])[:1]==['source_identities'] for proof in claim.get('basis_refs',()))):
+        return False  # archived identity metadata is readable data, not a measurement source
     return claim.get('value') is not None and (not target.get('completion_gap') or (
         target.get('tool')=='run_python' and
         target['completion_gap'].get('status')=='evidence_insufficient' and

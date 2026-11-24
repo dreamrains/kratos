@@ -2472,6 +2472,123 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     assert path.read_bytes()==raw
 
 
+@pytest.mark.parametrize('route,case',[(route,case) for route in ('registry','direct','automatic')
+    for case in ('hourly','partial_hour','gaps')]+[('registry',case) for case in
+    ('midnight','restricted_gap','invalid','same_tz','field_limited')])
+def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_unknown(engine,route,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.products import read_products,tool_display_projection
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_record
+    loop,cfg=engine
+    timezone='+08:00' if case=='same_tz' else ''
+    stamp=lambda day,hour:f'2026-10-{day:02d}T{hour:02d}:00:00'+timezone
+    left=pd.DataFrame({'when':[stamp(1,9),stamp(1,10)],'revenue':[10,20],
+        'private':['UNSELECTED_SOURCE_Alice']*2})
+    right=pd.DataFrame({'when':[stamp(1,11),stamp(1,12)],'orders':[100,200]})
+    a={'start_date':stamp(1,9),'end_date':stamp(1,10),'filters':{'date_column':'when'}}
+    b={'start_date':stamp(1,11),'end_date':stamp(1,12),'filters':{'date_column':'when'}}
+    expected=[{'date':stamp(1,0),'left':30,'right':300}]
+    if case in {'gaps','restricted_gap'}:
+        left['when']=[stamp(1,9),stamp(3,10)];right=right.iloc[:1].copy();right['when']=[stamp(2,11)]
+        a={'period_a':stamp(1,9)+'~'+stamp(1,9),'period_b':stamp(3,10)+'~'+stamp(3,10),'filters':{'date_column':'when'}}
+        b={'start_date':stamp(2,11),'end_date':stamp(2,11),'filters':{'date_column':'when'}}
+        expected=[{'date':stamp(1,0),'left':10,'right':None},{'date':stamp(2,0),'left':None,'right':100},
+            {'date':stamp(3,0),'left':20,'right':None}]
+        if case=='restricted_gap':a.pop('period_b')
+    if case=='midnight':
+        a={'start_date':stamp(1,0),'end_date':stamp(1,0),'filters':{'date_column':'when'}}
+        b=deepcopy(a)
+    if case=='partial_hour':a['end_date']=stamp(1,9)
+    if case=='invalid':
+        left.loc[2]=['bad',999,'UNSELECTED_SOURCE_Alice'];left.loc[3]=[stamp(1,9),'broken','UNSELECTED_SOURCE_Alice']
+    persist_original_data(loop,'left',left);persist_original_data(loop,'right',right)
+    original='Create aligned from the two explicit sources and deliver the complete finite daily alignment. State the missing delivery when disclosure limits exclude it. Keep original timestamps, each sources real coverage and structural unknowns; a rejected true value must not become None. Do not expose private extra fields or unrestricted source audits.'
+    root=native_operation_request(loop,original,['synthesize_time_series'])
+    args={'datasets':'left,right','date_col':'when','metrics':'left:revenue,right:orders','save_as':'aligned'}
+    declaration={'kind':'series','scope':{'datasets':['left','right'],'metrics':['revenue','orders'],
+        'parameters':{'synthesis_date_col':'when','synthesis_metrics':{'left':'revenue','right':'orders'},'synthesis_output':'aligned_data'}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=('left','right'),operations=('transformation',))
+    for source in permission['sources']:source['allow_derived']=True
+    permission['output_limits']=[{'source_ref':'left','fields':['when'] if case=='field_limited' else ['when','revenue'],
+        'row_scope':a,'granularities':['aggregate','metadata']},
+        {'source_ref':'right','fields':['when','orders'],'row_scope':b,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['synthesize_time_series'],business_scope=permission,
+        proposed=[ToolCall('original_alignment','synthesize_time_series',args)])
+    rid,result=native_tool_receipt(loop,route,'synthesize_time_series',args)
+    assert rid and result['aligned_data']==expected and result['aligned_rows']==len(expected)
+    assert result['source_identities'].keys()=={'left','right'}
+    if case=='invalid':assert result['observation']['left']['rows']==4 and result['observation']['left']['effective_rows']==2 and result['observation']['left']['excluded_rows']==2
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['aligned_data'])
+    public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
+    runtime.publication_prompt(loop)
+    offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
+    view=json.loads(offered.view_json);refs={row['ref'] for row in view['product_slots'].values()}
+    allowed=case not in {'partial_hour','midnight','restricted_gap','field_limited'}
+    assert (whole['id'] in refs) is allowed
+    if allowed:kind,product='claim',whole
+    else:
+        kind='effect';product=next(row for row in loop._publication_runtime.snapshot.as_dict()['effects'] if row['receipt_id']==rid)
+    selected,=[slot for slot,row in view['product_slots'].items() if row['kind']==kind and row['ref']==product['id']]
+    poisoned=deepcopy(whole);poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
+        time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
+    renderer=Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
+    renderer.add_product('claim',poisoned,context=[poisoned],part_id='original_scope',requirement_ids=[root['id']])
+    assert all(marker not in renderer.body for marker in ('PRIVATE_POPULATION_Alice','PRIVATE_GRAIN_Alice','PRIVATE_PARAMETER_Alice','PRIVATE_OTHER_Alice'))
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration]);loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('publish_alignment','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=offered
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and 'Alice' not in body and '日标签' in body
+    if allowed:assert all(has_record(body,row) for row in expected)
+    else:
+        assert not any(has_record(body,row) for row in expected)
+        assert any(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
+        assert '对齐对象已创建' in body
+    assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,kind,product['id'])
+    base=['target' if kind=='claim' else 'details','synthesis_method']
+    if case=='invalid':assert [*base,'observation','left','rows'] not in paths and [*base,'observation','left','effective_rows'] in paths
+    public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert Context().run(lambda:read_products(loop.context.analysis_state,receipt))==read_products(loop.context.analysis_state,receipt)
+    warm=build_workbench_view(loop.context.analysis_state);cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+    def rendered(value):
+        if isinstance(value,dict):return [text for key,item in value.items() for text in ([item] if key in {'rendered_content','reply_content'} and isinstance(item,str) else rendered(item))]
+        if isinstance(value,list):return [text for item in value for text in rendered(item)]
+        return []
+    assert 'Alice' not in encode([*rendered(warm),*rendered(cold)])
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert export['status']=='exported'
+        text=(cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8');assert 'Alice' not in text
+        if allowed:assert all(has_record(text,row) for row in expected)
+    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+    from tests.support.publication_inputs import read_original_frame
+    child=read_original_frame(loop,'aligned')
+    assert [{name:None if pd.isna(row[name]) else row[name] for name in ('left','right')} for row in child.to_dict('records')]==[{name:row[name] for name in ('left','right')} for row in expected]
+
+
 @pytest.mark.parametrize('route',['registry','direct'])
 def test_future_forecast_output_permission_does_not_authorize_training_source_rows(engine,monkeypatch,route):
     import pandas as pd

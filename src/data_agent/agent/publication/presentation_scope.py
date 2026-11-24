@@ -334,6 +334,11 @@ def product_detail_paths(output_scope, claims, effects):
     from copy import deepcopy
     result = {}
     row_checks = {}  # one qualification call; no saved scope index or grants
+    for product in [*claims,*effects]:
+        effect=product.get('action')=='synthesize_time_series'
+        method=(product.get('details',{}) if effect else product.get('target',{})).get('synthesis_method')
+        if method is not None:
+            result[product['id']]=_synthesis_detail_paths(output_scope,product,method,effect,row_checks)
     for effect in effects:
         details = effect.get('details', {})
         members = []
@@ -367,7 +372,7 @@ def product_detail_paths(output_scope, claims, effects):
                 if disclosure_exclusions(*output_scope,[row],[],[],[view],row_checks=row_checks):
                     continue
             allowed.append(path)
-        result[effect['id']] = allowed
+        if effect['action']!='synthesize_time_series':result[effect['id']] = allowed
     for claim in claims:
         forecast=claim.get('target',{}).get('forecast_method')
         if forecast is not None:
@@ -514,6 +519,84 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
     return known.get(wanted)
 
 
+def _synthesis_default_path(product):
+    return ['parameters'] if product.get('action')=='synthesize_time_series' else product['basis_refs'][0]['result_path']
+
+
+def _synthesis_detail_paths(output_scope,product,method,effect,checks):
+    base=['details' if effect else 'target','synthesis_method']
+    allowed=[[*base,key] for key in ('method','status','grain','timezone')]
+    members=[([*base,'aligned_rows'],None,None,['aligned_rows'])]
+    date=method['date_column']
+    members.append(([*base,'date_column'],list(method['source_datasets']),[date],['parameters']))
+    for source in method['source_datasets']:
+        metric=method['metric_map'][source]
+        members.append(([*base,'metric_map',source],source,[metric],['parameters']))
+        members.append(([*base,'missing_aligned_dates',source],None,None,['missing_aligned_dates',source]))
+        for kind in ('coverage','observation'):
+            for key in method[kind][source]:
+                path=[*base,kind,source,key]
+                if key=='reason_counts_may_overlap' or kind=='coverage' and key not in {'start','end','distinct_dates'}:continue
+                fields=([metric] if key in {'metric','missing_values','nonnumeric_values','nonfinite_values'} else
+                        [] if key=='rows' else [date] if key in {'start','end','timezone','missing_dates','invalid_dates'} else [date,metric])
+                members.append((path,source,fields,[kind,source,key]))
+    for path,source,fields,source_path in members:
+        if output_scope is not None:
+            denied=False
+            for owner in source if isinstance(source,list) else [source]:
+                target=dict(product.get('target',{}),tool='synthesize_time_series',synthesis_method=method,
+                    parameters=product['arguments'] if effect else product['target']['parameters'],
+                    output_scope={'granularity':'metadata' if effect else 'aggregate','fields':fields or [],'row_scope':None})
+                if owner and source_path==['parameters']:target['output_scope']['granularity']='metadata'
+                view=dict(product,target=target)
+                row={'id':product['id'],'kind':'operation' if effect else 'measurement',
+                    'claim_ids':[] if effect else [product['id']],'effect_ids':[product['id']] if effect else [],
+                    'artifact_ids':[],'data_identities':{},'metrics':fields or [],'parameters':{},'_source_result_path':source_path}
+                if owner:row['_synthesis_source']=owner
+                args=([row],[],[],[view]) if effect else ([row],[view],[],[])
+                if disclosure_exclusions(*output_scope,*args,row_checks=checks):denied=True;break
+            if denied:continue
+        allowed.append(path)
+    return allowed
+
+
+def _synthesis_limit_fields(target,row,identities,grants,limit):
+    from data_agent.tools.multifile import synthesis_output_fields
+    method=target['synthesis_method']
+    names=[name for name in method['source_datasets'] if name in identities and
+        (name==limit['source_ref'] or any(grant['source_ref']==limit['source_ref'] for grant in grants.get(name,())))]
+    if row.get('_synthesis_source'):
+        names=[name for name in names if name==row['_synthesis_source']]
+        return set(target['output_scope']['fields']),names
+    if not names:return None,[]
+    path=row['_source_result_path']
+    members=[synthesis_output_fields(method,path,name) for name in names]
+    if any(fields is None for fields in members):return None,names
+    return {field for fields in members for field in fields},names
+
+
+def _synthesis_product_rows_within(context,product,target,row,identities,names,scope,checks):
+    from .contracts import encode
+    method=target['synthesis_method'];args=target['parameters']
+    inputs={name:identities.get(name) for name in method['source_datasets']}
+    if context is None or not all(inputs.values()):return None
+    key=encode(['synthesis',context.session_id,args,inputs,scope])
+    if not all(context.workspace._publication_frame_matches(name,identity) for name,identity in inputs.items()):
+        checks.pop(key,None);return None
+    known=checks.setdefault(key,{})
+    path=row.get('_source_result_path',_synthesis_default_path(product))
+    for source in names:
+        token=encode([source,path])
+        if token not in known:
+            paths=[['aligned_data'],['aligned_rows'],['coverage'],['observation'],['missing_aligned_dates'],['parameters']]
+            paths += [[kind,source,key] for kind in ('coverage','observation') for key in method[kind][source]]
+            if path not in paths:paths.append(path)
+            values=context.workspace._publication_synthesis_records_within(args,inputs,source,scope,paths)
+            known.update((encode([source,path]),value) for path,value in zip(paths,values))
+        if known.get(token) is not True:return None
+    return True
+
+
 def _forecast_product_rows_within(context,product,target,row,identities,scope,checks):
     """Use the verified producer's actual time members, never a bounding union."""
     from .contracts import encode
@@ -550,6 +633,10 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
     row_checks={} if row_checks is None else row_checks
     for ref, product in products.items():
         target = product.get('target', {})
+        if not target and product.get('action')=='synthesize_time_series' and product.get('details',{}).get('synthesis_method'):
+            target={'tool':'synthesize_time_series','parameters':product['arguments'],
+                'synthesis_method':product['details']['synthesis_method'],
+                'output_scope':{'fields':[],'granularity':'metadata','row_scope':None}}
         if target.get('tool') in {'read_file','list_files'}:
             # A file page/catalogue authenticates exact bytes/entries; it does
             # not supply a field/window/grain proof for a compound private
@@ -592,23 +679,35 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
             # Group labels are disclosed alongside the aggregate.
             fields.update(parameters.get('comparison_dimensions', ()))
             for limit in applicable:
+                source_names=None;limit_fields=fields
+                if tool=='synthesize_time_series' and target.get('synthesis_method'):
+                    scoped_row=dict(row,_source_result_path=row.get('_source_result_path',_synthesis_default_path(product)))
+                    limit_fields,source_names=_synthesis_limit_fields(target,scoped_row,identities,grants,limit)
+                    if limit_fields is None:excluded.add(ref);break
+                    if not source_names:continue  # this detail has no member from that source
                 if grain not in limit['granularities']:
                     excluded.add(ref); break
                 if limit['fields'] is not None:
-                    if row['kind']=='chart' and not fields:
+                    if row['kind']=='chart' and not limit_fields:
                         excluded.add(ref); break
                     origins=set()
                     unresolved=False
-                    for field in fields:
+                    for field in limit_fields:
                         found=False
-                        for dataset in identities:
+                        for dataset in source_names if source_names is not None else identities:
                             for grant in grants.get(dataset,()):
                                 if grant['source_ref']==limit['source_ref'] and field in grant['_field_origins']:
                                     origins.update(grant['_field_origins'][field]);found=True
                         if not found: unresolved=True
-                    if grain=='records' and not fields or unresolved or not origins<=set(limit['fields']):
+                    if grain=='records' and not limit_fields or unresolved or not origins<=set(limit['fields']):
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
+                    if source_names is not None:
+                        from data_agent.agent.context import get_current_context
+                        try:within=_synthesis_product_rows_within(get_current_context(),product,target,row,identities,source_names,limit['row_scope'],row_checks)
+                        except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
+                        if within is not True:excluded.add(ref);break
+                        continue
                     if tool=='forecast' and target.get('forecast_method'):
                         from data_agent.agent.context import get_current_context
                         try:within=_forecast_product_rows_within(get_current_context(),product,target,row,identities,limit['row_scope'],row_checks)

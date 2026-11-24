@@ -438,13 +438,23 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             elif key in {"backtest","date_range"}:gaps=[g for g in gaps if "原范围" in g]
             if gaps:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(gaps)}
     if receipt["tool_name"]=="synthesize_time_series":
+        from data_agent.tools.multifile import synthesis_method_details
+        method=synthesis_method_details(result)
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
+            claim['target']['synthesis_method']=deepcopy(method)
+            claim['target']['output_scope']={'granularity':'aggregate','row_scope':None,
+                'fields':sorted({method['date_column']} if key=='aligned_rows' else
+                    {method['date_column'],*method['metric_map'].values()})}
             claim["target"]["deliverable"]=key in {"aligned_data","aligned_rows","coverage","observation","missing_aligned_dates"}
-            claim["scope"]["grain"]="自然日；时区："+str(result["parameters"]["timezone"] or "未指定时区的本地日期")
             if key=="aligned_data":
                 claim["label"]="多来源自然日合计与外对齐原值"
-                if result["completion_gaps"]:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(result["completion_gaps"])}
+                gaps=[]
+                if any(row['excluded_rows'] for row in result['observation'].values()):
+                    gaps.append('部分来源存在缺失或无效观测；仅有效范围已计算，完整排除数量按各源整体审计交付。')
+                if any(result['missing_aligned_dates'].values()):
+                    gaps.append('来源在部分对齐日期没有有效观测；对应值未知，不补零。')
+                if gaps:claim['target']['completion_gap']={'status':'evidence_insufficient','reason':' '.join(gaps)}
     if receipt["tool_name"]=="analyze_time_series":
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0];claim["target"].update(metric=result["parameters"]["value_col"],deliverable=True)

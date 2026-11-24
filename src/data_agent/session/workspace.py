@@ -852,6 +852,8 @@ def _create_workspace_registry(
                 if operation=='publication_forecast_observations':return actual
                 from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_contains
                 scope,paths=args[2:];result=[]
+                column=scope.get('filters',{}).get('date_column')
+                if column is not None and column not in frame:return [None]*len(paths)
                 reference=actual['date_range']['end'] if actual['date_range'] else None
                 actual['forecast_dates']=actual['future_dates']
                 column=actual['parameters']['date_col']
@@ -866,6 +868,54 @@ def _create_workspace_registry(
                 return result
             except (ValueError,TypeError,KeyError,OverflowError):
                 return None if operation=='publication_forecast_observations' else [None]*len(args[3])
+        if operation == 'publication_synthesis_records_within':
+            arguments,identities,source,scope,paths=args
+            unknown=[None]*len(paths)
+            from data_agent.tools.multifile import _synthesis_parameters,_synthesis_dates,_synthesis_valid
+            from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals,row_scope_contains
+            try:
+                names,metrics=_synthesis_parameters(arguments)
+                if source not in names:return unknown
+                frames={};dates={};valid={};zones=set()
+                for name in names:
+                    frame=storage.get(name);identity=identities.get(name)
+                    if (frame is None or not identity or storage.get_data_identity(name)!=identity
+                            or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):return unknown
+                    frames[name]=frame
+                    dates[name],zone=_synthesis_dates(name,frame,arguments['date_col'],metrics[name]);zones.add(zone)
+                    _,valid[name],audit=_synthesis_valid(frame,dates[name],arguments['date_col'],metrics[name])
+                    if not audit['effective_rows']:return unknown
+                if len(zones)!=1:return unknown
+                parent=frames[source];reference=None
+                column=scope.get('filters',{}).get('date_column')
+                if column is not None and column not in parent:return unknown
+                if row_scope_intervals(scope) is None:
+                    column=scope.get('filters',{}).get('date_column')
+                    if column not in parent:return unknown
+                    clock=pd.to_datetime(parent[column],errors='coerce')
+                    if not clock.notna().all() or clock.empty:return unknown
+                    reference=clock.max().normalize()
+                if not row_scope_contains(scope,scope,reference_date=reference):return unknown
+                result=[]
+                for path in paths:
+                    root=path[0] if path else None
+                    if path==['parameters']:
+                        result.append(True);continue
+                    if root in {'aligned_data','aligned_rows','missing_aligned_dates'}:
+                        rows=parent.loc[valid[source]]
+                    elif root in {'coverage','observation'}:
+                        if len(path)==1:rows=parent
+                        elif len(path)==3 and path[1]==source:
+                            key=path[2]
+                            if key in {'metric','timezone','reason_counts_may_overlap'}:result.append(True);continue
+                            rows=(parent.loc[valid[source]] if key in {'effective_rows','start','end','distinct_dates'} else parent)
+                        else:result.append(None);continue
+                    else:result.append(None);continue
+                    # Check original contributing timestamps in the explicitly
+                    # selected permission column, never normalized day labels.
+                    result.append(frame_row_scope_contains(rows,scope,reference_date=reference))
+                return result
+            except (ValueError,TypeError,KeyError,OverflowError,AttributeError):return unknown
         if operation == "publication_time_synthesis_result":
             from data_agent.tools.multifile import _synthesis_parameters, _time_synthesis_result
             arguments=args[0]
@@ -1426,6 +1476,10 @@ class WorkspaceProxy:
     def _publication_time_synthesis_result(self, arguments):
         """Host-only original multi-parent daily result; no model raw-read grant."""
         return self.__operate("publication_time_synthesis_result", arguments)
+
+    def _publication_synthesis_records_within(self, arguments, identities, source, row_scope, result_paths):
+        """Original per-source contributions/diagnostics; only booleans leave."""
+        return self.__operate('publication_synthesis_records_within',arguments,identities,source,row_scope,result_paths)
 
     def _publication_time_series_result(self, arguments):
         """Storage-owned original time-series arithmetic, without frame exposure."""

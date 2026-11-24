@@ -436,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","contribution_method","forecast_method"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","contribution_method","forecast_method","synthesis_method"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -486,6 +486,34 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not isinstance(view['row_scopes'],list)):
                         raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
             target=claim['target']
+            if 'synthesis_method' in target:
+                method=target['synthesis_method']
+                fields(method,{'method','status','date_column','source_datasets','metric_map','grain','timezone',
+                    'coverage','observation','aligned_rows','missing_aligned_dates'})
+                names=method['source_datasets']
+                if (target['tool']!='synthesize_time_series' or method['method']!='calendar_day_sum_outer_alignment'
+                        or method['status'] not in {'supported','partial'} or method['grain']!='calendar_day'
+                        or not isinstance(names,list) or len(names)<2 or len(set(names))!=len(names)
+                        or type(method['aligned_rows']) is not int or method['aligned_rows']<1):
+                    raise ContractError('synthesis_method','多源方法详情必须绑定真实自然日外对齐。')
+                text(method['date_column'],limit=2048)
+                if method['timezone'] is not None:text(method['timezone'],limit=2048)
+                for key in ('metric_map','coverage','observation','missing_aligned_dates'):fields(method[key],set(names))
+                for name in names:
+                    text(name,limit=2048);text(method['metric_map'][name],limit=2048)
+                    row=method['coverage'][name]
+                    fields(row,{'metric','rows','effective_rows','start','end','distinct_dates','timezone'})
+                    if row['metric']!=method['metric_map'][name] or row['timezone']!=method['timezone']:
+                        raise ContractError('synthesis_method','每源指标或真实时区不一致。')
+                    for key in ('start','end'):text(row[key],limit=128)
+                    audit=method['observation'][name]
+                    fields(audit,{'rows','effective_rows','excluded_rows','missing_dates','invalid_dates',
+                        'missing_values','nonnumeric_values','nonfinite_values','reason_counts_may_overlap'})
+                    counts=[row[key] for key in ('rows','effective_rows','distinct_dates')]
+                    counts += [value for key,value in audit.items() if key!='reason_counts_may_overlap']
+                    counts.append(method['missing_aligned_dates'][name])
+                    if audit['reason_counts_may_overlap'] is not True or any(type(value) is not int or value<0 for value in counts):
+                        raise ContractError('synthesis_method','多源数量必须保真实阶段及重叠原因角色。')
             if 'forecast_method' in target:
                 method=target['forecast_method']
                 fields(method,{'method','status','reason_code','requested_method','periods','date_column','value_column',

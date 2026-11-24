@@ -22,6 +22,20 @@ def execution_source(request, *, kind='claim'):
             'result_sha256':digest('actual result')}}
 
 
+def test_archived_source_identity_numbers_do_not_become_measurement_operands():
+    request,_=context()
+    original=deepcopy(request['claims'][1])
+    archived=deepcopy(original);archived['id']='archived_identity'
+    archived['value']={'source':{'revision':999,'sheet_index':0}}
+    archived['target']={'tool':'synthesize_time_series','parameters':{}}
+    archived['basis_refs']=[{'result_path':['source_identities']}]
+    catalog=build_reference_catalog([original,archived])
+    assert not [row for row in catalog.values() if row.get('claim_id')==archived['id'] and row['kind']=='quantity']
+    key,=[key for key,row in catalog.items() if row.get('claim_id')==original['id'] and row['kind']=='quantity' and row['path']==[]]
+    assert '120' in compile_runs([{'ref':key}],catalog)['text']
+    assert archived['value']=={'source':{'revision':999,'sheet_index':0}}
+
+
 @pytest.mark.parametrize('kind',['claim','artifact','effect'])
 def test_execution_text_is_a_source_only_literal_not_a_result_or_quantity(kind):
     from data_agent.agent.publication.answer_references import terminal_reference_catalog,reference_slots,resolve_run_slots,compile_literal_references

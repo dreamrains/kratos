@@ -708,7 +708,8 @@ def _validate_workspace_result(context, receipt, result):
     actual = getattr(context.workspace, owner)(receipt["method_parameters"])
     if tool == "funnel_analysis":
         result = {key: value for key, value in result.items() if key != "_suggested_next"}
-    if actual is None or result != actual or (tool == "cohort_analysis" and "error" in actual):
+    same=(encode(result)==encode(actual) if tool=='synthesize_time_series' else result==actual)
+    if actual is None or not same or (tool == "cohort_analysis" and "error" in actual):
         raise ContractError("result_contract_mismatch", reason)
 
 
@@ -739,8 +740,11 @@ def _source_operation_effect(context, receipt, result, binding):
         if args.get("save_as") and args["save_as"]!=target:raise ContractError("operation_target","新对象不是指定目标。")
         obj={"kind":"dataset","name":target,"identity":deepcopy(identity)}
         if action=="synthesize_time_series":
-            extra={"details":{"observation":deepcopy(result["observation"]),"missing_aligned_dates":deepcopy(result["missing_aligned_dates"])}}
-            if result["completion_gaps"]:extra["completion_gap"]={"status":"evidence_insufficient","reason":"新对齐表已创建；"+" ".join(result["completion_gaps"])}
+            from data_agent.tools.multifile import synthesis_method_details
+            extra={'details':{'synthesis_method':synthesis_method_details(result)}}
+            if result['completion_gaps']:
+                extra['completion_gap']={'status':'evidence_insufficient',
+                    'reason':'新对齐表已创建；部分来源有排除或缺测，仅有效日值已对齐，原范围未完整覆盖；未知不补零。'}
         elif action=="clean_data":extra=_cleaning_effect_details(context,args,result,target)
         elif action=="apply_type_conversion":extra=_conversion_effect_details(context,args,result,target)
         elif action=="transform_data" and args["operation"]=="resample":extra=_resample_effect_details(context,args,result)

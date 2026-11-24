@@ -150,14 +150,14 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  assert expected in values,'Normal Loop marked series answered without the requested aligned numerical values'
 
 
-@pytest.mark.parametrize('fault',['aligned_rows','coverage','identity','actual_values','observation','parameters','missing','status'])
+@pytest.mark.parametrize('fault',['aligned_rows','coverage','identity','actual_values','observation','parameters','missing','status','count_type','zero_as_bool'])
 def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_synthesis(engine,monkeypatch,fault):
  from copy import deepcopy
  from tests.test_trusted_publication_semantics import execute
  from tests.test_trusted_publication_runtime import request
  from data_agent.agent.publication import native
- from data_agent.agent.publication.contracts import ContractError
- loop,cfg=engine;left,right=_syn_frames('baseline');persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right)
+ from data_agent.agent.publication.contracts import ContractError,encode
+ loop,cfg=engine;left,right=_syn_frames('zero_missing' if fault=='zero_as_bool' else 'baseline');persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right)
  p=_syn_args('no_save');request(loop,'交付两来源按日对齐的全部amount原值',{'kind':'series','scope':{'datasets':['experiment','second']}});rid,result=execute(loop,'synthesize_time_series',p);original=native.load_receipt_result;mutations=[]
  def changed(**kwargs):
   context,receipt,r,binding=original(**kwargs)
@@ -170,8 +170,12 @@ def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_s
   elif fault=='observation':r['observation']={'experiment':{'effective_rows':999}}
   elif fault=='parameters':r['parameters']={'date_col':'other','metric_map':{'experiment':'other'}}
   elif fault=='missing':r['missing_aligned_dates']['experiment']=999
+  elif fault=='count_type':r['missing_aligned_dates']['experiment']=False
+  elif fault=='zero_as_bool':
+   assert r['aligned_data'][0]['experiment']==0 and type(r['aligned_data'][0]['experiment']) is int
+   r['aligned_data'][0]['experiment']=False
   else:r['status']='unsupported'
-  assert r!=original_result
+  assert encode(r)!=encode(original_result)
   mutations.append({'receipt_id':receipt['id'],'detail_ref':dict(receipt['detail_ref']),
    'result_sha256':binding['result_sha256'],'original_result':original_result,'mutated_result':r})
   return context,receipt,r,binding

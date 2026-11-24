@@ -127,7 +127,7 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     ("shap_analysis",{"name":"orders","target_col":"amount"},["shap_importance","model_identity"]),
     ("attribution_analysis",{"name":"orders","target_col":"amount","features":"x"},["estimates"]),
     ("what_if_simulation",{"name":"orders","mode":"sensitivity","metric":"amount","dimension":"group","change_pct":10},["baseline","projected","impact","breakdown"]),
-    ("synthesize_time_series",{"datasets":"orders,other","date_col":"day","metrics":"orders:amount,other:amount"},["aligned_rows","coverage","source_identities"]),
+    ("synthesize_time_series",{"datasets":"orders,other","date_col":"day","metrics":"orders:amount,other:amount"},["aligned_rows","coverage"]),
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -176,6 +176,8 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
     if tool=="synthesize_time_series":
         assert result["aligned_rows"]==40
         assert set(claims[0]["basis_refs"][0]["data_identities"])=={"orders","other"}
+        assert claims[0]['basis_refs'][0]['data_identities']==result['source_identities']
+        assert ('source_identities',) not in paths, 'Complete source identities remain original evidence, not an extra measured value.'
     payload=json.loads(draft(snapshot))
     bound=set(snapshot.as_dict()["requirements"][0]["claim_ids"])
     payload["sections"][0]["parts"]=[part for part in payload["sections"][0]["parts"] if part["ref"] in bound]

@@ -314,7 +314,7 @@ RESULT_FIELDS = {
     "transform_data": ("rows","columns","measurement_records","operation","source_observation","resample_audit"),
     "run_python": ("result_data",),
     "analyze_time_series": ("data_points","statistics","trend","window_comparisons","change_points","autocorrelation","seasonality","date_range","observation"),
-    "synthesize_time_series": ("aligned_data","aligned_rows","coverage","observation","missing_aligned_dates","source_identities"),
+    "synthesize_time_series": ("aligned_data","aligned_rows","coverage","observation","missing_aligned_dates"),
     "top_n": ("records","n","sort_by","ascending","parameters","observation"),
     "preview_data": ("data","rows","columns","shape"),
     "quick_profile": ("shape","columns","quality","grain","grain_hint","readiness","warnings","summary","column_diagnostics","suggested_next","suggested_analyses"),

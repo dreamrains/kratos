@@ -630,12 +630,54 @@ def _forecast_caption(claim):
     return '\n\n'.join(pieces)
 
 
+def _synthesis_caption(method, base):
+    if method is None:
+        return _cell(_present(base,'原正式产品未保存可核多源方法详情，完整方法依据尚未交付。','limitation'))
+    rows=[];withheld=False
+    for key,label in [('method','实际对齐方法'),('status','实际方法状态'),('grain','实际聚合粒度'),
+        ('timezone','实际共同数据时区'),('date_column','实际输入日期字段'),('aligned_rows','对齐行数')]:
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),method[key]])
+        else:withheld=True
+    pieces=[_table([_heading([*base,'label'],'方法项目'),_heading([*base,'value'],'实际值')],rows)]
+    coverage_labels={'start':'有效日覆盖起点','end':'有效日覆盖终点','distinct_dates':'有效自然日数'}
+    audit_labels={'rows':'原始源行数','effective_rows':'有效输入行数','excluded_rows':'联合排除行数',
+        'missing_dates':'日期缺失行数','invalid_dates':'无效日期行数','missing_values':'数值缺失行数',
+        'nonnumeric_values':'非数值排除行数','nonfinite_values':'非有限数值排除行数'}
+    for index,source in enumerate(method['source_datasets']):
+        pieces.append(_cell(_present([*base,'source_datasets',index],'来源','heading'))+'：'+_cell(source))
+        values=[]
+        path=[*base,'metric_map',source]
+        if _detail_allowed(path):values.append([_present(path,'实际指标字段','heading'),method['metric_map'][source]])
+        else:withheld=True
+        for kind,labels in [('coverage',coverage_labels),('observation',audit_labels)]:
+            for key,label in labels.items():
+                path=[*base,kind,source,key]
+                if _detail_allowed(path):values.append([_present(path,label,'heading'),method[kind][source][key]])
+                else:withheld=True
+        path=[*base,'missing_aligned_dates',source]
+        if _detail_allowed(path):values.append([_present(path,'对齐并集中无有效观测的日数','heading'),method['missing_aligned_dates'][source]])
+        else:withheld=True
+        if values:pieces.append(_table([_heading([*base,'source_datasets',index,'label'],'来源项目'),
+            _heading([*base,'source_datasets',index,'value'],'实际值')],values))
+    if withheld:pieces.append(_cell(_present([*base,'withheld'],
+        '部分来源方法或整体审计详情未获本轮披露资格，原完整依据保留。','limitation')))
+    pieces.append(_cell(_present([*base,'day_role'],
+        '日标签是同一明确时区的聚合坐标，不证明原记录发生在午夜、全天完整或中间每天都有观测；无时区输入按原本地自然日。','limitation')))
+    pieces.append(_cell(_present([*base,'unknown_role'],
+        'None表示本次原对齐中该源没有有效日观测，不是0或业务上不存在；各源覆盖不互相授予范围。','limitation')))
+    pieces.append(_cell(_present([*base,'exclusions'],
+        '逐项排除原因可重叠，不能相加替代联合排除行数。','limitation')))
+    return '\n\n'.join(pieces)
+
+
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
         return _contribution_caption(claim)
     if claim.get('target',{}).get('tool')=='forecast':
         return _forecast_caption(claim)
+    if claim.get('target',{}).get('tool')=='synthesize_time_series':
+        return _synthesis_caption(claim['target'].get('synthesis_method'),['target','synthesis_method'])
     audit = claim.get('target', {}).get('resample_audit')
     if audit is not None:
         # This exact method metadata travels with the formal product, including
@@ -766,7 +808,7 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     if curve_table is not None:
         return curve_table
     target=claim.get("target",{})
-    if target.get('tool') in {'contribute_decomposition','forecast'}:
+    if target.get('tool') in {'contribute_decomposition','forecast','synthesize_time_series'}:
         shown=_contribution_value(claim) if target['tool']=='contribute_decomposition' else _structured_tables(claim['value'])
         if include_context:
             shown+='\n\n'+_scope_caption(claim,context)+'\n\n'+('；'.join(_cell(note) for note in _limitations(claim)))
@@ -956,6 +998,13 @@ def effect_text(effect):
         if action=='withdraw_current_analysis':return _cell(_present(['action'],'已撤回所选原业务范围；历史结果及失败原件保持可查。','status_text'))
         if action=='replace_current_analysis_source':return _cell(_present(['arguments','data'],'当前分析已由 '))+_cell(args['data'])+_cell(_present(['arguments','replacement'],' 改用 '))+_cell(args['replacement'])+_cell(_present(['action'],'；原对象及其他分析保持。','limitation'))
         if action=='propose_hypotheses':return _cell(_present(['action'],'实际竞争候选已登记；登记不表示验证成立。完整命题及其关系以原一次审核的正式保留内容为准。','status_text'))
+    if effect['action']=='synthesize_time_series':
+        result=_cell(_present(['action'],'对齐对象已创建：','status_text'))+_cell(effect['object']['name'])
+        result+=_cell(_present(['object','identity'],'；已核身份 '))+_cell(effect['object']['identity']['version_id'])
+        result+='\n\n'+_synthesis_caption(effect.get('details',{}).get('synthesis_method'),['details','synthesis_method'])
+        if effect.get('completion_gap'):
+            result+='\n\n'+_cell(_present(['completion_gap'],'部分来源范围未完整覆盖；已创建对象、真实零与未知保持。','limitation'))
+        return result
     obj=effect["object"];identity=obj["identity"]
     if effect["action"]=="export_conversation":
         if effect["arguments"].get("reply_target")=="current_answer":
