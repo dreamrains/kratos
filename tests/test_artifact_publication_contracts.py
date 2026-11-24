@@ -591,3 +591,64 @@ def test_artifact_id_delete_preserves_other_files_and_rolls_back_partial_writes(
     else:
         with pytest.raises((ValueError,OSError)):delete_artifact(context.session_id,target)
     assert all(path.is_file() and path.read_bytes()==raw for path,raw in original.items())
+
+
+@pytest.mark.parametrize('counts_only',[True,False])
+def test_funnel_label_words_do_not_decide_count_meaning_before_the_original_one_review(engine,monkeypatch,counts_only):
+    import json
+    from plotly.graph_objects import Figure
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.request_context import current_request_root
+    from tests.support.audit_return import bind,document
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    source=pd.DataFrame({'stage':['曝光次数','有效点击','卖量收入'],
+                         'count':[430785712,5217534,451287],
+                         'unit':['times','times','times' if counts_only else 'CNY']})
+    persist_original_data(loop,'funnel_source',source)
+    original=('核对原表并给出阶段计数漏斗；名为卖量收入的按钮记录451287次点击，三项都是可比较次数。' if counts_only else
+              '核对原表并检查阶段漏斗：前两项是次数，卖量收入为451287元，不能把金额当作可比较计数正式发布。')
+    native_operation_request(loop,original,['preview_data','create_chart'])
+    rid,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'funnel_source','n':3})
+    assert rid and preview['data']==source.to_dict('records')
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    evidence=next(claim for claim in claims if claim['basis_refs'][0]['result_path']==['data'])
+    chart_id,result=native_tool_receipt(loop,'registry','create_chart',{
+        'chart_type':'funnel','data':'funnel_source','x_col':'stage','y_col':'count',
+        'title':'Stage counts','purpose':'evidence','evidence_ids':evidence['id']},result_kind='tool')
+    assert chart_id and not result.is_error and result.artifacts
+    meta=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
+    raw=meta.read_bytes();metadata=json.loads(raw)
+    assert metadata['figure']['data'][0]['x']==[430785712.0,5217534.0,451287.0]
+    assert metadata['figure']['data'][0]['y']==source['stage'].tolist()
+    snapshot=component_snapshot(loop);host=snapshot.as_dict()
+    artifact=next(item for item in host['artifacts'] if item['target']['receipt_id']==chart_id)
+    original_product=encode(artifact);observed=[]
+    def review(view):
+        observed.append(view)
+        assert original in json.dumps(view,ensure_ascii=False)
+        part,=[item for item in view['parts'] if item.get('purpose')=='chart_presentation']
+        trace,=part['chart_presentation']['series']
+        assert trace['x']==[430785712.0,5217534.0,451287.0] and trace['y']==source['stage'].tolist()
+        # Independent fixture verdict from the original count/currency inputs.
+        return bind(view,document(view,[{'part_id':item['part_id'],
+            'disposition':'gap' if item.get('purpose')=='chart_presentation' and not counts_only else 'accept',
+            'reason':'Original units are times/times/CNY; currency is not a count.' if not counts_only else
+                     'Original units are all event counts; the stage name does not change their type.'}
+            for item in view['parts']]))
+    owner=current_request_root(loop.context.analysis_state,loop.messages)['id']
+    answer=compose_component(PublicationService(snapshot,auditor=review),
+        sections=[{'requirement_ids':[owner],'parts':[{'kind':'artifact','ref':artifact['id']},
+                                                    {'kind':'claim','ref':evidence['id']}]}],
+        selected={('artifact',artifact['id']):[owner],('claim',evidence['id']):[owner]}).as_dict()
+    assert len(observed)==1
+    assert any(row['kind']=='artifact' and row.get('ref')==artifact['id'] and row['disposition']=='accepted'
+               for row in answer['render_trace']) is counts_only
+    assert any(row['kind']=='claim' and row.get('ref')==evidence['id'] and row['disposition']=='accepted'
+               for row in answer['render_trace'])
+    assert meta.read_bytes()==raw and encode(artifact)==original_product
+    assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='create_chart'])==1

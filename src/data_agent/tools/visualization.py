@@ -356,31 +356,6 @@ def verify_chart_product_evidence(context, metadata, *, producer_products=None):
         raise ContractError('chart_evidence_binding_mismatch', '图表所引用的已核产品与原回执失配。') from exc
 
 
-def _funnel_step_is_amount(step: str) -> bool:
-    label = str(step or "").lower()
-    amount_terms = (
-        "revenue",
-        "income",
-        "amount",
-        "gmv",
-        "sales",
-        "cost",
-        "spend",
-        "roi",
-        "ecpm",
-        "\u6536\u5165",
-        "\u91d1\u989d",
-        "\u9500\u552e\u989d",
-        "\u5356\u91cf\u6536\u5165",
-        "\u82b1\u8d39",
-        "\u6210\u672c",
-        "\u5143",
-        "\uffe5",
-        "\u00a5",
-    )
-    return any(term in label for term in amount_terms)
-
-
 def _funnel_row_columns(row, step_col='', count_col=''):
     def selected(explicit, aliases):
         return explicit if explicit else next((key for key in aliases if row.get(key) not in (None, '')), '')
@@ -400,11 +375,6 @@ def _normalize_funnel_rows(rows: list[dict], step_col: str = "", count_col: str 
         numeric_count = pd.to_numeric(pd.Series([count]), errors="coerce").iloc[0]
         if pd.isna(numeric_count):
             return [], f"funnel row {idx + 1} count/value must be numeric"
-        if _funnel_step_is_amount(str(step)):
-            return [], (
-                "funnel stages must use comparable count metrics; "
-                f"row {idx + 1} looks like a revenue or amount metric"
-            )
         if not np.isfinite(numeric_count) or numeric_count < 0 or not float(numeric_count).is_integer():
             return [], f"funnel row {idx + 1} count/value must be a finite nonnegative integer"
         normalized.append({"step": str(step), "count": float(numeric_count)})

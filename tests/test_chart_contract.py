@@ -305,7 +305,7 @@ def test_funnel_chart_rejects_unreadable_step_or_value_keys(tmp_path,engine):
     assert not (cfg.sessions_resolved / loop.session_id / "charts").exists()
 
 
-def test_funnel_chart_rejects_mixed_revenue_stage(tmp_path,engine):
+def test_funnel_chart_rejects_original_fractional_stage_count(tmp_path,engine):
     loop,cfg=engine;ctx=loop.context
 
     with use_agent_context(ctx):
@@ -316,7 +316,7 @@ def test_funnel_chart_rejects_mixed_revenue_stage(tmp_path,engine):
         ))
 
     assert result["error_type"] == "chart_validation"
-    assert "revenue" in result["error"].lower() or "amount" in result["error"].lower()
+    assert "finite nonnegative integer" in result["error"]
     assert not (cfg.sessions_resolved / loop.session_id / "charts").exists()
 
 
