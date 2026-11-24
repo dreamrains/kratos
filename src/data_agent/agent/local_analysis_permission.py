@@ -203,9 +203,14 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
                 date_column,error=resolve_date_col(frame,actual.get('date_col',''))
                 if error: deny_action()
                 required=tuple(actual[key] for key in ('metric','dimension')) if name=='contribute_decomposition' else ()
-                try:reference_date=period_reference if period_reference is not None else method_period_reference_date(frame,date_column,required_columns=required)
+                try:
+                    reference_date=period_reference if period_reference is not None else method_period_reference_date(frame,date_column,required_columns=required)
+                    from data_agent.tools._utils import calendar_period_bounds
+                    row={}
+                    for key in ('period_a','period_b'):
+                        lower,next_day=calendar_period_bounds(*period_parameter_bounds(actual[key],reference_date))
+                        row[key]=lower.isoformat()+'~'+(next_day-pd.Timedelta(nanoseconds=1)).isoformat()
                 except (ValueError,TypeError,KeyError,OverflowError):deny_action()
-                row={key:actual[key] for key in ('period_a','period_b')}
                 row['filters']={'date_column':date_column}
                 rows.append(row)
             if source!=grant['source_ref']:

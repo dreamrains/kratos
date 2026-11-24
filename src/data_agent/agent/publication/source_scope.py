@@ -9,20 +9,32 @@ def row_scope_contains(container, actual, *, reference_date=None):
     if not isinstance(container, dict) or not isinstance(actual, dict):
         return False
     import pandas as pd
+    import re
+    from data_agent.tools._utils import calendar_period_bounds,parse_period_range
+    def interval(start,end):
+        lower,upper=pd.Timestamp(start),pd.Timestamp(end)
+        if pd.isna(lower) or pd.isna(upper) or lower>upper:return None
+        # Date-only boundaries use the existing whole-calendar-day contract.
+        # An explicit clock boundary remains an instant, including midnight.
+        if re.fullmatch(r'(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{8})',str(end).strip()):
+            upper=calendar_period_bounds(upper,upper)[1]-pd.Timedelta(nanoseconds=1)
+        return lower,upper
     def period(value):
-        if not isinstance(value,str): return None
-        if value.count('~') != 1:
-            if reference_date is None: return None
-            from data_agent.tools._utils import parse_period_range
-            return parse_period_range(value, pd.Timestamp(reference_date))
-        start,end=value.split('~')
-        return pd.Timestamp(start),pd.Timestamp(end)
+        if not isinstance(value,str):return None
+        if value.count('~')!=1:
+            if reference_date is None:return None
+            parsed=parse_period_range(value,pd.Timestamp(reference_date))
+            if not parsed:return None
+            lower,next_day=calendar_period_bounds(*parsed)
+            return lower,next_day-pd.Timedelta(nanoseconds=1)
+        return interval(*value.split('~'))
     def intervals(scope):
         if 'period_a' in scope or 'period_b' in scope:
             parsed=[period(scope[key]) for key in ('period_a','period_b') if key in scope]
             return parsed if all(parsed) else None
         if {'start_date','end_date'}.issubset(scope):
-            return [(pd.Timestamp(scope['start_date']), pd.Timestamp(scope['end_date']))]
+            parsed=interval(scope['start_date'],scope['end_date'])
+            return [parsed] if parsed else None
         return None
     try:
         allowed, wanted = intervals(container), intervals(actual)
@@ -34,7 +46,7 @@ def row_scope_contains(container, actual, *, reference_date=None):
         # A union remains a union; a gap cannot be authorized by its endpoints.
         merged=[]
         for start,end in sorted(allowed):
-            if merged and start <= merged[-1][1] + pd.Timedelta(days=1):
+            if merged and start <= merged[-1][1] + pd.Timedelta(nanoseconds=1):
                 merged[-1]=(merged[-1][0],max(merged[-1][1],end))
             else:
                 merged.append((start,end))
@@ -47,9 +59,11 @@ def frame_row_scope_contains(frame, scope, *, reference_date=None):
     import pandas as pd
     column=scope.get('filters',{}).get('date_column')
     if frame is None or column not in frame:return False
-    if frame.empty:return True
+    if frame.empty:return row_scope_contains(scope,scope,reference_date=reference_date)
     dates=pd.to_datetime(frame[column],errors='coerce')
     if not dates.notna().all():return False
+    if reference_date is None:reference_date=dates.max().normalize()
+    if not row_scope_contains(scope,scope,reference_date=reference_date):return False
     return all(row_scope_contains(scope,{'start_date':value.isoformat(),'end_date':value.isoformat(),
         'filters':{'date_column':column}},reference_date=reference_date) for value in dates.drop_duplicates())
 

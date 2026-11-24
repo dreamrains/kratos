@@ -1232,3 +1232,108 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
         assert any(row.get('id')==artifact['id'] for row in projected) is visible
     assert meta_path.read_bytes()==raw and len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'date_source'),original)
+
+
+@pytest.mark.parametrize('case,execute,visible',[
+    ('source_clock_gap',False,False),('source_clock_points',True,True),
+    ('source_calendar_day',True,True),('source_calendar_empty',True,True),
+    ('source_bad_empty',False,False),('output_clock_gap',True,False),
+    ('output_clock_points',True,True),('output_bad_empty',True,False),
+    ('source_relative_month',True,True),('output_relative_month',True,True),
+    ('source_relative_empty',False,False),('output_relative_empty',True,False)])
+def test_source_and_disclosure_clock_unions_preserve_gaps_and_calendar_end_days(engine,case,execute,visible):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.session.public_messages import public_artifacts
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01T08:00:00','2026-09-01T12:00:00','2026-09-01T18:00:00']),
+                           'amount':[10,20,20]})
+    if case.endswith('_points'):original=original.iloc[[0,2]].copy()
+    if case.endswith('_empty'):original=original.iloc[:0].copy()
+    persist_original_data(loop,'clock_source',original)
+    native_operation_request(loop,'Export only authorized source rows; keep exact source and output time constraints distinct.', ['export_data'])
+    permission=scope(datasets=('clock_source',),operations=('data_export',))
+    window={'period_a':'2026-09-01T08:00:00~2026-09-01T09:00:00',
+            'period_b':'2026-09-01T17:00:00~2026-09-01T18:00:00','filters':{'date_column':'when'}}
+    if case.startswith('source_calendar'):
+        window={'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'when'}}
+    if 'bad_empty' in case:window={'start_date':'NaT','end_date':'NaT','filters':{'date_column':'when'}}
+    if 'relative_' in case:window={'period_a':'this_month','filters':{'date_column':'when'}}
+    if case.startswith('source_'):permission['sources'][0]['row_scope']=window
+    else:permission['output_limits']=[{'source_ref':'clock_source','fields':list(original.columns),
+                                       'row_scope':window,'granularities':['records']}]
+    args={'name':'clock_source','path':'output/clock.csv','fmt':'csv'}
+    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
+        proposed=[ToolCall('clock_export','export_data',args)])
+    entered=[]
+    rid,result=native_tool_receipt(loop,'registry','export_data',args,before_execute=lambda:entered.append('export'))
+    assert bool(rid) is execute and bool(entered) is execute
+    if execute:
+        path=cfg.sessions_resolved.parent/result['artifact_path']
+        raw=path.read_bytes();exported=pd.read_csv(path)
+        assert exported['amount'].tolist()==original['amount'].tolist()
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+        artifact,=artifacts
+        granted,grants=receipt_output_scope(loop.context,receipt)
+        excluded=disclosure_exclusions(granted,grants,rows,claims,artifacts,effects)
+        assert (artifact['id'] not in excluded) is visible
+        loop._auto_save()
+        for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+            assert any(row.get('id')==artifact['id'] for row in view) is visible
+        assert path.read_bytes()==raw
+    else:
+        assert result['error_type']=='execution_not_authorized'
+        assert not (cfg.sessions_resolved/loop.session_id/'output'/'clock.csv').exists()
+        assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_data']
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'clock_source'),original)
+
+
+@pytest.mark.parametrize('source_clock_limit',[False,True])
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_period_parameter_domain_matches_actual_whole_day_effect_without_relaxing_source_clock_acl(engine,source_clock_limit,route):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import verified_dispatch_original,read_original_frame
+    loop,cfg=engine
+    original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01T08:00:00','2026-09-01T12:00:00','2026-09-01T18:00:00','2026-09-02T12:00:00']),
+                           'amount':[10,20,20,40]})
+    persist_original_data(loop,'period_clock_source',original)
+    native_operation_request(loop,'Use the authorized daily comparison method and preserve its actual full-day scope.', ['compare_periods'])
+    permission=scope(datasets=('period_clock_source',),operations=('description',),limits=[
+        {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01']},
+        {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02']}])
+    permission['sources'][0]['row_scope']=({'period_a':'2026-09-01T09:00:00~2026-09-01T17:00:00',
+        'period_b':'2026-09-02T09:00:00~2026-09-02T17:00:00','filters':{'date_column':'when'}} if source_clock_limit else
+        {'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'when'}})
+    args={'name':'period_clock_source','date_col':'when','metrics':'amount',
+          'period_a':'2026-09-01T09:00:00~2026-09-01T17:00:00','period_b':'2026-09-02T09:00:00~2026-09-02T17:00:00'}
+    author=authorize_existing_request(loop,permitted=('compare_periods',),business_scope=permission,
+        proposed=[ToolCall('daily_method','compare_periods',args)])
+    entered=[]
+    rid,result=native_tool_receipt(loop,route,'compare_periods',args,before_execute=lambda:entered.append('comparison'))
+    assert bool(rid) is (not source_clock_limit) and bool(entered) is (not source_clock_limit)
+    if rid:
+        values=result['metrics']['amount']['exact_aggregates']
+        assert tuple(values[key] for key in ('period_a','period_b','diff'))==(50,40,-10)
+        assert result['period_a']['rows']==3 and result['period_b']['rows']==1
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        binding,_=verified_dispatch_original(loop,receipt)
+        for key in ('period_a','period_b'):
+            assert receipt['arguments'][key]==args[key]==receipt['method_parameters'][key]==binding['method_parameters'][key]
+    else:
+        assert result['error_type']=='execution_not_authorized'
+        assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='compare_periods']
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'period_clock_source'),original)

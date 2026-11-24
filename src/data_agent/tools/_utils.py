@@ -313,26 +313,25 @@ def parse_period_range(
         period_str: 时间段字符串
         ref_date: 参考日期（通常为数据最大日期），快捷词基于此计算
     """
-    ref = ref_date.normalize()
-    this_month_start = ref.replace(day=1)
-    last_month_end = this_month_start - pd.Timedelta(days=1)
-    last_month_start = last_month_end.replace(day=1)
-    this_week_start = ref - pd.Timedelta(days=ref.weekday())
-    last_week_start = this_week_start - pd.Timedelta(weeks=1)
-    last_week_end = this_week_start - pd.Timedelta(days=1)
-
-    shortcuts = {
-        "last_week": (last_week_start, last_week_end),
-        "this_week": (this_week_start, ref),
-        "last_month": (last_month_start, last_month_end),
-        "this_month": (this_month_start, ref),
-    }
-    if period_str in shortcuts:
-        return shortcuts[period_str]
-    if "~" in period_str:
-        parts = period_str.split("~")
-        return pd.Timestamp(parts[0].strip()), pd.Timestamp(parts[1].strip())
-    return None
+    if not isinstance(period_str,str):return None
+    try:
+        ref=pd.Timestamp(ref_date)
+        if pd.isna(ref):return None
+        ref=ref.normalize()
+        this_month_start=ref.replace(day=1)
+        last_month_end=this_month_start-pd.Timedelta(days=1)
+        this_week_start=ref-pd.Timedelta(days=ref.weekday())
+        shortcuts={
+            'last_week':(this_week_start-pd.Timedelta(weeks=1),this_week_start-pd.Timedelta(days=1)),
+            'this_week':(this_week_start,ref),
+            'last_month':(last_month_end.replace(day=1),last_month_end),
+            'this_month':(this_month_start,ref)}
+        if period_str in shortcuts:parsed=shortcuts[period_str]
+        elif period_str.count('~')==1:
+            parsed=tuple(pd.Timestamp(part.strip()) for part in period_str.split('~'))
+        else:return None
+        return parsed if all(not pd.isna(bound) for bound in parsed) and parsed[0]<=parsed[1] else None
+    except (ValueError,TypeError,OverflowError):return None
 
 
 
@@ -351,7 +350,7 @@ def period_parameter_bounds(value, reference_date):
     parsed = parse_period_range(value, reference_date)
     if not parsed or any(pd.isna(bound) for bound in parsed) or parsed[0] > parsed[1]:
         raise ValueError('A period constraint needs finite ordered window boundaries.')
-    return parsed
+    return tuple(bound.normalize() for bound in parsed)
 
 
 def method_period_reference_date(frame, date_column, *, required_columns=()):
@@ -363,6 +362,11 @@ def method_period_reference_date(frame, date_column, *, required_columns=()):
     if valid.empty:
         raise ValueError('No effective dated observations can resolve this method window.')
     return valid.max().normalize()
+
+def calendar_period_bounds(start,end):
+    """The actual half-open whole-day interval used by period tools."""
+    return pd.Timestamp(start).normalize(),pd.Timestamp(end).normalize()+pd.Timedelta(days=1)
+
 
 def inclusive_date_period_mask(
     values: pd.Series,
@@ -377,8 +381,7 @@ def inclusive_date_period_mask(
     keeps the public date contract inclusive while retaining timestamp-level
     precision and is shared by every period-comparison tool.
     """
-    start_day = pd.Timestamp(start).normalize()
-    next_day = pd.Timestamp(end).normalize() + pd.Timedelta(days=1)
+    start_day,next_day=calendar_period_bounds(start,end)
     return (values >= start_day) & (values < next_day)
 
 
