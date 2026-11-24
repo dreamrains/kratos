@@ -602,6 +602,7 @@ def accepted_product_detail_paths(answer, kind, ref):
     paths=[]
     for trace in accepted_render_rows(answer, {kind}, visible=True):
         if trace['ref']!=ref:continue
+        if trace.get('inline'):continue  # its span contains the value, not every method member
         if answer['body'][trace['start']:trace['end']]!=trace['rendered_text']:
             raise ContractError('answer_detail_binding','正式方法详情的原正文区间不一致。')
         values=trace.get('product_detail_paths', [])

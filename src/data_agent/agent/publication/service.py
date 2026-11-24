@@ -1031,6 +1031,7 @@ class PublicationService:
         for trace in renderer.trace:
             if (trace['disposition']=='accepted' and trace.get('rendered_text')
                     and trace['kind'] in {'claim','effect'} and self.product_detail_paths is not None
+                    and not trace.get('inline')
                     and trace.get('ref') in self.product_detail_paths):
                 trace['product_detail_paths']=deepcopy(self.product_detail_paths[trace['ref']])
             if trace.get('purpose') != 'product_presentation' or trace['disposition'] != 'accepted':

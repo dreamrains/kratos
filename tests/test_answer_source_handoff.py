@@ -156,6 +156,20 @@ def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims
     assert all(c['target'].get('tool') != 'read_file' for c in view['claims'])
 
 
+@pytest.mark.parametrize('inline',[True,False])
+def test_method_membership_is_not_inferred_from_an_inline_value_span(inline):
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    from data_agent.agent.publication.contracts import encode,digest
+    body='10' if inline else 'Actual method details from the accepted whole product.'
+    paths=[['target','forecast_method','backtest_split','validation_points']]
+    original={'body':body,'render_trace':[{'kind':'claim','ref':'original_value','inline':inline,
+        'disposition':'accepted','requirement_ids':['r'],'part_id':'original_part',
+        'start':0,'end':len(body),'rendered_text':body,'product_detail_paths':paths}]}
+    raw=encode(original);sha=digest(raw)
+    assert accepted_product_detail_paths(original,'claim','original_value')==([] if inline else paths)
+    assert encode(original)==raw and digest(encode(original))==sha
+
+
 def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compaction(engine,tmp_path,monkeypatch):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_publication_runtime_files import _file_spec
