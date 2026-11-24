@@ -319,7 +319,7 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
     assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
 
-@pytest.mark.parametrize('mode',['leaf','negated','whole_product'])
+@pytest.mark.parametrize('mode',['leaf','negated','whole_product','guidance'])
 def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_rows(engine,mode):
     import pandas as pd
     from uuid import uuid4
@@ -338,7 +338,9 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     whole_product=mode=='whole_product'
     marker='UNSELECTED_ROW_Alice'
     persist_original_data(loop,'leaf_source',pd.DataFrame({'amount':[10,20,30],'person':['first',marker,'Carol']}))
-    native_operation_request(loop,'Quote only the negation of the first observed amount; retain the exact receipt without other rows.' if mode=='negated' else 'Quote the complete observed table.' if whole_product else 'Quote only the first observed amount; retain the exact receipt without other rows.', ['preview_data'])
+    native_operation_request(loop,'Quote only the negation of the first observed amount; retain the exact receipt without other rows.' if mode=='negated' else 'Quote the complete observed table.' if whole_product else
+        'Quote only the first observed amount, give a next analysis of that observation and a separate source-free experimental design; do not execute the proposed steps or disclose other rows.' if mode=='guidance' else
+        'Quote only the first observed amount; retain the exact receipt without other rows.', ['preview_data'])
     rid,result=native_tool_receipt(loop,'registry','preview_data',{'name':'leaf_source','n':3})
     assert rid and [row['amount'] for row in result['data']]==[10,20,30]
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
@@ -355,6 +357,12 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     part=({'kind':'claim','ref':claim['id']} if whole_product else
           {'kind':'text','purpose':'interpretation','claim_refs':[claim['id']],
            'runs':[{'text':'Selected amount: '},quantity_run]})
+    dependent_advice='Next inspect the selected observation with a comparable dated baseline and verify the amount definition before a descriptive comparison; this analysis is not executed and cannot establish causality.'
+    independent_advice='For any future experiment, define the population, assignment, control, prospective observation window and stopping conditions before execution; this general design has not been performed and guarantees no benefit.'
+    parts=[part]
+    if mode=='guidance':parts.extend([
+        {'kind':'text','purpose':'conditional_action','claim_refs':[claim['id']],'text':dependent_advice},
+        {'kind':'text','purpose':'conditional_action','claim_refs':[],'text':independent_advice}])
     reviewed=[]
     def review(view):
         reviewed.append(view)
@@ -363,7 +371,7 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
         return bind(view,document(view,[{'part_id':part['part_id'],'disposition':'accept',
             'reason':'Original fixture permits this exact selected member; a leaf does not publish other rows.'} for part in view['parts']]))
     service=PublicationService(snapshot,auditor=review)
-    answer=compose_component(service,sections=[{'requirement_ids':[owner],'parts':[part]}],
+    answer=compose_component(service,sections=[{'requirement_ids':[owner],'parts':parts}],
         selected={('claim',claim['id']):[owner]} if whole_product else {}).as_dict()
     assert len(reviewed)==1
     assert any(row.get('kind')=='claim' and row.get('ref')==claim['id'] and row.get('rendered_text') for row in answer['render_trace']) is whole_product
@@ -399,6 +407,28 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     assert (marker in text) is whole_product
     assert all(page['sha256']==reference['sha256'].removeprefix('sha256:') for page in pages)
     assert pages[0]['view_sha256']=='sha256:'+hashlib.sha256(text.encode()).hexdigest()
+    if mode=='guidance':
+        from data_agent.agent.context import use_agent_context
+        from data_agent.agent.workbench_view import build_workbench_view
+        from data_agent.agent.analysis_state import load_analysis_state
+        from contextvars import Context
+        with use_agent_context(loop.context):warm=build_workbench_view(loop.context.analysis_state)
+        cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+        assert warm['reviewed_guidance']==cold['reviewed_guidance']
+        assert {row['text'] for row in warm['reviewed_guidance']}=={dependent_advice,independent_advice}
+        assert all(row['answer_id']==answer['answer_id'] and answer['body'][row['start']:row['end']]==row['text']
+            for row in warm['reviewed_guidance'])
+        assert claim['id'] not in {row['id'] for row in warm['verified_conclusions']}
+        assert marker not in json.dumps(warm['reviewed_guidance'])
+        detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];detail_raw=detail.read_bytes()
+        try:
+            detail.write_bytes(detail_raw+b'changed')
+            with use_agent_context(loop.context):broken=build_workbench_view(loop.context.analysis_state)
+            broken_cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+            assert broken['reviewed_guidance']==broken_cold['reviewed_guidance']
+            assert {row['text'] for row in broken['reviewed_guidance']}=={independent_advice}
+        finally:detail.write_bytes(detail_raw)
+        assert detail.read_bytes()==detail_raw and path.read_bytes()==raw
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     from data_agent.agent.publication.contracts import digest,encode
@@ -424,9 +454,24 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
         from data_agent.agent.publication.accepted_answers import answer_sources_current
         before_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
         external_source_write(loop,'leaf_source',pd.DataFrame({'amount':[999,999,999],'person':['new']*3}))
+        if mode=='guidance':
+            with use_agent_context(loop.context):after=build_workbench_view(loop.context.analysis_state)
+            after_cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+            assert after['reviewed_guidance']==after_cold['reviewed_guidance']
+            assert {row['text'] for row in after['reviewed_guidance']}=={independent_advice}
         assert not answer_sources_current(loop,answer['source_snapshot'])
         assert http.get(endpoint).get_json()==view  # History still displays the original published values.
         assert loop.context.analysis_state.tool_receipts==before_receipts
+        if mode=='guidance':
+            from data_agent.tools.report import export_assistant_reply
+            for fmt in ('markdown','html'):
+                exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+                exported_raw=(cfg.sessions_resolved.parent/exported['artifact_path']).read_bytes()
+                assert exported['status']=='exported' and marker.encode() not in exported_raw
+                assert b'Selected amount: 10' in exported_raw
+                assert dependent_advice.encode() in exported_raw and independent_advice.encode() in exported_raw
+                download=http.get('/api/files/'+exported['artifact_path'])
+                assert download.status_code==200 and download.data==exported_raw
     assert path.read_bytes()==raw and next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])==original_claim
 
 

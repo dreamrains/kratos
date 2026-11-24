@@ -23,10 +23,10 @@ def _saved_status_label(answer, requirement_id, status):
     return STATUS_LABELS.get(status,status)
 
 
-def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current):
+def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_current):
     """Read typed, reviewed original spans; never infer actions from prose."""
     result = []
-    if not sources_current:
+    if not requirement_current:
         return result
     for trace in accepted_render_rows(answer, {'text'}, visible=True):
         value = trace.get("rendered_text")
@@ -122,6 +122,24 @@ def build_workbench_view(state, *, current_request=None):
     def identities_current(identities):
         return all(workspace._receipt_identity_matches(n, i) if warm
                    else persisted_receipt_identity_matches(state.session_id, n, i) for n, i in identities.items())
+    def claim_current(claim):
+        current=identities_current(_claim_current_identities(claim))
+        current=current and all(original_receipt_matches(p) for p in claim['basis_refs'])
+        source=claim.get('derivation',{}).get('source_artifact')
+        if source:current=current and artifact_identity_matches(state.session_id,source)
+        filter_scope=claim.get('target',{}).get('source_scope')
+        if current and filter_scope:
+            from data_agent.agent.publication.contracts import encode
+            key=encode([filter_scope,claim['target'].get('dataset'),claim['target'].get('subject_data_identities'),
+                        claim['target'].get('business_product',{}).get('parameters'),claim.get('scope')])
+            if key not in filter_scopes:
+                try:
+                    from data_agent.agent.publication.source_archives import revalidate_filter_source_scope
+                    revalidate_filter_source_scope(claim)
+                    filter_scopes[key]=True
+                except (ValueError,OSError,KeyError,TypeError):filter_scopes[key]=False
+            current=current and filter_scopes[key]
+        return current
     from data_agent.agent.publication.deliveries import catalogue, matches_withdrawn_scope
     from data_agent.agent.request_requirements import business_receipt_current
     live = {r['id']: r for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
@@ -232,24 +250,7 @@ def build_workbench_view(state, *, current_request=None):
                     continue
                 claim = claims[cid]
                 seen.add(cid)
-                sources = _claim_current_identities(claim)
-                current = identities_current(sources)
-                current = current and all(original_receipt_matches(p) for p in claim["basis_refs"])
-                source=claim.get("derivation",{}).get("source_artifact")
-                if source: current=current and artifact_identity_matches(state.session_id,source)
-                filter_scope=claim.get('target',{}).get('source_scope')
-                if current and filter_scope:
-                    from data_agent.agent.publication.contracts import encode
-                    key=encode([filter_scope,claim['target'].get('dataset'),claim['target'].get('subject_data_identities'),
-                                claim['target'].get('business_product',{}).get('parameters'),claim.get('scope')])
-                    if key not in filter_scopes:
-                        try:
-                            from data_agent.agent.publication.source_archives import revalidate_filter_source_scope
-                            revalidate_filter_source_scope(claim)
-                            filter_scopes[key]=True
-                        except (ValueError,OSError,KeyError,TypeError):
-                            filter_scopes[key]=False
-                    current=current and filter_scopes[key]
+                current=claim_current(claim)
                 if not current:
                     metadata_unknown = unknown_metadata(claim["basis_refs"])
                     pending.append({"id": claim["id"], "claim": claim["label"], "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(answer,accepted[cid],cid), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
@@ -264,24 +265,36 @@ def build_workbench_view(state, *, current_request=None):
                 conclusions.append({"id": claim["id"], "claim": claim["label"],
                     "summary": trace['rendered_text'], "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
+            guidance_claims=set()
+            texts=list(accepted_render_rows(answer,{'text'},visible=True))
+            if any(row.get('purpose')=='conditional_action' and row.get('semantic_reviewed') is True for row in texts):
+                from data_agent.agent.publication.answer_source import build_view
+                _,catalog=build_view(answer,'turn')
+                # Exact rendered operands can support the accepted advice
+                # without publishing the rest of their private table/series.
+                rendered=set(accepted) | {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
+                for cid in sorted(rendered & claims.keys(),key=claim_order.__getitem__):
+                    if not claim_current(claims[cid]):continue
+                    traces=accepted.get(cid) or [row for row in texts if cid in row.get('claim_refs',())]
+                    trace=current_product_trace(claims[cid],traces,original_requirements) if traces else None
+                    if trace is not None:
+                        guidance_claims.add(cid)
+                        bases.setdefault(cid,_basis_text(answer,[trace],cid))
             for outcome in answer["requirement_outcomes"]:
                 rid = outcome["requirement_id"]
                 if rid in seen:
                     continue
                 seen.add(rid)
                 req = original_requirements[rid]
-                context_ids = set(req["claim_ids"] + req.get("context_claim_ids", []))
-                scoped_sources = {n: i for cid in sorted(context_ids & claims.keys(), key=claim_order.__getitem__)
-                                  for n, i in _claim_current_identities(claims[cid]).items()}
-                guidance = _reviewed_guidance(answer, req, set(accepted) & set(bases),
-                    rid in live and outcome['status']!='withdrawn'
-                    and identities_current(scoped_sources or host["data_identities"]))
+                guidance = _reviewed_guidance(answer, req, guidance_claims,
+                    rid in live and outcome['status']!='withdrawn')
                 guidance_rows.extend(row for row in guidance if row['purpose']=='conditional_action')
                 if outcome["status"] not in {"answered", "withdrawn"}:
                     # Only this requirement's accepted deliveries and explicitly
                     # cited, reviewed evidence belong in its visible basis.
                     basis_ids = list(dict.fromkeys(req.get("claim_ids", []) + [cid for g in guidance for cid in g["claim_refs"]]))
-                    basis = '；'.join(dict.fromkeys(bases[cid] for cid in basis_ids if cid in accepted and cid in bases))
+                    basis = '；'.join(dict.fromkeys(bases[cid] for cid in basis_ids
+                        if (cid in accepted or cid in guidance_claims) and cid in bases))
                     if not basis:
                         basis = "该需求尚无已核且已接受的结果；具体证据缺口见下方。"
                     explanations = [g["text"] for g in guidance if g["purpose"] == "limitation"]
