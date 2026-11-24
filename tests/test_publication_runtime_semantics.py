@@ -903,7 +903,8 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
 
 
 @pytest.mark.parametrize('composer_footer', [False, True], ids=['exact-http', 'browser-composer'])
-def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path, composer_footer):
+@pytest.mark.parametrize('author_route',['matrix_sdk','browser_script_sdk'])
+def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path, composer_footer,author_route):
     import hashlib
     import io
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -917,7 +918,22 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     from tests.test_shared_contract_normal_chains import _events, _cold_refresh_export
 
     _, cfg = engine
-    author = M06MatrixAuthor()
+    spec=M06MatrixAuthor().spec
+    if author_route=='matrix_sdk':
+        author=M06MatrixAuthor()
+    else:
+        from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
+        from data_agent.llm.client import StreamComplete
+        browser=ScriptedClient(RunTrace(tmp_path))
+        reviewer=ScriptedClient(RunTrace(tmp_path))
+        class BrowserSDKAuthor:
+            def chat(self,messages,system='',tools=None):
+                if '</accepted_answer_contract>\n' in system:
+                    response,=[event.response for event in browser.stream_chat_structured(
+                        messages,system=system,tools=tools) if isinstance(event,StreamComplete)]
+                    return response
+                return reviewer.chat(messages,system=system,tools=tools)
+        author=BrowserSDKAuthor()
     dispatches = []
     client = fixed_client(author, dispatches)
     app = create_app()
@@ -927,10 +943,10 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     inputs.mkdir()
     _write_fixtures(inputs)
     sid = 'm06_five'
-    staged = {s['before_prompt']: s['fixtures'] for s in author.spec['upload_stages']}
+    staged = {s['before_prompt']: s['fixtures'] for s in spec['upload_stages']}
     answers, cards, sent_requests = [], {}, []
     with app.test_client() as http:
-        for number, original in enumerate(author.spec['prompts'], 1):
+        for number, original in enumerate(spec['prompts'], 1):
             uploads = []
             for filename in staged.get(number, []):
                 raw = (inputs / filename).read_bytes()
@@ -949,7 +965,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
             events = _events(http.post('/api/chat', json={'message': sent, 'session_id': sid, 'uploads': uploads}))
             (tmp_path / f'turn-{number}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
             suspended = [r for e, r in events if e == 'suspended']
-            if frozen := author.spec['confirmations'].get(str(number)):
+            if frozen := spec['confirmations'].get(str(number)):
                 card, = suspended
                 choice = _choice(card, frozen)
                 assert choice
@@ -963,7 +979,8 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                     assert not root.get('business_request')
                     assert not [r for r in warm.context.analysis_state.tool_receipts
                                 if r.get('request_requirement_id')==root['id'] and r['tool_name'] in {'describe_dataset','transform_data','run_python'}]
-                    assert len([r for r in dispatches if r['purpose']=='execution_authorization'])==1,dispatches
+                    assert [json.loads(r['messages'][-1]['content'])['current_request']['text']
+                            for r in dispatches if r['purpose']=='execution_authorization']==sent_requests,dispatches
                 manager.remove(sid)
                 current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
                 assert (current['confirmation_id'], current['version'], current['options']) == (
@@ -1029,9 +1046,10 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     assert len({card.confirmation_id for card in cards.values()}) == 3
     authorized = [json.loads(row['messages'][-1]['content'])['current_request']['text']
                   for row in dispatches if row['purpose'] == 'execution_authorization']
-    # Q2's record-only card and confirmed original sales sum use the existing
-    # local license; the formula, reuse and real reload retain their own C14.
-    assert authorized == sent_requests[2:]
+    # Every original controlled request owns its one v5 C14. A record-only
+    # choice and cold resume reuse that same request license, never a local
+    # shortcut or a second C14. Missing-source rejection retains its attempt.
+    assert authorized == sent_requests
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
     assert _cold_refresh_export(cfg, sid, *answers[-1])['export_sha256']
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
@@ -1161,8 +1179,8 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 assert model.object_selection==json.loads(choice)
                 if restart:
                     assert model.object_proposal is None
-                    assert not models[0].authorization_requests
-                    assert len(model.authorization_requests) == 1
+                    assert len(models[0].authorization_requests)==1
+                    assert not model.authorization_requests  # The cold chooser reuses this original C14.
                 record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
                 assert record.resolution_action=="record_confirmation_answer"
                 assert record.confirmation_id!=resolved.confirmation_id

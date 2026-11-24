@@ -140,7 +140,12 @@ class M05Transport:
         product_contracts = []
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         from tests.support.publication_runtime import is_publication_review
-        if is_authorization_request(kwargs.get('tools')):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        summary=fixed_compaction_response(self,messages[1:],system=system,tools=kwargs.get('tools'))
+        if summary is not None:
+            text=summary.text
+            role='compaction'
+        elif is_authorization_request(kwargs.get('tools')):
             request=json.loads(messages[-1]['content'])
             from copy import deepcopy
             self.authorization_requests.append(deepcopy(request))

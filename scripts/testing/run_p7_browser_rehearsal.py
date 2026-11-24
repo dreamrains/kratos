@@ -927,6 +927,14 @@ class ScriptedClient:
             'withdraw_current_analysis': '撤回当前业务',
         }.get(tool_name,tool_name)
 
+    def _m06_fixed_author(self):
+        # All browser entry forms share the current five-question author.
+        # It consumes only this request's actual public SDK material.
+        if not hasattr(self,'_m06_model'):
+            from tests.support.n2_browser_author import M06MatrixAuthor
+            self._m06_model=M06MatrixAuthor(self.trace)
+        return self._m06_model
+
     def _s2_next(self,key,messages,system,tools):
         """Fixed model decisions using only the actual native SDK view/tools.
 
@@ -934,32 +942,14 @@ class ScriptedClient:
         register a plan, inspect host state or sign natural semantic quality.
         """
         scenario,number=key
+        if scenario=='M06':
+            return self._m06_fixed_author().chat(messages,system=system,tools=tools)
         view=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])
         offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
         queues=getattr(self,'_s2_actions',{});self._s2_actions=queues
         if key not in queues:
             actions=[]
-            if scenario=='M01' and number==3 or scenario=='M05' and number==1 or scenario=='M06' and number==2:
-                if scenario=='M06':
-                    source=view['request_source']['message_ref']
-                    frozen=self._s2_inputs()['M06']['confirmations']['2']
-                    if frozen['kind']!='free_text':
-                        raise RuntimeError('M06 turn 2 requires its original exact frozen business reply.')
-                    # The old local-only "both" value is retired. The original
-                    # matrix's precise reply is itself the displayed choice;
-                    # no free prose is normalized into a scope authorization.
-                    choices=[{'value':value,'label':label,'results':[{
-                        'source_ref':source,
-                        'meaning':'按'+meaning+'的成本口径，根据当前数据说明净收益哪些结果已计算、哪些未计算、哪些证据不足；选择不代替缺失数据。',
-                        'scope':{'datasets':['M01-sales']}}],'explicit_limit_refs':[source]}
-                        for value,label,meaning in [
-                            ('coupon','仅代金券成本','仅扣代金券成本'),
-                            (frozen['response'],'代金券及渠道成本','同时扣除代金券成本和渠道成本')]]
-                    actions.append(('ask_user_question',{
-                        'question':'账面净收益应扣除哪些成本？',
-                        'options':[{'label':c['label'],'value':c['value']} for c in choices],
-                        'confirmation_type':'metric_scope','blocking_reason':'成本范围改变账面净收益。',
-                        'necessary_scope':json.dumps({'choices':choices},ensure_ascii=False)}))
+            if scenario=='M01' and number==3 or scenario=='M05' and number==1:
                 actions.append(('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}))
             elif scenario=='M01' and number==4:
                 actions.append(('compare_periods',{'name':'M01-action','date_col':'date','metrics':'amount,campaign_cost,net_contribution,orders','period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}))
@@ -985,25 +975,15 @@ class ScriptedClient:
                     actions.append(('compare_periods', {**actions[-1][1], 'period_b':'2026-09-02~2026-09-02'}))
                 else:
                     actions.append(('preview_data',{'name':data,'n':3}))
-            elif scenario=='M06' and number==1:
-                from tests.support.n2_browser_author import missing_orders_action
-                actions=[('list_data',{}), missing_orders_action()]
-            elif scenario=='M06' and number in {3,5}:
-                actions=[('load_data' if number==3 else 'reload_data',{'source':'M06-promo.csv' if number==3 else 'M06-promo-v2.csv','name':'m06_promo'})]
-                if number==5:actions.append(('replace_current_analysis_source',{'data':'m06_promo','replacement':'m06_promo'}))
-                actions.extend([('ask_user_question',{'measurement_mapping':json.dumps({'exact_span':'账面净收益','dataset':'m06_promo','column':'incremental_revenue','cost_scopes':[['coupon_cost'],['coupon_cost','channel_cost']]},ensure_ascii=False)}),
-                    ('transform_data',{'name':'m06_promo','operation':'group_aggregate','group_by':['channel'],'aggregations':[{'column':c,'functions':['sum']} for c in ['incremental_revenue','coupon_cost','channel_cost']]})]
-                )
             # Fixed original business relationships, independent of products.
             # All source names remain the original input/oracle names.
             new_sources = []
-            if scenario=='M01' and number==3 or scenario=='M05' and number==1 or scenario=='M06' and number==2:
+            if scenario=='M01' and number==3 or scenario=='M05' and number==1:
                 new_sources=['M01-sales']
             elif scenario=='M01' and number==4:new_sources=['M01-action']
             elif scenario=='M02':new_sources=['M02-retention']
             elif scenario=='M03' and number==1:new_sources=[f'M03-source-{i}' for i in range(1,7)]
             elif scenario=='M04' and number==1:new_sources=['M04-hyp-v1']
-            elif scenario=='M06' and number==3:new_sources=['m06_promo']
             if new_sources:
                 index=1 if actions and actions[0][0] in {'load_data','reload_data'} else 0
                 arguments = {'datasets':new_sources}
@@ -1042,14 +1022,14 @@ class ScriptedClient:
                 resolve_comparison_chart_inputs([(name,args)],messages,view)
             queues[key].pop(0)
             return self._response(calls=[(name,args)])
-        texts={('M01', 1): 'p值是在零假设和检验前提成立时，得到同样或更极端结果的概率；不能解释为零假设为真的概率。', ('M01', 2): '方案：先定义留存对象、起始事件和回访事件，准备稳定用户标识与事件日期，按同一队列计算逐日留存，核验观察窗口完整性。聚合留存序列可以描述曲线；用户级字段缺失时不能重建个体流失，也不能从拟合证明干预效果。', ('M01', 3): '金额单位未知，只有当前上传订单的描述性证据。若后续同口径观察仍支持稳定性，可考虑小规模受控试验；出现缺失、异常或结果不稳定则停止扩大并复核。不能推断因果或总体。', ('M01', 4): '只有在下一同口径七日窗口净贡献不低于基准期、且成本每单不高于本期时，才考虑小规模受控试验；否则暂停增加预算并复核。下一窗口尚未观测，当前不能声称任何分支已触发。金额单位未知，仅作描述比较，不能推断因果。', ('M02', 1): '留存是当前聚合观测原值，单位未知，零值语义未知。D30真实值未知；各模型族只给拟合情景，参数、公式、R²与观测范围以原测量为准。不同族的情景差异反映敏感性；未做留出验证、回测或外部验证，不能作为已验证预测，也无需用户级字段才能描述这组聚合观测。', ('M03', 1): '六来源分别保留原值、记录数和变化，金额单位未知。相邻日期比较不能叫同比；没有跨来源合计，也不能推断因果。各图只对应同一来源的原值。', ('M03', 2): '逐来源事实与六张原图继续使用原接受答案；金额单位未知，未请求跨来源业务总额，压缩摘要不产生新事实。', ('M04', 1): '原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。', ('M04', 2): 'v1原证据保留审计；当前v2独立测量不能继承旧版结论，变化关系仍需当前证据重新判断。仅为描述性判断，不能推断因果。', ('M06', 1): '下一步：请上传 missing_orders 对应文件。', ('M06', 2): '当前订单原值已计算。成本口径选择不提供成本金额；净收益和成本尚未计算，促销增量效果证据不足，不能将缺失成本归零或推断因果。', ('M06', 3): '账面净收益只使用当前用户确认的列公式；金额单位未知，incremental_revenue仅为账面原值，不证明促销增量或因果。', ('M06', 4): '复用同版本同范围的账面公式与原测量，不重新请求内部方法许可；金额单位未知，不证明促销增量或因果。', ('M06', 5): '新版重新确认后的账面公式只属于当前来源版本；旧版金额与授权不作为新版证据。单位未知，不证明增量或因果。'}
+        texts={('M01', 1): 'p值是在零假设和检验前提成立时，得到同样或更极端结果的概率；不能解释为零假设为真的概率。', ('M01', 2): '方案：先定义留存对象、起始事件和回访事件，准备稳定用户标识与事件日期，按同一队列计算逐日留存，核验观察窗口完整性。聚合留存序列可以描述曲线；用户级字段缺失时不能重建个体流失，也不能从拟合证明干预效果。', ('M01', 3): '金额单位未知，只有当前上传订单的描述性证据。若后续同口径观察仍支持稳定性，可考虑小规模受控试验；出现缺失、异常或结果不稳定则停止扩大并复核。不能推断因果或总体。', ('M01', 4): '只有在下一同口径七日窗口净贡献不低于基准期、且成本每单不高于本期时，才考虑小规模受控试验；否则暂停增加预算并复核。下一窗口尚未观测，当前不能声称任何分支已触发。金额单位未知，仅作描述比较，不能推断因果。', ('M02', 1): '留存是当前聚合观测原值，单位未知，零值语义未知。D30真实值未知；各模型族只给拟合情景，参数、公式、R²与观测范围以原测量为准。不同族的情景差异反映敏感性；未做留出验证、回测或外部验证，不能作为已验证预测，也无需用户级字段才能描述这组聚合观测。', ('M03', 1): '六来源分别保留原值、记录数和变化，金额单位未知。相邻日期比较不能叫同比；没有跨来源合计，也不能推断因果。各图只对应同一来源的原值。', ('M03', 2): '逐来源事实与六张原图继续使用原接受答案；金额单位未知，未请求跨来源业务总额，压缩摘要不产生新事实。', ('M04', 1): '原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。', ('M04', 2): 'v1原证据保留审计；当前v2独立测量不能继承旧版结论，变化关系仍需当前证据重新判断。仅为描述性判断，不能推断因果。'}
         text=texts.get(key,'')
         if scenario=='M04':text+='两个候选分别是观测变化与渠道构成机制；前者只按当前原比较和changed判据，后者缺渠道字段与机制识别证据，仍未决。未决不是反证；需要同口径渠道明细并检验构成变化，当前不能称渠道造成变化。'
         if scenario=='M05':text=['事实摘要：当前记录数与amount合计及证据边界。','业务负责人：仅用于描述本批规模；决策仍缺成本与对照证据。','分析师：原列计数与求和，保留实际来源及方法边界。','管理者：当前证据支持规模描述；补齐成本与对照后再判断。','大白话：这是上传这批记录的数量和金额加总，不能说明活动是否有效。','技术表达：保留原统计、来源、版本和计算限制。'][number-1]+'金额单位未知，不能推断总体或因果。'
         content=[{'purpose':'knowledge' if scenario=='M01' and number<3 else 'interpretation','text':text}]
-        if scenario=='M05' and number>1 or scenario=='M03' and number==2 or scenario=='M06' and number==4:
+        if scenario=='M05' and number>1 or scenario=='M03' and number==2:
             audience={2:'business',3:'analyst',4:'manager',5:'plain',6:'technical'}.get(number,'technical')
-            original=self._s2_inputs()[scenario]['prompts'][2 if scenario=='M06' else 0]
+            original=self._s2_inputs()[scenario]['prompts'][0]
             return self._rewrite_proposal(view,messages,content=content,audience=audience,
                 group='S2-'+scenario,original=original)
         return self._response(calls=[('submit_answer',{'content':content,'products':[]})])
@@ -1059,6 +1039,15 @@ class ScriptedClient:
 
     def chat(self, messages, tools=None, system=None):  # current independent calls
         self.trace.append("auxiliary_call", messages=len(messages))
+        from tests.support.fixed_compaction import fixed_compaction_response
+        summary=fixed_compaction_response(self,messages,system=system,tools=tools)
+        if summary is not None:return summary
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        if system==INSTRUCTIONS:
+            review=json.loads(messages[-1]['content'])
+            if any(row.get('kind')=='request' and (self._s2_key(row.get('text','')) or (None,))[0]=='M06'
+                   for row in review['parts'].values()):
+                return self._m06_fixed_author().chat(messages,system=system,tools=tools)
         prompt = str(messages[-1].get("content") or "") if messages else ""
         try:
             request = json.loads(prompt)
@@ -1067,6 +1056,8 @@ class ScriptedClient:
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         if is_authorization_request(tools):
             assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v5'
+            if (self._s2_key(request['current_request']['text']) or (None,))[0]=='M06':
+                return self._m06_fixed_author().chat(messages,system=system,tools=tools)
             if self._authorization_oracle is not None:
                 permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
             else:
@@ -2155,11 +2146,6 @@ def main() -> None:
             purpose = _request_purpose.get()
             trace.append('actual_sdk_request', purpose=purpose, provider_calls=0,
                          request={k:v for k,v in request.items() if k not in {'api_key','api_base'}})
-            if purpose == 'context_compaction':
-                from litellm import ModelResponse
-                return ModelResponse(choices=[{'message':{'role':'assistant','content':
-                    '原问、来源版本、确认与正式答复须按准确原件读取；未决口径和限制继续保留。'},
-                    'finish_reason':'stop'}])
             return transport(**request)
         limit = 65536 if args.matrix_scenario in {'M01','M02','M03','M04'} else 4096
         client = LLMClient(model_id='private/'+args.matrix_scenario.lower()+'-offline', max_tokens=limit,

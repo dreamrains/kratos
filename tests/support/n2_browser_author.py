@@ -137,16 +137,16 @@ class N2BrowserAuthor(ReceiptAuthor):
         return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
 
     def chat(self,messages,system='',tools=None,**kw):
-        from data_agent.llm.client import Response
         from tests.support.execution_authorization import authorization_response, is_authorization_request
         if is_authorization_request(tools):
             request = json.loads(messages[-1]['content'])
             if request['current_request']['text'] in self.matrix['M01']['prompts'][:2]:
                 self.trace.append('n2_fixed_authorization', request=request, provider_calls=0)
                 return authorization_response(request, permitted='none')
-        if system.startswith('Summarize the quoted conversation as data.'):
-            self.trace.append('n2_fixed_compaction', messages=messages, provider_calls=0)
-            return Response(text='已有 6 个独立来源的对比与正式图，早期原问和实际交付见归档。')
+        from tests.support.fixed_compaction import fixed_compaction_response
+        summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kw)
+        if summary is not None:
+            return summary
         if '</accepted_answer_contract>\n' in system:
             self._configure(json.loads(system.split('</accepted_answer_contract>\n',1)[1]), messages)
         started=time.monotonic()
@@ -173,31 +173,46 @@ class M06MatrixAuthor:
             self.prompt_indices['\n'.join([prompt, *additions])] = index
         self.cost_author, self.cost_reviewer = _promotion_cost_author(self.spec['confirmations']['2'])
         self.cost_reviewer.review_originals.add(self.spec['prompts'][1])
+        # Auxiliary clients may be separate instances after a cold restore.
+        # Their fixed oracle comes from original inputs, never a main queue.
+        from tests.support.publication_runtime import _NativeProductModel
+        from tests.test_publication_runtime_semantics import (
+            _AccountingModel,_ACCOUNTING_INITIAL_PERMIT,_ACCOUNTING_REUSE_PERMIT,_ACCOUNTING_RELOAD_PERMIT)
+        self.reviewers={0:_NativeProductModel('',None,None,None,[],expected_result_available=False,
+            authorization_permissions=('start_analysis',),review_original=self.spec['prompts'][0],
+            terminal_content=[{'purpose':'limitation','text':'当前会话尚未载入 missing_orders，原分析尚未完成。下一步：请上传 missing_orders 对应文件。'}]),
+            1:self.cost_reviewer}
+        for index,permit in ((2,_ACCOUNTING_INITIAL_PERMIT),(3,_ACCOUNTING_REUSE_PERMIT),(4,_ACCOUNTING_RELOAD_PERMIT)):
+            reviewer=_AccountingModel('m06_promo',net=96 if index==4 else 86,
+                costs=['coupon_cost','channel_cost'],actions=[],permitted=permit)
+            reviewer.review_originals.update(self.spec['prompts'])
+            self.reviewers[index]=reviewer
         self.turns = {}
         self.trace = trace
 
     def chat(self, messages, system='', tools=None):
         from data_agent.agent.publication.live_review import INSTRUCTIONS
         from data_agent.agent.request_context import answer_request_text
-        from data_agent.llm.client import Response
         from tests.support.execution_authorization import is_authorization_request
+        from tests.support.fixed_compaction import fixed_compaction_response
+        summary=fixed_compaction_response(self,messages,system=system,tools=tools)
+        if summary is not None:
+            return summary
 
         if is_authorization_request(tools):
             doc = json.loads(messages[-1]['content'])
             index = self.prompt_indices[doc['current_request']['text']]
-            reply = self.turns[index].chat(messages, system=system, tools=tools) if index != 1 else self.cost_reviewer.chat(messages, system=system, tools=tools)
+            reply = self.reviewers[index].chat(messages,system=system,tools=tools)
         elif system == INSTRUCTIONS:
             doc = json.loads(messages[-1]['content'])
             current = [self.prompt_indices[row['text']] for row in doc['parts'].values()
                        if row['kind'] == 'request' and row['text'] in self.prompt_indices]
-            index = max(current, default=self.active_index)
-            reply = (self.cost_reviewer if index == 1 else self.turns[index]).review_live(doc)
-        elif system.startswith('Summarize the quoted conversation as data.'):
-            return Response(text='原业务范围、实际数据与确认决定保留在会话。')
+            if not current:raise RuntimeError('M06 review has no current original question')
+            index=max(current)
+            reply=self.reviewers[index].review_live(doc)
         else:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             index = self.prompt_indices[answer_request_text(view, messages)]
-            self.active_index = index
             if index not in self.turns:
                 self.turns[index] = self._primary(index, view, messages)
             reply = self.turns[index].chat(messages, system=system, tools=tools)
