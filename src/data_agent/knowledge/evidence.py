@@ -30,12 +30,15 @@ class EvidenceStore:
         messages = self._read_messages(session_dir)
         project_id = str(meta.get("project_name") or meta.get("project_id") or "")
         created_at = str(meta.get("saved_at") or _now())
+        revisions = self._revision_references(session_id)
         indexed = {}
         for idx, message in enumerate(messages):
             content = self._message_content(message)
             if not content or message.get("publication_rejected") is True:
                 # Rejected candidates have no retrievable evidence authority.
                 continue
+            if message.get('role')=='user' and message.get('request_id') in revisions:
+                continue  # One exact original reference survives compaction.
             evidence_id = f"ev_{session_id}_{idx}"
             indexed[evidence_id] = {
                 "id": evidence_id,
@@ -47,6 +50,14 @@ class EvidenceStore:
                 "embedding_ref": "",
                 "tags": json.dumps([str(message.get("role", ""))], ensure_ascii=False),
             }
+        for source_ref, revision in revisions.items():
+            evidence_id=f'ev_{session_id}_{source_ref}'
+            indexed[evidence_id]={
+                'id':evidence_id,'session_id':session_id,'project_id':project_id,
+                'kind':EvidenceKind.USER_CORRECTION.value,
+                'content_ref':f'{session_id}:request:{source_ref}',
+                'summary':revision['original_text'][:300],'embedding_ref':'',
+                'tags':json.dumps(revision['tags'],ensure_ascii=False)}
         with self.db.connect() as conn:
             # Compare and write under the same existing transaction. A new
             # autosave time is not new evidence; unchanged rows keep their
@@ -101,14 +112,17 @@ class EvidenceStore:
                 f"SELECT * FROM evidence_records {where} ORDER BY created_at DESC, id ASC",
                 params,
             ).fetchall()
-        scored: list[tuple[int, str, EvidenceRecord]] = []
+        scored: list[tuple[int, str, str, EvidenceRecord]] = []
+        revisions = {}
         for row in rows_to_dicts(rows):
-            record = self._record_from_row(row)
+            if ':request:' in row['content_ref'] and row['session_id'] not in revisions:
+                revisions[row['session_id']]=self._revision_references(row['session_id'])
+            record = self._record_from_row(row, revisions=revisions.get(row['session_id']))
             # A stored search summary cannot substitute for an unavailable or
             # now-rejected original between indexing and retrieval.
             if not record.content:
                 continue
-            haystack = f"{record.summary}\n{record.content}".lower()
+            haystack = f"{record.summary}\n{record.content}\n{' '.join(record.tags)}".lower()
             score = sum(haystack.count(term) for term in terms)
             if score > 0:
                 scored.append((score, record.created_at, record.id, record))
@@ -128,19 +142,48 @@ class EvidenceStore:
             return None
         return self._record_from_row(row_to_dict(row))
 
-    def _record_from_row(self, row: dict[str, Any]) -> EvidenceRecord:
+    def _record_from_row(self, row: dict[str, Any], *, revisions=None) -> EvidenceRecord:
+        prefix=row['session_id']+':request:'
+        if row['content_ref'].startswith(prefix):
+            revisions=self._revision_references(row['session_id']) if revisions is None else revisions
+            source=revisions.get(row['content_ref'][len(prefix):])
+            content=source['original_text'] if source else ''
+            tags=source['tags'] if source else []
+            kind=EvidenceKind.USER_CORRECTION if source else EvidenceKind.MESSAGE
+        else:
+            content=self._content_for_ref(row['content_ref'],expected_session_id=row['session_id'])
+            tags=self._json_list(row['tags'])
+            # Historical keyword labels are stored data, not a current revision.
+            kind=EvidenceKind(row['kind'])
+            if kind==EvidenceKind.USER_CORRECTION:kind=EvidenceKind.MESSAGE
         return EvidenceRecord(
             id=row["id"],
             session_id=row["session_id"],
             project_id=row["project_id"],
-            kind=EvidenceKind(row["kind"]),
+            kind=kind,
             content_ref=row["content_ref"],
-            summary=row["summary"],
+            summary=content[:300],
             embedding_ref=row["embedding_ref"],
             created_at=row["created_at"],
-            tags=self._json_list(row["tags"]),
-            content=self._content_for_ref(row["content_ref"], expected_session_id=row["session_id"]),
+            tags=tags,
+            content=content,
         )
+
+    def _revision_references(self, session_id):
+        session_dir=self._session_dir_for(session_id)
+        if session_dir is None or not (session_dir/'analysis_state.json').is_file():return {}
+        # The existing state/confirmation/archive owners use the configured
+        # session root. A separately supplied message directory is not that owner.
+        if self.sessions_dir.resolve()!=get_config().sessions_resolved.resolve():return {}
+        from data_agent.agent.analysis_state import load_analysis_state
+        from data_agent.agent.request_requirements import request_revision_references
+        from data_agent.session.history import load_canonical_history
+        try:
+            return request_revision_references(load_analysis_state(session_id),load_canonical_history(session_id))
+        except (ValueError,OSError,KeyError,TypeError,AttributeError):
+            # Missing/corrupt originals cannot manufacture a typed correction.
+            # Ordinary readable message records remain available as references.
+            return {}
 
     def _content_for_ref(self, content_ref: str, expected_session_id: str = "") -> str:
         prefix = ":message:"

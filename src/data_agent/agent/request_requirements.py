@@ -294,6 +294,7 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
     inferred cross-store transaction. Cached fields never authorize anything.
     """
     from data_agent.agent.confirmation.models import ConfirmationStatus
+    read_source=_owned_request_context._request_source_reader(history,state.session_id)
     staged = deepcopy(state.answer_requirements)
     for requirement in staged:
         # This normalized view is rebuilt once from the real card records;
@@ -327,7 +328,7 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
             raise ContractError('necessary_scope_origin','原范围确认与规范原请求不一致。')
         for source in [payload['request_source'],*[r['source'] for c in selected for r in c['results']],
                        *[s for c in selected for s in c['explicit_limits']]]:
-            original=_owned_request_context._source(history,source['source_message_ref'])
+            original=read_source(source['source_message_ref'])
             if original[source['source_start']:source['source_end']]!=source['original_text']:
                 raise ContractError('necessary_scope_origin','原范围确认的原文字节不可核。')
         if root['id'] in chosen and chosen[root['id']] != binding['proposal_sha256']:
@@ -481,6 +482,59 @@ def load_confirmed_scope_requirements(state, history, *, exclude_confirmation_id
     return _project_request_obligations(effective)
 
 
+def request_revision_references(state, history, *, confirmation_records=None):
+    """Navigation to original typed changes, never a stored effective verdict."""
+    effective=load_confirmed_scope_requirements(state,history,confirmation_records=confirmation_records)
+    roots=[r for r in effective if r.get('request_root')]
+    by_source={r['source_message_ref']:r for r in roots}
+    if len(by_source)!=len(roots):
+        raise ContractError('requirement_source','修订索引的规范原请求身份重复。')
+    read_source=_owned_request_context._request_source_reader(history,state.session_id)
+    references={}
+
+    def add(source_ref,business,operation,*,names=(),confirmation_id=None,response_id=None):
+        root=by_source.get(source_ref)
+        if root is None or root.get('lifecycle_status')!='active':return
+        original=read_source(source_ref)
+        if (root['source_start']!=0 or root['source_end']!=len(original)
+                or root['original_text']!=original or type(root['source_history_revision']) is not int):
+            raise ContractError('requirement_origin','修订导航缺少准确的完整原请求。')
+        row=references.setdefault(source_ref,{'original_text':original,'tags':set()})
+        row['tags'].update(('user','business_revision','request:'+root['id'],
+            'source_ref:'+source_ref,'history_revision:'+str(root['source_history_revision']),
+            'business:'+business,'operation:'+operation))
+        row['tags'].update('dataset:'+name for name in names)
+        if confirmation_id:row['tags'].add('confirmation:'+confirmation_id)
+        if response_id:row['tags'].add('response:'+response_id)
+
+    for owner in roots:
+        if owner.get('business_requirement_id')!=owner['id']:continue
+        for change in owner.get('business_changes',()):
+            operation=change.get('operation')
+            if operation not in {'withdraw','replace_source'}:continue
+            root=by_source.get(change.get('source_message_ref'))
+            expected={'action':{'withdraw':'withdraw_current_analysis','replace_source':'replace_current_analysis_source'}[operation],
+                      'owner_id':owner['id'],'source_message_ref':change['source_message_ref']}
+            selected=(root or {}).get('business_request',{})
+            if any(selected.get(key)!=value for key,value in expected.items()):
+                raise ContractError('business_origin','修订导航与原业务事务出处不一致。')
+            names=change.get('scope',{}).get('datasets',()) if change.get('scope') else ()
+            if operation=='replace_source':names=(change['data'],change['replacement'])
+            add(change['source_message_ref'],owner['id'],operation,names=names)
+    for root in roots:
+        for entry in root.get('recorded_scope_amendments',()):
+            if entry['owner_requirement_id']!=root['id']:continue
+            add(entry['change_source']['source_message_ref'],entry['original']['business_requirement_id'],
+                'scope_amendment',names=entry['before']['datasets'],
+                confirmation_id=entry['confirmation_id'],response_id=entry['response_id'])
+        for change in root.get('confirmed_necessary_scope',{}).get('scope_changes',()):
+            add(change['request_source']['source_message_ref'],root['confirmed_necessary_scope']['business_requirement_id'],
+                'confirmed_scope_change',names=change['before'].get('datasets',()),
+                confirmation_id=change['confirmation_id'],response_id=change['response_id'])
+    return {ref:{'original_text':row['original_text'],'tags':sorted(row['tags'])}
+            for ref,row in references.items()}
+
+
 def _project_request_obligations(requirements):
     """Apply the same actual source/withdrawal transactions to proposed duties.
 
@@ -565,7 +619,7 @@ def validate_confirmed_necessary_scope(value):
 def register_rewrite_style(state, history, root, audience, scope):
     """Persist the style selected by the current typed rewrite transaction."""
     request_id = root['source_message_ref']
-    source = _owned_request_context._source(history, request_id)
+    source = _owned_request_context._request_source_reader(history,state.session_id)(request_id)
     if (source != root['original_text'] or root['source_start'] != 0
             or root['source_end'] != len(source)):
         raise ContractError('requirement_origin', '当前改写的规范原问已变化。')
@@ -815,9 +869,9 @@ def scope_amendment_schema():
                     'before':scope,'after':{'type':'array','minItems':1,'maxItems':32,'items':after}}}},
             'explicit_limit_refs':deepcopy(original['properties']['explicit_limit_refs'])}}
 
-def _amendment_source(history, source):
+def _amendment_source(read_source, source):
     fields(source,{'source_message_ref','source_start','source_end','original_text'})
-    original=_owned_request_context._source(history,source['source_message_ref'])
+    original=read_source(source['source_message_ref'])
     a,b=source['source_start'],source['source_end']
     if (type(a) is not int or type(b) is not int or not 0<=a<b<=len(original)
             or original[a:b]!=source['original_text']):
@@ -838,7 +892,7 @@ def _amendment_original(original):
                      'source_start','source_end','original_text'})
     return {k:deepcopy(original[k]) for k in ('source_message_ref','source_start','source_end','original_text')}
 
-def _amendment_original_owner(requirements,history,original):
+def _amendment_original_owner(requirements,read_source,original):
     """A whole old request root is stronger than a legal source fragment."""
     source=_amendment_original(original)
     old=next((r for r in requirements if r['id']==original['owner_requirement_id']),None)
@@ -846,7 +900,7 @@ def _amendment_original_owner(requirements,history,original):
             or old.get('business_requirement_id')!=original['business_requirement_id']
             or any(old.get(k)!=source[k] for k in source)):
         raise ContractError('scope_amendment_owner','具名旧项不是同业务仍有效的规范原请求。')
-    canonical=_owned_request_context._source(history,source['source_message_ref'])
+    canonical=read_source(source['source_message_ref'])
     if (type(source['source_start']) is not int or type(source['source_end']) is not int
             or source['source_start']!=0 or source['source_end']!=len(canonical)
             or source['original_text']!=canonical):
@@ -887,6 +941,7 @@ def propose_scope_amendment(loop,frame,proposal,*,history=None,validate_target=T
     frame.validate_admission(loop)
     state=loop.context.analysis_state
     history=history or load_canonical_history(loop.session_id)
+    read_source=_owned_request_context._request_source_reader(history,state.session_id)
     root=current_request_root(state,history.messages)
     owners=selected_business_owners(state,[root['id']] if root else [])
     if root is None or frame.request_id!=root['source_message_ref'] or len(owners)!=1:
@@ -896,7 +951,7 @@ def propose_scope_amendment(loop,frame,proposal,*,history=None,validate_target=T
     amendments=[];total=0
     for row in proposal['amendments']:
         original=frame.original_span(loop,row['original_ref'],history=history)
-        owner=_amendment_original_owner(effective,history,original)
+        owner=_amendment_original_owner(effective,read_source,original)
         before=validate_business_scope(row['before'],required=True,measurement=True)
         after=[{'meaning':text(item['meaning'],limit=512),
                 'scope':validate_business_scope(item['scope'],required=True,measurement=True)} for item in row['after']]
@@ -921,6 +976,7 @@ def scope_amendment_binding(context,scope,payload,*,history=None):
     from data_agent.agent.request_context import current_request_root
     state=context.analysis_state
     history=history or load_canonical_history(context.session_id)
+    read_source=_owned_request_context._request_source_reader(history,state.session_id)
     root=current_request_root(state,history.messages)
     owner=next((r for r in state.answer_requirements if r['id']==payload['business_requirement_id']),None)
     if (root is None or root['id']!=payload['requirement_id'] or owner is None
@@ -934,8 +990,8 @@ def scope_amendment_binding(context,scope,payload,*,history=None):
     if any(not i or i!=owner['source_data_identities'][n] or not context.workspace._receipt_identity_matches(n,i)
            for n,i in objects.items()):return None
     for row in payload['amendments']:
-        _amendment_original_owner(state.answer_requirements,history,row['original'])
-        _amendment_source(history,row['change_source'])
+        _amendment_original_owner(state.answer_requirements,read_source,row['original'])
+        _amendment_source(read_source,row['change_source'])
     cfg=get_config()
     return {'session_id':context.session_id,'project_name':context.project_name or '',
         'proposal_sha256':digest(encode(payload)),'objects':objects,
@@ -951,6 +1007,7 @@ def _project_scope_amendments(state, history, requirements, records, order, *, o
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.config import get_config
     from data_agent.agent.delivery_contracts import validate_business_scope
+    read_source=_owned_request_context._request_source_reader(history,state.session_id)
     staged=deepcopy(requirements);by_id={r['id']:r for r in staged};grouped={};chosen={}
     if len(by_id) != len(staged):
         raise ContractError('scope_amendment_ownership','真实具名必要项的原所有者身份重复。')
@@ -1000,8 +1057,8 @@ def _project_scope_amendments(state, history, requirements, records, order, *, o
                 or business.get('lifecycle_status')!='active' or current.get('business_requirement_id')!=business['id']):continue
         if any(current.get(k)!=v for k,v in payload['request_source'].items()):
             raise ContractError('scope_amendment_origin','变更原请求身份已变化。')
-        _amendment_source(history,payload['request_source'])
-        for limit in payload['explicit_limits']:_amendment_source(history,limit)
+        _amendment_source(read_source,payload['request_source'])
+        for limit in payload['explicit_limits']:_amendment_source(read_source,limit)
         changes=business.get('business_changes',[]);prefix=binding['business_changes']
         if changes[:len(prefix)]!=prefix:
             raise ContractError('scope_amendment_business','具名变更的原业务事件前缀已变化。')
@@ -1027,8 +1084,8 @@ def _project_scope_amendments(state, history, requirements, records, order, *, o
             for index,amendment in enumerate(payload['amendments']):
                 fields(amendment,{'original','change_source','before','after'})
                 original=amendment['original']
-                owner = _amendment_original_owner(staged,history,original)
-                _amendment_source(history,amendment['change_source'])
+                owner = _amendment_original_owner(staged,read_source,original)
+                _amendment_source(read_source,amendment['change_source'])
                 before=validate_business_scope(amendment['before'],required=True,measurement=True)
                 after=amendment['after']
                 if (original['business_requirement_id']!=business or not isinstance(after,list) or not 1<=len(after)<=32

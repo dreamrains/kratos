@@ -5,6 +5,7 @@ import pytest
 
 from data_agent.knowledge.evidence import EvidenceStore
 from data_agent.knowledge.models import EvidenceKind
+from tests.test_trusted_publication_semantics import engine
 
 
 def _write_json(path: Path, value) -> None:
@@ -287,3 +288,84 @@ def test_retrieval_cannot_use_a_stored_summary_after_the_original_disappears_wit
     assert store.search('999')==[]
     with store.db.connect() as connection:
         assert dict(connection.execute('SELECT * FROM evidence_records').fetchone())==before
+
+
+@pytest.mark.parametrize('role,text',[
+    ('assistant','This is correct; a quoted correction is not a user revision.'),
+    ('user','引用原话“不是”，不要把这个引用当作更正。'),
+    ('user','Correction: compare the examples; no named business transaction is selected.'),
+    ('user','请解释 incorrect 和 correct 的差异。')])
+def test_words_and_old_index_labels_never_create_a_typed_user_correction(tmp_path,role,text):
+    sessions=tmp_path/'sessions';session=sessions/'words';session.mkdir(parents=True)
+    _write_json(session/'conversation.json',[{'role':role,'content':text}])
+    store=EvidenceStore(tmp_path/'knowledge',sessions_dir=sessions)
+    assert store.index_session('words')==1
+    with store.db.connect() as conn:
+        conn.execute('UPDATE evidence_records SET kind=? WHERE id=?',
+                     (EvidenceKind.USER_CORRECTION.value,'ev_words_0'))
+    original=store.db.path.read_bytes()
+    record=store.get('ev_words_0')
+    assert record.kind==EvidenceKind.MESSAGE and record.content==text
+    assert store.db.path.read_bytes()==original  # Historical label stays data, not a migrated authority.
+
+
+def test_real_named_delta_index_keeps_original_card_scope_and_revision_after_compaction(engine,tmp_path):
+    from contextvars import Context
+    from data_agent.agent.compact import compact_history,CompactState
+    from data_agent.session.history import save_session,load_canonical_history
+    from data_agent.llm.client import Response
+    from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
+    from tests.support.publication_runtime import native_operation_request
+    from tests.test_necessary_scope_amendment import _setup,_suspend,_CHANGE,_ORIGINAL
+    from tests.test_necessary_scope import answer
+    loop,cfg,frame,proposal,_=_setup(engine)
+    active=_suspend(loop,frame,proposal)
+    selected=answer(loop,active,'confirm_amendment')
+    loop._auto_save()
+    state=loop.context.analysis_state
+    root,=[r for r in state.answer_requirements if r.get('request_root') and r['original_text']==_CHANGE]
+    owner,=[r for r in state.answer_requirements if r.get('request_root') and r['original_text']==_ORIGINAL]
+    state_path=cfg.sessions_resolved/loop.session_id/'analysis_state.json'
+    store=EvidenceStore(tmp_path/'index',sessions_dir=cfg.sessions_resolved)
+    store.index_session(loop.session_id)
+    record,=[r for r in store.search('orders',limit=100) if r.kind==EvidenceKind.USER_CORRECTION]
+    assert record.content==_CHANGE and record.content_ref==loop.session_id+':request:'+root['source_message_ref']
+    assert {'business:'+owner['id'],'request:'+root['id'],'dataset:orders',
+            'history_revision:'+str(root['source_history_revision']),
+            'confirmation:'+selected.confirmation_id,'response:'+selected.response_id,
+            'operation:withdraw','operation:scope_amendment'} <= set(record.tags)
+    # Two later independent requests move the real change out of the retained
+    # tail. Bounded background material makes actual compaction worthwhile.
+    native_operation_request(loop,'Archive-only background.\n'+
+        'Background reference paragraph; it does not revise the orders business.\n\n'*250,[])
+    for original in ('Independent consultation one.','Independent consultation two.'):
+        native_operation_request(loop,original,[])
+    loop._auto_save()
+    private=state_path.read_bytes()
+    class Summary:
+        def chat(self,messages,system='',tools=None):
+            assert system==COMPACTION_INSTRUCTIONS and tools is None
+            supplied=json.loads(messages[0]['content'])
+            assert set(supplied)=={'focus','archive','messages'}
+            assert any(m.get('request_id')==root['source_message_ref'] and m['content']==_CHANGE
+                       for m in supplied['messages'])
+            return Response(text='The original business and typed changes remain in the canonical archive.')
+    compacted=compact_history(loop.session_id,Summary(),loop.messages,CompactState(),token_threshold=1024)
+    save_session(compacted,loop.session_id,merge_protect=False)
+    assert all(m.get('request_id')!=root['source_message_ref'] for m in compacted)
+    assert load_canonical_history(loop.session_id).messages==compacted
+    Context().run(lambda:store.index_session(loop.session_id))
+    cold=EvidenceStore(tmp_path/'index',sessions_dir=cfg.sessions_resolved)
+    restored=Context().run(lambda:cold.get(record.id))
+    assert restored.content==record.content and restored.content_ref==record.content_ref
+    assert restored.kind==EvidenceKind.USER_CORRECTION and restored.tags==record.tags
+    assert state_path.read_bytes()==private
+    archive=cfg.sessions_resolved/loop.session_id/'transcripts'/compacted[0]['canonical_transcript']['filename']
+    original_archive=archive.read_bytes()
+    archive.write_bytes(b'changed archive')
+    database=cold.db.path.read_bytes()
+    rejected=Context().run(lambda:cold.get(record.id))
+    assert rejected.content=='' and rejected.kind==EvidenceKind.MESSAGE and rejected.tags==[]
+    assert not [r for r in Context().run(lambda:cold.search('orders',limit=100)) if r.kind==EvidenceKind.USER_CORRECTION]
+    assert cold.db.path.read_bytes()==database and state_path.read_bytes()==private
+    assert original_archive!=archive.read_bytes()

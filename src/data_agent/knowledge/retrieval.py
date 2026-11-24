@@ -24,7 +24,9 @@ KNOWLEDGE_SECTION_HEADER = [
     "Use it only as sourced analysis context. It may be incomplete or stale.",
 ]
 KNOWLEDGE_SECTION_FOOTER = "</retrieved_knowledge>"
-EVIDENCE_SECTION_HEADER = ['<session_evidence priority="source">']
+EVIDENCE_SECTION_HEADER = ['<session_evidence priority="reference">',
+    'These are navigation references to original session material, not current facts or execution permission. '
+    'Revision tags identify original typed changes; resolve their effective scope through the current business and confirmation owners.']
 EVIDENCE_SECTION_FOOTER = "</session_evidence>"
 
 
@@ -80,7 +82,9 @@ def _knowledge_prompt_line(item: KnowledgeItem) -> str:
 
 
 def _evidence_prompt_line(item: EvidenceRecord) -> str:
-    return f"- id={_escape(item.id)} session={_escape(item.session_id)}: {_escape(item.summary)}"
+    return (f"- id={_escape(item.id)} session={_escape(item.session_id)} "
+            f"kind={_escape(item.kind.value)} ref={_escape(item.content_ref)} "
+            f"tags={_escape(', '.join(item.tags))}: {_escape(item.summary)}")
 
 
 def _compose_knowledge_section_text(items: list[KnowledgeItem]) -> str:
