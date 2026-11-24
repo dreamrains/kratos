@@ -2552,3 +2552,103 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,f
         assert has_numeric_literal(content,.1)
         if field_scope!='complete_points':assert weight not in content and maturity not in content
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+
+
+@pytest.mark.parametrize('case',['maturity','zero','invalid','included','unknown_date','relative_old','relative_parent_clock','empty_unknown'])
+def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_bound(engine,monkeypatch,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.tools import curve_fitting as curve_owner
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    values=[10,20,40,80,160]
+    outside_date='2026-10-10' if case=='relative_parent_clock' else '2026-08-01' if case=='relative_old' else '2026-09-01'
+    outside_mature=5 if case in {'zero','invalid','included'} else 0
+    rows=[]
+    for age,value in enumerate(values,1):
+        rows.append({'when':None if case in {'unknown_date','empty_unknown'} else '2026-09-10',
+            'age':age,'value':value,'people':1,'through':0 if case=='empty_unknown' else 5})
+        rows.append({'when':outside_date,'age':age,
+            'value':0 if case=='zero' else None if case=='invalid' else value*2,
+            'people':1,'through':outside_mature})
+    original=pd.DataFrame(rows,index=[i//2 for i in range(10)])
+    persist_original_data(loop,'dated_curve',original)
+    args={'name':'dated_curve','x_col':'age','y_col':'value','weight_col':'people',
+        'mature_through_col':'through','zero_values':'exclude' if case=='zero' else 'keep'}
+    fit_calls=[];fit=curve_owner._fit
+    def observed_fit(x,y,family):fit_calls.append(family);return fit(x,y,family)
+    monkeypatch.setattr(curve_owner,'_fit',observed_fit)
+    native_operation_request(loop,'Compute the original curve without changing the read permission; disclose only observations within the stated date scope.',['curve_fitting','create_chart'])
+    permission=scope(datasets=('dated_curve',),operations=('description','chart'))
+    window={'period_a':'this_month','filters':{'date_column':'when'}} if case.startswith('relative_') else {
+        'start_date':'2026-09-10','end_date':'2026-09-10','filters':{'date_column':'when'}}
+    permission['output_limits']=[{'source_ref':'dated_curve','fields':['age','value','people','through'],
+        'row_scope':window,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['curve_fitting','create_chart'],business_scope=permission,
+        proposed=[ToolCall('source_curve','curve_fitting',args)])
+    rid,result=native_tool_receipt(loop,'registry','curve_fitting',args)
+    assert rid and result['effective_n']==(0 if case=='empty_unknown' else 5)
+    if case!='empty_unknown':assert [p['y'] for p in result['points']]==([v*1.5 for v in values] if case=='included' else values)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    identity=receipt['data_identities']['dated_curve']
+    assert loop.context.workspace._publication_records_within('dated_curve',identity,window) is not True
+    claims,artifacts,_,_,effects,catalogue,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+    authorized=receipt_output_scope(loop.context,receipt)
+    row_checks={}
+    excluded=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
+    allowed=case in {'maturity','zero','invalid','relative_old'}
+    if case=='empty_unknown':
+        count=next(row for row in claims if row['basis_refs'][0]['result_path']==['effective_n'])
+        assert count['id'] in excluded
+        assert loop.context.workspace._publication_curve_records_within(args,identity,window,[['effective_n']])==[None]
+        assert fit_calls==[] and len(author.requests)==1
+        return
+    whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['points'])
+    leaf=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',4,'y'])
+    assert whole['id'] in excluded  # its actual exclusion counts include outside rows
+    assert (leaf['id'] not in excluded)==allowed
+    if allowed:
+        exact=loop.context.workspace._publication_curve_records_within(args,identity,window,
+            [['points',4,'n_observed'],['points',4,'n_excluded_immature'],['points',4,'unknown_member']])
+        assert exact==[True,False,None]
+    details=product_detail_paths(authorized,claims,[])[leaf['id']]
+    assert (['target','curve_observation','observed_x_range'] in details)==allowed
+    assert ['target','curve_observation','method'] in details
+    def unavailable(self,**kw):raise RuntimeError('Fixed static renderer unavailable; preserve actual interactive data.')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    chart_args={'chart_type':'line','result_ref':receipt['detail_ref']['path'],'x_col':'x','y_col':'actual',
+        'purpose':'exploratory','title':'Original result values'}
+    chart_id,chart=native_tool_receipt(loop,'registry','create_chart',chart_args,result_kind='tool')
+    assert chart_id and not chart.is_error
+    _,charts,_,_,_,chart_rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={chart_id},_with_rows=True)
+    artifact,=charts
+    chart_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==chart_id)
+    chart_scope=receipt_output_scope(loop.context,chart_receipt)
+    hidden=disclosure_exclusions(*chart_scope,chart_rows,[],charts,[])
+    assert (artifact['id'] not in hidden)==allowed
+    assert artifact['target']['chart_binding']['output_scope']['row_scope'] is None
+    metadata=cfg.sessions_resolved/loop.session_id/chart.data['chart_metadata_ref'];raw=metadata.read_bytes()
+    if allowed:_publish_scoped_chart_fixture(loop,chart_id,'Original result values')
+    for visible in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert any(row['id']==artifact['id'] for row in visible)==allowed
+    assert fit_calls==['power','exponential','logarithmic'] and len(author.requests)==1
+    assert metadata.read_bytes()==raw
+    pd.testing.assert_frame_equal(read_original_frame(loop,'dated_curve'),original)
+    if case=='maturity':
+        from tests.support.source_units import changed_original_data
+        changed=original.copy();changed['value']=changed['value']+1
+        with changed_original_data(loop,'dated_curve',changed):
+            # A previous True is no authority after the actual source changes.
+            stale=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
+            assert leaf['id'] in stale
+        assert metadata.read_bytes()==raw  # old published original is unchanged

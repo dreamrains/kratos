@@ -333,6 +333,7 @@ def product_detail_paths(output_scope, claims, effects):
     """
     from copy import deepcopy
     result = {}
+    row_checks = {}  # one qualification call; no saved scope index or grants
     for effect in effects:
         details = effect.get('details', {})
         members = []
@@ -363,7 +364,7 @@ def product_detail_paths(output_scope, claims, effects):
                     'output_scope':{'fields':fields,'granularity':'metadata','row_scope':None}})
                 row = {'id':effect['id'],'kind':'operation','claim_ids':[],'artifact_ids':[],
                        'effect_ids':[effect['id']],'data_identities':parents,'metrics':fields,'parameters':{}}
-                if disclosure_exclusions(*output_scope,[row],[],[],[view]):
+                if disclosure_exclusions(*output_scope,[row],[],[],[view],row_checks=row_checks):
                     continue
             allowed.append(path)
         result[effect['id']] = allowed
@@ -376,20 +377,21 @@ def product_detail_paths(output_scope, claims, effects):
             # Data-dependent counts, coverage and field identities are separate.
             allowed=[[*base,key] for key in ('method','status')]
             allowed += [[*base,'configuration',key] for key in ('mode','zero_values','value_scale','compare_weights')]
-            members=[([*base,'effective_n'],list(dict.fromkeys([*curve['value_fields'],*curve['coordinate_fields']])),'aggregate'),
-                     ([*base,'observed_x_range'],curve['coordinate_fields'],'aggregate')]
-            if curve['label_fields']:members.append((['label'],curve['label_fields'],'aggregate'))
+            members=[([*base,'effective_n'],list(dict.fromkeys([*curve['value_fields'],*curve['coordinate_fields']])),'aggregate',['effective_n']),
+                     ([*base,'observed_x_range'],curve['coordinate_fields'],'aggregate',['observed_x_range'])]
+            if curve['label_fields']:members.append((['label'],curve['label_fields'],'aggregate',claim['basis_refs'][0]['result_path']))
             else:allowed.append(['label'])
             for key in ('x_col','y_col','weight_col','mature_through_col','series_columns'):
                 value=config[key]
-                if value:members.append(([*base,'configuration',key],value if isinstance(value,list) else [value],'metadata'))
-            for path,fields,grain in members:
+                if value:members.append(([*base,'configuration',key],value if isinstance(value,list) else [value],'metadata',['parameters']))
+            for path,fields,grain,source_path in members:
                 if output_scope is not None:
                     view=dict(claim,target=dict(claim['target'],output_scope={
                         'fields':fields,'granularity':grain,'row_scope':None}))
                     row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
-                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{}}
-                    if disclosure_exclusions(*output_scope,[row],[view],[],[]):continue
+                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{},
+                        '_source_result_path':source_path}
+                    if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
                 allowed.append(path)
             result[claim['id']]=allowed
         dates = claim.get('target', {}).get('observed_date_columns')
@@ -404,14 +406,54 @@ def product_detail_paths(output_scope, claims, effects):
                 row = {'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
                        'artifact_ids':[],'effect_ids':[], 'data_identities':{},
                        'metrics':[column],'parameters':{}}
-                if disclosure_exclusions(*output_scope,[row],[view],[],[]):
+                if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):
                     continue
             allowed.append(path)
         result[claim['id']] = allowed
     return result
 
 
-def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects):
+def _curve_product_rows_within(context,product,target,row,identities,scope,checks,*,refresh=False):
+    """The original curve's exact member footprint, including chart_data.
+
+    Only already-verified producer/graph identities arrive here. Scratch proof
+    results live inside this one guard call; masks stay with Workspace.
+    """
+    from .contracts import encode
+    name=target.get('dataset');identity=identities.get(name)
+    if context is None or not identity:return None
+    if target.get('tool')=='curve_fitting' and target.get('curve_observation'):
+        args=target['parameters']
+        path=row.get('_source_result_path',product['basis_refs'][0]['result_path'])
+        count=target['curve_observation']['effective_n']
+    elif row['kind']=='chart' and target.get('chart_binding'):
+        from .facts import read_chart_metadata
+        graph=target['chart_binding']
+        metadata,_=read_chart_metadata(product['session_id'],graph['metadata_ref'],graph['metadata_sha256'])
+        binding=metadata.get('result_binding',{})
+        receipts=[r for r in context.analysis_state.tool_receipts if r['id']==binding.get('receipt_id')]
+        if len(receipts)!=1:return None
+        original=receipts[0]
+        if (original['tool_name']!='curve_fitting' or original.get('structured_result_sha256')!=binding.get('result_sha256')
+                or original.get('data_identities',{}).get(name)!=identity
+                or binding.get('data_identities',{}).get(name)!=identity):return None
+        args=original['method_parameters'];path=['chart_data'];count=0
+    else:return None
+    if args.get('name')!=name:return None
+    key=encode([context.session_id,args,identity,scope])
+    if refresh:checks.pop(key,None)  # a failed identity/byte check cannot reuse an earlier True
+    known=checks.setdefault(key,{})
+    wanted=encode(path)
+    if wanted not in known:
+        paths=[['points'],['fits'],['scenarios'],['sensitivity'],['effective_n'],['observed_x_range'],['parameters'],['chart_data']]
+        paths += [['points',index,'y'] for index in range(count)]
+        if path not in paths:paths.append(path)
+        values=context.workspace._publication_curve_records_within(args,identity,scope,paths)
+        known.update((encode(path),value) for path,value in zip(paths,values))
+    return known.get(wanted)
+
+
+def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects, *, row_checks=None):
     """Mechanical output limits on proved product metadata, never read limits."""
     from .source_scope import row_scope_contains
     limits = {row['source_ref']:row for row in scope['output_limits']}
@@ -422,6 +464,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
         for key in ('claim_ids','artifact_ids','effect_ids'):
             for ref in row.get(key, ()): by_product.setdefault(ref,[]).append(row)
     excluded = set()
+    row_checks={} if row_checks is None else row_checks
     for ref, product in products.items():
         target = product.get('target', {})
         if target.get('tool') in {'read_file','list_files'}:
@@ -491,9 +534,14 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         from data_agent.agent.context import get_current_context
                         context=get_current_context()
                         name=target.get('dataset')
-                        if (len(identities)!=1 or context is None or context.workspace._publication_records_within(
-                                name,identities.get(name),limit['row_scope']) is not True):
-                            excluded.add(ref);break
+                        try:
+                            within=(context.workspace._publication_records_within(name,identities.get(name),limit['row_scope'])
+                                if len(identities)==1 and context is not None else None)
+                        except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
+                        if within is not True:
+                            try:within=_curve_product_rows_within(context,product,target,row,identities,limit['row_scope'],row_checks,refresh=within is None)
+                            except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
+                        if within is not True:excluded.add(ref);break
                         continue
                     actual = {key:value for key,value in parameters.items()
                         if key in {'start_date','end_date','period_a','period_b','filters'}}

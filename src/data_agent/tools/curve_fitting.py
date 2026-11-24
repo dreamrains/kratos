@@ -162,7 +162,7 @@ def _fit(x: np.ndarray, y: np.ndarray, family: str):
     }
 
 
-def _aggregate_point(df, raw_values, x, *, zero_values, weight_col, mature_through_col, compare_weights=False):
+def _curve_selection(df, raw_values, x, *, zero_values, mature_through_col):
     values = pd.to_numeric(raw_values, errors="coerce")
     mature = pd.Series(True, index=df.index)
     if mature_through_col:
@@ -175,6 +175,12 @@ def _aggregate_point(df, raw_values, x, *, zero_values, weight_col, mature_throu
     selected = mature & valid
     if zero_values == "exclude":
         selected &= values != 0
+    return values,mature,valid,selected,excluded_zeros
+
+
+def _aggregate_point(df, raw_values, x, *, zero_values, weight_col, mature_through_col, compare_weights=False):
+    values,mature,valid,selected,excluded_zeros=_curve_selection(df,raw_values,x,
+        zero_values=zero_values,mature_through_col=mature_through_col)
     observed = values[selected]
     if observed.empty:
         return None
@@ -197,32 +203,68 @@ def _aggregate_point(df, raw_values, x, *, zero_values, weight_col, mature_throu
     return point
 
 
-def _curve_points(df, *, series_columns="", x_col="", y_col="", zero_values="exclude", weight_col="", mature_through_col="", compare_weights=False):
-    points: list[dict] = []
+def _curve_point_groups(df, *, series_columns='', x_col='', y_col=''):
+    """Original groups plus physical row positions; duplicate labels are intact."""
     if series_columns:
-        columns = _curve_series_columns(series_columns)
-        missing = sorted(set(columns) - set(df.columns))
-        if missing:
-            raise ValueError(f"列不存在: {missing}")
-        for position, column in enumerate(columns, 1):
-            match = _DAY.search(column)
-            x = float(match.group(1)) if match else float(position)
-            point = _aggregate_point(df, df[column], x, zero_values=zero_values,
-                                     weight_col=weight_col, mature_through_col=mature_through_col, compare_weights=compare_weights)
-            if point is not None:
-                points.append(dict(point, column=column))
-        mode = "wide_series"
+        columns=_curve_series_columns(series_columns)
+        missing=sorted(set(columns)-set(df.columns))
+        if missing:raise ValueError(f'列不存在: {missing}')
+        for position,column in enumerate(columns,1):
+            match=_DAY.search(column)
+            x=float(match.group(1)) if match else float(position)
+            yield x,column,df,np.arange(len(df))
     else:
         if x_col not in df.columns or y_col not in df.columns:
-            raise ValueError(f"列不存在。可用: {list(df.columns)}")
-        x_values = pd.to_numeric(df[x_col], errors="coerce")
-        for x, group in df.loc[np.isfinite(x_values)].groupby(x_values):
-            point = _aggregate_point(group, group[y_col], float(x), zero_values=zero_values,
-                                     weight_col=weight_col, mature_through_col=mature_through_col, compare_weights=compare_weights)
-            if point is not None:
-                points.append(point)
-        mode = "long_columns"
-    return points, mode
+            raise ValueError(f'列不存在。可用: {list(df.columns)}')
+        x_values=pd.to_numeric(df[x_col],errors='coerce')
+        finite=np.isfinite(x_values)
+        positions=np.flatnonzero(finite.fillna(False).to_numpy(dtype=bool))
+        grouped=df.loc[finite].groupby(x_values)
+        for x,group in grouped:
+            yield float(x),y_col,group,positions[grouped.indices[x]]
+
+
+def _curve_points(df, *, series_columns="", x_col="", y_col="", zero_values="exclude", weight_col="", mature_through_col="", compare_weights=False):
+    points=[]
+    for x,column,group,_ in _curve_point_groups(df,series_columns=series_columns,x_col=x_col,y_col=y_col):
+        point=_aggregate_point(group,group[column],x,zero_values=zero_values,weight_col=weight_col,
+            mature_through_col=mature_through_col,compare_weights=compare_weights)
+        if point is not None:points.append(dict(point,column=column) if series_columns else point)
+    return points,'wide_series' if series_columns else 'long_columns'
+
+
+def _curve_publication_row_groups(frame,arguments):
+    """Existing method's actual public-member rows; no fitting or new date DSL.
+
+    A full point table includes exclusions. Values/fits/plots use only the
+    retained observations. Positions, not source index labels, bind the rows.
+    """
+    rows=[]
+    for x,column,group,positions in _curve_point_groups(frame,
+            **{key:arguments.get(key,'') for key in ('series_columns','x_col','y_col')}):
+        _,_,_,selected,_=_curve_selection(group,group[column],x,
+            zero_values=arguments.get('zero_values','exclude'),mature_through_col=arguments.get('mature_through_col',''))
+        if selected.any():rows.append((positions[selected.to_numpy(dtype=bool)],positions))
+    return rows
+
+
+def curve_publication_rows(frame,arguments,result_path,*,groups=None):
+    from data_agent.agent.delivery_contracts import RESULT_FIELDS
+    if (not isinstance(result_path,list) or not result_path
+            or result_path[0] not in {*RESULT_FIELDS['curve_fitting'],'observed_x_range','chart_data'}):return None
+    if result_path==['parameters']:return frame.iloc[[]]
+    rows=_curve_publication_row_groups(frame,arguments) if groups is None else groups
+    if len(result_path)>1 and result_path[0]=='points':
+        if len(result_path)!=3 or type(result_path[1]) is not int:return None
+        index,member=result_path[1:]
+        if not 0<=index<len(rows):return None
+        if member in {'x','y','ordinary_mean','weight_sum','n_observed'}:positions=rows[index][0]
+        elif member in {'n_excluded_zeros','n_excluded_immature','n_excluded_invalid'}:positions=rows[index][1]
+        else:return None
+    else:
+        column=1 if result_path==['points'] else 0
+        positions=np.unique(np.concatenate([row[column] for row in rows])) if rows else np.array([],dtype=int)
+    return frame.iloc[positions]
 
 
 def _weight_sensitivity(points):

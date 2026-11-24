@@ -1052,6 +1052,32 @@ def _create_workspace_registry(
                 values,observation=_distribution_observations(frame[column])
                 audits[column]={"observation":observation,"constant_sample":bool(len(values) and np.all(values==values[0])),"quantiles":_distribution_quantiles(values)}
             return audits
+        if operation == 'publication_curve_records_within':
+            arguments,identity,row_scope,paths=args
+            name=arguments['name'];frame=storage.get(name)
+            unknown=[None for _ in paths]
+            if (frame is None or storage.get_data_identity(name)!=identity
+                    or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):return unknown
+            from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals
+            from data_agent.tools.curve_fitting import _curve_publication_row_groups,curve_publication_rows
+            try:
+                reference=None
+                if row_scope_intervals(row_scope) is None:
+                    # Preserve the existing complete-source clock, never shift
+                    # a relative window to the retained subset's last row.
+                    column=row_scope.get('filters',{}).get('date_column')
+                    if column not in frame or frame.empty:return unknown
+                    dates=pd.to_datetime(frame[column],errors='coerce')
+                    if not dates.notna().all():return unknown
+                    reference=dates.max().normalize()
+                groups=_curve_publication_row_groups(frame,arguments)
+                result=[]
+                for path in paths:
+                    rows=curve_publication_rows(frame,arguments,path,groups=groups)
+                    if rows is None or rows.empty and path!=['parameters']:result.append(None)
+                    else:result.append(frame_row_scope_contains(rows,row_scope,reference_date=reference))
+                return result
+            except (ValueError,TypeError,KeyError,OverflowError,AttributeError):return unknown
         if operation == "publication_observed_date_scope":
             name,identity=args
             frame=storage.get(name)
@@ -1429,6 +1455,10 @@ class WorkspaceProxy:
     def _publication_distribution_audit(self, name, columns):
         """Host-only finite observation counts; no frame or cell values."""
         return self.__operate("publication_distribution_audit", name, columns)
+
+    def _publication_curve_records_within(self, arguments, identity, row_scope, result_paths):
+        """Batched exact member rows; private masks never leave the source owner."""
+        return self.__operate('publication_curve_records_within',arguments,identity,row_scope,result_paths)
 
     def _publication_observed_date_scope(self, name, identity):
         """Exact typed date observations; never an execution window or a grant."""
