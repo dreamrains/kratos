@@ -720,6 +720,8 @@ def _create_execution_authorization_owner():
             path_arg=args['path'] if tool.name=='read_file' else args['source']
             try:
                 path=(_safe_path if tool.name=='read_file' else _resolve_source)(path_arg).resolve()
+                from .publication.accepted_answers import is_answer_original
+                if is_answer_original(path):return False
                 entries=[item for item in scope['files'] if (_safe_path if tool.name=='read_file' else _resolve_source)(item['path']).resolve()==path]
                 # An unselected path is not a source to open for hashing.
                 # A current explicit file or verified result handle must own it

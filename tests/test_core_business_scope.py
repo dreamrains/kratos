@@ -678,7 +678,7 @@ def test_business_omission_and_explicit_none_preserve_actual_original_and_dispat
 
 
 @pytest.mark.parametrize('restriction', ['aggregate_only', 'field_subset'])
-def test_current_result_cards_share_saved_disclosure_scope_without_hiding_computation(engine, tmp_path, restriction):
+def test_current_result_cards_share_saved_disclosure_scope_without_hiding_computation(engine, tmp_path, restriction, monkeypatch):
     import hashlib
     import json
     import pandas as pd
@@ -749,6 +749,62 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     content=(cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
     assert answer['body'] in content and all(secret not in content for secret in ('Alice','Bob','Carol'))
     assert read_answer(loop.session_id,reference)==answer
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.agent.publication.answer_source import source_page
+    from data_agent.web.app import create_app
+    root=cfg.sessions_resolved/loop.session_id
+    original_answer=root/reference['path'];private_answer=original_answer.read_bytes()
+    assert any(secret in private_answer.decode('utf-8') for secret in ('Alice','Bob','Carol'))
+    assert 'source_snapshot' in json.loads(private_answer)
+    public_reference='sessions/'+loop.session_id+'/'+reference['path']
+    for artifacts in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert not any(row.get('type')=='accepted_answer' or row.get('path')==public_reference for row in artifacts)
+        assert all(secret not in json.dumps(artifacts,ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
+    # The existing exact public source view retains its private-original SHA;
+    # this internal reconstruction itself grants no new model execution right.
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],
+            source_answer=reference['answer_id'],scope='turn',offset=offset,max_chars=2000,limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    view_text=''.join(page['content'] for page in pages)
+    public_view=json.loads(view_text)
+    assert public_view['body']==answer['body'] and all(secret not in view_text for secret in ('Alice','Bob','Carol'))
+    assert all(page['sha256']==reference['sha256'].removeprefix('sha256:') for page in pages)
+    assert pages[0]['view_sha256']=='sha256:'+hashlib.sha256(view_text.encode()).hexdigest()
+    assert pages[0]['view_sha256']!=reference['sha256']
+    manifest=root/'artifacts.json';manifest_raw=manifest.read_bytes()
+    records=json.loads(manifest_raw)
+    with create_app().test_client() as http:
+        for url in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
+            response=http.get(url)
+            assert response.status_code==200 and not any(row.get('type')=='accepted_answer' for row in response.get_json())
+            assert all(secret not in response.get_data(as_text=True) for secret in ('Alice','Bob','Carol'))
+        for path in (public_reference,'sessions/'+loop.session_id+'/analyses/../'+reference['path']):
+            response=http.get('/api/files/'+path)
+            assert response.status_code==403 and all(secret not in response.get_data(as_text=True) for secret in ('Alice','Bob','Carol'))
+        # A lost registration cannot turn the private original into public raw
+        # JSON. Keep the actual canonical reference/state and all original bytes.
+        try:
+            manifest.write_text(json.dumps([row for row in records if row.get('path')!=public_reference]),encoding='utf-8')
+            assert http.get('/api/files/'+public_reference).status_code==403
+            assert read_answer(loop.session_id,reference)==answer
+        finally:manifest.write_bytes(manifest_raw)
+    import io
+    import data_agent.agent.repl as repl
+    from rich.console import Console
+    output=io.StringIO()
+    monkeypatch.setattr(repl,'console',Console(file=output,width=350,color_system=None))
+    monkeypatch.setattr(repl,'AgentLoop',lambda **kwargs:loop)
+    monkeypatch.setattr(repl,'list_sessions',lambda:[])
+    commands=iter(['/artifacts','exit'])
+    monkeypatch.setattr(repl.Prompt,'ask',lambda *args,**kwargs:next(commands))
+    repl.run_repl()
+    listing=output.getvalue()
+    assert original_answer.name not in listing and all(secret not in listing for secret in ('Alice','Bob','Carol'))
+    assert original_answer.read_bytes()==private_answer and manifest.read_bytes()==manifest_raw
     assert hashlib.sha256(private_path.read_bytes()).hexdigest()==raw_sha
     assert sum(request['purpose']=='execution_authorization' for request in sdk)==1
     c14=next(request for request in sdk if request['purpose']=='execution_authorization')
@@ -1500,3 +1556,62 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
             assert any(row.get('id')==graph['id'] for row in view) is visible
     assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'relative_source'),original)
+
+
+@pytest.mark.parametrize('method',['read_file','load_data','reload_data'])
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('alias',['session','relative','absolute'])
+def test_private_aa_original_does_not_become_generic_file_or_input_authority_with_full_file_source_grants(engine,tmp_path,method,route,alias):
+    import hashlib
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.session.history import load_session
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    _,_,reference,answer,raw=completed_original(loop,cfg)
+    original=cfg.sessions_resolved/loop.session_id/reference['path']
+    assert original.read_bytes()==raw
+    persist_original_data(loop,'reload_target',pd.DataFrame({'amount':[7,13]}))
+    independent=cfg.project_resolved/'independent_allowed.csv'
+    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    private='sessions/'+loop.session_id+'/'+reference['path']
+    target=private if alias=='session' else reference['path'] if alias=='relative' else str(original)
+    methods=list(dict.fromkeys(['read_file','list_files',method]))
+    native_operation_request(loop,'Read the independent allowed CSV first; preserve the exact accepted reply through its controlled source, without treating its private host snapshot as a generic file or dataset.',methods)
+    permission=scope(datasets=(),operations=('file_read','reference','data_input'))
+    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()},
+                         {'path':private,'sha256':reference['sha256']}]
+    permission['sources']=[{'source_ref':row['path'],'operations':['file_read','data_input'],
+        'fields':None,'row_scope':None,'allow_derived':False} for row in permission['files']]
+    # Preserve the existing reload target/source intersection, so the negative
+    # cannot pass only because its current target was omitted from C14.
+    permission['sources'].append({'source_ref':'reload_target','operations':['data_input'],
+        'fields':None,'row_scope':None,'allow_derived':False})
+    first={'path':str(independent),'max_chars':2000}
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('independent_file','read_file',first)])
+    good,page=native_tool_receipt(loop,'registry','read_file',first)
+    assert good and page['content']=='amount\n10\n20\n'
+    listed,catalog=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+    assert listed and any(row['canonical_path']==str(independent.resolve()) for row in catalog['entries'])
+    assert not any(row['canonical_path']==str(original.resolve()) for row in catalog['entries'])
+    before=loop.context.workspace._publication_source_identities();entered=[]
+    args={'path':target,'max_chars':2000} if method=='read_file' else {
+        'source':target,'name':'reload_target' if method=='reload_data' else 'private_host_copy','fmt':'json'}
+    rid,result=native_tool_receipt(loop,route,method,args,before_execute=lambda:entered.append('native body'))
+    assert not rid and not entered and result['error_type']=='execution_not_authorized'
+    assert loop.context.workspace._publication_source_identities()==before
+    assert not loop.context.workspace._publication_data_identity('private_host_copy')
+    assert read_original_frame(loop,'reload_target')['amount'].tolist()==[7,13]
+    assert original.read_bytes()==raw and read_answer(loop.session_id,reference)==answer
+    saved=load_session(loop.session_id)
+    reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format='markdown')
+    assert exported['status']=='exported'
+    assert answer['body'] in (cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+    assert len(author.requests)==1

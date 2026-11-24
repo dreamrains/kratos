@@ -107,6 +107,39 @@ def _archive_product_failure(loop, frame, snapshot, raw, error, kind, ref, expec
         logging.getLogger(__name__).warning('Product-view rejection archive failed: %s', type(secondary).__name__)
 
 
+def is_answer_original(path):
+    """Locate private AA storage; never grant facts or permission from an index."""
+    from pathlib import Path
+    sessions=get_config().sessions_resolved.resolve()
+    resolved=Path(path).resolve()
+    if not resolved.is_relative_to(sessions):return False
+    relative=resolved.relative_to(sessions).parts
+    if len(relative)<3 or relative[1]!='analyses' or resolved.suffix.lower()!='.json':return False
+    # The existing commit_accepted_answer storage codec remains private even
+    # when a manifest/index was lost. This is an owned storage role, not a
+    # filename classifier for user uploads or independent project sources.
+    if resolved.name.startswith('answer_'):return True
+    sid=relative[0];own=sessions/sid
+    from data_agent.agent.context import get_current_context
+    current=get_current_context()
+    try:
+        if current is not None and current.session_id==sid:references=current.analysis_state.accepted_answers
+        else:
+            from data_agent.agent.analysis_state import load_analysis_state
+            references=load_analysis_state(sid).accepted_answers
+        if any(isinstance(ref,dict) and isinstance(ref.get('path'),str)
+               and (own/ref['path']).resolve()==resolved for ref in references):return True
+    except (ValueError,OSError,KeyError,TypeError):pass
+    try:
+        from data_agent.session.history import list_artifacts
+        from data_agent.session.artifact_paths import resolve_reference
+        cfg=get_config()
+        return any(isinstance(row,dict) and row.get('type')=='accepted_answer' and isinstance(row.get('path'),str)
+            and resolve_reference(row['path'],project=cfg.project_resolved,sessions=sessions,session_id=sid)==resolved
+            for row in list_artifacts(sid))
+    except (ValueError,OSError,KeyError,TypeError):return False
+
+
 def read_answer(session_id,reference):
     root=(get_config().sessions_resolved/session_id).resolve()
     path=(root/reference["path"]).resolve()

@@ -28,6 +28,9 @@ def _safe_path(p: str) -> Path:
 
 def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000, expected_sha256="") -> dict:
     """One UTF-8 text view and one bounded page, bound to original bytes."""
+    from data_agent.agent.publication.accepted_answers import is_answer_original
+    if is_answer_original(fp):
+        raise ValueError('Private answer originals require view=accepted_answer with the exact source slot and SHA.')
     if type(offset) is not int or offset < 0:
         raise ValueError("offset must be a non-negative integer character offset")
     if type(max_chars) is not int or not 1 <= max_chars <= 2000:
@@ -176,6 +179,8 @@ def _file_catalog(pattern):
         label=PurePosixPath(reference.replace("\\","/"))
         if not (label.match(pattern) or pattern.startswith('**/') and label.match(pattern[3:])):continue
         try:
+            from data_agent.agent.publication.accepted_answers import is_answer_original
+            if is_answer_original(_safe_path(reference)):continue
             entry=_file_entry(reference)
             if expected is not None and entry['sha256']!=expected:raise ValueError('Selected source version changed')
             entries.append(entry)

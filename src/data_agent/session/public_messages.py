@@ -258,11 +258,21 @@ def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> l
 def public_artifacts(session_id: str, *, context=None) -> list[dict]:
     """Project receipted chart/data files once for every existing public list."""
     from data_agent.session.history import list_artifacts
+    from data_agent.session.artifact_paths import resolve_reference
+    from data_agent.agent.publication.accepted_answers import is_answer_original
+    from data_agent.config import get_config
     records=list_artifacts(session_id)
     if not isinstance(records,list):return []
     visible={row['path'] for row in _public_receipt_artifacts(session_id,manifest=records,context=context)}
-    return [row for row in records if isinstance(row,dict)
-            and (row.get('type') not in {'chart','file'} or row.get('path') in visible)]
+    cfg=get_config();projected=[]
+    for row in records:
+        if not isinstance(row,dict) or row.get('type')=='accepted_answer':continue
+        try:
+            path=resolve_reference(row['path'],project=cfg.project_resolved,sessions=cfg.sessions_resolved,session_id=session_id)
+            if is_answer_original(path):continue
+        except (ValueError,OSError,KeyError,TypeError):continue
+        if row.get('type') not in {'chart','file'} or row.get('path') in visible:projected.append(row)
+    return projected
 
 
 def public_messages(messages: list[dict], session_id: str = "", *, include_accepted_artifacts: bool = False) -> list[dict]:

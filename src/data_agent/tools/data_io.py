@@ -416,6 +416,9 @@ def _load_data(
         if workspace.exists(name) and not replace_existing:
             raise ValueError(f"数据集 '{name}' 已存在；请指定新的数据集名称以避免覆盖已有分析版本。")
         path = _resolve_source(source)
+        from data_agent.agent.publication.accepted_answers import is_answer_original
+        if is_answer_original(path):
+            raise ValueError('Private answer originals are not data inputs; use the exact accepted-answer source view.')
         detected_fmt = _detect_format(path.name if source.startswith("upload:") else source, fmt or None)
         source_bytes = path.read_bytes()
         source_buffer = BytesIO(source_bytes)
