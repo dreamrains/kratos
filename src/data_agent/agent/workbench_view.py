@@ -56,7 +56,8 @@ def workbench_answer_scope(answer, receipt_owners):
                  if req.get('request_root') and outcomes.get(req['id']) == 'answered'}
     return {
         'visible': [row['ref'] for row in claims if row.get('rendered_text')]
-                   + [row['ref'] for row in answer['render_trace'] if row.get('kind') == 'hypothesis'],
+                   + [row['ref'] for row in accepted_render_rows(answer,{'hypothesis'},visible=True)
+                      if row.get('semantic_reviewed') is True],
         'claims': [row['ref'] for row in claims],
         'pending': [rid for rid, status in outcomes.items() if status not in {'answered', 'withdrawn'}],
         'closed': [rid for rid, status in outcomes.items() if status in {'answered', 'withdrawn'}],
@@ -191,7 +192,8 @@ def build_workbench_view(state, *, current_request=None):
                 accepted.setdefault(trace['ref'], []).append(trace)
             original_requirements = {r['id']: r for r in host['requirements']}
             from data_agent.agent.hypotheses import candidate_evidence_snapshot
-            reviewed = {t['ref']: t for t in answer['render_trace'] if t.get('kind') == 'hypothesis'}
+            reviewed = {t['ref']: t for t in accepted_render_rows(answer,{'hypothesis'},visible=True)
+                        if t.get('semantic_reviewed') is True}
             for part in host.get('hypotheses', []):
                 hid = part['hypothesis_id']
                 if hid in seen or hid not in reviewed:
@@ -293,7 +295,8 @@ def build_workbench_view(state, *, current_request=None):
                         "next_step_status": "reviewed" if actions else "unassessed", "guidance_refs": guidance})
         except (ValueError, OSError, KeyError, TypeError):
             pending.append({"id": reference.get("answer_id", ""), "claim": "接受答案来源不可核实", "status": "unassessed", "status_label": "未核实", "basis": "", "gap": "原答案身份或产物不完整", "next_step": "保留历史正文，重新计算当前需求"})
-    # Before publication, real registered candidates remain visible as unassessed.
+    # Unrestricted registered originals remain pending data. Restricted open
+    # statements require their existing once review, including rejected parts.
     import hashlib, json
     from pathlib import Path
     from data_agent.config import get_config
@@ -307,6 +310,14 @@ def build_workbench_view(state, *, current_request=None):
             if 'sha256:' + hashlib.sha256(raw).hexdigest() != reference['sha256']:
                 continue
             candidate = json.loads(raw)
+            if not isinstance(candidate,dict):continue
+            from data_agent.agent.hypotheses import unreviewed_candidates_public
+            if not unreviewed_candidates_public(state,reference,candidate):
+                if any(item['id'] not in seen for item in candidate.get('hypotheses',[])):
+                    pending.append({'id':reference['id'],'claim':'候选原件已保存','status':'unassessed',
+                        'status_label':'候选公开内容待核','basis':'完整原件保留；登记不代替原一次发布审核。',
+                        'gap':'候选原文的披露范围尚未核定','next_step':''})
+                continue
             for item in candidate.get('hypotheses', []):
                 if item['id'] in seen:
                     continue

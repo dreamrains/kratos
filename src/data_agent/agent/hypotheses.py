@@ -116,6 +116,40 @@ def hydrate_hypothesis_refs(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return hydrate_refs(refs,metadata_selection=None)
 
 
+def unreviewed_candidates_public(state,reference,candidate):
+    """Registration is not a disclosure proof for open candidate statements."""
+    from .context import AgentContext,use_agent_context
+    from .execution_authorization import receipt_output_scope
+    from .publication.facts import read_receipt_payload
+    from .publication.contracts import encode
+    context=AgentContext(session_id=state.session_id,project_name=state.project_name,analysis_state=state)
+    roots={row['id'] for row in state.answer_requirements if row.get('request_root')
+           and row.get('source_message_ref')==candidate.get('source_message_ref')}
+    try:
+        with use_agent_context(context):
+            for receipt in state.tool_receipts:
+                action=receipt.get('tool_name')
+                if (action not in {'propose_hypotheses','replace_current_analysis_source'}
+                        or receipt.get('request_requirement_id') not in roots):continue
+                args=receipt.get('method_parameters',{})
+                if args.get('data' if action=='propose_hypotheses' else 'replacement')!=candidate['dataset']:continue
+                try:payload=read_receipt_payload(context,receipt)
+                except (ValueError,OSError,KeyError,TypeError):continue
+                if not isinstance(payload,dict) or payload.get('business_requirement_id')!=reference['business_requirement_id']:continue
+                if action=='propose_hypotheses':
+                    origin=payload.get('reference',{})
+                    if (any(origin.get(key)!=reference.get(key) for key in ('id','sha256','artifact_path'))
+                            or encode(payload.get('hypothesis_set'))!=encode(candidate)):continue
+                elif (receipt['method_parameters']['replacement']!=candidate['dataset']
+                        or not {row['id'] for row in candidate['hypotheses']} <= set(payload.get('hypothesis_rebindings',{}).values())):continue
+                scope,_,_=receipt_output_scope(context,receipt,with_grants=False)
+                # This is only a pending data view. The same once publication
+                # review still receives complete candidates and original facts.
+                return not scope['output_limits']
+    except (ValueError,OSError,KeyError,TypeError,AttributeError):pass
+    return False
+
+
 def candidate_execution_scope(state, candidate, execution_contexts):
     """Identity/currentness of already reviewed scope; never a relation oracle.
 

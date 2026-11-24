@@ -191,6 +191,8 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
         assert not answer['artifact_refs']
     elif case=='wrong_window':
         assert trace['relation'] not in {'supported','refuted','contested'} and not trace.get('delivery_ids')
+        assert trace.get('rendered_text') is None
+        assert answer['source_snapshot']['hypotheses'][0]['text'] not in answer['body']
         assert any(row['status']!='answered' for row in answer['requirement_outcomes'])
     else:
         assert trace['disposition']=='accepted' and trace['relation']=='supported'

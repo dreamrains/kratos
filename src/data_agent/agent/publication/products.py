@@ -192,6 +192,7 @@ def tool_display_projection(context, receipt, public_result):
     # its original file until the once chart_presentation review accepts it;
     # this does not remove the mechanically eligible product from model input.
     excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
+    excluded.update(effect['id'] for effect in effects if effect.get('action')=='propose_hypotheses')
     selected=[claim for claim in claims if claim['id'] not in excluded]
     renderer=Renderer()
     renderer.bind_products(selected)

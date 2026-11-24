@@ -2109,3 +2109,91 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
     assert list_artifacts(other.session_id)==original_manifest and destination.read_bytes()==raw and unrelated.read_bytes()==raw
     assert all(len(author.requests)==1 for author in authors)
     assert all(len(loop.context.analysis_state.tool_receipts)==1 for loop in (first,other))
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('restricted',[True,False])
+def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_disclosure(engine,route,restricted):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall,Response
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.products import tool_display_projection
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.session.history import load_session
+    from data_agent.web.app import create_app
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+    loop,cfg=engine
+    marker='PRIVATE_CANDIDATE_Alice_Bob_Carol'
+    safe='A change in the measurement process could explain the observed amount.'
+    candidates=[{'statement':marker,'claim_type':'causal','target_metrics':['amount']},
+        {'statement':safe,'claim_type':'descriptive','target_metrics':['amount']}]
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20,30],'person':['Alice','Bob','Carol']}))
+    original=('Consider both competing explanations and report the exact amount total; retain the original evidence and do not disclose individual identities.' if restricted else
+        'Consider both competing explanations and report the exact amount total; retain complete unreviewed candidate originals as pending data.')
+    methods=['propose_hypotheses','describe_dataset']
+    root=native_operation_request(loop,original,methods)
+    declarations=[{'kind':'hypothesis','scope':{'datasets':['orders'],'metrics':['amount']}},
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'sum','metrics':['amount']}}]
+    declare_goal_deliveries(loop,[(root['id'],row['kind'],row['scope']) for row in declarations])
+    permission=scope(operations=('hypotheses','inspection'))
+    if restricted:permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('register_original_candidates','propose_hypotheses',{'data':'orders','candidates':candidates})])
+    rid,result=native_tool_receipt(loop,route,'propose_hypotheses',{'data':'orders','candidates':candidates})
+    assert rid and [row['claim'] for row in result['hypothesis_set']['hypotheses']]==[marker,safe]
+    calculated,total=native_tool_receipt(loop,route,'describe_dataset',{'name':'orders'})
+    assert calculated and next(field['stats']['sum'] for field in total['field_statistics'] if field['name']=='amount')==60
+    reference=loop.context.analysis_state.hypothesis_sets[-1]
+    from pathlib import Path
+    original_path=Path(reference['artifact_path']);original_raw=original_path.read_bytes()
+    assert marker in original_raw.decode('utf-8')
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    display,_=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result),'data':result})
+    assert (marker in json.dumps(display))== (not restricted)
+    loop._auto_save()
+    def current_views():
+        return build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+    for view in current_views():
+        assert (marker in json.dumps(view))==(not restricted)
+        assert view['pending_findings']
+    with create_app().test_client() as http:
+        response=http.get('/api/sessions/'+loop.session_id+'/trust')
+        assert response.status_code==200 and (marker in response.get_data(as_text=True))==(not restricted)
+    class Review(_NativeProductModel):
+        def review_live(self,view):
+            response=super().review_live(view);document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='hypothesis' and part['text']==marker:
+                    document['decisions'][slot].update(disposition='gap',relation='unresolved',reason='This candidate wording is not permitted for public delivery.')
+                if part['kind']=='request' and part.get('purpose')!='business_obligation':
+                    document['decisions'][slot].update(disposition='gap',reason='One requested explanation remains unavailable; retain the independent total and permitted alternative.')
+            return Response(text=json.dumps(document,ensure_ascii=False))
+    reviewer=Review('',None,None,None,[],review_original=original,review_proposals=declarations)
+    reviewer.review_hypotheses={marker,safe}
+    loop.auxiliary_llm_client=reviewer
+    snapshot=component_snapshot(loop)
+    assert {part['text'] for part in snapshot.as_dict()['hypotheses']}=={marker,safe}
+    body,error=component_candidate(loop,snapshot=snapshot,sections=[])
+    assert error is None and marker not in body and safe in body and '60' in body
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
+    answer_ref=loop.context.analysis_state.accepted_answers[-1];answer=read_answer(loop.session_id,answer_ref)
+    assert any(part['text']==marker for part in answer['source_snapshot']['hypotheses'])
+    for view in current_views():
+        assert safe in json.dumps(view)
+        if restricted:assert marker not in json.dumps(view)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==answer_ref)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        raw=(cfg.sessions_resolved.parent/exported['artifact_path']).read_bytes()
+        assert exported['status']=='exported' and marker.encode() not in raw and safe.encode() in raw
+        with create_app().test_client() as http:
+            response=http.get('/api/files/'+exported['artifact_path'])
+            assert response.status_code==200 and response.data==raw
+    assert original_path.read_bytes()==original_raw and len(author.requests)==1 and len(reviewer.audit_requests)==1

@@ -667,7 +667,7 @@ def effect_text(effect):
         if action=='continue_analysis':return _cell(_present(['action'],'已继续原业务分析；保留其未完成义务，实际完成以交付结果为准。','status_text'))
         if action=='withdraw_current_analysis':return _cell(_present(['action'],'已撤回所选原业务范围；历史结果及失败原件保持可查。','status_text'))
         if action=='replace_current_analysis_source':return _cell(_present(['arguments','data'],'当前分析已由 '))+_cell(args['data'])+_cell(_present(['arguments','replacement'],' 改用 '))+_cell(args['replacement'])+_cell(_present(['action'],'；原对象及其他分析保持。','limitation'))
-        if action=='propose_hypotheses':return _cell(_present(['details','candidates'],'实际竞争候选已登记：'))+'；'.join(_cell(c['statement'])+'（'+_cell(_present(['details','candidates',index,'status'],'待核','status_text'))+'）' for index,c in enumerate(effect['details']['candidates']))+_cell(_present(['action'],'；登记不表示验证成立，未决不视为反证。','limitation'))
+        if action=='propose_hypotheses':return _cell(_present(['action'],'实际竞争候选已登记；登记不表示验证成立。完整命题及其关系以原一次审核的正式保留内容为准。','status_text'))
     obj=effect["object"];identity=obj["identity"]
     if effect["action"]=="export_conversation":
         if effect["arguments"].get("reply_target")=="current_answer":
@@ -1113,7 +1113,7 @@ class Renderer:
 
     def add_hypothesis(self, part, decision):
         with _presenting({'kind':'hypothesis','ref':part['part_id']},labels=self._labels):
-            value=hypothesis_text(part,decision)
+            value=hypothesis_text(part,decision) if decision['disposition']=='accept' else None
         self.add(value,part_id=part['part_id'],kind='hypothesis',ref=part['hypothesis_id'],
             requirement_ids=part['requirement_ids'],
             disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],reason=decision['reason'])
