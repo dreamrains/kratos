@@ -678,6 +678,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             path=claim['basis_refs'][0]['result_path']
             leaf=len(path)==3 and path[0]=='points' and path[-1]=='y'
             detail['label_fields']=([result['points'][path[1]]['column']] if args.get('series_columns') else [args['x_col']]) if leaf else []
+            if leaf:claim['target']['curve_point']=deepcopy(result['points'][path[1]])
             claim['target']['curve_observation']=detail
             claim['target']['output_scope']={'fields':curve_output_fields(result,args,path),'granularity':'aggregate','row_scope':None}
             claim['limitations']=list(limits)

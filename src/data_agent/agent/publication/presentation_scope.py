@@ -500,14 +500,17 @@ def product_detail_paths(output_scope, claims, effects):
             for key in ('x_col','y_col','weight_col','mature_through_col','series_columns'):
                 value=config[key]
                 if value:members.append(([*base,'configuration',key],value if isinstance(value,list) else [value],'metadata',['parameters']))
-            if claim['basis_refs'][0]['result_path']==['points']:
+            point_path=claim['basis_refs'][0]['result_path']
+            if point_path==['points'] or 'curve_point' in claim['target']:
                 from data_agent.tools.curve_fitting import curve_output_fields
-                for index,point in enumerate(claim['value']):
+                points=(list(enumerate(claim['value'])) if point_path==['points'] else [(point_path[1],claim['target']['curve_point'])])
+                for index,point in points:
+                    point_base=['value',index] if point_path==['points'] else ['target','curve_point']
                     for key in ('x','column','n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid','weight_sum'):
                         if key not in point or point[key] is None:continue
                         source_path=['points',index,key]
-                        fields=curve_output_fields({'points':claim['value']},claim['target']['parameters'],source_path)
-                        members.append((['value',index,key],fields,'metadata' if key=='column' else 'aggregate',
+                        fields=curve_output_fields({'points':[point]},claim['target']['parameters'],['points',0,key])
+                        members.append(([*point_base,key],fields,'metadata' if key=='column' else 'aggregate',
                             ['parameters'] if key=='column' else source_path))
             for path,fields,grain,source_path in members:
                 if output_scope is not None:

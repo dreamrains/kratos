@@ -289,7 +289,7 @@ class PublicationService:
         def add_reference_context(target, node, bindings):
             members=quantity_members(bindings)
             for cid in dict.fromkeys(row['claim_id'] for row in members):
-                if cid in claims and ('claim',cid) not in product_owners:
+                if cid in claims and (('claim',cid) not in product_owners or claims[cid].get('target',{}).get('curve_point') is not None):
                     target.add_reference_context(claims[cid],[row for row in members if row['claim_id']==cid],
                         source_part_id=node['part_id'],requirement_ids=node['requirement_ids'])
         # Input isolation is not an exemption or a knowledge/data verdict.
@@ -1057,7 +1057,10 @@ class PublicationService:
                     and trace['kind'] in {'claim','effect'} and self.product_detail_paths is not None
                     and not trace.get('inline')
                     and trace.get('ref') in self.product_detail_paths):
-                trace['product_detail_paths']=deepcopy(self.product_detail_paths[trace['ref']])
+                claim=claims.get(trace['ref']) if trace['kind']=='claim' else None
+                trace['product_detail_paths']=(renderer.displayed_detail_paths(claim)
+                    if claim is not None and claim.get('target',{}).get('tool')=='curve_fitting'
+                    else deepcopy(self.product_detail_paths[trace['ref']]))
             if trace.get('purpose') != 'product_presentation' or trace['disposition'] != 'accepted':
                 continue
             owner = trace['presentation_position']['owner']

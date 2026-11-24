@@ -135,7 +135,8 @@ def product_label(claim, *, allowed_paths=None):
 
 def _display_label(claim):
     current=_presentation.get()
-    return product_label(claim,allowed_paths=current.get('detail_paths') if current else None)
+    value=product_label(claim,allowed_paths=current.get('detail_paths') if current else None)
+    return _displayed_detail(['label'],value) if value==claim['label'] and _detail_allowed(['label']) else value
 
 
 def _limitation_visible(claim,index):
@@ -146,8 +147,14 @@ def _limitation_visible(claim,index):
 
 def _limitations(claim):
     positions = claim.get('_limitation_positions', range(len(claim['limitations'])))
-    return [_present(['limitations',index], note, 'limitation')
-            for index,note in zip(positions,claim['limitations']) if _limitation_visible(claim,index)]
+    notes=[]
+    for index,note in zip(positions,claim['limitations']):
+        if not _limitation_visible(claim,index):continue
+        curve=claim.get('target',{}).get('curve_observation')
+        if curve is not None and index==curve['range_limitation_index']:
+            _displayed_detail(['target','curve_observation','observed_x_range'],curve['observed_x_range'])
+        notes.append(_present(['limitations',index],note,'limitation'))
+    return notes
 
 
 def _unit_unknown():
@@ -714,11 +721,8 @@ def _synthesis_reference_context(claim, member):
     return '\n\n'.join(pieces)
 
 
-def _curve_reference_context(claim, member):
-    path=member['path'];method=claim['target']['curve_observation'];config=method['configuration']
-    if (len(path)!=2 or type(path[0]) is not int or not 0<=path[0]<len(claim['value'])
-            or (member['kind'],path[1]) not in {('quantity','y'),('coordinate','x')}):return ''
-    index=path[0];point=claim['value'][index];base=['value',index]
+def _curve_point_context(claim, point, base, kind, *, include_limits=True):
+    method=claim['target']['curve_observation'];config=method['configuration']
     rows=[];withheld=False;config_base=['target','curve_observation']
     for key,label in [('method','实际曲线方法'),('status','实际方法状态')]:
         if _detail_allowed([*config_base,key]):rows.append([_present([*config_base,key],label,'heading'),_displayed_detail([*config_base,key],method[key])])
@@ -728,7 +732,7 @@ def _curve_reference_context(claim, member):
         if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,config[key])])
         else:withheld=True
     keys=[('x','该点实际x坐标')]
-    if member['kind']=='quantity':
+    if kind=='quantity':
         keys += [('column','该点实际序列字段'),('n_observed','该点实际纳入观测数'),('n_excluded_zeros','该点排除零值数'),
             ('n_excluded_immature','该点未成熟排除数'),('n_excluded_invalid','该点无效值排除数'),('weight_sum','该点实际权重合计')]
     for key,label in keys:
@@ -743,14 +747,22 @@ def _curve_reference_context(claim, member):
         else:withheld=True
     pieces=[_cell(_present([*base,'method_heading'],'所引曲线点的方法与范围','heading'))]
     if rows:pieces.append(_table([_heading([*base,'method_label'],'方法项目'),_heading([*base,'method_value'],'实际值')],rows))
-    for index,note in enumerate(claim['limitations']):
-        if index!=method['range_limitation_index']:pieces.append(_cell(_present(['limitations',index],note,'limitation')))
+    if include_limits:
+        for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations']):
+            if index!=method['range_limitation_index']:pieces.append(_cell(_present(['limitations',index],note,'limitation')))
     pieces.append(_cell(_present([*base,'sample_role'],
         '单点纳入数与各排除数属于该点的原观测选择，不是整条曲线的坐标点数；x不是日历窗或采集截止。未提供单点日历覆盖的原方法依据时保持未知。','limitation')))
     if withheld:pieces.append(_cell(_present([*base,'method_withheld'],
         '部分所引点的坐标、样本或权重／成熟详情未获本轮披露资格；原方法保留，必要详情尚未完整交付。','limitation')))
     if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
+
+
+def _curve_reference_context(claim, member):
+    path=member['path']
+    if (len(path)!=2 or type(path[0]) is not int or not 0<=path[0]<len(claim['value'])
+            or (member['kind'],path[1]) not in {('quantity','y'),('coordinate','y')}):return ''
+    return _curve_point_context(claim,claim['value'][path[0]],['value',path[0]],member['kind'])
 
 
 def reference_context_text(claim, members):
@@ -761,6 +773,9 @@ def reference_context_text(claim, members):
         return '\n\n'.join(text for member in members if (text:=_synthesis_reference_context(claim,member)))
     if target.get('tool')=='curve_fitting' and basis[0].get('result_path')==['points'] and target.get('curve_observation'):
         return '\n\n'.join(text for member in members if (text:=_curve_reference_context(claim,member)))
+    if target.get('tool')=='curve_fitting' and target.get('curve_point') is not None and any(
+            row['kind']=='quantity' and row['path']==[] for row in members):
+        return _curve_point_context(claim,target['curve_point'],['target','curve_point'],'quantity')
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -804,6 +819,8 @@ def _scope_caption(claim, context, *, include_time=True):
         return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
             _table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
     if claim.get('target',{}).get('tool')=='curve_fitting':
+        if claim['target'].get('curve_point') is not None:
+            return _curve_point_context(claim,claim['target']['curve_point'],['target','curve_point'],'quantity',include_limits=False)
         pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])]
         method=claim['target'].get('curve_observation')
         path=['target','curve_observation']
@@ -820,7 +837,7 @@ def _scope_caption(claim, context, *, include_time=True):
             rows=[];withheld=False
             for key,label,value in members:
                 member=[*path,*(key if isinstance(key,tuple) else (key,))]
-                if _detail_allowed(member):rows.append([label,value])
+                if _detail_allowed(member):rows.append([label,_displayed_detail(member,value)])
                 else:withheld=True
             if rows:pieces.append(_table([_heading([*path,'label'],'项目'),_heading([*path,'value'],'实际值')],rows))
             if withheld:pieces.append(_cell(_present([*path,'withheld'],
@@ -889,6 +906,10 @@ def _curve_product_table(claim, context, *, include_context=True):
     if path not in (["points"], ["fits"], ["scenarios"]) or not isinstance(claim["value"], list):
         return None
     value = claim["value"]
+    if path==['points']:
+        for index,row in enumerate(value):
+            for key,item in row.items():
+                if _detail_allowed(['value',index,key]):_displayed_detail(['value',index,key],item)
     title = {"points": "实际观测", "fits": "拟合模型与误差", "scenarios": "未验证参数情景（未来真实值未知）"}[path[0]]
     title = _cell(_present(['value'], title, 'heading'))
     display = claim.get("target", {}).get("curve_display", {})
@@ -938,6 +959,8 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
         return _cell(_display_label(claim))+'：'+_shown_claim_value(claim)+'；'+_cell(_unit_unknown())+'。\n\n'+_curve_declared_note(claim)+('\n\n'+_scope_caption(claim,context)+'；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
     if target.get("tool")=="curve_fitting" and len(path)==3 and path[0]=="points" and path[-1]=="y" and scale in {"fraction","percentage_points"}:
         return _cell(_display_label(claim))+'：'+_cell(_declared_curve_number(claim['value'],scale))+('\n\n'+_scope_caption(claim,context)+'；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
+    if target.get('tool')=='curve_fitting' and target.get('curve_point') is not None:
+        return _cell(_display_label(claim))+'：'+_shown_claim_value(claim)+('\n\n'+_scope_caption(claim,context)+'\n\n'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
     table = _business_table(claim, context, shared_comparison_scope=shared_comparison_scope)
     if table is not None:
         details = [_scope_caption(claim, context, include_time=not shared_comparison_scope),
@@ -1174,6 +1197,7 @@ class Renderer:
         self._shown_comparison_scopes = set()
         self._labels = {}
         self._label_rows = []
+        self._rendered_details = {}
 
     def bind_presentation(self, rows):
         """Bind only the current composition's accepted, exact text positions."""
@@ -1187,12 +1211,17 @@ class Renderer:
 
     def _claim_text(self, claim, *, context=(), **options):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
-                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
+                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool')=='curve_fitting' else None):
             return claim_text(claim, context=context, **options)
 
     def _product_label(self, claim):
-        return product_label(claim,allowed_paths=self._product_detail_paths.get(claim['id'], [])
+        value=product_label(claim,allowed_paths=self._product_detail_paths.get(claim['id'], [])
             if self._product_detail_paths is not None else None)
+        if claim.get('target',{}).get('tool')=='curve_fitting' and value==claim['label']:
+            shown=self._rendered_details.setdefault(claim['id'],[])
+            if ['label'] not in shown:shown.append(['label'])
+        return value
 
     def _claim_label(self, claim, path, original, role='caption'):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
@@ -1201,8 +1230,31 @@ class Renderer:
 
     def _claim_scope(self, claim, context, **options):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
-                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
+                detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
+                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool')=='curve_fitting' else None):
             return _scope_caption(claim, context, **options)
+
+    def displayed_detail_paths(self, claim):
+        """Actual curve fields emitted into this product's exact body span."""
+        shown=deepcopy(self._rendered_details.get(claim['id'],[]))
+        group=self._receipt_bundles.get(claim['id'],(None,[claim]))[1]
+        for source in group:
+            for path in self._rendered_details.get(source['id'],()):
+                mapped=None
+                if path[:2]==['target','curve_observation']:
+                    try:
+                        expected=claim
+                        for key in path:expected=expected[key]
+                    except (KeyError,IndexError,TypeError):continue
+                    if _same_result_cell(source,path,expected):mapped=path
+                elif (claim.get('target',{}).get('curve_point') is not None
+                        and source['basis_refs'][0]['result_path']==['points']
+                        and self._curve_cell_covered(claim,[source]) and len(path)==3
+                        and path[:2]==['value',claim['basis_refs'][0]['result_path'][1]]):
+                    mapped=['target','curve_point',path[2]]
+                if mapped is not None and mapped not in shown:shown.append(mapped)
+        allowed=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else shown
+        return [path for path in shown if path in allowed]
 
     def _claim_limits(self, claim):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
@@ -1416,7 +1468,12 @@ class Renderer:
             for owners, notes in applicability.items():
                 content = _cell(notes[0]) if len(notes)==1 else '\n'+'\n'.join('- '+_cell(note) for note in notes)
                 pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
-            pieces += [self._claim_scope(first, context, include_time=first['id'] not in self._comparison_scopes), '' if first['id'] in self._unknown_unit_shared else _cell(self._claim_label(first, ['unit'], '未声明的单位保持未知。', 'limitation')),
+            for item in group:
+                if item.get('target',{}).get('curve_point') is not None:
+                    pieces.append(_cell(self._product_label(item))+'\n\n'+self._claim_scope(item,context))
+            scope_first=next((item for item in group if item.get('target',{}).get('curve_point') is None),first)
+            scope_text='' if scope_first.get('target',{}).get('curve_point') is not None else self._claim_scope(scope_first,context,include_time=scope_first['id'] not in self._comparison_scopes)
+            pieces += [scope_text, '' if first['id'] in self._unknown_unit_shared else _cell(self._claim_label(first, ['unit'], '未声明的单位保持未知。', 'limitation')),
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)
             self._receipt_spans[key] = (*self._append_block(value), value)
@@ -1512,7 +1569,7 @@ class Renderer:
                 shown_details=shown):
             value=reference_context_text(claim,members)
         if not value:return
-        suffix=(':'+str(members[0]['path'][0])+':'+members[0]['path'][1]
+        suffix=(':'+members[0]['kind']+':'+(str(members[0]['path'][0])+':'+members[0]['path'][1] if members[0]['path'] else 'scalar')
             if tool in {'synthesize_time_series','curve_fitting'} else '')
         self.add(value,part_id=source_part_id+':method:'+claim['id']+suffix,kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
         self.trace[-1].update(scope_claims=[claim['id']],product_detail_paths=shown,
@@ -1607,9 +1664,11 @@ class Renderer:
             if note and note not in notes: notes.append(note)
         if notes:table+="\n\n"+"\n\n".join(notes)
         limits = list(dict.fromkeys(self._claim_limits(first)))
-        pieces = ([table, self._claim_scope(first, context), "\n".join("- " + _cell(v) for v in limits)]
+        scopes='\n\n'.join(self._claim_scope(claim,context) for claim,*_ in pending if claim.get('target',{}).get('curve_point') is not None)
+        if not scopes:scopes=self._claim_scope(first,context)
+        pieces = ([table, scopes, "\n".join("- " + _cell(v) for v in limits)]
                   if first.get("target", {}).get("tool") == "describe_dataset" else
-                  [self._claim_scope(first, context), table, "；".join(_cell(v) for v in limits)])
+                  [scopes, table, "；".join(_cell(v) for v in limits)])
         value = "\n\n".join(pieces)
         self._append_claim_group(value,pending)
 

@@ -10,7 +10,8 @@ def _basis_text(answer, traces, claim_id):
     text = [trace['rendered_text'] for trace in traces]
     from data_agent.agent.publication.answer_references import quantity_members
     from data_agent.agent.publication.answer_source import method_context_members
-    members=quantity_members([binding for trace in traces for binding in trace.get('host_bindings',())])
+    members=quantity_members([binding for trace in traces for binding in
+        ([trace['host_binding']] if trace.get('inline') and 'host_binding' in trace else trace.get('host_bindings',()))])
     for trace in accepted_render_rows(answer,{'limitation'},visible=True):
         if 'scope_bindings' in trace:
             if any(row['claim_id']==claim_id and row in members for row in method_context_members(answer,trace)):
@@ -294,7 +295,7 @@ def build_workbench_view(state, *, current_request=None):
                     continue
                 bases[claim['id']] = _basis_text(answer,[trace],cid)
                 conclusions.append({"id": claim["id"], "claim": label,
-                    "summary": trace['rendered_text'], "confidence": "host_verified",
+                    "summary": bases[claim['id']] if trace.get('inline') else trace['rendered_text'], "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
             for identity,cid,value_trace,members in _quantity_text_rows(answer):
                 if identity in seen or cid not in claims:continue
